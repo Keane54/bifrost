@@ -104,8 +104,10 @@ package final class SkillsControl {
             guard let plugins = cli() else { throw .claudeNotFound }
             // A marketplace of another program is not Bifrost's. Write nothing and do not log.
             if let market = try await plugins.marketplace(), foreign(market) != nil { return }
-            guard try await plugins.plugin() != nil, phase != .stopped else { return }
-            try await syncFolder()
+            let isInstalled = try await plugins.plugin() != nil
+            guard phase != .stopped else { return }
+            if isInstalled { try await syncFolder() }
+            log.worked(.updatingSkills)
         } catch {
             // A stop cancels the read of a list.
             if phase == .stopped { return }
@@ -179,6 +181,7 @@ package final class SkillsControl {
             case .disable: try await self.disable(steps)
             case .uninstall: try await self.uninstall(steps)
             }
+            self.log.worked(.updatingSkills)
             return await self.read()
         }
     }

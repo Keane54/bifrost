@@ -1,22 +1,20 @@
 import BifrostFoundation
-import BifrostLayout
 import BifrostTestSupport
 import Testing
 
 @testable import BifrostKeyboard
 @testable import BifrostSettings
 
-// The model of the Settings panel: the saves of the rows, the drafts and the Save button
+// The model of Settings: the saves of the rows, the drafts and the close, which waits for them
 // (docs/behaviour/settings.md, "Saving"). Each test uses a real settings store in a temporary
 // folder. A WriteGate holds a write, so a test can see what waits for it.
 @MainActor
 @Suite("the Settings model", .serialized, .testTimeLimit)
 struct SettingsModelTests {
-    // Save adds a typed command one time. The field is empty before the save ends, so a second
-    // Save after the end adds nothing.
-    @Test func aSecondSaveAfterTheEndDoesNotAddTheCommandAgain() async throws {
+    // The close adds a typed command one time. The field is empty before the save ends, so a second
+    // close adds nothing.
+    @Test func aSecondCloseAfterTheEndDoesNotAddTheCommandAgain() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.slash)
         p.model.editDraft(1, row: newSlashRow, text: " /review ", save: slashDraft(p.model))
         await p.model.saveAndClose()
         #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context", "/review"])
@@ -28,44 +26,29 @@ struct SettingsModelTests {
         #expect(!p.isOpen)
     }
 
-    // While a dialog of the window shows, for example the confirmation of Reset all keys, Save
-    // does nothing: a reset that the user confirms later cannot save after Settings closed.
-    @Test func saveDoesNothingWhileADialogShows() async throws {
-        let p = try await SettingsParts()
-        let dialog = DialogFlag()
-        p.model.links.dialogShows = { dialog.shows }
-        await p.model.saveAndClose()
-        #expect(p.isOpen)
-        dialog.shows = false
-        await p.model.saveAndClose()
-        #expect(!p.isOpen)
-    }
-
-    // A save that waits for its write keeps Settings open. Save closes Settings when the write
-    // ends.
+    // A save that waits for its write keeps Settings open, and it closes when the write ends.
     @Test func aSuspendedStoreSaveKeepsSettingsOpenUntilItEnds() async throws {
         let gate = WriteGate()
         defer { gate.openAll() }
         let p = try await SettingsParts(steps: gate.steps)
         let flash = p.model.save(.general(.rowFlash)) { $0.rowFlash = false }
         try #require(await gate.waitUntilWriting())
-        // The Save runs at once to its wait.
+        // The close runs at once to its wait.
         let save = Task.immediate { await p.model.saveAndClose() }
         #expect(p.model.isSaving)
         #expect(p.isOpen)
         gate.open()
         #expect(await flash.value)
-        await save.value
+        _ = await save.value
         #expect(!p.model.isSaving)
         #expect(!p.isOpen)
         #expect(!p.store.settings.rowFlash)
     }
 
     // A refused draft keeps Settings open with its reason on its row. A new text clears the
-    // reason, and an empty field lets Save close Settings.
+    // reason, and an empty field lets Settings close.
     @Test func aRefusedDraftKeepsSettingsOpen() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.slash)
         p.model.editDraft(1, row: newSlashRow, text: "/compact", save: slashDraft(p.model))
         await p.model.saveAndClose()
         #expect(p.isOpen)
@@ -84,11 +67,11 @@ struct SettingsModelTests {
         #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context"])
     }
 
-    // Save first ends the edit of the focused field, so the save of its text starts before Save
+    // The close first ends the edit of the focused field, so the save of its text starts before it
     // waits. The text then counts: a refused text keeps Settings open. The model keeps its
     // closures, so a closure holds the model weakly: else the parts never go, and their folder
     // stays in the temporary folder.
-    @Test func saveEndsTheEditOfTheFocusedFieldFirst() async throws {
+    @Test func theCloseEndsTheEditOfTheFocusedFieldFirst() async throws {
         let p = try await SettingsParts()
         let row = SettingsRowID.general(.escalation)
         var ends = 0
@@ -108,13 +91,12 @@ struct SettingsModelTests {
         #expect(p.store.settings.escalationMinutes == 20)
     }
 
-    // One Save runs at a time. A second Save during the wait of the first does nothing, and
-    // the draft fields take no new text until the first Save ends.
-    @Test func oneSaveRunsAtATime() async throws {
+    // One close runs at a time. A second one during the wait of the first does nothing, and the
+    // draft fields take no new text until the first one ends.
+    @Test func oneCloseRunsAtATime() async throws {
         let gate = WriteGate()
         defer { gate.openAll() }
         let p = try await SettingsParts(steps: gate.steps)
-        p.model.showTab(.slash)
         p.model.editDraft(1, row: newSlashRow, text: "/review", save: slashDraft(p.model))
         let first = Task.immediate { await p.model.saveAndClose() }
         try #require(await gate.waitUntilWriting())
@@ -127,19 +109,18 @@ struct SettingsModelTests {
         #expect(p.model.draftText(1) == "/review")
         #expect(p.isOpen)
         gate.open()
-        await first.value
+        _ = await first.value
         #expect(!p.isOpen)
         #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context", "/review"])
     }
 
-    // Enter saves a draft, and Save starts while that write still runs. The draft is out of the
-    // drafts of Save, so Save waits for the save of Enter and adds nothing more. The edit of this
-    // draft does not check for a copy, so a second save would add the command again.
-    @Test func saveDuringTheSaveOfEnterAddsTheCommandOneTime() async throws {
+    // Enter saves a draft, and the close starts while that write still runs. The draft is out of
+    // the drafts of the close, so it waits for the save of Enter and adds nothing more. The edit of
+    // this draft does not check for a copy, so a second save would add the command again.
+    @Test func theCloseDuringTheSaveOfEnterAddsTheCommandOneTime() async throws {
         let gate = WriteGate()
         defer { gate.openAll() }
         let p = try await SettingsParts(steps: gate.steps)
-        p.model.showTab(.slash)
         let append: (String) -> TextSave = { text in .edit { $0.slashCommands.append(text) } }
         p.model.editDraft(1, row: newSlashRow, text: "/review", save: append)
         let enter = try #require(p.model.saveDraft(1))
@@ -149,18 +130,17 @@ struct SettingsModelTests {
         #expect(p.isOpen)
         gate.open()
         #expect(await enter.value)
-        await save.value
+        _ = await save.value
         #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context", "/review"])
         #expect(p.model.error(of: newSlashRow) == nil)
         #expect(!p.isOpen)
         #expect(gate.writes == 1)
     }
 
-    // A save of Enter that fails puts the draft back, so a later Save tries it again and keeps
+    // A save of Enter that fails puts the draft back, so a later close tries it again and keeps
     // Settings open with the reason.
     @Test func aFailedSaveOfEnterPutsTheDraftBack() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.slash)
         let refused: (String) -> TextSave = { _ in .edit { $0.escalationMinutes = 999 } }
         p.model.editDraft(1, row: newSlashRow, text: "/review", save: refused)
         let enter = try #require(p.model.saveDraft(1))
@@ -173,9 +153,9 @@ struct SettingsModelTests {
         #expect(p.model.error(of: newSlashRow) == reason)
     }
 
-    // While Save waits, a tab click, an open at a section and a new query change nothing, so a
-    // save that fails later still keeps Settings open with its reason.
-    @Test func theTabsAndTheSearchWaitForSave() async throws {
+    // While the close waits, nothing opens Settings somewhere else, so a save that fails later
+    // still keeps it open, at the row with the reason.
+    @Test func nothingMovesWhileTheCloseWaits() async throws {
         let gate = WriteGate()
         defer { gate.openAll() }
         let p = try await SettingsParts(steps: gate.steps)
@@ -185,53 +165,34 @@ struct SettingsModelTests {
         // This edit waits for the held write, then the check refuses it.
         p.model.save(escalation) { $0.escalationMinutes = 999 }
         let save = Task.immediate { await p.model.saveAndClose() }
-        p.model.showTab(.keys)
-        p.model.open(.slash)
-        p.model.query = "flash"
-        #expect(p.model.section == .general)
-        #expect(p.model.query.isEmpty)
+        p.model.open(SettingsTarget(SettingsPage.keyboard))
+        #expect(p.model.navigator.page == .general)
         gate.open()
-        await save.value
+        #expect(await save.value == false)
         #expect(p.isOpen)
         let reason = SettingsError.refused(.field(.escalationMinutes)).message
         #expect(p.model.error(of: escalation) == reason)
-        p.model.showTab(.keys)
-        #expect(p.model.section == .keys)
+        #expect(p.model.navigator.marked?.row == .general(.escalation))
+        p.model.open(SettingsTarget(SettingsPage.keyboard))
+        #expect(p.model.navigator.page == .keyboard)
     }
 
-    // A change of the settings from outside the panel can hide a row during a search. The row
-    // then drops its error.
-    @Test func aChangeFromOutsideDropsARowThatTheSearchHides() async throws {
+    // The close shows a refused text once and then lets go: closing again closes, and the text is
+    // still there with its reason at the next open. A new text is a new reason to stay.
+    @Test func closingAgainClosesAndKeepsTheRefusedText() async throws {
         let p = try await SettingsParts()
-        let list = SettingsRowID(.slash, .withHit("list"))
-        p.model.query = "/context"
-        #expect(p.model.isShown(list))
-        p.model.refuse(list, reason: "Not now.")
-        #expect(p.model.error(of: list) == "Not now.")
-        try await p.store.edit { $0.slashCommands = ["/compact"] }
-        try #require(await waitUntil { p.model.error(of: list) == nil })
-        #expect(!p.model.isShown(list))
-        await p.model.saveAndClose()
-        #expect(!p.isOpen)
-    }
-
-    // A close of the panel during the wait of Save stops that Save. It does not close a later
-    // view of the panel.
-    @Test func aCloseOfThePanelStopsAWaitingSave() async throws {
-        let gate = WriteGate()
-        defer { gate.openAll() }
-        let p = try await SettingsParts(steps: gate.steps)
-        p.model.save(.general(.rowFlash)) { $0.rowFlash = false }
-        try #require(await gate.waitUntilWriting())
-        let save = Task.immediate { await p.model.saveAndClose() }
-        p.model.close()
-        p.model.panelClosed()
-        await save.value
-        p.model.open()
-        gate.open()
-        try #require(await waitUntil { !p.store.settings.rowFlash })
+        p.model.editDraft(1, row: newSlashRow, text: "/compact", save: slashDraft(p.model))
+        #expect(await p.model.saveAndClose() == false)
         #expect(p.isOpen)
-        #expect(!p.model.isSaving)
+        p.model.editDraft(1, row: newSlashRow, text: "/clear", save: slashDraft(p.model))
+        #expect(await p.model.saveAndClose() == false)
+        #expect(p.isOpen)
+        #expect(await p.model.saveAndClose())
+        #expect(!p.isOpen)
+        p.model.open()
+        #expect(p.model.draftText(1) == "/clear")
+        #expect(p.model.error(of: newSlashRow) == SettingsRefusal.slashCopy.message)
+        #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context"])
     }
 
     // A good save of a row clears its error. A closed error no longer keeps Settings open. The
@@ -260,7 +221,10 @@ struct SettingsModelTests {
         let p = try await SettingsParts()
         let row = SettingsRowID.general(.snap)
         p.model.refuse(row, reason: NumberRow.notANumber(0...32))
-        #expect(p.model.error(of: row) == "Enter a whole number from 0 to 32.")
+        #expect(p.model.errorText(of: row) == "Enter a whole number from 0 to 32.")
+        // A text that's still in its field says so, until the row saves something.
+        p.model.refuse(row, reason: NumberRow.notANumber(0...32), keepsText: true)
+        #expect(p.model.errorText(of: row) == "Not saved. Enter a whole number from 0 to 32.")
         await p.model.saveAndClose()
         #expect(p.isOpen)
         #expect(NumberRow.wholeNumber("12") == 12)
@@ -271,56 +235,6 @@ struct SettingsModelTests {
         #expect(NumberRow.wholeNumber("") == nil)
     }
 
-    // A screen reader hears the number of matches one time for each new text. No search tells
-    // nothing.
-    @Test func theCountLineIsToldOneTimeForEachText() async throws {
-        let p = try await SettingsParts()
-        p.model.query = "flash"
-        p.model.query = "flash "
-        p.model.query = "zzz"
-        p.model.query = ""
-        #expect(p.said == ["1 setting matches.", #"No settings match "zzz"."#])
-    }
-
-    // The search looks only at the rows that the panel shows: the General rows with the
-    // Introduction row, the slash commands, the keys, the Reviews rows, the Daily update rows, the
-    // words of Live details and Skills, and the Updates rows.
-    @Test func theSearchLooksOnlyAtTheShownRows() async throws {
-        let p = try await SettingsParts()
-        let index = p.model.index
-        #expect(
-            index.map(\.id) == [
-                .general, .slash, .keys, .reviews, .dailyUpdate, .live, .skills, .updates,
-            ])
-        #expect(index.first?.rows.map(\.id) == GeneralRow.allCases.map(\.rawValue))
-        p.model.query = "introduction"
-        #expect(p.model.hits?.map(\.id) == [.general])
-        #expect(p.model.isShown(.general(.introduction)))
-        // The live model gives the words of the two sections.
-        p.model.query = "checking"
-        #expect(p.model.hits?.map(\.id) == [.live, .skills])
-        p.model.extraIndex(.live, words: ["Live details", "plugin"])
-        p.model.query = "checking"
-        #expect(p.model.hits?.map(\.id) == [.skills])
-    }
-
-    // Cmd+F needs the focus in Settings, or no focus and Settings on top. A Bifrost key on
-    // Cmd+F acts first.
-    @Test func cmdFNeedsTheFocusInSettingsOrSettingsOnTop() async throws {
-        let p = try await SettingsParts()
-        let cmdF = KeyEvent(
-            keyCode: KeyCode(rawValue: 3), characters: "f", charactersIgnoringModifiers: "f",
-            modifiers: .command)
-        #expect(p.model.isSearchShortcut(cmdF, focus: .settings))
-        #expect(p.model.isSearchShortcut(cmdF, focus: .none))
-        #expect(!p.model.isSearchShortcut(cmdF, focus: .other))
-        p.layout.apply(.open(.watchlist))
-        #expect(!p.model.isSearchShortcut(cmdF, focus: .none))
-        #expect(p.model.isSearchShortcut(cmdF, focus: .settings))
-        try await p.store.edit { $0.keys = .object(["event-log:mod": .string("Mod+F")]) }
-        #expect(!p.model.isSearchShortcut(cmdF, focus: .settings))
-    }
-
     // The model reads the problem of the login item that the services keep, so General can show
     // its text under Start at login.
     @Test func theModelReadsTheProblemOfTheLoginItem() async throws {
@@ -329,30 +243,4 @@ struct SettingsModelTests {
         p.model.links.loginItemProblem = { .needsApproval }
         #expect(p.model.links.loginItemProblem()?.message == LoginItemError.needsApproval.message)
     }
-
-    // A tab shows its section and ends the search. The Introduction row asks for the
-    // introduction, and the section stays when Settings closes.
-    @Test func aTabEndsTheSearchAndTheSectionStays() async throws {
-        let p = try await SettingsParts()
-        p.model.query = "flash"
-        #expect(p.model.activeTab == nil)
-        p.model.showTab(.keys)
-        #expect(p.model.query.isEmpty)
-        #expect(p.model.activeTab == .keys)
-        p.model.close()
-        p.model.panelClosed()
-        p.model.open()
-        #expect(p.model.section == .keys)
-        p.model.open(.slash)
-        #expect(p.model.section == .slash)
-        // With no Setup dialog, the Introduction row changes nothing.
-        p.model.showIntroduction()
-        #expect(p.model.section == .slash)
-    }
-}
-
-// A dialog that shows until the test ends it.
-@MainActor
-private final class DialogFlag {
-    var shows = true
 }

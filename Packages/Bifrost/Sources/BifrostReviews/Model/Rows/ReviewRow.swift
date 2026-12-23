@@ -9,7 +9,7 @@ package enum ReviewsTab: Sendable {
     case toReview, mine, reviewed, closed
 }
 
-// The state of a To review row. ToReviewRules.order gives the order of the groups of the tab.
+// The state of a For review row. ToReviewRules.order gives the order of the groups of the tab.
 package enum ToReviewState: Sendable, Equatable {
     // A direct request that came after the first turn-on, with no session, no pause and no act of
     // the user. Only this state flashes, and only while the CI of the PR does not fail.
@@ -93,6 +93,9 @@ package enum ClaudeState: Sendable, Equatable {
     // GitHub says that the PR has conflicts with its base branch. The reason of the failed
     // conflict attempt on this head and base, or nil when no attempt on this pair failed.
     case conflicts(String?)
+    // The conflicts are resolved, and the merge waits on this Mac for Push merge or Discard. The
+    // reason is why it didn't go by itself or what stopped its push, if anything did.
+    case mergeReady(String?)
     // GitHub says that the PR can merge now and nothing else holds: the row shows the Merge
     // button in place of its text (MergeRule.offer).
     case readyToMerge(MergeOffer)
@@ -105,16 +108,45 @@ package enum ClaudeState: Sendable, Equatable {
         }
     }
 
-    // True when the row needs the user: proposals or questions that wait, or work that waits for
-    // the user. The row then comes first, shows the red box, and makes the tab count red.
+    // True when the row needs the user: proposals or questions that wait, work that waits for the
+    // user, or a merge to push. The row then comes first, shows the red box, and makes the tab
+    // count red.
     package var needsTheUser: Bool {
         switch self {
-        case .proposals, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI, .askAgain:
+        case .proposals, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI, .askAgain,
+            .mergeReady:
             true
         case .fixing, .resolvingConflicts, .fixingCI, .queued, .trustNeeded, .cloning, .waiting,
             .error, .retryingCI, .fork, .conflicts, .readyToMerge:
             false
         }
+    }
+}
+
+// A resolved merge that waits for a click, as the row and its page show it.
+package struct WaitingMerge: Sendable, Equatable {
+    package var commit: CommitID
+    // The commit it goes on, and the one of the target that it merges.
+    package var head: CommitID
+    package var base: CommitID
+    package var branch: String
+    package var target: String
+    // The files that had conflicts, or none for one from before 2.0.
+    package var files: [String]
+    // Why it didn't go by itself, or what stopped its push.
+    package var reason: String?
+
+    package init(
+        commit: CommitID, head: CommitID, base: CommitID, branch: String, target: String,
+        files: [String], reason: String? = nil
+    ) {
+        self.commit = commit
+        self.head = head
+        self.base = base
+        self.branch = branch
+        self.target = target
+        self.files = files
+        self.reason = reason
     }
 }
 
@@ -162,23 +194,24 @@ package struct Reviewer: Sendable, Equatable {
     }
 }
 
-// The Approve button of a To review row: it approves now, or it's off until CI has passed on the
+// The Approve button of a For review row: it approves now, or it's off until CI has passed on the
 // head, for the reason.
 package enum ApproveOffer: Sendable, Equatable {
-    case ready, waitsForCI, noChecks, checksUnread
+    case ready, waitsForCI, waitsForMerge, noChecks, checksUnread
 
     // Why the button is off, or nil when it acts.
     package var refusal: ApproveRefusal? {
         switch self {
         case .ready: nil
         case .waitsForCI: .ciRunning
+        case .waitsForMerge: .mergeUnsettled
         case .noChecks: .noChecks
         case .checksUnread: .checksUnread
         }
     }
 }
 
-// What the Approve button of a To review row opens first (ToReviewRules.approveCheck). nil on
+// What the Approve button of a For review row opens first (ToReviewRules.approveCheck). nil on
 // the row: Approve approves at once, with no text.
 package enum ApproveCheck: Sendable, Equatable {
     // Claude found something above a nit: the Review panel on Claude's findings.
@@ -200,7 +233,7 @@ package enum ReviewVerdict: Sendable, Equatable {
     }
 }
 
-// The progress of a review write on its To review row (ReviewWrites.progress): an approval of the
+// The progress of a review write on its For review row (ReviewWrites.progress): an approval of the
 // Approve button, or a send of Claude's draft review in the Review panel. The row shows it in the
 // place of its state text and its buttons, and a poll does not remove the row while it has a
 // progress.
@@ -241,15 +274,15 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var id: PRKey
     package var state: RowState
     // Line 1. repo is the name of the repository, without the owner. dot is the colour of
-    // Claude's result before the repository (To review). tag follows the title: "team" for a team
-    // request (To review), or the cross of failed checks (My PRs).
+    // Claude's result before the repository (For review). tag follows the title: "team" for a team
+    // request (For review), or the cross of failed checks (My PRs).
     package var repo: String
     package var title: String
     package var dot: RowTone?
     package var tag: RowLabel?
     // Line 2, from the left. review is the review status (My PRs), or Merged or Closed (Closed),
     // and the reviewers follow it. notes are the other texts: the author, the size and the age,
-    // or the line of Claude's result (To review); the later Copilot comments and the older
+    // or the line of Claude's result (For review); the later Copilot comments and the older
     // comments (My PRs); the author and when you reviewed it (Reviewed) or when it closed
     // (Closed). since is the amber note of the commits that landed after your review, which
     // follows the notes on a Reviewed row, and nil anywhere else. status is the text on the
@@ -260,27 +293,37 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var notes: [String]
     package var since: RowLabel?
     package var status: RowLabel
-    // True when a review round can start on the row (To review): no round runs or waits, and CI
+    // My PRs: the amber note of checks that couldn't run in the last round, with the reasons as its
+    // tip, or nil. CI that passed on the head answers it, so the row drops it then.
+    package var checks: RowLabel?
+    // True when a review round can start on the row (For review): no round runs or waits, and CI
     // does not fail.
     package var reviewable: Bool
-    // To review: the Approve button, or nil (ToReviewRules.approveOffer). draft is the event that
+    // For review: the Approve button, or nil (ToReviewRules.approveOffer). draft is the event that
     // Claude suggests when the row offers the Review panel for it (Comment or Request changes), or
     // nil.
     package var approve: ApproveOffer?
     package var draft: DraftEvent?
-    // To review: what Approve opens first, or nil when Approve approves at once
+    // For review: what Approve opens first, or nil when Approve approves at once
     // (ToReviewRules.approveCheck). Only a row with an Approve button has a check.
     package var approveCheck: ApproveCheck?
-    // To review: true when the user has a pending review on GitHub, whoever made it. No review goes
-    // from Bifrost while there is one.
+    // For review: true when the user has a pending review on GitHub, whoever made it. No review
+    // goes from Bifrost while there is one.
     package var pendingOnGitHub: Bool
-    // To review: true when the row offers the findings form of the Review panel
+    // For review: true when the row offers the findings form of the Review panel
     // (ToReviewRules.findingsPanel). nits is the count of the nits in it.
     package var findingsPanel: Bool
     package var nits: Int
-    // To review: the CI state of the PR, or nil when the PR has no checks. Failing CI stops the
+    // For review: the CI state of the PR, or nil when the PR has no checks. Failing CI stops the
     // flash of a new request (flash).
     package var ci: CIState?
+    // My PRs: the start of the commit that the mark of the checks is about, for its tip once the
+    // mark is old (ReviewsPanelModel.markTip).
+    package var head: String?
+    // For review and My PRs: how many checks began before the PR got its target branch
+    // (RowText.oldTarget), or nil when none did. It shows with the checks, by Approve and in the
+    // confirm of a merge, and stops nothing.
+    package var checksNote: String?
     // My PRs: the items that wait for Handle now, the threads of the later Copilot reviews, and
     // the proposals and questions that wait for the user, where a CI question the row shows
     // counts as one. The row menu reads them.
@@ -300,20 +343,31 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // when the work started to wait for the user (WaitsForYou.files). The row menu offers
     // Discard these changes for them.
     package var unsavedFiles: Int
+    // What can help after the failure that the row shows (PRState.next).
+    package var next: NextStep
+    // My PRs: true when the reason of the row is the one of changes that wait in the copy, and no
+    // round or Apply failed. A new round would stop at once on the same changes.
+    package var copyWaits: Bool
     // My PRs: true when a click can start a conflict round (Resolve now): GitHub says that the PR
     // has conflicts, the PR does not come from a fork, and no round runs or waits and no writes
     // wait for the PR. The setting of the conflict rounds does not change it.
     package var resolvable: Bool
+    // My PRs: the resolved merge that waits for Push merge or Discard. It's there next to
+    // proposals too, while the row's text is about those.
+    package var merge: WaitingMerge?
 
     package init(
         id: PRKey, state: RowState, repo: String, title: String, dot: RowTone? = nil,
         tag: RowLabel? = nil, review: RowLabel? = nil, reviewers: [Reviewer] = [],
-        notes: [String] = [], since: RowLabel? = nil, status: RowLabel, reviewable: Bool = false,
-        approve: ApproveOffer? = nil, draft: DraftEvent? = nil, approveCheck: ApproveCheck? = nil,
-        pendingOnGitHub: Bool = false, findingsPanel: Bool = false, nits: Int = 0,
-        ci: CIState? = nil, waiting: Int = 0, laterCopilot: Int = 0, questions: Int = 0,
+        notes: [String] = [], since: RowLabel? = nil, checks: RowLabel? = nil, status: RowLabel,
+        reviewable: Bool = false, approve: ApproveOffer? = nil, draft: DraftEvent? = nil,
+        approveCheck: ApproveCheck? = nil, pendingOnGitHub: Bool = false,
+        findingsPanel: Bool = false, nits: Int = 0, ci: CIState? = nil, head: String? = nil,
+        checksNote: String? = nil, waiting: Int = 0, laterCopilot: Int = 0, questions: Int = 0,
         unusedFixes: Int = 0, unusedProposals: Int = 0, unsentUpdates: Bool = false,
-        unsavedFiles: Int = 0, resolvable: Bool = false
+        unsavedFiles: Int = 0, next: NextStep = .again, copyWaits: Bool = false,
+        resolvable: Bool = false,
+        merge: WaitingMerge? = nil
     ) {
         self.id = id
         self.state = state
@@ -325,6 +379,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.reviewers = reviewers
         self.notes = notes
         self.since = since
+        self.checks = checks
         self.status = status
         self.reviewable = reviewable
         self.approve = approve
@@ -334,6 +389,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.findingsPanel = findingsPanel
         self.nits = nits
         self.ci = ci
+        self.head = head
+        self.checksNote = checksNote
         self.waiting = waiting
         self.laterCopilot = laterCopilot
         self.questions = questions
@@ -341,7 +398,10 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.unusedProposals = unusedProposals
         self.unsentUpdates = unsentUpdates
         self.unsavedFiles = unsavedFiles
+        self.next = next
+        self.copyWaits = copyWaits
         self.resolvable = resolvable
+        self.merge = merge
     }
 
     package var tab: ReviewsTab {
@@ -355,7 +415,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
 
     // Only a new request flashes, and only while its CI does not fail (user decision,
     // 2026-11-19): the user cannot review a PR with failing CI, so it does not need the user now.
-    // The flash also makes the To review count red and sets the attention dot, and the notice of
+    // The flash also makes the For review count red and sets the attention dot, and the notice of
     // the request waits for it (ReviewsState.recordNotices). The panel stops the flash when the
     // Row flash setting is off.
     package var flash: Bool { state == .toReview(.newRequest) && ci != .failing }
@@ -382,15 +442,21 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
 package struct CloneStates: Sendable, Equatable {
     package var cloning: Set<RepoName>
     package var needsTrust: Set<RepoName>
+    // The PRs whose queued round waits for something else on the same PR (ReviewQueue.heldUp).
+    package var heldUp: Set<PRKey>
 
-    package init(cloning: Set<RepoName> = [], needsTrust: Set<RepoName> = []) {
+    package init(
+        cloning: Set<RepoName> = [], needsTrust: Set<RepoName> = [],
+        heldUp: Set<PRKey> = []
+    ) {
         self.cloning = cloning
         self.needsTrust = needsTrust
+        self.heldUp = heldUp
     }
 }
 
 package enum ReviewRows {
-    // The To review rows: the requests of the answer that are not ignored, removed or hidden by
+    // The For review rows: the requests of the answer that are not ignored, removed or hidden by
     // the team filter, in the order of the groups, then the oldest request first. Paused rows
     // sort by the end of the pause.
     package static func toReview(
@@ -411,7 +477,7 @@ package enum ReviewRows {
         MyPRRules.rows(answer, state, config, clones: clones)
     }
 
-    // The new To review rows, with each old row of a held PR that the new rows do not have, at its
+    // The new For review rows, with each old row of a held PR that the new rows do not have, at its
     // old place or at the end. A held PR has the progress of a review write (ReviewWrites.held),
     // so a poll that drops its PR does not remove the row while the row shows the progress.
     package static func holding(

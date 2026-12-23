@@ -18,7 +18,8 @@ private let s2 = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
 // The ID of the first new session of the fake claude.
 private let newId = "5b0e0001-0000-4000-8000-000000000001"
 
-private let settings = #"{"statusLine":{"type":"command","command":"true"}}"#
+private let settings =
+    #"{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}"#
 
 private func newSession(cwd: String) throws -> NewSessionSpec {
     try NewSessionSpec.check(

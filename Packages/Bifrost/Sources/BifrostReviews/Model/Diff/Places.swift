@@ -29,6 +29,18 @@ package struct LineMatch: Sendable, Hashable {
     }
 }
 
+// What find gives. notSearched has the files where some of the lines were left out, so no match
+// never looks like a whole answer.
+package struct FindAnswer: Sendable, Equatable {
+    package let matches: [LineMatch]
+    package let notSearched: [String]
+
+    package init(matches: [LineMatch] = [], notSearched: [String] = []) {
+        self.matches = matches
+        self.notSearched = notSearched
+    }
+}
+
 // Lines that are saved with a comment. The text says what they were, so a push can never move a
 // comment to a line that only has the same number.
 package struct Anchor: Sendable, Equatable {
@@ -49,13 +61,23 @@ package struct Anchor: Sendable, Equatable {
     }
 }
 
-// A file you've viewed: its two blobs at that moment. The mark holds while the file has these two.
+// A file you've viewed, as it was at that moment: its two blobs, their modes and the path it was
+// moved from. The mark holds while the file still has all five (ChangedFile.mark).
 package struct ViewedMark: Sendable, Equatable {
     package let old: String?
     package let new: String?
+    package let oldMode: String?
+    package let newMode: String?
+    package let oldPath: String?
 
-    package init(old: String?, new: String?) {
+    package init(
+        old: String?, new: String?, oldMode: String? = nil, newMode: String? = nil,
+        oldPath: String? = nil
+    ) {
         self.old = old
         self.new = new
+        self.oldMode = oldMode
+        self.newMode = newMode
+        self.oldPath = oldPath
     }
 }

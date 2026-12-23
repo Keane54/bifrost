@@ -48,18 +48,29 @@ the incidents only leaves that part out.
 
 ### The checks
 
-One check reads all three pages and serves every panel, so opening the panel twice costs nothing
-extra. The first check runs when the app starts, and the next one starts 60 seconds after the
-previous one ends. A check never starts while another is still running. Each page of a check has
-its own limits: the request waits at most 5 seconds, the answer may be at most 1,000,000 bytes, a
-redirect counts as no answer, and so does any HTTP status outside 200 to 299. The request carries
-no cookie, no token and nothing about you, and the session keeps nothing (no cache, no cookies, no
-stored logins).
+Bifrost only checks while somebody wants to know. Opening the panel starts a check, and the next one
+starts 60 seconds after it ends, for as long as you can see the panel. That goes by the window as
+well: when the panel is minimised, behind another tab or in a folded right column of the Fixed
+layout, or when macOS says the whole window is covered, minimised or on another desktop, the checks
+stop. When you can see it again it shows the last values with their "Checked at" straight away, and
+the new ones once the check is back.
 
-A check tells the health log how it went: "failed" when no page answered at all, otherwise "ok". A
-stop of the app tells it that the check stopped. A test home (the development app started with
-`BIFROST_TEST_HOME`) runs no check at all, and its panel says "Bifrost doesn't check status pages in
-a test home."
+A module that asks for the service status gets values from the last minute too, so its call starts a
+check when the last one is older than that. Calls that come together wait for the same check, and
+however often a module asks, there's never more than one a minute. A service that doesn't answer has
+the level `unknown` for the module, where the panel says "No data".
+
+One check reads all three pages, and a check never starts while another is still running. Each page
+of a check has its own limits: the request waits at most 5 seconds, the answer may be at most
+1,000,000 bytes, a redirect counts as no answer, and so does any HTTP status outside 200 to 299. The
+request carries no cookie, no token and nothing about you, and the session keeps nothing (no cache,
+no cookies, no stored logins).
+
+While you can see the panel, a check tells the health log how it went: "failed" when no page
+answered at all, otherwise "ok". When you can't see it any more, or the app stops, the log hears
+that the checks stopped, so an old failure doesn't stay a reason in Performance. A test home (the
+development app started with `BIFROST_TEST_HOME`) runs no check at all, and its panel says "Bifrost
+doesn't check status pages in a test home."
 
 ### The forms of the panel
 
@@ -178,7 +189,7 @@ the system can give it directly.
 | Response times | One HEAD request each to `https://api.anthropic.com` and `https://api.github.com`, with no token, no cookie and a 5-second limit. Any HTTP status counts as an answer, a timeout is "no answer" and a DNS or connection error is "can't reach" | at most every 60 s while the panel shows |
 | GitHub points | `gh api rate_limit`, which costs no points, through the same `gh` set-up as the Daily update | at most every 60 s while the panel shows |
 | Free disk | The available capacity of the volume that holds your home folder | at most every 60 s while the panel shows |
-| The Reviews clones | A walk of the clones folder that adds up the size of each file | at most every 10 minutes while the panel shows |
+| The Reviews copies | A walk of the clones folder that adds up the size of each file | at most every 10 minutes while the panel shows |
 
 A test home has no network reads at all: no response times, no GitHub points, and no network
 section in the panel.
@@ -242,7 +253,7 @@ edge of the panel. Opening it shows five sections, in this order:
 | Claude sessions | The total in the title, the three sessions that use the most memory, each with its memory, its CPU and a Stop button, then one "N more" row for the rest |
 | Your Mac | The memory pressure as a bar and a word (Normal, Medium or High), the swap used of its total, the CPU load of the whole Mac, the thermal state, and the battery level with "charging", "plugged in" or "on battery" |
 | Network | Online or Offline, with the kind of link (Wi-Fi, Ethernet or VPN), in the title, the download and upload rates, and the response times of Anthropic and GitHub ("No answer" after 5 seconds, "Can't reach" for a DNS or connection error) |
-| Limits and disk | The GitHub GraphQL points left with their reset time, or "Not available" and the reason, the free disk in GB as Finder counts them, and the size of the Reviews clones when there are any |
+| Limits and disk | The GitHub GraphQL points left with their reset time, or "Not available" and the reason, the free disk in GB as Finder counts them, and the size of the Reviews copies when there are any |
 
 The module row only shows while a module host or a module job runs. It reads "Modules (2)", where
 the count is of module hosts, with the memory and CPU of every host and job CLI together, each with
@@ -277,7 +288,7 @@ stream:
 
 - The session list: each poll of `claude agents --json`, ok or failed.
 - Account usage: the result of each poll. Turning Account usage off (or quitting) ends its streak.
-- Service status: each check of the status pages.
+- Service status: each check of the status pages while you can see the panel.
 - Updates: the end of each update cycle of Sparkle, so only the release app reports it. A cycle
   that finds no update, or an install you cancel or put off, counts as a good check. Turning off
   "Check for updates automatically" ends its streak.

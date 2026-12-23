@@ -1,14 +1,11 @@
-// A text field of many lines for the Settings panel (DraftArea), for the format, the examples and
-// the description of a work area of Settings > Daily update. It works as DraftField with
-// keepOnRefusal does: the text saves when its edit ends (the blur, and Save, which ends the edit),
+// A text field of many lines (DraftArea), for the format, the examples and the description of a
+// work area of the Daily update. It works as DraftField does: the text saves when its edit ends,
 // the saved text is the trimmed text (DraftRule), a refused text stays in the field until a good
 // save or Esc, and Esc puts the saved value back. Return makes a new line.
 //
-// The field is an AppKit text view in a scroll view (SettingsTextArea), with plain text only, the
-// UI font and the look of the text fields of the rows. The end of an edit tells the host of the
-// panel (SettingsHost.focusLeft(_:)), as a text field of the panel does. The field has its own
-// undo manager, and a text that the field puts in (a new saved value, the revert of Esc) clears
-// it, so an undo never acts on an earlier text.
+// The field is an AppKit text view in a scroll view (SettingsTextArea), with plain text only. It
+// has its own undo manager, and a text that the field puts in (a new saved value, the revert of
+// Esc) clears it, so an undo never acts on an earlier text.
 import AppKit
 import BifrostLook
 import SwiftUI
@@ -19,10 +16,13 @@ package struct DraftArea: View {
     let saved: String
     // The height of the field in lines.
     let lines: Int
+    // What somebody writes to be read is in the system font, and markup is in Geist Mono.
+    let role: Look.Role
     let save: (String) -> TextSave
     // The text of the user that a save refused, or that saves now. nil: the field shows the saved
     // value.
     @State private var kept = DraftText()
+    @State private var hasKeyboard = false
 
     // What the end of an edit does.
     package enum End {
@@ -47,12 +47,13 @@ package struct DraftArea: View {
 
     package init(
         model: SettingsModel, row: SettingsRowID, saved: String, lines: Int,
-        save: @escaping (String) -> TextSave
+        role: Look.Role = .prose, save: @escaping (String) -> TextSave
     ) {
         self.model = model
         self.row = row
         self.saved = saved
         self.lines = lines
+        self.role = role
         self.save = save
     }
 
@@ -61,16 +62,16 @@ package struct DraftArea: View {
         let kept = kept
         SettingsTextArea(
             shown: kept.text ?? saved, saved: saved, enabled: !model.isSaving,
-            font: style.nsFont, onEnd: commit, onRevert: { kept.text = nil })
-        .padding(.horizontal, style.points(2))
-        .padding(.vertical, style.points(2))
-        .frame(height: style.points(Double(lines) * 17 + 8))
+            font: Fonts.look(role, metrics: style.metrics), onEnd: commit,
+            onRevert: { kept.clear() }, onFocus: { hasKeyboard = $0 }
+        )
+        .padding(.horizontal, style.points(4))
+        .padding(.vertical, style.points(5))
+        .frame(height: style.points(Double(lines) * SettingsLook.areaLine + 14))
         .frame(maxWidth: .infinity)
-        .background(ThemeTokens.bg.color)
-        .overlay {
-            Rectangle().strokeBorder(style.edge, lineWidth: style.points(1))
-                .accessibilityHidden(true)
-        }
+        .fieldShape(style, hasKeyboard: hasKeyboard, isWrong: kept.isRefused)
+        .opacity(model.isSaving ? SettingsLook.off : 1)
+        .onChange(of: model.resets[row]) { kept.clear() }
     }
 
     // The edit ended with the text of the field. A refused text stays in the field, so the user
@@ -78,16 +79,18 @@ package struct DraftArea: View {
     private func commit(_ text: String) {
         switch Self.end(text, saved: saved, save: save) {
         case .nothing:
-            kept.text = nil
+            kept.clear()
         case .refused(let reason):
             kept.text = text
-            model.refuse(row, reason: reason)
+            kept.isRefused = true
+            model.refuse(row, reason: reason, keepsText: true)
         case .save(let change):
             kept.text = text
+            kept.isRefused = false
             let saving = model.save(row, change)
             let kept = kept
             Task {
-                if await saving.value, kept.text == text { kept.text = nil }
+                if await saving.value, kept.text == text { kept.clear() }
             }
         }
     }
@@ -103,6 +106,7 @@ struct SettingsTextArea: NSViewRepresentable {
     var font: NSFont
     var onEnd: (String) -> Void
     var onRevert: () -> Void = {}
+    var onFocus: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -114,6 +118,9 @@ struct SettingsTextArea: NSViewRepresentable {
         scroll.autohidesScrollers = true
         let view = Self.makeTextView()
         view.delegate = context.coordinator
+        view.onFocus = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onFocus(true)
+        }
         view.show(shown)
         scroll.documentView = view
         apply(to: view)
@@ -134,8 +141,8 @@ struct SettingsTextArea: NSViewRepresentable {
         view.textContainerInset = NSSize(width: 2, height: 2)
         let most = CGFloat.greatestFiniteMagnitude
         view.maxSize = NSSize(width: most, height: most)
-        view.textColor = ThemeTokens.text.nsColor
-        view.insertionPointColor = ThemeTokens.textStrong.nsColor
+        view.textColor = Look.text.nsColor
+        view.insertionPointColor = Look.strong.nsColor
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
@@ -168,8 +175,8 @@ struct SettingsTextArea: NSViewRepresentable {
 
         func textDidEndEditing(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
+            parent.onFocus(false)
             if !reverting { parent.onEnd(view.string) }
-            if let host = SettingsHost.holding(view) { host.focusLeft(view) }
         }
 
         // Esc puts the saved text back and ends the edit, so nothing saves.
@@ -194,6 +201,18 @@ struct SettingsTextArea: NSViewRepresentable {
 // manager.
 final class AreaTextView: NSTextView {
     let undo = UndoManager()
+    var onFocus: () -> Void = {}
+
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        // Not during an update of SwiftUI, which can be what moved the focus here.
+        if took {
+            Task { [weak self] in
+                if let self, window?.firstResponder === self { onFocus() }
+            }
+        }
+        return took
+    }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
 

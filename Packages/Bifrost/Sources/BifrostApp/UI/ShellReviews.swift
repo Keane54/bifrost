@@ -1,6 +1,6 @@
-// The Reviews part of the app (docs/behaviour/reviews.md, "The panel" and "Settings > Reviews"):
-// the store of the Reviews state, the GitHub client, the watcher and the consents of the automatic
-// work on the PRs of the user, and the links of the Reviews panel to them.
+// The Reviews part of the app (docs/behaviour/reviews.md, "The panel" and "Settings > Pull
+// requests"): the store of the Reviews state, the GitHub client, the watcher and the consents of
+// the automatic work on the PRs of the user, and the links of the Reviews panel to them.
 //
 // - The part follows the Reviews settings (ReviewsConfig of the settings), from start() to
 //   stop(). While Watch GitHub is on, it opens the store and makes the watcher with the result
@@ -12,18 +12,20 @@
 //   each new value to the watcher.
 // - The consents of the automatic work on the PRs of the user: one for each of the settings
 //   "Handle comments on my PRs automatically" (the request rounds), "Resolve merge conflicts
-//   automatically" (the conflict rounds) and "Fix failing CI automatically" (the CI rounds). At
-//   each open, the part turns off each of these settings that is on with no consent in the store,
-//   all in one settings edit, so each switch shows the real state. For the comments that is the
+//   automatically" (the conflict rounds), "Push resolved merges automatically" (the push of what
+//   they made, which a yes to the question in My PRs turns on too, answerPushes) and "Fix failing
+//   CI automatically" (the CI rounds). At each open, the part turns off each of these settings that
+//   is on with no consent in the store, all in one settings edit, so each switch shows the real
+//   state. For the comments that is the
 //   case after the take-over of the Electron state. Only the confirmed turn-on of Settings >
-//   Reviews gives a consent: after its save, Settings calls the link of that setting
-//   (ReviewsLinks), which calls autoFixConfirmed(), resolveConflictsConfirmed() or
-//   fixCIConfirmed(). Then the store records the consent (ReviewsState.consentToAutoFix,
-//   consentToConflictFix or consentToCIFix). The consent of the comments also moves the start
-//   of new work. A change of the setting itself gives no consent, so another write of true (the
-//   Debug test port, an import, a settings file) does not, and no order of the observed values
-//   can lose a confirm. A confirm while no store is open gives the consent at the next open of
-//   this run, while the setting stays on.
+//   Pull requests gives a consent: after its save, Settings calls the link of that setting
+//   (ReviewsLinks), which calls autoFixConfirmed(), resolveConflictsConfirmed(),
+//   pushMergesConfirmed() or fixCIConfirmed(). Then the store records the consent
+//   (ReviewsState.consentToAutoFix, consentToConflictFix, consentToMergePush or consentToCIFix).
+//   The consent of the comments also moves the start of new work. A change of the setting itself
+//   gives no consent, so another write of true (the Debug test port, an import, a settings file)
+//   does not, and no order of the observed values can lose a confirm. A confirm while no store is
+//   open gives the consent at the next open of this run, while the setting stays on.
 // - The clones (docs/behaviour/reviews.md, "Clones and trust"): while the store is open, a
 //   RepoSetup clones the repositories of each good poll and lists the ones that need trust. The
 //   rows read its clone states, and each change of them builds the rows again. The trust panel
@@ -76,7 +78,8 @@ extension ReviewsConfig {
     package init(_ settings: Settings) {
         self.init(
             watch: settings.reviewsWatch, autoFix: settings.reviewsAutoFix,
-            resolveConflicts: settings.reviewsResolveConflicts, fixCI: settings.reviewsFixCI,
+            resolveConflicts: settings.reviewsResolveConflicts,
+            pushMerges: settings.reviewsPushMerges, fixCI: settings.reviewsFixCI,
             teamRequests: settings.reviewsTeamRequests,
             signedCommits: settings.reviewsSignedCommits, aiCoAuthor: settings.reviewsAICoAuthor,
             rowFlash: settings.rowFlash,
@@ -84,7 +87,8 @@ extension ReviewsConfig {
             pause: .seconds(settings.reviewsPauseMinutes * 60),
             pollInterval: .seconds(settings.reviewsPollMinutes * 60),
             requestModel: settings.reviewsRequestModel, reviewModel: settings.reviewsReviewModel,
-            ignore: settings.reviewsIgnore.compactMap(IgnoreEntry.init))
+            ignore: settings.reviewsIgnore.compactMap(IgnoreEntry.init),
+            folders: settings.reviewsFolders)
     }
 }
 
@@ -112,6 +116,9 @@ package final class ReviewsParts {
     // The consent of the conflict rounds in the open store, or nil while no store is open
     // (ReviewsState.conflictConsent).
     package private(set) var conflictConsent: Bool?
+    // What the user said about pushing merges in the open store, or nil while no store is open or
+    // nobody has said anything (ReviewsState.mergePushConsent).
+    package private(set) var mergePushConsent: Bool?
     // The consent of the CI rounds in the open store, or nil while no store is open
     // (ReviewsState.ciConsent).
     package private(set) var ciConsent: Bool?
@@ -123,8 +130,19 @@ package final class ReviewsParts {
     package var approver: ApproveFlow? { open?.approver }
     // The Merge button, while the store is open.
     package var merger: MergeFlow? { open?.merger }
+    // Update branch of the review window, while the store is open.
+    package var updater: BranchFlow? { open?.updater }
     // The progress and the result of the review writes of the rows, while the store is open.
     package var writes: ReviewWrites? { open?.writes }
+    // What sends your draft from the review window.
+    package var submitter: Submitter? { open?.submitter }
+    // Ready for review, and Edit and Delete of a comment you've sent.
+    package var ownChanges: OwnChanges? { open?.ownChanges }
+    // What the review window reads of the pull request that's open in it, while the store is open.
+    package var reader: OpenPRReader? {
+        guard let store, let repos else { return nil }
+        return OpenPRReader(github: client, repos: repos, files: store.files)
+    }
     // The text input of the sessions. The shell owns it and sets it when it makes it. A turn of
     // a request round types its prompt through it (PRSessions.beginTurn).
     @ObservationIgnored package weak var input: (any PromptInput)?
@@ -139,7 +157,10 @@ package final class ReviewsParts {
         let rounds: ReviewRounds?
         let approver: ApproveFlow
         let merger: MergeFlow
+        let updater: BranchFlow
         let writes: ReviewWrites
+        let submitter: Submitter
+        let ownChanges: OwnChanges
     }
 
     private enum Phase {
@@ -164,21 +185,28 @@ package final class ReviewsParts {
     @ObservationIgnored private let focused: @MainActor () -> Bool
     @ObservationIgnored private let refused: @MainActor () -> Void
     @ObservationIgnored private let openPanel: @MainActor () -> Void
-    // Reviews stopped (a turn-off, a stop or the quit): the trust panel (its claude ends), the
-    // Review panel and the Proposals panel close.
+    // Reviews stopped (a turn-off, a stop or the quit): the trust panel (its claude ends)
+    // and the Proposals panel close.
     @ObservationIgnored private let closed: @MainActor () -> Void
     // A line for the Event log: the reason of git or of GitHub for a write of a request round
     // that stopped.
     @ObservationIgnored private let eventLine: @MainActor (String) -> Void
+    // The Event log's records of what went wrong.
+    @ObservationIgnored private let records: LogWriter
     // The steps of the safe writes of the store. A test holds a save with them.
     @ObservationIgnored private let steps: WriteSteps
     // The clones (nil: no clone work, for a test of the other parts), the PTYs of the trust
     // runs, and the home of the ~/.claude.json of the trust read.
-    @ObservationIgnored private let repos: RepoStore?
+    @ObservationIgnored let repos: RepoStore?
+    // Whether what you do in the review window goes to GitHub, and whether it pushes there.
+    @ObservationIgnored private let sends: Bool
+    @ObservationIgnored private let sendsFixes: Bool
     @ObservationIgnored private let ptys: PTYManager?
     @ObservationIgnored private let trustHome: URL?
     // The parts of the PR sessions. With none, no round runs.
     @ObservationIgnored private let sessionParts: SessionParts?
+    // The home folder of the user that the rounds close, for the check of a folder in Settings.
+    package var userHome: URL? { sessionParts?.userHome }
     // The board that ticket proposals edit, for the rounds. With none, no ticket text is read.
     @ObservationIgnored private let board: (any TicketBoard)?
     // The one worker of the opens and the closes of the store, the removals with no open store
@@ -206,16 +234,20 @@ package final class ReviewsParts {
     // panel at a click on a notification. steps are the steps of the safe writes of the store.
     // repos makes the clones, ptys opens the trust runs, and trustHome holds the .claude.json
     // of the trust read. closed runs at each close of Reviews. eventLine adds a line to the Event
-    // log. board is the ticket board of the rounds.
+    // log, and records is for what went wrong. board is the ticket board of the rounds. readsOnly:
+    // this build only reads GitHub, so nothing you do in the review window goes there. isTrial:
+    // it's the trial build, where all of it goes but a push, and only to one PR (TrialWrites).
     package init(
         settings: SettingsStore, layout: ReviewsLayout, access: any GitHubAccess,
         notifier: any Notifier, health: HealthReporter, storeLog: any StoreLog,
         log: any ReviewsLog, clock: any Clock<Duration>, now: @escaping () -> Date,
         focused: @escaping @MainActor () -> Bool, refused: @escaping @MainActor () -> Void,
         openPanel: @escaping @MainActor () -> Void, steps: WriteSteps = .system,
-        repos: RepoStore? = nil, ptys: PTYManager? = nil, trustHome: URL? = nil,
+        repos: RepoStore? = nil, readsOnly: Bool = false, isTrial: Bool = false,
+        ptys: PTYManager? = nil, trustHome: URL? = nil,
         sessions: SessionParts? = nil, closed: @escaping @MainActor () -> Void = {},
         eventLine: @escaping @MainActor (String) -> Void = { _ in },
+        records: LogWriter = .none,
         board: (any TicketBoard)? = nil
     ) {
         self.settings = settings
@@ -233,11 +265,14 @@ package final class ReviewsParts {
         self.openPanel = openPanel
         self.steps = steps
         self.repos = repos
+        sends = !readsOnly || isTrial
+        sendsFixes = !readsOnly
         self.ptys = ptys
         self.trustHome = trustHome
         sessionParts = sessions
         self.closed = closed
         self.eventLine = eventLine
+        self.records = records
         self.board = board
     }
 
@@ -310,6 +345,11 @@ package final class ReviewsParts {
         case .handleNow(let pr): roundCommand { await $0.handle(pr, copilot: false) }
         case .handleCopilot(let pr): roundCommand { await $0.handle(pr, copilot: true) }
         case .resolveNow(let pr): roundCommand { await $0.resolveNow(pr) }
+        case .pushMerge(let pr, let merge, let click):
+            roundCommand { await $0.pushMerge(pr, merge, click: click) }
+        case .discardMerge(let pr, let merge):
+            roundCommand { await $0.discardMerge(pr, merge) }
+        case .answerPushes(let yes): answerPushes(yes)
         case .tryAgain(let pr): roundCommand { await $0.tryAgain(pr) }
         case .cancelRequest(let pr): roundCommand { await $0.cancelRequest(pr) }
         case .dropUpdates(let pr, let click):
@@ -367,9 +407,10 @@ package final class ReviewsParts {
         return ReviewsSnapshot(
             phase: .on, toReview: watcher.toReview, mine: watcher.mine,
             reviewed: watcher.reviewed, closed: watcher.closed, problem: watcher.problem,
-            lastPoll: watcher.lastPoll, needsConsent: parts.autoFixConsent != true,
+            lastPoll: watcher.lastPoll, gaps: watcher.answer?.gaps ?? PollAnswer.Gaps(),
+            needsConsent: parts.autoFixConsent != true,
             rowFlash: rowFlash, needsTrust: parts.setup?.needsTrust ?? [:],
-            refreshing: watcher.refreshing)
+            refreshing: watcher.refreshing, asksAboutPushes: parts.asksAboutPushes)
     }
 
     // MARK: - The clones
@@ -381,16 +422,32 @@ package final class ReviewsParts {
         return TrustCheck.changes(home: trustHome)
     }
 
+    // The clones that the last Remove all clones left.
+    private var keptClones: [RepoName] = []
+
+    // The saved copies of the pull requests that Bifrost is finished with, for Settings.
+    package func savedCopies() async -> [SavedCopy] { await repos?.saved.list() ?? [] }
+
+    package func sizeOfSavedCopy(_ id: String) async -> UInt64? { await repos?.saved.size(of: id) }
+
+    package func deleteSavedCopy(_ id: String) async -> String? {
+        guard let saved = repos?.saved else { return nil }
+        if open != nil { return await saved.delete(id) }
+        return await withLock { await saved.delete(id) }
+    }
+
     // Remove all clones. While the store is open, the repo store removes them after the clone
     // that runs, and the set-up runs again at once with the last poll, so it clones the
     // repositories of that poll again. With no open store, the removal takes the lock of the
     // Reviews folder after the open and the close before it. The result is the friendly text of
-    // a failure, or nil.
+    // a failure or of the clones that stay, or nil.
     package func removeAllClones() async -> String? {
         guard let repos else { return nil }
-        let removal: @MainActor @Sendable () async -> String? = {
+        keptClones = []
+        let removal: @MainActor @Sendable () async -> String? = { [weak self] in
             do throws(RepoError) {
-                try await repos.removeAllClones()
+                let busy = self?.open?.rounds?.unstopped ?? []
+                self?.keptClones = try await repos.removeAllClones(busy: busy)
                 return nil
             } catch {
                 return error.message
@@ -407,8 +464,15 @@ package final class ReviewsParts {
             if let failure { return failure }
             setup?.forgetClones()
             if let answer = watcher?.answer { runSetup(answer) }
-            return nil
+            return CopyTexts.kept(keptClones)
         }
+        return await withLock { await removal() } ?? CopyTexts.kept(keptClones)
+    }
+
+    // Run the work with the lock of the Reviews folder, which an open store holds itself.
+    private func withLock(_ work: @escaping @MainActor @Sendable () async -> String?) async
+        -> String?
+    {
         let layout = layout
         return await lifecycle.run {
             let lock: FileLock
@@ -420,16 +484,25 @@ package final class ReviewsParts {
                 return error.message
             }
             defer { lock.release() }
-            return await removal()
+            return await work()
         }
     }
 
-    // Clone the repositories of the poll and read their trust (RepoSetup.run), after the run
-    // before it.
+    // Read the trust of the poll's repositories, and clone the ones where a round can start by
+    // itself (RepoSetup.run), after the run before it.
     private func runSetup(_ answer: PollAnswer) {
         guard let setup else { return }
         let ignore = config?.ignore ?? []
-        setupTask = Task { await setup.run(for: answer, ignoring: ignore) }
+        var startsAlone = false
+        if let config, let state = store?.state {
+            startsAlone =
+                state.allowsAutoFix(config.autoFix)
+                || state.allowsConflictFix(config.resolveConflicts)
+                || state.allowsCIFix(config.fixCI)
+        }
+        setupTask = Task { [startsAlone] in
+            await setup.run(for: answer, ignoring: ignore, startsAlone: startsAlone)
+        }
     }
 
     // MARK: - The settings
@@ -475,6 +548,40 @@ package final class ReviewsParts {
         confirmed(.conflicts)
     }
 
+    // The user confirmed a turn-on of "Push resolved merges automatically" in Settings, and the
+    // setting saved (ReviewsLinks.confirmPushMerges). As autoFixConfirmed().
+    package func pushMergesConfirmed() {
+        confirmed(.pushMerges)
+    }
+
+    // Until 2.0 "Resolve merge conflicts automatically" pushed the merges too, so whoever has it on
+    // says once whether that goes on.
+    package var asksAboutPushes: Bool {
+        conflictConsent == true && mergePushConsent == nil
+            && settings.settings.reviewsResolveConflicts
+    }
+
+    // Yes turns "Push resolved merges automatically" on, for the merges from now on. No leaves it
+    // off. Either way it isn't asked again.
+    private func answerPushes(_ yes: Bool) {
+        guard asksAboutPushes, let store else { return }
+        store.change { $0.mergePushConsent = yes }
+        readConsents(store)
+        guard yes else { return }
+        let settings = settings
+        lifecycle.add {
+            do throws(SettingsError) {
+                try await settings.edit { $0.reviewsPushMerges = true }
+            } catch {
+                Self.logger.error(
+                    """
+                    Bifrost cannot turn on the push of resolved merges. \
+                    \(error.message, privacy: .private)
+                    """)
+            }
+        }
+    }
+
     // The user confirmed a turn-on of "Fix failing CI automatically" in Settings, and the setting
     // saved (ReviewsLinks.confirmFixCI). As autoFixConfirmed().
     package func fixCIConfirmed() {
@@ -500,6 +607,7 @@ package final class ReviewsParts {
     private func readConsents(_ store: ReviewsStore) {
         autoFixConsent = store.state.autoFixConsent
         conflictConsent = store.state.conflictConsent
+        mergePushConsent = store.state.mergePushConsent
         ciConsent = store.state.ciConsent
     }
 
@@ -574,6 +682,7 @@ package final class ReviewsParts {
             clock: clock, now: now, openPanel: openPanel)
         watcher.focused = focused
         watcher.refused = refused
+        watcher.events = records
         switch result {
         case .success(let store):
             readConsents(store)
@@ -581,25 +690,44 @@ package final class ReviewsParts {
             let client = client
             let seen = repos.map { SeenCommits(git: $0.git) }
             seen?.tidy { [files = store.files] in files.mayHold($0) }
+            let ownReviews: @MainActor (PRKey, String) async -> [OwnReview]? = { pr, login in
+                try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
+            }
             let writes = ReviewWrites(
                 files: store.files, clock: clock,
                 progressEnded: { [weak watcher] in watcher?.refreshTimes() },
-                ownReviews: { pr, login in
-                    try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
-                }, seen: seen, now: now)
+                ownReviews: ownReviews, seen: seen, now: now)
             let approver = ApproveFlow(
                 store: store, github: client, writes: writes,
                 viewer: { [weak watcher] in watcher?.answer?.viewer },
-                ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
+                ended: { [weak watcher] in watcher?.refresh() }, log: records)
+            let turns = PRTurns()
+            let submitter = Submitter(
+                sends: sends, sendsFixes: sendsFixes, files: store.files, github: client,
+                writes: writes, turns: turns,
+                target: { [repos] in await repos?.target($0, since: $1) },
+                pause: { [clock] in try? await clock.sleep(for: RoundWrites.postGap) },
+                ended: { [weak watcher] in watcher?.refresh() }, log: records, now: now)
+            let ownChanges = OwnChanges(
+                sends: sends, github: client, turns: turns,
+                ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine,
+                log: records, now: now)
             // Nothing merges while Bifrost works on the PR: the rounds know what runs, and with no
             // rounds the state is all there is.
+            let works: @MainActor (PRKey) -> Bool = { [weak self, weak store] pr in
+                guard let store else { return true }
+                return self?.rounds?.isBusy(pr) ?? MergeRule.ownWorkWaits(pr, in: store.state)
+            }
             let merger = MergeFlow(
                 github: client, polls: { [weak watcher] in watcher?.polls ?? PollCount() },
-                busy: { [weak self, weak store] pr in
-                    guard let store else { return true }
-                    return self?.rounds?.isBusy(pr) ?? MergeRule.ownWorkWaits(pr, in: store.state)
-                },
-                ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
+                busy: works, ended: { [weak watcher] in watcher?.refresh() },
+                eventLine: eventLine, log: records, turns: turns)
+            let updater = BranchFlow(
+                sends: sends, github: client, merger: merger,
+                turns: turns,
+                busy: { [weak writes] in works($0) || writes?.running.contains($0) ?? true },
+                ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine,
+                log: records, now: now)
             watcher.held = { [weak writes] in writes?.held ?? [] }
             watcher.reviewedHere = { [weak writes] in writes?.reviewedHere($0) ?? [:] }
             writes.requested = { [weak watcher] pr in
@@ -610,16 +738,38 @@ package final class ReviewsParts {
                 OpenParts(
                     store: store, watcher: watcher, setup: setup,
                     rounds: setup.flatMap {
-                        makeRounds(store, setup: $0, watcher: watcher, writes: writes)
+                        makeRounds(
+                            store, setup: $0, watcher: watcher, writes: writes, turns: turns)
                     },
-                    approver: approver, merger: merger, writes: writes))
+                    approver: approver, merger: merger, updater: updater, writes: writes,
+                    submitter: submitter, ownChanges: ownChanges))
+            submitter.fixes = rounds
             // After each good poll, also check any unsettled review against your own reviews, as no
             // poll can show a comment, and tidy what's saved of PRs that have been gone for long.
             // This wraps whatever the setup and the rounds hooked up.
             let answered = watcher.answered
-            watcher.answered = { [weak writes, files = store.files, now] answer in
+            let outside = repos.flatMap { repos in
+                seen.map {
+                    OutsideReviews(
+                        git: repos.git, files: store.files, seen: $0, read: ownReviews)
+                }
+            }
+            if let outside {
+                watcher.told = { outside.told($0) }
+                outside.changed = { [weak watcher] in watcher?.reviewsRead() }
+            }
+            watcher.answered = {
+                [
+                    weak writes, weak submitter, weak merger, weak updater, weak ownChanges,
+                    files = store.files, now
+                ] answer in
                 answered(answer)
                 writes?.checkReviews()
+                Task { await submitter?.checkAll() }
+                Task { await merger?.check() }
+                Task { await updater?.check() }
+                Task { await ownChanges?.check() }
+                outside?.polled(answer, now: now())
                 files.tidy(now: now(), isGone: answer.isGone)
             }
             settleConsents(store)
@@ -639,7 +789,7 @@ package final class ReviewsParts {
         return DraftFlow(
             store: open.store, github: client,
             viewer: { [weak watcher] in watcher?.answer?.viewer },
-            ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
+            ended: { [weak watcher] in watcher?.refresh() }, log: records)
     }
 
     // A new flow for an open of the findings form of the Review panel, or nil while the store is
@@ -650,7 +800,7 @@ package final class ReviewsParts {
         return FindingsFlow(
             store: open.store, github: client, approver: open.approver, writes: open.writes,
             viewer: { [weak watcher] in watcher?.answer?.viewer },
-            ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
+            ended: { [weak watcher] in watcher?.refresh() }, log: records)
     }
 
     // A new flow for an open of the Proposals panel of the PR, or nil while the rounds don't
@@ -663,7 +813,9 @@ package final class ReviewsParts {
         let (watcher, board) = (open.watcher, board)
         let held = HeldChanges(git: repos.git)
         let links = ProposalsLinks(
-            apply: { [weak rounds] in await rounds?.applyProposals(pr, items: $0) ?? [:] },
+            apply: { [weak rounds] in
+                await rounds?.applyProposals(pr, items: $0, asking: $1) ?? [:]
+            },
             rework: { [weak rounds] in await rounds?.rework(pr, item: $0, notes: $1) ?? false },
             redoTicket: { [weak rounds] in await rounds?.redoTicket(pr, item: $0) ?? false },
             answer: { [weak rounds] in await rounds?.answerQuestions(pr, $0) ?? false },
@@ -678,6 +830,7 @@ package final class ReviewsParts {
             patch: { await held.patch($0, pr: pr) },
             resolved: { [weak rounds] in rounds?.resolvedThreads(pr) ?? [] },
             answered: { [weak rounds] in rounds?.answeredThreads(pr) ?? [] },
+            retryCI: { [weak rounds] in await rounds?.retryCI(pr) ?? false },
             eventLine: eventLine)
         return ProposalsFlow(pr: pr, store: open.store, links: links)
     }
@@ -690,7 +843,11 @@ package final class ReviewsParts {
         let setup = RepoSetup(
             repos: repos, store: store, ptys: ptys, home: trustHome,
             notify: { [weak watcher] in watcher?.notify($0) }, now: now)
-        watcher.clones = { [weak setup] in setup?.clones ?? CloneStates() }
+        watcher.clones = { [weak self, weak setup] in
+            var clones = setup?.clones ?? CloneStates()
+            clones.heldUp = self?.rounds?.queue.heldUp ?? []
+            return clones
+        }
         watcher.answered = { [weak self] in self?.runSetup($0) }
         let changes = Observations { setup.clones }
         clonesFollow = Task { [weak watcher] in
@@ -704,7 +861,8 @@ package final class ReviewsParts {
     // The start of a new review round ends the confirmed review of its PR. nil when the part
     // cannot start sessions.
     private func makeRounds(
-        _ store: ReviewsStore, setup: RepoSetup, watcher: ReviewsWatcher, writes: ReviewWrites
+        _ store: ReviewsStore, setup: RepoSetup, watcher: ReviewsWatcher, writes: ReviewWrites,
+        turns: PRTurns
     ) -> ReviewRounds? {
         guard let parts = sessionParts, let repos else { return nil }
         let sessions = PRSessions(
@@ -714,12 +872,13 @@ package final class ReviewsParts {
         let rounds = ReviewRounds(
             store: store, github: client, repos: repos, setup: setup, sessions: sessions,
             skills: parts.skills, userHome: parts.userHome,
-            config: config ?? ReviewsConfig(), now: now)
+            config: config ?? ReviewsConfig(), now: now, turns: turns)
         rounds.answer = { [weak watcher] in watcher?.answer }
         rounds.changed = { [weak watcher] in watcher?.refreshTimes() }
         rounds.ended = { [weak watcher] in watcher?.refresh() }
         rounds.notify = { [weak watcher] in watcher?.notify($0) }
         rounds.eventLine = eventLine
+        rounds.log = records
         rounds.reviewStarted = { [weak writes] in writes?.forget($0) }
         rounds.board = board
         rounds.lacksWorkflowScope = { [weak watcher] in watcher?.lacksWorkflowScope ?? false }
@@ -746,6 +905,7 @@ package final class ReviewsParts {
         clonesFollow = nil
         autoFixConsent = nil
         conflictConsent = nil
+        mergePushConsent = nil
         ciConsent = nil
         var (store, rounds): (ReviewsStore?, ReviewRounds?) = (nil, nil)
         switch old {
@@ -788,6 +948,8 @@ private enum Consent: CaseIterable {
     case autoFix
     // "Resolve merge conflicts automatically": the conflict rounds.
     case conflicts
+    // "Push resolved merges automatically": the push of what they made.
+    case pushMerges
     // "Fix failing CI automatically": the CI rounds.
     case ci
 
@@ -795,6 +957,7 @@ private enum Consent: CaseIterable {
         switch self {
         case .autoFix: \.reviewsAutoFix
         case .conflicts: \.reviewsResolveConflicts
+        case .pushMerges: \.reviewsPushMerges
         case .ci: \.reviewsFixCI
         }
     }
@@ -803,6 +966,7 @@ private enum Consent: CaseIterable {
         switch self {
         case .autoFix: \.autoFix
         case .conflicts: \.resolveConflicts
+        case .pushMerges: \.pushMerges
         case .ci: \.fixCI
         }
     }
@@ -811,6 +975,7 @@ private enum Consent: CaseIterable {
         switch self {
         case .autoFix: \.autoFixConsent
         case .conflicts: \.conflictConsent
+        case .pushMerges: \.mergePushConsent
         case .ci: \.ciConsent
         }
     }
@@ -820,6 +985,7 @@ private enum Consent: CaseIterable {
         switch self {
         case .autoFix: state.consentToAutoFix(now: now)
         case .conflicts: state.consentToConflictFix()
+        case .pushMerges: state.consentToMergePush()
         case .ci: state.consentToCIFix()
         }
     }
@@ -879,8 +1045,6 @@ extension Shell {
         links.approver = { [weak services] in services?.reviews?.approver }
         links.merger = { [weak services] in services?.reviews?.merger }
         links.writes = { [weak services] in services?.reviews?.writes }
-        links.makeDraftFlow = { [weak services] in services?.reviews?.draftFlow() }
-        links.makeFindingsFlow = { [weak services] in services?.reviews?.findingsFlow() }
         links.makeProposalsFlow = { [weak services] in services?.reviews?.proposalsFlow(for: $0) }
         links.changesToDiscard = { [weak services] pr in
             await services?.reviews?.rounds?.changesToDiscard(pr) ?? .notNow

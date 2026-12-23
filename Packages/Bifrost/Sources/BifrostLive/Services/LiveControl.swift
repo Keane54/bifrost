@@ -159,6 +159,7 @@ package final class LiveControl {
         do throws(PluginFailure) {
             guard let plugins = cli() else { throw .claudeNotFound }
             entry = try await plugins.plugin()
+            log.worked(.checkingLive)
         } catch {
             // A stop cancels the read of the list.
             if phase == .stopped { return }
@@ -170,6 +171,7 @@ package final class LiveControl {
         do throws(SyncFailure) {
             // A current mod folder gets no copy.
             try await FolderSync.syncMod(source: modSource, dest: paths.modFolder)
+            log.worked(.updatingLive)
         } catch {
             // The old mod files still send lines, so the start listens also after a failed copy.
             log.record(.modCopyFailed(error))
@@ -252,6 +254,9 @@ package final class LiveControl {
             case .disable: try await self.disable(steps)
             case .uninstall: try await self.uninstall(steps)
             }
+            // Each of them reads the plugin, and copies the folder or has no more use for it.
+            self.log.worked(.checkingLive)
+            self.log.worked(.updatingLive)
             return await self.read()
         }
     }

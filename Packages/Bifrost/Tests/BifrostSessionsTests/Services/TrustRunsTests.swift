@@ -46,4 +46,23 @@ struct TrustRunsTests {
         #expect(await check(root + "/owner/file") == nil)
         #expect(await check(root + "/owner/missing") == nil)
     }
+
+    // The folder that claude refused gives a run for its real path, and nothing else does.
+    @Test func aRefusedFolderGivesARunForItsRealPath() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let real = folder.realPath
+        try FileManager.default.createDirectory(
+            atPath: real + "/project", withIntermediateDirectories: true)
+        try "x".write(toFile: real + "/file", atomically: false, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            atPath: real + "/link", withDestinationPath: real + "/project")
+        func check(_ name: String) async -> String? {
+            await TrustRuns.check(refused: RefusedFolder(path: real + name))?.folder
+        }
+        #expect(await check("/project") == real + "/project")
+        #expect(await check("/link") == real + "/project")
+        #expect(await check("/file") == nil)
+        #expect(await check("/gone") == nil)
+    }
 }

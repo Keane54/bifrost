@@ -73,6 +73,32 @@ struct ReviewDraftTests {
         }
     }
 
+    // A tick that came with a fix goes when that one is taken out, and one you made yourself stays.
+    // The message you're writing for its commit is beside the draft, so nothing sends it, and it's
+    // there after a quit.
+    @Test func whatBelongsToAFixIsKeptWithIt() async throws {
+        let fix = try ReviewData.node("t1")
+        let (one, other) = (try ReviewData.node("c1"), try ReviewData.node("c2"))
+        let store = try await open()
+        store.files.type(pr) { saved in
+            saved.messages[fix] = "fix: half a"
+            saved.draft.resolves = [
+                ResolveTick(conversation: one, lastSeen: Rows.now, fix: fix),
+                ResolveTick(conversation: other, lastSeen: Rows.now),
+            ]
+        }
+        await store.close().value
+        var saved = try #require(try onDisk())
+        #expect(saved.messages == [fix: "fix: half a"])
+        #expect(saved.draft.resolves.map(\.fix) == [fix, nil])
+        #expect(saved.draft.finishedCount == 0 && saved.draft.texts.count == 1)
+        saved.draft.takeOut(fix)
+        #expect(saved.draft.resolves.map(\.conversation) == [other])
+        // On a pull request that's gone nobody misses the message.
+        saved.draft.delete()
+        #expect(saved.isSpent && !saved.isEmpty && !saved.hasUnsentText)
+    }
+
     // MARK: - On the disk
 
     // Everything of the draft comes back after a quit as it was, the text of an open box and the
@@ -84,20 +110,22 @@ struct ReviewDraftTests {
         let done = DraftNote(
             anchor: box.anchor, text: "Use `<` here.", finished: true, finding: "r1-0")
         let reply = DraftReply(
-            conversation: thread, lastSeen: try ReviewData.node("PRRC_1"), text: "It does now.",
+            conversation: thread, lastSeen: Rows.at(-10), text: "It does now.",
             finished: true)
         store.files.type(pr) {
             $0.draft.comments = [box, done]
             $0.draft.replies = [reply]
             $0.draft.summary = "Two points."
             $0.viewed = [
-                "src/a.swift": ViewedMark(old: ReviewData.oldHex, new: ReviewData.headHex),
+                "src/a.swift": ViewedMark(
+                    old: ReviewData.oldHex, new: ReviewData.headHex, oldMode: "100644",
+                    newMode: "100755", oldPath: "src/before.swift"),
                 "new.txt": ViewedMark(old: nil, new: ReviewData.headHex),
             ]
             $0.place = LinePlace(path: "src/a.swift", side: .left, line: 3)
         }
         let before = store.files[pr].draft
-        let tick = ResolveTick(conversation: thread, lastSeen: try ReviewData.node("PRRC_2"))
+        let tick = ResolveTick(conversation: thread, lastSeen: Rows.at(-5))
         store.files.type(pr) { $0.draft.resolves = [tick] }
         #expect(store.files[pr].draft.replies == before.replies)
         #expect(store.files[pr].draft.comments == before.comments)
@@ -190,9 +218,9 @@ struct ReviewDraftTests {
         let odd = "{\"id\": \"later\", \"text\": \"Two.\"}"
         let reply = """
             {"id": "6f1f0c1e-9a0b-4b0e-8a55-0a4f3f0d2c12", "conversation": "PRRT_1",
-             "lastSeen": "PRRC_1", "text": "Yes.", "finished": false, "new": [2]}
+             "lastSeen": 1794312000000, "text": "Yes.", "finished": false, "new": [2]}
             """
-        let tick = "{\"conversation\": \"PRRT_1\", \"lastSeen\": \"PRRC_1\", \"new\": 3}"
+        let tick = "{\"conversation\": \"PRRT_1\", \"lastSeen\": 1794312000000, \"new\": 3}"
         let text = """
             {"version": 1, "pr": "Owner-A/Repo-A#7", "earlier": ["Old."], "notes": ["n"],
              "draft": {"comments": [\(odd), \(known)], "replies": [\(reply)], "summary": "S",
@@ -244,6 +272,7 @@ struct ReviewDraftTests {
         for part in [
             "\"draft\": 3", "\"draft\": {\"comments\": 3}", "\"draft\": {\"summary\": 1}",
             "\"draft\": {\"resolves\": \"x\"}", "\"submission\": {}",
+            "\"tried\": {\"a\": 1}",
         ] {
             let text = "{\"version\": 1, \"earlier\": [\"Old.\"], \(part)}"
             #expect(SavedReview.read(Data(text.utf8)) == .later)
@@ -275,13 +304,13 @@ struct ReviewDraftTests {
         review.draft.comments = [try note(" \n", finished: false)]
         #expect(review.isSpent && !review.isEmpty)
         let thread = try ReviewData.node("PRRT_1")
-        let tick = ResolveTick(conversation: thread, lastSeen: thread)
+        let tick = ResolveTick(conversation: thread, lastSeen: Rows.now)
         let changes: [(inout ReviewDraft) throws -> Void] = [
             { $0.comments[0].text = "x" }, { $0.summary = "S" }, { $0.resolves = [tick] },
             {
                 $0.replies = [
                     DraftReply(
-                        conversation: thread, lastSeen: thread, text: "Yes.", finished: false)
+                        conversation: thread, lastSeen: Rows.now, text: "Yes.", finished: false)
                 ]
             },
         ]
@@ -292,18 +321,67 @@ struct ReviewDraftTests {
         }
     }
 
+    // New words for a comment you've sent come back as they were, and one that says what the
+    // comment says doesn't keep the file.
+    @Test func changesToSentCommentsStayInTheFile() async throws {
+        let store = try await open()
+        var edit = CommentEdit(comment: try Rows.node("C_1"), was: "Teh end", text: "The end")
+        store.files.type(pr) { $0.edits = [edit] }
+        #expect(!store.files[pr].isSpent && store.files[pr].draft == ReviewDraft())
+        await ended(store.close())
+        #expect(try onDisk()?.edits == [edit])
+        edit.text = edit.was
+        #expect(edit.isNothing)
+        let text = """
+            {"version": 1, "edits": [{"id": "x"}, {"id": "\(edit.id)", "comment": "C_1",
+            "was": "a", "text": "a"}]}
+            """
+        guard case .review(let odd) = SavedReview.read(Data(text.utf8)) else {
+            Issue.record("The edits cost the file.")
+            return
+        }
+        #expect(odd.edits.map(\.id) == [edit.id] && !odd.isSpent)
+        #expect(odd.json(pr).object?["edits"]?.array?.count == 2)
+    }
+
+    // Your notes come back as they were. One this Bifrost can't read stays in the file, and none of
+    // them goes with a PR that's gone.
+    @Test func privateNotesStayInTheFile() async throws {
+        let store = try await open()
+        let line = PrivateNote(
+            anchor: try note("", line: 14, startLine: 12).anchor, text: "Ask about this")
+        let whole = PrivateNote(anchor: nil, text: "Read it again")
+        store.files.type(pr) { $0.notes = [line, whole] }
+        #expect(!store.files[pr].isSpent && store.files[pr].draft == ReviewDraft())
+        await ended(store.close())
+        #expect(try onDisk()?.notes == [line, whole])
+        let text = """
+            {"version": 1, "notes": [{"id": "x"}, {"id": "\(whole.id)", "text": "", "colour": 2},
+            {"id": "\(line.id)", "text": "Half a place", "path": "a.swift"}]}
+            """
+        guard case .review(var odd) = SavedReview.read(Data(text.utf8)) else {
+            Issue.record("The notes cost the file.")
+            return
+        }
+        #expect(odd.notes.map(\.id) == [whole.id] && !odd.isSpent)
+        odd.notes = []
+        #expect(odd.json(pr).object?["notes"]?.array?.count == 2 && !odd.isSpent)
+        #expect(SavedReview.read(Data(#"{"version": 1, "notes": 3}"#.utf8)) == .later)
+        folder.remove()
+    }
+
     // What a PR with no window shows of its draft: all you wrote, and that there's more. Deleting
     // it leaves what you couldn't see.
     @Test func theDraftReadsAsTexts() throws {
         let thread = try ReviewData.node("PRRT_1")
         let later: JSONValue = [
             "comments": [["id": "later"]],
-            "resolves": [["conversation": "PRRT_2", "lastSeen": "PRRC_1"]],
+            "resolves": [["conversation": "PRRT_2", "lastSeen": .time(Rows.now)]],
         ]
         var draft = try #require(ReviewDraft(later))
         draft.comments = [try note("Use `<`."), try note(" ", finished: false)]
         draft.replies = [
-            DraftReply(conversation: thread, lastSeen: thread, text: "Yes.", finished: false)
+            DraftReply(conversation: thread, lastSeen: Rows.now, text: "Yes.", finished: false)
         ]
         draft.summary = "Two points."
         #expect(

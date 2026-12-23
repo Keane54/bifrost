@@ -21,7 +21,8 @@ struct GitHubClientTests {
         #expect(query.isRead)
         #expect(
             query.variables == [
-                "toReview": .string("is:pr is:open review-requested:@me archived:false"),
+                "toReview": .string(
+                    "is:pr is:open review-requested:@me -author:@me archived:false"),
                 "mine": .string("is:pr is:open author:@me archived:false"),
                 "reviewed": .string(
                     "is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc"),
@@ -30,8 +31,8 @@ struct GitHubClientTests {
             ])
         // Each limit of the design is in the text.
         for part in [
-            "first: 50", "reviews(first: 30)", "latestOpinionatedReviews(first: 20)",
-            "reviewThreads(last: 20)", "comments(first: 10)", "comments(last: 30)",
+            "first: 50", "reviews(last: 30)", "latestOpinionatedReviews(first: 20)",
+            "reviewThreads(last: 20)", "comments(last: 10)", "comments(last: 30)",
             "contexts(first: 20)", "headRefName", "headRefOid", "REVIEW_REQUESTED_EVENT",
             "first: 30", "latestReviews(first: 20)", "commits(last: 20)",
         ] {

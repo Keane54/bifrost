@@ -16,29 +16,17 @@ struct DailyUpdateRowsTests {
     @Test func eachRowHasItsLabelInOrder() {
         #expect(
             DailyUpdateRow.allCases.map(\.rawValue) == [
-                "Ticket source", "Tools the run can use", "You on the board", "Use merged PRs",
-                "Draft and first reminder", "Deadline", "Days", "Model", "Format",
-                "Examples of your updates", "Work areas", "Daily update panel",
+                "Days", "Draft and first reminder", "Deadline", "Examples of your updates",
+                "Format", "Model", "Repositories", "Other email addresses", "Use merged PRs",
+                "Ticket source", "Tools the run can use", "You on the board",
+                "States that mean finished", "Work areas", "Daily update panel",
             ])
     }
 
-    @Test(arguments: DailyUpdateRow.allCases)
-    func theSearchFindsEachRow(_ row: DailyUpdateRow) {
-        let index = SettingsSearch.index(
-            general: [], slash: [], keys: [], live: [], skills: [],
-            dailyUpdate: DailyUpdateRow.allCases, shown: [.dailyUpdate])
-        #expect(index.map(\.id) == [.dailyUpdate])
-        let hits = SettingsSearch.search(row.rawValue, index)
-        #expect(hits?.first?.rows.contains(row.rawValue) == true)
-    }
-
-    @Test func theTitleOfTheSectionFindsAllRows() {
-        let index = SettingsSearch.index(
-            general: [], slash: [], keys: [], live: [], skills: [],
-            dailyUpdate: DailyUpdateRow.allCases, shown: [.dailyUpdate])
-        let hit = SettingsSearch.search("daily update", index)?.first
-        #expect(hit?.whole == true)
-        #expect(hit?.rows == DailyUpdateRow.allCases.map(\.rawValue))
+    @Test func aListIsOneField() {
+        #expect(
+            DailyUpdateRows.list(" Done, Released ,, Done;Live ") == ["Done", "Released", "Live"])
+        #expect(DailyUpdateRows.list("").isEmpty)
     }
 
     @Test func eachReasonSaysWhatIsWrong() {

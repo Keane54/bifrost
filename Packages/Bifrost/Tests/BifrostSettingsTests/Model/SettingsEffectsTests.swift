@@ -27,7 +27,7 @@ struct SettingsEffectsTests {
         let old = Settings()
         let new = with {
             $0.autoUpdate = false
-            $0.reviewsAutoFix = false
+            $0.reviewsAutoFix = true
             $0.reviewsPollMinutes = 5
             $0.reviewsIgnore = ["acme/*"]
             $0.reviewsWatch = true
@@ -39,7 +39,7 @@ struct SettingsEffectsTests {
         #expect(
             SettingsEffects.effects(old, new) == [
                 .loginItem(on: true), .menu, .zoom(scale: 120), .accountUsage(on: true),
-                .reviews(on: true), .reviewsView, .reviewsPoll, .reviewsAutoFix(on: false),
+                .reviews(on: true), .reviewsView, .reviewsPoll, .reviewsAutoFix(on: true),
                 .updates(on: false),
             ])
     }
@@ -78,14 +78,15 @@ struct SettingsEffectsTests {
     }
 
     @Test func reviewsAutoFixGivesItsEffectAfterThePoll() {
-        let off = with { $0.reviewsAutoFix = false }
-        #expect(SettingsEffects.effects(Settings(), off) == [.reviewsAutoFix(on: false)])
+        let on = with { $0.reviewsAutoFix = true }
+        #expect(SettingsEffects.effects(on, Settings()) == [.reviewsAutoFix(on: false)])
         let onAndPoll = with {
             $0.reviewsAutoFix = true
             $0.reviewsPollMinutes = 10
         }
         #expect(
-            SettingsEffects.effects(off, onAndPoll) == [.reviewsPoll, .reviewsAutoFix(on: true)])
+            SettingsEffects.effects(Settings(), onAndPoll)
+                == [.reviewsPoll, .reviewsAutoFix(on: true)])
     }
 
     // Only the key of a menu slot (Close Panel and Fullscreen) changes the menu. A stored key that
@@ -94,6 +95,8 @@ struct SettingsEffectsTests {
         #expect(effects { $0.keys = ["open:mod": "Mod+K"] }.isEmpty)
         #expect(effects { $0.keys = ["close-panel:mod": "Mod+Shift+W"] } == [.menu])
         #expect(effects { $0.keys = ["toggle-fullscreen:mod": .null] } == [.menu])
+        // The menu shows the key of Settings too.
+        #expect(effects { $0.keys = ["settings:mod": "Mod+Shift+,"] } == [.menu])
         #expect(effects { $0.keys = ["close-panel:mod": "Mod+W"] }.isEmpty)
         #expect(effects { $0.keys = ["future:mod": "Mod+J"] }.isEmpty)
         // A key back to its default changes the menu again.

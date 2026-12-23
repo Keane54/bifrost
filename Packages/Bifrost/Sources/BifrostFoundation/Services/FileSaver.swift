@@ -121,6 +121,7 @@ package final class FileSaver: Sendable {
         if let data {
             do {
                 value = try JSONDecoder().decode(Value.self, from: data)
+                log.worked(.read(file: path))
                 copy = backup(value)
             } catch is NoJSONForm {
                 // A raw value or an unknown field has no JSON form, so a save would lose it.
@@ -133,6 +134,8 @@ package final class FileSaver: Sendable {
             } catch {
                 // The data is JSON, but the type refused it, so the value is the default.
             }
+        } else {
+            log.worked(.read(file: path))
         }
         let saver = FileSaver(
             path: path, what: what, copy: copy, unreadable: unreadable, maxBytes: maxBytes,
@@ -188,7 +191,8 @@ package final class FileSaver: Sendable {
 // The one save task of a store file, for a store on the main actor. A save gives the newest
 // value. The task writes it off the main actor, one write at a time. A value that waits while a
 // write runs gives its place to a newer value, so the file gets the newest value with the fewest
-// writes. A failed write logs one line.
+// writes. A failed write logs one line, and the log hears of the first one that saves in a run and
+// of each one that saves after a failure.
 // Each save gets a generation: one more than the save before it. saved(_:) gives the result of
 // the first write whose generation is at least the generation of a save, so a store can wait
 // until the file holds a change before it acts on it.
@@ -206,6 +210,7 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     private var newest: Value?
     // The failures since the last write that saved, and the wait before the next try.
     private var failures = 0
+    private var hasSaved = false
     private var retry: Task<Void, Never>?
     // The value that waits for its write, with its generation.
     private var waiting: (generation: Int, value: Value)?
@@ -269,6 +274,12 @@ package final class SaveQueue<Value: Encodable & Sendable> {
             while let next = waiting {
                 waiting = nil
                 let result = await saver.save(next.value)
+                if result == .saved {
+                    if failures > 0 { saver.log.record(.savedAgain(what: saver.what)) }
+                    // The run before this one can have ended while the save still failed.
+                    if failures > 0 || !hasSaved { saver.log.worked(.saved(what: saver.what)) }
+                    hasSaved = true
+                }
                 failures = result == .saved ? 0 : failures + 1
                 if case .failed(let failure) = result, retries == nil || failures == 1 {
                     saver.log.record(.saveFailed(what: saver.what, error: failure))

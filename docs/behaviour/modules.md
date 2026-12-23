@@ -65,7 +65,7 @@ A module only runs in a build that has a module host, and every start checks tha
   layout say why (`Modules/.lock` in `docs/behaviour/stores.md`).
 - An installed module runs whenever there's a host, with Developer mode on or off (user decision,
   2026-12-07).
-- A module loaded from a folder, a dev module, also needs Developer mode, which is a check box in
+- A module loaded from a folder, a dev module, also needs Developer mode, which is a switch in
   Settings > Modules, stored as `developerMode` in settings.json and off by default.
 
 Both kinds share one list, with the installed modules first in the order they were installed and
@@ -228,14 +228,16 @@ a good pair is held to the inventory.
 | A start, such as after going back to an older Bifrost | Incompatible with this version of Bifrost. in its panels and on its row, with no button | The module's record, so it runs again on a Bifrost that has what it needs. No host starts |
 
 A module that needs a capability this build doesn't have at all gets the same text as one that needs
-a later revision, as a capability's name doesn't belong in the message. None of them names a
-release or tells you to update, as a build only knows the releases before it, which never have
-more than it does. The Event log gets one line with the detail each time, every unmet requirement
-in name order as capability@revision with what this build has of it, such as "finder 1.5.0
-incompatible. Requires github@1 (unavailable), slack@3 (available: 2)." or "notes 2.0.0
-incompatible. Asks for calendar-read (unavailable)." It names 32 of each at most and then says how
-many more there are. The stores never check `requires` when they open, so a record a later Bifrost
-saved stays through a downgrade.
+a later revision, as a capability's name doesn't belong in the message. None of them names a release
+or tells you to update, as a build only knows the releases before it, which never have more than it
+does. The Event log says "\<id\> \<version\> is incompatible with this version of Bifrost." each
+time, with why under it: every unmet requirement in name order as capability@revision with what this
+build has of it, such as "finder 1.5.0 incompatible. Requires github@1 (unavailable), slack@3
+(available: 2)." or "notes 2.0.0 incompatible. Asks for calendar-read (unavailable)." It names 32 of
+each at most and then says how many more there are. The stores never check `requires` when they
+open, so a record a later Bifrost saved stays through a downgrade. A version that starts closes the
+line about a start, and one about an update stays until the update can be taken or isn't on offer
+any more.
 
 ### Going back to an older Bifrost
 
@@ -415,9 +417,9 @@ Event log, as Bifrost runs its own copy and the folder picker said so. Any offer
 pressed then ends without asking. A manifest that's there but wrong still says why. The row reads
 "Checking for updates…" while a check runs and "Up to date." once one finds nothing newer, and a
 newer version puts "Update to 1.3.0…" on the row and Update in the module's title bar, before
-Refresh. A source the check couldn't read says why on the row, and the Event log gets "Couldn't
-check for updates: \<reason\>" with no module id in front, as it goes once for each reason in a
-round of checks however many modules met it. If the reason only means the check didn't get through,
+Refresh. A source the check couldn't read says why on the row, and the Event log says "Bifrost
+couldn't look for updates of your modules." with the reason, once for each reason in a round of
+checks however many modules met it. If the reason only means the check didn't get through,
 because GitHub couldn't be reached, was limiting requests or sent an answer Bifrost couldn't read, a
 version already on offer stays beside it, with Update to… or Review… on the row and Update in the
 title bar. Any other reason, such as a repo that's gone or a release with no checksums, takes the
@@ -838,10 +840,10 @@ can log 100 lines at once and then 20 a second, and the lines over that are coun
 sent it too fast.") going in at most once a second and once more when the module stops. When a
 host ends badly, the last 8 KiB of what it wrote to stderr goes to the log as well.
 
-When a module stops for a reason its notice can't spell out, the log says which, with a short code
-for whoever wrote the module:
+When a module stops, the log has what its notice says with the module's name in it, and under that
+why, with a short code for whoever wrote the module. The next run that ends well closes it.
 
-| Why | Line after the module's id |
+| Why | What's under it |
 | --- | --- |
 | Heimdall refused a batch | Paused because Bifrost refused a change it sent: \<code\>. |
 | The host broke the protocol, or refused a line from Bifrost | Stopped because of a protocol error: \<code\>. |
@@ -1030,8 +1032,9 @@ before any of that.
   HUD does, with each window as `usedPercent` and `resetsAt`, and `source` says which. A window
   whose percent isn't a number is left out.
 - Service status gives each service's `id`, `name`, `level`, `since`, `checkedAt` and its incidents
-  (`impact`, `name`, `startedAt`, `status`), as the Service status panel last saw them. Times are
-  whole milliseconds since 1970.
+  (`impact`, `name`, `startedAt`, `status`), from a check of the last minute, which the call waits
+  for when there isn't one. That can take about 10 seconds. A service that didn't answer has the
+  level `unknown`, where the panel says "No data". Times are whole milliseconds since 1970.
 - A notification shows as "\<module name\>: \<title\>", and a click on it opens the module's
   first panel. With Notifications off in Settings nothing shows, but the call still answers `null`.
 - The Slack calls are in "Slack" below. Every id in their args has to be in Slack's own form, or
@@ -1198,15 +1201,16 @@ would go over the cap is refused with `storage-full` and changes nothing.
 `llm.job` runs a short job on the Claude Code CLI that Bifrost already found, with the model you
 pick for the module. A job can't use tools, the web or any file, and nothing it does is saved: the
 job runs in print mode with `--safe-mode`, no saved session, no slash commands, no tools, no MCP
-servers, no settings files, no CLAUDE.md, no git details, no hooks, memory or skill shell
-commands, every file read denied (`Read(//**)`), and a permission mode that turns down anything
-it would ask about (`JobArgs`). `@path` mentions in the text are switched off as well, which needs
-Claude Code 2.1.299 or later, so a job checks the version first and doesn't start on an older one or
-on one it can't read. The text goes in on stdin: "This is a Bifrost module job.", the prompt, the
-input in an `<input>` block when there is one, and for a JSON job "Answer with only one JSON value
-and no other text." The prompt and the input are cleaned and go through the secret filter first, as
-they leave the Mac, and the answer is filtered on the way back. A JSON job whose answer isn't one
-JSON value, with or without a fenced block around it, is `job-not-json`.
+servers, no settings files, no CLAUDE.md, no git details, no hooks, memory or skill shell commands,
+every file read denied (`Read(//**)`), and a permission mode that turns down anything it would ask
+about (`SealedRun`, which Explain in the review window uses too). `@path` mentions in the text are
+switched off as well, which needs Claude Code 2.1.299 or later, so a job checks the version first
+and doesn't start on an older one or on one it can't read. The text goes in on stdin: "This is a
+Bifrost module job.", the prompt, the input in an `<input>` block when there is one, and for a JSON
+job "Answer with only one JSON value and no other text." The prompt and the input are cleaned and go
+through the secret filter first, as they leave the Mac, and the answer is filtered on the way back.
+A JSON job whose answer isn't one JSON value, with or without a fenced block around it, is
+`job-not-json`.
 
 - **When it starts.** A job needs `llm-jobs`, room under the module's daily cap, counting its own
   waiting jobs as well as those that have started, and then room under the daily cap for all
@@ -1234,11 +1238,11 @@ JSON value, with or without a fenced block around it, is `job-not-json`.
 - **When it stops.** A job ends when its module's last panel closes (user decision, 2026-12-01),
   when the module's removed, when Developer mode goes off for a dev module and when Bifrost quits,
   and the CLI process goes with it, so none is left behind. A job that fails writes "A module job
-  failed: \<detail\>." to the Event log, with the first line of what went wrong, masked and cut
-  short, for example "the job stopped with code 1." or "the job's answer couldn't be read.". The
-  module only gets `job-failed`. A Claude Code that's too old for jobs gives a line of its own, for
-  example "Module jobs need Claude Code 2.1.299 or later, and this Mac has 2.1.298. Please update
-  Claude Code."
+  failed." to the Event log, with the first line of what went wrong under it, masked and cut short,
+  for example "the job stopped with code 1." or "the job's answer couldn't be read.". That line
+  stays in memory. The module only gets `job-failed`. A Claude Code that's too old for jobs gives "A
+  module job didn't start." with, for example, "Module jobs need Claude Code 2.1.299 or later, and
+  this Mac has 2.1.298. Update Claude Code."
 - **Managed hooks.** An administrator's managed hooks and plugins still run for a job, as safe
   mode keeps them by design, and they can see its masked prompt. The CLI leads a process group of
   its own and Bifrost ends the whole group with the job, and once more after the CLI ends, so
@@ -1485,8 +1489,8 @@ you go back within the time. The spacing in the table stays the same across a ch
   failing, and the lookups go on, so the next ask has them.
 - A fetch Slack fails is the answer to every ask until the channel is due again, as a fresh read
   is, so a module that asks again on every update can't make Bifrost read a failing Slack any
-  faster than a working one. The module gets `call-failed`, and the Event log says "Slack:
-  \<method\> failed (\<code\>)." at most once a minute for each method and code.
+  faster than a working one. The module gets `call-failed`, and the Event log says "Bifrost couldn't
+  read Slack." with the code, at most once a minute for each method and code.
 - When Slack refuses a channel it gave Bifrost before, as when it's been made private or deleted,
   what the reader held for it goes at once: its messages, its threads, its name and who wrote there.
   A refusal is any code but the ones for Slack being down, slow or busy, or for a sign-in or a page
@@ -1575,7 +1579,7 @@ verifier, a state or anything Slack wrote:
 | The keychain wouldn't save a refresh | Slack: the keychain wouldn't save the new sign-in, so Slack needs connecting again. |
 | The keychain stopped a Disconnect | Slack: couldn't disconnect, the keychain didn't open. |
 | A callback Bifrost didn't start, once a minute at most | Slack: a sign-in link Bifrost didn't start was ignored. |
-| Slack failed a call, once a minute for each method and code | Slack: \<method\> failed (\<code\>). |
+| Slack failed a call, once a minute for each method and code | Bifrost couldn't read Slack., or Bifrost couldn't sign in to Slack. for the sign-in, with "Slack's answer was \<code\>." or "Bifrost couldn't reach Slack." under it |
 | A lookup says a chosen channel isn't public, or that Slack doesn't have it | Slack: stopped reading a channel, as it's gone or isn't public any more. |
 | A lookup of a chosen channel leaves out `is_private` or `is_mpim` | Slack: stopped reading a channel, as Slack didn't say if it's public. |
 | Slack asked Bifrost to wait, once a minute for each method | Slack: \<method\> is waiting \<n\> s, as Slack asked Bifrost to slow down. |

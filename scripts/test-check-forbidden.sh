@@ -27,7 +27,8 @@
 # apply to the sources of Packages/Bifrost: github-write, github-never and git-push read the text
 # of the string literals, each with its own folders and files, and user-click and reviews-process
 # read the code, as trust-run does (a check of a trust run outside the Reviews module and the
-# tests). The script tests these fixtures at the paths of these rules.
+# tests), and comparison-shown (one made outside the page of the review window). The script tests
+# these fixtures at the paths of these rules.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 fix="$here/forbidden-fixtures"
@@ -49,7 +50,8 @@ for file in "$fix"/bad/*.swift; do
     name=$(basename "$file" .swift)
     case "$name" in
         home-lookup | ui-import* | model-io* | test-temp-folder | app-parts-init) continue ;;
-        github-* | git-push* | user-click* | reviews-process | trust-run) continue ;;
+        github-* | git-push* | user-click* | reviews-process | trust-run*) continue ;;
+        comparison-shown) continue ;;
         private-api*) rule=private-api ;;
         shared-state*) rule=shared-state ;;
         pty-spawn*) rule=pty-spawn ;;
@@ -354,7 +356,7 @@ tests=Bifrost/Tests/BifrostReviewsTests/Model/GitHub/T.swift
 # writes and the reads. The test support module counts too.
 for file in $reviews/Services/GitHub/GitHubClient.swift $src/BifrostTestSupport/FakeGitHub.swift \
     $src/BifrostSessions/Services/Info/Lookup.swift $panels/ReviewPanel.swift; do
-    expect_lines bad/github-write.swift "$file" github-write 5
+    expect_lines bad/github-write.swift "$file" github-write 6
 done
 for file in $reviews/Model/GitHub/GitHubWrite.swift $reviews/Model/GitHub/GitHubQuery.swift \
     "$tests" App/Bifrost/Fixture.swift; do
@@ -366,7 +368,7 @@ expect_lines good/reviews-query.swift $reviews/Services/GitHub/GitHubClient.swif
 # github-never: no file of the sources, also not the files of the writes and the test support.
 for file in $reviews/Model/GitHub/GitHubWrite.swift $reviews/Model/GitHub/GitHubQuery.swift \
     $src/BifrostTestSupport/FakeGitHub.swift $src/BifrostSessions/Services/Info/Lookup.swift; do
-    expect_lines bad/github-never.swift "$file" github-never 7
+    expect_lines bad/github-never.swift "$file" github-never 9
 done
 expect_pass bad/github-never.swift "$tests"
 expect_pass bad/github-never.swift App/Bifrost/Fixture.swift
@@ -416,6 +418,24 @@ for file in $reviews/Services/RepoSetup.swift "$tests" \
     Bifrost/Tests/BifrostChatTests/UI/Trust/T.swift; do
     expect_pass bad/trust-run.swift "$file"
 done
+# The folder of a New session that claude refused: only StartTrust.swift checks it, and that file
+# can't check another folder.
+start_trust=$src/BifrostWindows/UI/Actions/StartTrust.swift
+expect_pass bad/trust-run-refused.swift "$start_trust"
+expect_lines bad/trust-run.swift "$start_trust" trust-run 3
+for file in $src/BifrostWindows/UI/Actions/ActionRunner.swift $panels/TrustPanels.swift \
+    App/Bifrost/StartTrust.swift; do
+    expect_lines bad/trust-run-refused.swift "$file" trust-run 2
+done
+
+# comparison-shown: only the page of the review window and the tests make one, not another file of
+# the same folder.
+for file in $reviews/Services/Approver.swift $panels/Workspace/ReviewWindow.swift \
+    $src/BifrostTestSupport/FakeGitHub.swift App/Bifrost/Fixture.swift; do
+    expect_lines bad/comparison-shown.swift "$file" comparison-shown 4
+done
+expect_pass bad/comparison-shown.swift $panels/Workspace/FilesPage.swift
+expect_pass bad/comparison-shown.swift "$tests"
 
 # The string rules read the text that a literal makes: an escape \u{...} gives its character, and
 # a backslash at the end of a line of a multi-line string joins the next line.

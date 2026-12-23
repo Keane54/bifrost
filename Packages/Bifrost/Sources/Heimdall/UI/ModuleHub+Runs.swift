@@ -1,5 +1,6 @@
 import BifrostFoundation
 import BifrostLayout
+import BifrostSessions
 import Foundation
 import Observation
 
@@ -83,6 +84,7 @@ extension ModuleHub {
             session.notice = .of(refusal)
             return
         }
+        core?.links.records.worked(.fitting(session.id))
         session.ticket += 1
         let ticket = session.ticket
         let (limits, callLimits, codeRead) = (config.limits, self.callLimits, self.codeRead)
@@ -228,7 +230,7 @@ extension ModuleHub {
             manifest: module.manifest, code: code, hostPath: hostPath,
             environment: config.environment(), inventory: config.inventory,
             limits: config.limits, relay: relay, router: router, clock: clock,
-            log: { log("\(id): \($0)") })
+            log: { log("\(id): \($0)") }, records: core?.links.records ?? .none)
         runtime.setPanels(openPanelIDs(of: session, in: module.manifest))
         if let name = focusedName(of: session, in: module.manifest) { _ = runtime.focus(name) }
         session.runtime = runtime

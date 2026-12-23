@@ -20,7 +20,7 @@ import Foundation
 // | turn.complete | reason: answer or refusal, answer (string)     | Stop                         |
 // | turn.complete | reason: aborted, answer (string)               | TurnAborted                  |
 // | turn.complete | reason: error                                  | StopFailure                  |
-// | stop.failure  | error (string, optional)                       | StopFailure                  |
+// | stop.failure  | error (string, optional)                       | StopFailure with its reason  |
 // | usage         | model, context { tokens?, window, percent? },  | usage line                   |
 // |               | costUsd?, rateLimits [{ kind, percentUsed,     |                              |
 // |               | resetsAt }], version?, effort?,                |                              |
@@ -97,7 +97,7 @@ private struct ModLine: Decodable {
     }
 
     enum Key: String, CodingKey {
-        case v, sid, at, seq, kind, reason, tool, answer, person
+        case v, sid, at, seq, kind, reason, tool, answer, person, error
         case model, context, costUsd, rateLimits, version, effort, permissionMode, transcriptPath
     }
 
@@ -135,7 +135,7 @@ private struct ModLine: Decodable {
         case .ask: return .state(.preToolUse, toolName: "AskUserQuestion")
         case .toolDone: return .state(.postToolUse, toolName: try c.requiredText(.tool))
         case .permission: return .state(.permissionRequest, toolName: try c.requiredText(.tool))
-        case .stopFailure: return .state(.stopFailure)
+        case .stopFailure: return .state(.stopFailure, reason: c.shortText(.error))
         // The flag is a JSON true or false. A missing flag or another value makes the line bad.
         case .prompt: return .prompt(person: try c.decode(Bool.self, forKey: .person))
         case .turnComplete:

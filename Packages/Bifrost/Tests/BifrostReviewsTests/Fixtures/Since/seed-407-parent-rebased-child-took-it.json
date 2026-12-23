@@ -1,0 +1,48 @@
+{
+  "name": "seed-407-parent-rebased-child-took-it",
+  "what": "Seed 407 in its shortest form. Before the review: nothing. After it: retarget main prebase cparent. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "seven mixed"
+  ],
+  "step": 6,
+  "shown": [],
+  "couldNotSeparate": [],
+  "target": {
+    "name": true,
+    "diff": "changed",
+    "files": [
+      "f0"
+    ]
+  },
+  "commits": {
+    "reviewed": "2387362f85e3252199fe2849e9a9f62ae7e4e0e7",
+    "head": "9da02b20207590d404fbf8679ff5072ef529c189",
+    "target": "339afc984ec4bb7797d2e03b57d82c35476b1718",
+    "merge-base-then-1": "ff3015d844637af2c6f9aae6864eb8c84dfbdcaf"
+  },
+  "withoutSecondReplay": {
+    "shown": [
+      "f0"
+    ],
+    "couldNotSeparate": [],
+    "target": {
+      "name": true,
+      "diff": "not compared",
+      "files": []
+    }
+  }
+}

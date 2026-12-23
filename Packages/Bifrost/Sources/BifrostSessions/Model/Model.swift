@@ -110,7 +110,8 @@ package struct HookEvent: Sendable, Equatable {
     package var toolName: String?
     package var notificationType: String?
     package var lastAssistantMessage: String?
-    // The reason of a SessionEnd, for example "clear". A /clear keeps the process.
+    // The reason of a SessionEnd, for example "clear" (a /clear keeps the process), or the error of
+    // a StopFailure.
     package var reason: String?
 
     package init(
@@ -141,6 +142,14 @@ package enum AgentStatus: String, Sendable, Decodable {
     }
 }
 
+// How a background job is doing, in the field state of "claude agents --json". It says why a
+// session is idle, which the status doesn't: blocked waits for something only the user can give (an
+// answer, or a sign-in), and failed ended with an error. A state that this version doesn't know is
+// nil in the entry.
+package enum AgentJobState: String, Sendable {
+    case working, blocked, done, failed, stopped
+}
+
 // One entry of "claude agents --json".
 package struct AgentEntry: Sendable, Equatable {
     package var sessionId: String
@@ -156,12 +165,14 @@ package struct AgentEntry: Sendable, Equatable {
     package var id: ShortID?
     // Comes with the status waiting.
     package var waitingFor: String?
+    // Only a background job has one, and nil is "not known".
+    package var jobState: AgentJobState?
 
     package init(
         sessionId: String, cwd: String = "", isBackground: Bool = false, startedAt: Int = 0,
         name: String = "", status: AgentStatus = .unknown, pid: pid_t? = nil,
         id: ShortID? = nil,
-        waitingFor: String? = nil
+        waitingFor: String? = nil, jobState: AgentJobState? = nil
     ) {
         self.sessionId = sessionId
         self.cwd = cwd
@@ -172,6 +183,7 @@ package struct AgentEntry: Sendable, Equatable {
         self.pid = pid
         self.id = id
         self.waitingFor = waitingFor
+        self.jobState = jobState
     }
 }
 
@@ -443,6 +455,8 @@ public struct SessionRow: Sendable, Equatable {
     package var status: AgentStatus
     package var listing: ActiveListing
     package var waitingFor: String?
+    // The state of the job in the last sample. A parked row has none.
+    package var jobState: AgentJobState?
     package var state: SessionState
     // The alert box. A row with a box flashes.
     package var alert: SessionAlert
@@ -472,18 +486,22 @@ public struct SessionRow: Sendable, Equatable {
     // True for a review session of a PR.
     package var prSession: Bool
     package var terminalApp: String?
+    // True while a "claude attach" client outside Bifrost has the session open, also one with no
+    // terminal app (tmux, ssh).
+    package var inTerminal: Bool
 
     package init(
         sessionId: String, currentId: String? = nil, resumeId: String? = nil,
         shortId: ShortID? = nil, name: String, claudeName: String, kind: SessionKind,
         pid: pid_t? = nil, cwd: String, status: AgentStatus, listing: ActiveListing = .notListed,
-        waitingFor: String? = nil,
+        waitingFor: String? = nil, jobState: AgentJobState? = nil,
         state: SessionState, alert: SessionAlert = .none, lastMessage: String? = nil,
         lastActivity: Int, lastBusyAt: Int? = nil, startedAt: Int,
         usage: LiveUsage? = nil, live: Bool = false, personPrompt: Int? = nil,
         branch: String? = nil,
         worktree: String? = nil, priority: SessionPriority? = nil, watch: RowWatch? = nil,
-        resumable: Bool = false, prSession: Bool = false, terminalApp: String? = nil
+        resumable: Bool = false, prSession: Bool = false, terminalApp: String? = nil,
+        inTerminal: Bool = false
     ) {
         self.sessionId = sessionId
         self.currentId = currentId
@@ -497,6 +515,7 @@ public struct SessionRow: Sendable, Equatable {
         self.status = status
         self.listing = listing
         self.waitingFor = waitingFor
+        self.jobState = jobState
         self.state = state
         self.alert = alert
         self.lastMessage = lastMessage
@@ -513,6 +532,7 @@ public struct SessionRow: Sendable, Equatable {
         self.resumable = resumable
         self.prSession = prSession
         self.terminalApp = terminalApp
+        self.inTerminal = inTerminal
     }
 }
 

@@ -16,11 +16,21 @@ package struct DailyResult: Sendable, Equatable {
     package var unplaced: [DailyItem]
     // The start of the period of each area, by its ID.
     package var since: [String: Date]
+    // What the run couldn't read, for the panel.
+    package var notices: [DailyNotice]
+    // What's beside the drafts, for a run from the picked repositories.
+    package var day: DayWork?
+    // The texts that the writer got, word for word. They stay in memory.
+    package var sent: [String] = []
 
-    package init(areas: [DailyAreaResult], unplaced: [DailyItem], since: [String: Date]) {
+    package init(
+        areas: [DailyAreaResult], unplaced: [DailyItem], since: [String: Date],
+        notices: [DailyNotice] = []
+    ) {
         self.areas = areas
         self.unplaced = unplaced
         self.since = since
+        self.notices = notices
     }
 }
 
@@ -28,12 +38,18 @@ package struct DailyResult: Sendable, Equatable {
 package enum RunFailure: Error, Sendable, Equatable {
     // No ticket source and no merged PRs: the run has nothing to read.
     case nothingToRead
+    // Git can't read any of the picked repositories, and there's nothing else to go by.
+    case reposMissing
     // The ticket source is not connected. status is the reason, for example "not found" or
     // "failed", or nil when the skill found it.
     case sourceUnavailable(server: String?, status: String?)
     case noUser
     case toolDenied
     case badResult
+    // This version of the agent can't run the writer safely, or had tools or servers although it
+    // was told to have none.
+    case agentTooOld(String)
+    case notSealed(String)
     case timeout
     // claude did not run to its end. reason is the short reason, or nil.
     case claudeFailed(String?)
@@ -44,10 +60,13 @@ package enum RunFailure: Error, Sendable, Equatable {
     package var code: FailureCode? {
         switch self {
         case .nothingToRead: .nothingToRead
+        case .reposMissing: .reposMissing
         case .sourceUnavailable: .sourceUnavailable
         case .noUser: .noUser
         case .toolDenied: .toolDenied
         case .badResult: .badResult
+        case .agentTooOld: .agentTooOld
+        case .notSealed: .notSealed
         case .timeout: .timeout
         case .claudeFailed: .claudeFailed
         case .stopped: nil
@@ -59,6 +78,7 @@ package enum RunFailure: Error, Sendable, Equatable {
         switch self {
         case .sourceUnavailable(_, let status): status
         case .claudeFailed(let reason): reason
+        case .agentTooOld(let version), .notSealed(let version): "version \(version)"
         default: nil
         }
     }
@@ -69,30 +89,6 @@ package enum RunFailure: Error, Sendable, Equatable {
         case .sourceUnavailable(let server, let status):
             FailureCode.sourceUnavailable.text(detail: status, server: server)
         default: code.map { $0.text(detail: detail) } ?? ""
-        }
-    }
-}
-
-// The lines of a run for the Event log. A stopped run writes no line.
-package enum DailyRunEvent: Sendable, Equatable {
-    case started, finished
-    case failed(RunFailure)
-    // The run tried tool calls that it may not make. Only the count: the names stay out of the log.
-    case callsDenied(Int)
-    // gh gave no merged PRs, so the drafts leave them out.
-    case mergedPRsMissing(MergedPRsError)
-
-    package var line: String {
-        switch self {
-        case .started: "Daily update: Bifrost is writing the drafts."
-        case .finished: "Daily update: the drafts are ready."
-        case .failed(let failure): "Daily update: \(failure.message)"
-        case .callsDenied(let count):
-            "Daily update: Claude tried \(count == 1 ? "1 tool call" : "\(count) tool calls") "
-                + "that the run isn't allowed to make."
-        case .mergedPRsMissing(let error):
-            "Daily update: Bifrost couldn't read your merged PRs, so the drafts leave them out. "
-                + error.message
         }
     }
 }

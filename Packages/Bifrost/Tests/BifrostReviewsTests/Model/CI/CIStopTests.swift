@@ -1,6 +1,7 @@
 // The CI question of each way that a CI round stops (docs/behaviour/reviews.md, "My PRs"): the
 // text of the Proposals panel and the line for the Event log.
 import BifrostFoundation
+import BifrostSessions
 import BifrostTestSupport
 import Testing
 
@@ -8,11 +9,29 @@ import Testing
 
 @Suite("the CI question of a stop", .testTimeLimit)
 struct CIStopTests {
-    private static let next = " Tell Claude what to try next, or fix it yourself."
+    private static let next = " Tell the agent what to try next, or fix it yourself."
+
+    // The card asks for an instruction only where one can help. Elsewhere it has Try again, or
+    // nothing where the same again fails each time.
+    @Test func onlyAStopThatAHintCanChangeAsksForOne() {
+        let asks: [CIStop] = [
+            .limits, .session(.stopped), .session(.timeout), .session(.blocked),
+            .commit(.refused(.workflow)), .push(.conflict), .rerun(.timedOut), .unread("x"),
+        ]
+        #expect(asks.allSatisfy { $0.step == nil })
+        #expect(CIStop.session(.sessionEnded).step == .again)
+        #expect(CIStop.session(.sessionBusy).step == .later)
+        #expect(CIStop.session(.readFailed(.notLoggedIn)).step == .afterChange)
+        #expect(CIStop.session(.homeStaysOpen).step == .byHand)
+        let signIn = CIStop.session(.readFailed(.notLoggedIn)).question
+        #expect(signIn.hasSuffix(" Choose Try again once that's sorted."))
+    }
 
     // Each case of the stop has the text that the user chose (2026-11-25), exactly.
     @Test func eachCaseHasItsText() {
         let s = Self.next
+        // Where it was Bifrost that couldn't, no hint for Claude helps, so the text asks for none.
+        let again = " Choose Try again."
         let refusal = ResultRefusal("the reason field is empty")
         let pushed = ", so nothing was pushed." + s
         let unsigned = ", so turn off Sign commits through GitHub or make the change yourself."
@@ -22,89 +41,104 @@ struct CIStopTests {
         let expected: [(CIStop, String)] = [
             (
                 .limits,
-                "Claude has already made two fixes and Bifrost has re-run the failed jobs once for "
-                    + "this commit, but CI is still failing." + s
+                "The agent has already made two fixes and Bifrost has re-run the failed jobs once "
+                    + "for this commit, but the checks still fail." + s
             ),
-            (.session(.stopped), "You stopped Claude" + pushed),
+            (.session(.stopped), "You stopped the agent" + pushed),
             (
                 .session(.timeout),
-                "Claude spent over 30 minutes on the failed checks, so Bifrost stopped it before "
-                    + "anything was pushed." + s
+                "The agent spent over 30 minutes on the failed checks, so Bifrost stopped it "
+                    + "before anything was pushed." + s
             ),
-            (.session(.noResult), "Claude finished without a result" + pushed),
+            (
+                .session(.noResult),
+                "The agent finished without a result, so nothing was pushed. Its session may say "
+                    + "why." + again
+            ),
             (
                 .session(.badResult(refusal)),
-                "Claude wrote a result Bifrost couldn't use (the reason field is empty)" + pushed
+                "The agent wrote a result Bifrost couldn't use (the reason field is empty), so "
+                    + "nothing was pushed." + again
             ),
             (
                 .session(.blocked),
-                "Claude stopped to ask for approval, for example to change a settings, git or "
+                "The agent stopped to ask for approval, for example to change a settings, git or "
                     + "tool file, so Bifrost stopped it before anything was pushed." + s
             ),
             (
+                .session(.commitRefused(.repositoryWithSubmodule)),
+                "Bifrost can't fix these checks, because it never commits in a repository that has "
+                    + "a submodule. You'll need to fix them yourself."
+            ),
+            (
                 .session(.sessionBusy),
-                "Claude's session for this pull request was busy, so Bifrost didn't start on the "
-                    + "failed checks." + s
+                "A session is still working in Bifrost's copy of this pull request, so Bifrost "
+                    + "didn't start on the failed checks. Choose Try again in a while."
             ),
             (
                 .session(.readFailed(.timedOut)),
                 "Bifrost couldn't read the failed checks from GitHub (GitHub didn't answer in "
-                    + "time)." + s
+                    + "time)." + again
             ),
             (
                 .session(.readFailed(.unknownOutcome("connection reset"))),
                 "Bifrost couldn't read the failed checks from GitHub (GitHub CLI (gh): connection "
-                    + "reset)." + s
+                    + "reset)." + again
             ),
             (
                 .session(.sessionEnded),
-                "The session ended partway through, so Bifrost didn't push anything. Give Claude "
-                    + "a hint and it'll try again, or handle it yourself."
+                "The session ended partway through, so Bifrost didn't push anything."
+                    + again
             ),
             (
-                .session(.prepareFailed),
-                "Bifrost couldn't get Claude started on the failed checks." + s
+                .session(.prepareFailed(.unknown)),
+                "Bifrost couldn't get the agent started on the failed checks." + again
+            ),
+            (
+                .session(.startFailed(StepReason("x", words: "The disk is full."))),
+                "Bifrost couldn't get the agent started on the failed checks. The disk is full."
+                    + again
             ),
             (
                 .session(.notSaved),
-                "Bifrost couldn't get Claude started on the failed checks." + s
+                "Bifrost couldn't get the agent started on the failed checks." + again
             ),
             (
                 .commit(.refused(.workflow)),
-                "Bifrost didn't commit Claude's fix: Bifrost won't commit a GitHub workflow or "
+                "Bifrost didn't commit the agent's fix: Bifrost won't commit a GitHub workflow or "
                     + "action." + s
             ),
             (
                 .commit(.git("fatal: no index")),
-                "Bifrost couldn't commit Claude's fix, the Event log has the details." + s
+                "Bifrost couldn't commit the agent's fix, the Event log has the details." + s
             ),
             (
                 .commit(.uncommitFailed),
-                "Bifrost couldn't commit Claude's fix, the Event log has the details." + s
+                "Bifrost couldn't commit the agent's fix, the Event log has the details." + s
             ),
             (
                 .push(.refused("hook declined")),
-                "GitHub didn't accept Claude's fix, so the branch may be protected - the Event log "
-                    + "has GitHub's reason." + s
+                "GitHub didn't accept the agent's fix, so the branch may be protected - the Event "
+                    + "log has GitHub's reason." + s
             ),
             (
                 .push(.workflowScope("refusing to allow an OAuth App without `workflow` scope")),
-                "GitHub refused Claude's fix because it changes a workflow file and your GitHub "
+                "GitHub refused the agent's fix because it changes a workflow file and your GitHub "
                     + "login can't push workflow changes, so run gh auth refresh -h github.com -s "
                     + "workflow in a terminal." + s
             ),
             (
                 .push(.git("fatal: unable to access")),
-                "Bifrost couldn't push Claude's fix, the Event log has the details." + s
+                "Bifrost couldn't push the agent's fix, the Event log has the details." + s
             ),
             (
                 .push(.conflict),
-                "Bifrost couldn't push Claude's fix, the Event log has the details." + s
+                "Bifrost couldn't push the agent's fix, the Event log has the details." + s
             ),
             (
                 .push(.unknown("")),
-                "Bifrost can't tell whether Claude's fix reached GitHub, so check the pull request "
-                    + "there." + s
+                "Bifrost can't tell whether the agent's fix reached GitHub, so check the pull "
+                    + "request there." + s
             ),
             (.push(.target), "Bifrost won't push to this branch." + s),
             (.push(.fork), "Bifrost won't push to this branch." + s),
@@ -112,12 +146,12 @@ struct CIStopTests {
             (.push(.deleted(madeAgain: false)), "This branch has been deleted from GitHub." + s),
             (
                 .push(.tooLarge),
-                "Claude's fix is over 4 MB, which is too large for a commit that GitHub signs"
+                "The agent's fix is over 4 MB, which is too large for a commit that GitHub signs"
                     + unsigned
             ),
             (
                 .push(.fileMode),
-                "Claude's fix changes a link or an executable file, which a commit that GitHub "
+                "The agent's fix changes a link or an executable file, which a commit that GitHub "
                     + "signs can't keep" + unsigned
             ),
             (.push(.moved), ""),
@@ -149,48 +183,43 @@ struct CIStopTests {
         }
     }
 
-    // The line of git or of GitHub goes to the Event log, never to the question.
-    @Test func theDetailIsTheLineOfGitOrOfGitHub() {
-        #expect(CIStop.push(.refused("hook declined")).detail == "hook declined")
-        #expect(CIStop.push(.git("fatal: unable to access")).detail == "fatal: unable to access")
-        #expect(CIStop.push(.workflowScope("no workflow scope")).detail == "no workflow scope")
-        #expect(CIStop.push(.unknown("")).detail == nil)
-        #expect(CIStop.push(.moved).detail == nil)
-        #expect(CIStop.commit(.git("fatal: no index")).detail == "fatal: no index")
-        #expect(CIStop.commit(.git("")).detail == nil)
-        #expect(CIStop.commit(.refused(.workflow)).detail == nil)
-        #expect(CIStop.rerun(.refused("The run is too old.")).detail == "The run is too old.")
-        #expect(CIStop.rerun(.timedOut).detail == GitHubError.timedOut.message)
-        #expect(CIStop.rerun(.refused("")).detail == GitHubError.refused("").message)
-        #expect(CIStop.rerun(.unknownOutcome("Bad gateway")).detail == "Bad gateway")
-        #expect(CIStop.limits.detail == nil && CIStop.session(.stopped).detail == nil)
+    // The line of git or of GitHub is the detail of the record, never a part of the question or of
+    // the reason, and the record says what the question says to do.
+    @Test func theRecordHasTheLineOfGitOrOfGitHub() throws {
+        let pr = try #require(PRKey(text: "Owner-A/Repo-A#7"))
+        let s = "Tell the agent what to try next, or fix it yourself."
+        #expect(
+            CIStop.push(.refused("hook declined")).record(for: pr)
+                == LogRecord(
+                    .round(.ci, pr), fault: .outside,
+                    "Bifrost couldn't push the CI fix of Owner-A/Repo-A#7.",
+                    why: "GitHub didn't accept it.", next: s, detail: "hook declined"))
+        let lines: [(CIStop, String?)] = [
+            (.push(.git("fatal: unable to access")), "fatal: unable to access"),
+            (.push(.workflowScope("no workflow scope")), "no workflow scope"),
+            (.push(.unknown("")), nil), (.push(.deleted(madeAgain: false)), nil),
+            (.commit(.git("fatal: no index")), "fatal: no index"), (.commit(.git("")), nil),
+            (.commit(.refused(.workflow)), nil), (.session(.timeout), nil),
+            (.rerun(.refused("The run is too old.")), "The run is too old."),
+            (.rerun(.timedOut), nil), (.rerun(.unknownOutcome("Bad gateway")), "Bad gateway"),
+            (.unread("fatal: bad object"), "fatal: bad object"),
+        ]
+        for (stop, line) in lines {
+            let record = try #require(stop.record(for: pr), "\(stop)")
+            #expect(record.detail == line, "\(stop)")
+            #expect(record.task == .round(.ci, pr))
+            if let line { #expect(record.why?.contains(line) != true, "\(stop)") }
+        }
         for stop in [CIStop.push(.refused("hook declined")), .commit(.git("fatal: no index"))] {
             #expect(!stop.question.contains("hook") && !stop.question.contains("fatal"))
         }
-    }
-
-    // The Event log lines: a stop with a line of git or of GitHub gives its line, and a stop
-    // whose question no row can show gives the question. A quiet end gives none.
-    @Test func theEventLinesHaveTheirTexts() throws {
-        let pr = try #require(PRKey(text: "Owner-A/Repo-A#7"))
+        #expect(CIStop.session(.sessionEnded).record(for: pr)?.next == "Choose Try again.")
+        // A re-run that GitHub may have made is never offered again.
         #expect(
-            CIStop.commit(.git("fatal: no index")).eventLine(for: pr)
-                == "Reviews: Bifrost couldn't commit Claude's CI fix on Owner-A/Repo-A#7: fatal: "
-                + "no index")
-        #expect(
-            CIStop.rerun(.refused("The run is too old.")).eventLine(for: pr)
-                == "Reviews: Bifrost couldn't re-run the failed jobs of Owner-A/Repo-A#7: The run "
-                + "is too old.")
-        #expect(
-            CIStop.push(.refused("hook declined")).eventLine(for: pr)
-                == "Reviews: Bifrost couldn't push Claude's CI fix to Owner-A/Repo-A#7: hook "
-                + "declined")
-        #expect(CIStop.push(.moved).eventLine(for: pr) == nil)
-        #expect(CIStop.limits.eventLine(for: pr) == nil)
-        #expect(
-            CIStop.session(.noResult).unshownLine(for: pr)
-                == "Reviews: Bifrost couldn't fix the failing CI of Owner-A/Repo-A#7 - Claude "
-                + "finished without a result, so nothing was pushed." + Self.next)
-        #expect(CIStop.push(.moved).unshownLine(for: pr) == nil)
+            CIStop.rerun(.timedOut).record(for: pr)?.next == "Look at the pull request on GitHub.")
+        #expect(CIStop.unread("").record(for: pr)?.severity == .warning)
+        for quiet in [CIStop.limits, .push(.moved), .push(.rewritten), .session(.stopped)] {
+            #expect(quiet.record(for: pr) == nil, "\(quiet)")
+        }
     }
 }

@@ -35,6 +35,21 @@ private func ids(_ list: [OpenItems.Item]) -> [String] {
 
 @Suite("the My PRs rows", .testTimeLimit)
 struct MyPRRulesTests {
+    // Checks that began before the PR got its target are named after what the checks' mark says,
+    // and go to the question before a merge.
+    @Test func theChecksMarkNamesChecksOfAnOlderTarget() throws {
+        let checks = HeadChecks(
+            rollup: .passed,
+            checks: [HeadCheck(name: "lint", outcome: .passed, source: .status, began: R.at(-9))],
+            onHead: true, testMerge: .none, targetChanged: R.at(-5))
+        let pr = try R.pull("owner-a/repo-a#1", ci: .passed, base: "main", checks: checks)
+        let row = try #require(R.mine(R.answer(mine: [pr]), ReviewsState()).first)
+        let note =
+            "The only check started before the target changed to main. It may not have tested "
+            + "these changes against it."
+        #expect(row.checksNote == note && row.tag?.tip == "The checks passed. " + note)
+    }
+
     @Test func copilotCanShowCommentsButNeverApproved() throws {
         let first = try R.review("PRR_c1", by: R.copilot, .commented, at: R.at(-300))
         let later = try R.review("PRR_c2", by: R.copilot, .commented, at: R.at(-100))
@@ -103,6 +118,23 @@ struct MyPRRulesTests {
         let thread = try R.thread("PRRT_1", by: member)
         #expect(try status(R.pull("owner-a/repo-a#1", threads: [thread], draft: true))
             == .comments)
+    }
+
+    // The poll reads the newest reviews. When there are more, the oldest Copilot review it has can
+    // be a later one, so its threads wait for Handle Copilot comments.
+    @Test func aCutReviewListNamesNoFirstCopilotReview() throws {
+        let review = try R.review("PRR_c", by: R.copilot, .commented)
+        let thread = try R.thread("PRRT_c", by: R.copilot, review: "PRR_c")
+        func open(_ state: PRState, cut: Bool) -> OpenItems {
+            OpenItems(
+                threads: [thread], reviews: [review], comments: [], viewer: R.viewer,
+                state: state, baseline: [], since: nil, reviewsCut: cut)
+        }
+        #expect(ids(open(PRState(), cut: false).work) == ["PRRT_c"])
+        #expect(ids(open(PRState(), cut: true).laterCopilot) == ["PRRT_c"])
+        var saved = PRState()
+        saved.firstCopilotReview = review.id
+        #expect(ids(open(saved, cut: true).work) == ["PRRT_c"])
     }
 
     @Test func onlyTrustedThreadsAndCommentsAreOpenItems() throws {
@@ -287,6 +319,12 @@ struct MyPRRulesTests {
         #expect(
             try claude(state, pr)
                 == .proposals(proposals: 0, questions: 2, reason: "The push failed."))
+        #expect(try !row(pr, state).copyWaits)
+        state.prs[key]?.lastError = nil
+        #expect(try row(pr, state).copyWaits)
+        #expect(
+            try claude(state, pr)
+                == .proposals(proposals: 0, questions: 2, reason: "Your change is still here."))
         state.queue = [QueueEntry(pr: key, kind: .request, at: R.at(-1))]
         #expect(try claude(state, pr) == .queued)
         state.prs[key]?.round = ActiveRound(
@@ -435,7 +473,7 @@ struct MyPRRulesTests {
                 == RowLabel(
                     text: "Has conflicts", tone: .amber,
                     tip: "This branch has conflicts with its base branch. Choose Resolve now to "
-                        + "let Claude resolve them."))
+                        + "let the agent resolve them."))
         #expect(shown.mineState?.claude.needsTheUser == false)
         for state in [Mergeable.mergeable, .unknown] {
             #expect(try claudeState(conflicting(state)) == .waiting)
@@ -449,7 +487,7 @@ struct MyPRRulesTests {
     // read in full) gives no reason.
     @Test func aFailedAttemptOnThisPairShowsItsReason() throws {
         let reason =
-            "Claude left conflict markers in a file, so Bifrost didn't push the merge. Choose "
+            "The agent left conflict markers in a file, so Bifrost didn't push the merge. Choose "
             + "Resolve now to try again."
         var state = R.turnedOn()
         state.prs[try key(), default: PRState()].conflict = try attempt(.failed(reason))
@@ -467,7 +505,7 @@ struct MyPRRulesTests {
     // commit GitHub didn't give gets no reason either.
     @Test func anAttemptOnAnOlderHeadShowsNoReason() throws {
         var state = R.turnedOn()
-        let failed = ConflictOutcome.failed("Claude couldn't resolve these conflicts.")
+        let failed = ConflictOutcome.failed("The agent couldn't resolve these conflicts.")
         state.prs[try key(), default: PRState()].conflict = try attempt(failed, head: "c")
         #expect(try claudeState(conflicting(), state) == .conflicts(nil))
         state.prs[try key()]?.conflict = try attempt(failed, base: "c")
@@ -881,6 +919,40 @@ struct MyPRRulesTests {
             headSHA: head, mergeBase: head, startedAt: R.at(-10), seen: [:],
             posts: [OutboxPost(id: "rerequest", state: .todo, write: .rerequest(logins: nil))])
         #expect(try !row(pr, state).resolvable)
+    }
+
+    // A resolved merge shows as long as it fits the PR and nothing else of the PR runs. It's gone
+    // when GitHub says that there are no conflicts any more.
+    @Test func aResolvedMergeShowsUntilItNoLongerFits() throws {
+        let pr = try conflicting()
+        var state = R.turnedOn()
+        var mark = try attempt(.resolved("Not yet."))
+        mark.kept = KeptMerge(commit: try R.commit("f"), files: ["a.txt"], target: pr.baseRef)
+        state.prs[try key(), default: PRState()].conflict = mark
+        let shown = try row(pr, state)
+        #expect(
+            shown.merge
+                == WaitingMerge(
+                    commit: try R.commit("f"), head: mark.head, base: mark.base, branch: pr.headRef,
+                    target: pr.baseRef, files: ["a.txt"], reason: "Not yet."))
+        #expect(shown.mineState?.claude == .mergeReady("Not yet.") && !shown.resolvable)
+        #expect(shown.mineState?.claude.needsTheUser == true)
+        #expect(shown.status.text == "Conflicts resolved" && shown.status.tip == "Not yet.")
+        #expect(try row(conflicting(.unknown), state).merge != nil)
+        #expect(try row(conflicting(.mergeable), state).merge == nil)
+        #expect(try row(conflicting(fork: true), state).merge == nil)
+        state.queue = [QueueEntry(pr: try key(), kind: .conflict, at: R.at(-1))]
+        #expect(try row(pr, state).merge == nil)
+        state.queue = []
+        for change in [
+            { $0.head = try R.commit("e") }, { $0.kept?.target = "release" }, { $0.kept = nil },
+        ] as [(inout ConflictMark) throws -> Void] {
+            var other = mark
+            try change(&other)
+            state.prs[try key()]?.conflict = other
+            let old = try row(pr, state)
+            #expect(old.merge == nil && old.resolvable)
+        }
     }
 
     // The Merge button takes the place of Waiting only when GitHub says the PR can merge now

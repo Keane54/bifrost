@@ -54,15 +54,6 @@ package enum PushRefusal: Error, Sendable, Equatable {
     // line of git or of GitHub.
     case unknown(String)
 
-    // The fix did not go, and the other writes of the round can go: the writes that name the fix
-    // drop, and the row asks for Try again.
-    package var keepsOtherWrites: Bool {
-        switch self {
-        case .rewritten, .conflict, .moved: true
-        default: false
-        }
-    }
-
     // The refusal for the reason of a server or of GitHub: workflowScope when the line names the
     // workflow scope (the words "workflow" and "scope", in any case), else refused.
     package static func server(_ line: String) -> PushRefusal {
@@ -84,6 +75,17 @@ package enum PushRefusal: Error, Sendable, Equatable {
         }
     }
 
+    // What a person can do about it.
+    package var next: NextStep {
+        switch self {
+        case .target, .fork: .byHand
+        case .rewritten, .conflict, .moved: .again
+        case .deleted, .unknown: .onGitHub
+        case .tooLarge, .fileMode, .refused, .workflowScope: .afterChange
+        case .git(let line): StepReason(line).next
+        }
+    }
+
     // The command that adds the workflow scope to the gh login.
     package static let refreshCommand = "gh auth refresh -h github.com -s workflow"
 
@@ -97,13 +99,13 @@ package enum PushRefusal: Error, Sendable, Equatable {
             return "This pull request comes from a fork, where Bifrost can't push, so it posted "
                 + "nothing."
         case .rewritten:
-            return "Someone rewrote this branch while Claude worked, so Bifrost didn't push the "
-                + "fix. Bifrost posted the other replies. Choose Try again to let Claude fix it "
+            return "Someone rewrote this branch while the agent worked, so Bifrost didn't push the "
+                + "fix. Bifrost posted the other replies. Choose Try again to let the agent fix it "
                 + "on the new code."
         case .conflict:
-            return "Someone pushed to this branch, and Claude's fix doesn't merge cleanly. "
-                + "Bifrost posted the other replies. Choose Try again to let Claude fix it on the "
-                + "new code."
+            return "Someone pushed to this branch, and the agent's fix doesn't merge cleanly. "
+                + "Bifrost posted the other replies. Choose Try again to let the agent fix it on "
+                + "the new code."
         case .moved:
             return "The branch kept changing while Bifrost pushed. Bifrost posted the other "
                 + "replies. Choose Try again."
@@ -114,24 +116,25 @@ package enum PushRefusal: Error, Sendable, Equatable {
             return "The branch was deleted on GitHub while Bifrost pushed, so the push made it "
                 + "again. Delete it on GitHub if you don't need it."
         case .tooLarge:
-            return "Claude's fix is over 4 MB, which is too large for a commit that GitHub "
+            return "The agent's fix is over 4 MB, which is too large for a commit that GitHub "
                 + "signs. Nothing was posted. \(unsigned)"
         case .fileMode:
-            return "Claude's fix changes a link or a file that must stay executable, and GitHub "
+            return "The agent's fix changes a link or a file that must stay executable, and GitHub "
                 + "can't keep that in a commit it signs. Nothing was posted. \(unsigned)"
         case .refused:
-            return "GitHub didn't accept Claude's fix, so Bifrost posted nothing. The branch may "
-                + "be protected. The Event log has GitHub's reason."
+            return "GitHub didn't accept the agent's fix, so Bifrost posted nothing. The branch "
+                + "may be protected. The Event log has GitHub's reason."
         case .workflowScope:
-            return "GitHub refused Claude's fix because it changes a workflow file and your GitHub "
-                + "login can't push workflow changes, so run \(PushRefusal.refreshCommand) in a "
-                + "terminal and then try again."
-        case .git:
-            return "Bifrost couldn't push Claude's fix, so it posted nothing. The Event log has "
-                + "the details. Choose Try again."
+            return "GitHub refused the agent's fix because it changes a workflow file and your "
+                + "GitHub login can't push workflow changes, so run \(PushRefusal.refreshCommand) "
+                + "in a terminal and then try again."
+        case .git(let line):
+            let why = StepReason.words(line) ?? "The Event log has the details."
+            return "Bifrost couldn't push the agent's fix, so it posted nothing. \(why) Choose Try "
+                + "again."
         case .unknown:
-            return "Bifrost can't tell if Claude's fix reached GitHub. Check the pull request on "
-                + "GitHub, then choose Try again."
+            return "Bifrost can't tell if the agent's fix reached GitHub. Check the pull request "
+                + "on GitHub, then choose Try again."
         }
     }
 }

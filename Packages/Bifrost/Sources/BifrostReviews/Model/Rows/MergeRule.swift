@@ -145,6 +145,8 @@ package enum MergeRefusal: Error, Sendable, Equatable {
     // the method isn't allowed, a merge of the PR runs or waits for its poll, or Reviews doesn't
     // run. Nothing was sent.
     case notReady
+    // An update of the branch goes, or may still land. Nothing was sent.
+    case updating
     // The fresh read or the write failed. A write that GitHub may have made asked for a poll, and
     // Bifrost never sends it again by itself.
     case failed(GitHubError)
@@ -153,6 +155,7 @@ package enum MergeRefusal: Error, Sendable, Equatable {
     package var message: String {
         switch self {
         case .notReady: MergeTexts.notReady
+        case .updating: MergeTexts.updating
         case .failed(let error): error.message
         }
     }
@@ -173,8 +176,11 @@ package enum MergeTexts {
 
     // The confirm of a merge: the method, the PR as the app's other texts name it
     // ("Owner/Repo#n") and the base branch with no hidden character, so a branch named to look
-    // like another can't pass for it. The dialog adds its own Cancel.
-    package static func confirm(_ method: MergeMethod, pr: PRKey, base: String) -> ConfirmText {
+    // like another can't pass for it. note: what the row says about its checks
+    // (ReviewRow.checksNote). The dialog adds its own Cancel.
+    package static func confirm(
+        _ method: MergeMethod, pr: PRKey, base: String, note: String? = nil
+    ) -> ConfirmText {
         let verb =
             switch method {
             case .merge: "Merge commit"
@@ -182,8 +188,8 @@ package enum MergeTexts {
             case .rebase: "Rebase and merge"
             }
         return ConfirmText(
-            title: "\(verb) \(pr.text) into \(withoutHiddenCharacters(base))?", body: "",
-            confirm: button)
+            title: "\(verb) \(pr.text) into \(withoutHiddenCharacters(base))?",
+            body: note ?? "", confirm: button)
     }
 
     // The Event log line of a merge GitHub took.
@@ -192,4 +198,6 @@ package enum MergeTexts {
     }
 
     package static let notReady = "This pull request isn't ready to merge any more."
+    package static let updating =
+        "This branch is being updated. Refresh to see if it's done, then merge again."
 }

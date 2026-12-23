@@ -110,7 +110,8 @@ package struct GHRunner: GitHubAccess {
     static func error(of result: ExecResult) -> GitHubError? {
         switch result.end {
         case .exited(0): return nil
-        case .notStarted: return .notInstalled
+        case .notStarted:
+            return result.stderr == ReadOnlyRunner.refusal ? .readOnly : .notInstalled
         case .timedOut: return .timedOut
         case .overflow: return .badAnswer
         case .exited(4): return .notLoggedIn

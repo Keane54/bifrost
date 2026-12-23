@@ -49,10 +49,11 @@ struct ConflictRuleCase: Sendable, CustomTestStringConvertible {
     // An attempt on the head and the base of the tests, or on another commit.
     private static func attempt(
         _ outcome: ConflictOutcome = .failed("It failed."), head: Character = "a",
-        base: Character = "b"
+        base: Character = "b", kept: Character? = nil
     ) throws -> ConflictMark {
         ConflictMark(
-            head: try R.commit(head), base: try R.commit(base), at: R.at(-5), outcome: outcome)
+            head: try R.commit(head), base: try R.commit(base), at: R.at(-5), outcome: outcome,
+            kept: try kept.map { KeptMerge(commit: try R.commit($0)) })
     }
 
     static let all: [ConflictRuleCase] = [
@@ -67,11 +68,34 @@ struct ConflictRuleCase: Sendable, CustomTestStringConvertible {
         ConflictRuleCase("a failed attempt on the same pair", false) {
             $0.prState.conflict = try attempt()
         },
+        ConflictRuleCase("a kept merge for the head on an older base", false) {
+            $0.prState.conflict = try attempt(base: "c", kept: "f")
+        },
+        ConflictRuleCase("a kept merge for another head", true) {
+            $0.prState.conflict = try attempt(head: "c", kept: "f")
+        },
+        ConflictRuleCase("a kept merge of another target", true) {
+            $0.prState.conflict = try attempt(base: "c", kept: "f")
+            $0.prState.conflict?.kept?.target = "release"
+        },
+        ConflictRuleCase("a discarded merge for the head on an older base", false) {
+            $0.prState.conflict = try attempt(.discarded, base: "c")
+        },
+        ConflictRuleCase("a discarded merge for another head", true) {
+            $0.prState.conflict = try attempt(.discarded, head: "c")
+        },
         ConflictRuleCase("a running attempt on the same pair", false) {
             $0.prState.conflict = try attempt(.working)
         },
         ConflictRuleCase("a pushed attempt on the same pair", false) {
             $0.prState.conflict = try attempt(.pushed(try R.commit("f")))
+        },
+        // The PR is back on the head below the merge, so somebody may have taken the merge off.
+        ConflictRuleCase("a pushed merge for the head on an older base", false) {
+            $0.prState.conflict = try attempt(.pushed(try R.commit("f")), base: "c")
+        },
+        ConflictRuleCase("a pushed merge for another head", true) {
+            $0.prState.conflict = try attempt(.pushed(try R.commit("f")), head: "c")
         },
         ConflictRuleCase("an outbox", false) {
             $0.prState.outbox = Outbox(

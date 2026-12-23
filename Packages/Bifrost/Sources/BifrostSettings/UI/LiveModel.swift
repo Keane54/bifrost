@@ -1,8 +1,8 @@
-// The state of Live details and of the Bifrost skills for the app (docs/behaviour/live.md,
-// "Settings > Live details", and docs/behaviour/skills.md, "Settings > Skills"): the two status
-// values, the version of Claude Code, the warning of the side bar, the new reads while a warning
-// shows (LiveRetry), and the actions of the two sections. Settings > Live details, Settings >
-// Skills, the side bar and the Setup dialog read it.
+// The state of Live details and of the Bifrost skills for the app (docs/behaviour/live.md, "Live
+// details in Settings", and docs/behaviour/skills.md, "Skills in Settings"): the two status values,
+// the version of Claude Code, the warning of the side bar, the new reads while a warning shows
+// (LiveRetry), and the actions of the two sections. Live details in Settings, Skills in Settings,
+// the side bar and the Setup dialog read it.
 //
 // - The model starts with no status: each section says that it checks. The shell gives the
 //   controls when they exist (attach(_:skillsFolder:lookAgain:)). With no claude there is no
@@ -13,8 +13,8 @@
 //   one time, with no busy state. A read with no busy state drops its answer when an action or a
 //   read with the busy state of its section started during it.
 // - A section that shows reads its status with the busy state one time for each open of
-//   Settings (readOnce(_:)). So a search that shows the section at many queries does not run
-//   claude plugin list again. Before the attach, that read waits for the controls.
+//   Settings (readOnce(_:)), so going back and forth doesn't run claude plugin list again. Before
+//   the attach, that read waits for the controls.
 // - The status reads go through the controls and take no lock. The actions go through run of
 //   the controls, and one action or busy read runs at a time in each section. An action that
 //   fails reads the status again, because it can change something before it fails, and then the
@@ -52,11 +52,9 @@ package final class LiveModel {
         }
     }
 
-    // A section of the model: Settings > Live details or Settings > Skills.
+    // A section of the model: Live details in Settings or Skills in Settings.
     package enum Part: Sendable, CaseIterable {
         case live, skills
-
-        package var section: SettingsSection { self == .live ? .live : .skills }
     }
 
     // The state of the actions of a section. busy: an action or a busy read runs, so the buttons
@@ -98,11 +96,6 @@ package final class LiveModel {
     package private(set) var liveState = PartState()
     package private(set) var skillsState = PartState()
 
-    // Gets the words of a section for the search of Settings after each change of the state.
-    // SettingsModel sets it (SettingsModel.extraIndex).
-    @ObservationIgnored package var onWords: @MainActor (SettingsSection, [String]) -> Void = {
-        _, _ in
-    }
     // The task of the first reads after the attach, or nil. A test waits for it.
     @ObservationIgnored package private(set) var firstReads: Task<Void, Never>?
 
@@ -130,7 +123,7 @@ package final class LiveModel {
     package var notice: LiveNotice { LiveNotice.of(status) }
     package var skillsNotice: SkillsNotice { SkillsNotice.of(skillsStatus) }
 
-    // True when the side bar Settings button and the Live details tab show the warning dot.
+    // True when the side bar Settings button and the Sessions page show the warning dot.
     package var warning: Bool { LiveRules.hasWarning(status, version, versionFailed: false) }
 
     package func state(_ part: Part) -> PartState {
@@ -148,11 +141,11 @@ package final class LiveModel {
     package func words(_ part: Part) -> [String] {
         switch part {
         case .live:
-            [SettingsSection.live.title, "plugin", notice.stateLine]
+            [SettingsRow.live.name, "plugin", notice.stateLine]
                 + LiveRules.actions(status).map(\.label)
                 + [LiveRules.claudeVersionLine(version, failed: false) ?? "Claude Code"]
         case .skills:
-            [SettingsSection.skills.title, "plugin", skillsNotice.stateLine]
+            [SettingsRow.skills.name, "plugin", skillsNotice.stateLine]
                 + SkillsNotice.actions(skillsStatus).map(\.label)
                 + (skillsStatus?.skills.map(\.name) ?? [])
         }
@@ -163,7 +156,7 @@ package final class LiveModel {
     // The controls exist, or nil when the app found no claude. Only the first call counts. With
     // no claude, the two sections show "claude was not found." with Try again, which calls
     // lookAgain. skillsFolder is the bundled skills folder of the app: with no claude, the model
-    // reads its skills, so Settings > Skills still lists them. A failed read adds its text after
+    // reads its skills, so Skills in Settings still lists them. A failed read adds its text after
     // "claude was not found.", as the status of the skills control does.
     package func attach(
         _ sources: Sources?, skillsFolder: URL? = nil,
@@ -242,7 +235,7 @@ package final class LiveModel {
     }
 
     // Settings closed: the next open reads each status again.
-    package func panelClosed() {
+    package func settingsClosed() {
         readThisOpen = []
         for part in Part.allCases { sectionHidden(part) }
     }
@@ -487,10 +480,8 @@ package final class LiveModel {
         }
     }
 
-    // A status or the version changed: the back-off follows the warning, and the search gets the
-    // new words.
+    // A status or the version changed, and the back-off follows the warning.
     private func stateChanged() {
         if isReady { retry?.warn(warning) }
-        for part in Part.allCases { onWords(part.section, words(part)) }
     }
 }

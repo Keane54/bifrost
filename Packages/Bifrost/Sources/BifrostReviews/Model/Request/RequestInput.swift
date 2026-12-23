@@ -106,6 +106,9 @@ package struct RequestInput: Sendable, Equatable, Encodable {
     // The items whose proposal the user answered (ProposalRules.mustPropose). The check of the
     // result refuses any outcome for them but needs-you. It's not in the file.
     package var mustPropose: Set<NodeID>
+    // False when Bifrost can't commit in the repository at all, since it holds a submodule, so the
+    // session gives replies and changes no file.
+    package var canCommit = true
     package var files: Files
 
     package init(
@@ -228,6 +231,8 @@ package struct RequestInput: Sendable, Equatable, Encodable {
                 "mergeBase": .string(mergeBase.hex),
             ],
             "viewer": .string(viewer),
+            "canCommit": .bool(canCommit),
+            "protectedPaths": .array(ProtectedPaths.all.map(JSONValue.string)),
             "items": .array(
                 items.map { item in
                     [

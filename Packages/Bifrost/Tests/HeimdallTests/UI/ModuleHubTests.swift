@@ -66,6 +66,7 @@ struct HubRig {
         let claude = try FakeJobClaude(in: folder, sleeps: sleepingCLI)
         links.claude = claude.runner
         let log = Recorder<String>()
+        links.log = log
         calls.developerMode = developerMode
         let parts = try slack ? Self.makeSlack(folder: folder, clock: clock) : nil
         slackAccount = parts?.parts.account

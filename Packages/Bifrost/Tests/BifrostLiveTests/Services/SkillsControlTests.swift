@@ -297,6 +297,8 @@ struct SkillsControlTests {
         #expect(await h.folderCurrent())
         #expect(h.writes.isEmpty)
         #expect(h.log.events.isEmpty)
+        // A start that goes well closes the record of one that didn't.
+        #expect(h.log.work == [.updatingSkills])
     }
 
     @Test func withNoPluginTheStartWritesNothing() async throws {
@@ -309,6 +311,8 @@ struct SkillsControlTests {
         #expect(!fileExists(h.skillsFolder))
         #expect(h.writes.isEmpty)
         #expect(h.log.events.isEmpty)
+        // A start that goes well closes the record of one that didn't.
+        #expect(h.log.work == [.updatingSkills])
     }
 
     // The marketplace of another program is not Bifrost's: the start writes nothing and does not

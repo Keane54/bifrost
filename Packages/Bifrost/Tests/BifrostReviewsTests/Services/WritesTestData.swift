@@ -1,6 +1,7 @@
 // The GitHub of the tests of the writes of a request round: the pages of the full read of PR 7 of
 // the viewer, and the answers of the writes, for FakeGitHub.
 import BifrostFoundation
+import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -281,7 +282,10 @@ final class WritesFixture {
     let github: FakeGitHub
     let repos: RepoStore
     let lines = Recorder<String>()
+    let records = Recorder<LogRecord>()
+    let worked = Recorder<LogTask>()
     let writes: RoundWrites
+    let turns = PRTurns()
     let pr: PRKey
     let head: CommitID
     private let folder: TemporaryFolder?
@@ -313,9 +317,12 @@ final class WritesFixture {
             log: Recorder<ReviewsLogEvent>())
         self.github = github(self.head)
         let lines = lines
+        let log = LogWriter(
+            record: { [records] in records.record($0) }, worked: { [worked] in worked.record($0) })
         writes = RoundWrites(
             store: store, github: GitHubClient(access: self.github), repos: repos, clock: clock,
-            now: { Rows.now }, viewer: { WritesData.viewer }, eventLine: { lines.record($0) })
+            now: { Rows.now }, viewer: { WritesData.viewer }, eventLine: { lines.record($0) },
+            turns: turns, log: { log })
     }
 
     // Save the outbox in the state of the PR, with a posting round when posting is true.

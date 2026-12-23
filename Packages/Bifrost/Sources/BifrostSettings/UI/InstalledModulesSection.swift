@@ -198,33 +198,17 @@ struct InstalledModulesSection: View {
     let style: PanelStyle
 
     var body: some View {
-        let model = section.model
         let label = ModulesRow.installed.rawValue
-        if model.isShown(.modules(.installed)) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(label)
-                    .foregroundStyle(ThemeTokens.textStrong.color)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, style.points(12))
-                    .frame(minHeight: style.points(28))
-                Text(ModulesRows.installedHint)
-                    .foregroundStyle(style.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, style.points(12))
-                    .padding(.bottom, style.points(4))
-                actions
-                list
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(style.edge).frame(height: style.points(1))
-                    .accessibilityHidden(true)
-            }
-            .accessibilityElement(children: .contain)
-            .preference(key: SettingRowLabels.self, value: [label])
-            .task { section.forgetStaleClosed() }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(ModulesRows.installedHint).pageNote(style)
+            actions
+            list
         }
+        .rowShape(style)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .preference(key: SettingRowLabels.self, value: [label])
+        .task { section.forgetStaleClosed() }
     }
 
     // The buttons wrap under each other when the panel is too narrow for them in a line.
@@ -245,19 +229,17 @@ struct InstalledModulesSection: View {
             }
             .disabled(state.checking)
         }
-        .buttonStyle(DialogButtonStyle(style: style))
+        .buttonStyle(SettingsLook.button(style))
         return VStack(alignment: .leading, spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: style.points(8)) { buttons }.fixedSize()
                 VStack(alignment: .leading, spacing: style.points(8)) { buttons }.fixedSize()
             }
-            .padding(.horizontal, style.points(12))
+            .pageSides(style)
             .padding(.top, style.points(4))
-            .padding(.bottom, style.points(error == nil ? 8 : 6))
+            .padding(.bottom, style.points(10))
             if let error {
-                ClippedErrorLine(text: error, metrics: style.metrics) { state.installError = nil }
-                    .padding(.horizontal, style.points(8))
-                    .padding(.bottom, style.points(8))
+                ClippedErrorLine(text: error, style: style) { state.installError = nil }
             }
         }
     }
@@ -267,9 +249,8 @@ struct InstalledModulesSection: View {
         let rows = section.installedRows
         if rows.isEmpty {
             Text(ModulesRows.installedEmpty)
-                .foregroundStyle(style.dim)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, style.points(12))
+                .noteText(style)
+                .pageSides(style)
                 .padding(.bottom, style.points(8))
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -319,10 +300,10 @@ private struct InstalledRowView: View {
             Button(ModulesRows.removeButton) { section.remove(id) }
         } below: {
             if let problem = row.problem {
-                ClippedErrorLine(text: problem, metrics: style.metrics, close: nil)
+                ClippedErrorLine(text: problem, style: style, close: nil)
             }
             if let refusal = section.refusal(of: row) {
-                ClippedErrorLine(text: refusal, metrics: style.metrics) {
+                ClippedErrorLine(text: refusal, style: style) {
                     section.closeRefusal(of: row)
                 }
             }
@@ -333,5 +314,6 @@ private struct InstalledRowView: View {
             }
         }
         .onChange(of: row.update) { _, update in section.updateChanged(id, to: update) }
+        .arrival(.modules(.installed), item: id)
     }
 }

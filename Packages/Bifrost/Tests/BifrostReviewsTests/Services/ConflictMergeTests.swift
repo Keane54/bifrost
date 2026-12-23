@@ -64,8 +64,7 @@ private struct ConflictRepo {
     }
 
     func reset(to commit: CommitID) async throws {
-        let reset = await f.git.run(.resetHard(commit), in: .worktree(f.pr))
-        try #require(reset.succeeded, "reset: \(reset.stderr)")
+        try await f.repo.setup(["reset", "-q", "--hard", commit.hex], in: f.repo.worktree)
     }
 
     func checkWorktree(_ start: MergeStart) async throws(ConflictFailure) {
@@ -152,6 +151,66 @@ extension ConflictMergeTests.Starts {
         defer { r.remove() }
         await #expect(throws: ConflictFailure.noConflict) { _ = try await r.start() }
         #expect(!r.f.runner.all.contains { $0.contains("commit-tree") })
+    }
+
+    // merge=union keeps the lines of both sides, as git merge does, also for a name with characters
+    // that mean something in .gitattributes. A file without it still has its markers.
+    @Test func aUnionFileIsJoinedAndTheOthersKeepTheirMarkers() async throws {
+        let odd = "notes/a \"b\" [1]*.md"
+        let r = try await ConflictRepo.make(
+            files: [".gitattributes": "*.md merge=union\n", odd: "one\n", "notes/a.md": "one\n"],
+            feat: [
+                "src/a.swift": lines([11: "let line11 = \"feat\""]), odd: "feat\n",
+                "notes/a.md": "feat\n",
+            ],
+            main: [
+                "src/a.swift": lines([11: "let line11 = \"main\""]), odd: "main\n",
+                "notes/a.md": "main\n",
+            ])
+        defer { r.remove() }
+        let start = try await r.startInWorktree()
+        #expect(start.conflicted == ["src/a.swift"] && start.joined == [odd, "notes/a.md"].sorted())
+        #expect(start.files == [odd, "notes/a.md", "src/a.swift"].sorted())
+        for path in start.joined {
+            #expect(try await r.file(path, of: start.auto) == "feat\nmain")
+        }
+        try r.write("src/a.swift", resolved)
+        let made = try await r.commit(start)
+        #expect(try await r.file(odd, of: made) == "feat\nmain")
+        #expect(try await r.object(made).parents == [r.head, r.base])
+    }
+
+    // A merge program of the user's own, or the word union for another attribute, changes nothing.
+    @Test func onlyMergeUnionJoinsAFile() async throws {
+        for line in ["*.swift merge=mine\n", "*.swift diff=union\n", "*.swift -merge\n"] {
+            let r = try await ConflictRepo.make(
+                files: [".gitattributes": line],
+                feat: ["src/a.swift": lines([11: "let line11 = \"feat\""])],
+                main: ["src/a.swift": lines([11: "let line11 = \"main\""])])
+            defer { r.remove() }
+            do {
+                let start = try await r.start()
+                #expect(start.joined.isEmpty && start.conflicted == ["src/a.swift"], "\(line)")
+            } catch {
+                // With -merge git writes no markers, so there's nothing to resolve in the file.
+                #expect(error == .notText && line.contains("-merge"))
+            }
+        }
+    }
+
+    // A file that came out just as one side had it, also when that side deleted it.
+    @Test func aFileLikeOneSideIsNamed() async throws {
+        let r = try await ConflictRepo.lineEleven()
+        defer { r.remove() }
+        let start = try await r.startInWorktree()
+        for (line, side) in [("feat", nil), ("main", "main"), ("both", "")] as [(String, String?)] {
+            try r.write("src/a.swift", lines([11: "let line11 = \"\(line)\""]))
+            let kept = KeptMerge(
+                commit: try await r.commit(start), files: start.files, target: "main")
+            let sides = try await ConflictMerge.oneSided(
+                kept, head: r.head, base: r.base, pr: r.f.pr, git: r.f.git)
+            #expect(sides == (side == "" ? [] : [OneSided(path: "src/a.swift", target: side)]))
+        }
     }
 
     // Each branch merged the other one and kept its own side of c.txt, so the two branches have
@@ -438,7 +497,7 @@ extension ConflictMergeTests.Checks {
         defer { r.remove() }
         let start = try await r.startInWorktree()
         try FileManager.default.removeItem(atPath: r.f.repo.worktree + "/src/a.swift")
-        await #expect(throws: ConflictFailure.git("Claude deleted a conflicted file.")) {
+        await #expect(throws: ConflictFailure.git("The agent deleted a conflicted file.")) {
             _ = try await r.commit(start)
         }
         try r.write("src/a.swift", resolved)

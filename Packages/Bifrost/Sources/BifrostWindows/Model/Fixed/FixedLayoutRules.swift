@@ -35,8 +35,9 @@ package enum FixedLayoutRules {
     // right column folds by itself, and the sessions column never does.
     package static let foldWidth = 1052.0, chatHeaderHeight = 44.0
     // The heights of the usage and status bodies under their title bars, and the least height
-    // Reviews keeps before those two shrink.
-    package static let usageBody = 130.0, statusBody = 130.0, reviewsMin = 88.0
+    // Reviews keeps before those two shrink. The usage body holds both limits and the lines about
+    // extra usage under them, with the longest text they have without a notice.
+    package static let usageBody = 200.0, statusBody = 130.0, reviewsMin = 88.0
 
     // The columns left to right, with a gap round them and between them. The chat takes whatever
     // the other two leave, so folding the right column gives it that room.
@@ -54,9 +55,10 @@ package enum FixedLayoutRules {
 
     // Reviews on top, with usage and status at their full height under it. On a short column
     // Reviews keeps reviewsMin and the other two split what's left, but never lose their title
-    // bars. The split rounds down, so an odd unit sits under the status box. Below about 160 units
-    // (reviewsMin, two gaps and two title bars) the boxes would run past the column's foot, but
-    // the window's minimum height keeps the column well above that even at 150 %.
+    // bars, and what status has no use for goes to usage. The split rounds down, so an odd unit
+    // sits under the status box. Below about 160 units (reviewsMin, two gaps and two title bars)
+    // the boxes would run past the column's foot, but the window's minimum height keeps the column
+    // well above that even at 150 %.
     package static func boxes(in right: LayoutRect) -> RightBoxes {
         let title = Geometry.titleHeight
         var usage = title + usageBody
@@ -65,7 +67,8 @@ package enum FixedLayoutRules {
         if reviews < reviewsMin {
             reviews = reviewsMin
             let each = max(title, ((right.h - reviews - 2 * gap) / 2).rounded(.down))
-            (usage, status) = (each, each)
+            usage = each + max(0, each - status)
+            status = min(status, each)
         }
         func box(_ y: Double, _ h: Double) -> LayoutRect {
             LayoutRect(x: right.x, y: y, w: right.w, h: h)

@@ -97,4 +97,16 @@ package enum Fonts {
         madeFonts[key] = made
         return made
     }
+
+    // The font of a role of the look (Look.Role). A title and a heading are semibold, and the rest
+    // is regular unless weight says otherwise: a button is medium, the heading in a band semibold.
+    package static func look(
+        _ role: Look.Role, weight: NSFont.Weight? = nil,
+        metrics: CanvasMetrics = CanvasMetrics(interfaceScale: 100)
+    ) -> NSFont {
+        let size = metrics.points(role.size)
+        let weight = weight ?? (role == .title || role == .heading ? .semibold : .regular)
+        return role.isProse
+            ? NSFont.systemFont(ofSize: size, weight: weight) : ui(size, weight: weight)
+    }
 }

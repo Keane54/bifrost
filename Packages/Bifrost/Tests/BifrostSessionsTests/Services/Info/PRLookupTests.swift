@@ -118,7 +118,7 @@ struct PRLookupParseTests {
     // The PR line of each reason. A line of gh is its own text.
     @Test func eachReasonHasItsText() {
         let texts: [(PRUnavailable, String)] = [
-            (.notInstalled, "GitHub CLI (gh) isn't installed."),
+            (.notInstalled, "Bifrost can't find GitHub CLI (gh)."),
             (.timedOut, "GitHub CLI (gh) didn't answer within 10 seconds."),
             (.failed, "GitHub CLI (gh) couldn't check for a PR."),
             (.noFolder, "The session folder isn't there any more."),

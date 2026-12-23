@@ -75,7 +75,7 @@ struct ReviewedMarksTests {
         var state = ReviewsState()
         state.recordReviewed(answer, now: now)
         #expect(state.reviewedFrom == now)
-        // 307 and 308 closed before the first run. 306 is also in To review, which the rows
+        // 307 and 308 closed before the first run. 306 is also in For review, which the rows
         // sort out.
         #expect(numbers(state.reviewed) == [301, 302, 303, 304, 305, 306])
         #expect(state.cleared.isEmpty)
@@ -322,7 +322,7 @@ struct ReviewedMarksTests {
         #expect(counted.since == .count(2))
     }
 
-    // A comment given here keeps your earlier approval or change request, which the To review PR
+    // A comment given here keeps your earlier approval or change request, which the For review PR
     // has as your opinion, because that's what the poll will read. So the poll that lists the
     // comment as your approval takes GitHub's time and counts the commits since, instead of
     // leaving the mark on You commented. With no earlier opinion, or a dismissed one, it's a
@@ -360,7 +360,7 @@ struct ReviewedMarksTests {
     }
 
     // A clear right after a review given here keeps the later of now and the review's time, as
-    // the To review Remove does. With this computer's clock five seconds behind GitHub's, the poll
+    // the For review Remove does. With this computer's clock five seconds behind GitHub's, the poll
     // that lists the review has moved the mark to GitHub's time, so the clear takes that time and
     // the same review never brings the PR back. A clear before any poll lists the review holds
     // against a review up to the time of the clear.
@@ -464,6 +464,26 @@ struct ReviewedMarksTests {
         #expect(order.map(\.foldName) == ["requestChanges", "comment", "approve"])
         #expect(ReviewVerdict(foldName: "APPROVED") == nil)
         #expect(ReviewVerdict(stateName: "DISMISSED") == nil)
+    }
+
+    // The file says so beside the verdict that an older Bifrost knows, and your next approval ends
+    // it.
+    @Test func aDismissedReviewIsKeptAndANewApprovalEndsIt() throws {
+        var state = ReviewsState()
+        let dismissed = try pr(try fixture().reviewed, 305)
+        state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [dismissed]), now: later(1))
+        #expect(try state.reviewed[key(305)]?.isDismissed == true)
+        let fields = try #require(try saved(state)["reviewed"]?.object)
+        let mark = try #require(fields["owner-a/repo-d#305"])
+        #expect(mark.object?["verdict"] == "COMMENTED" && mark.object?["dismissed"] == true)
+        var dropped = DroppedFields()
+        #expect(try ReviewedMark(stored: mark, dropped: &dropped) == state.reviewed[key(305)])
+        var again = dismissed
+        again.yours = YourReview(verdict: .approve, at: later(1), commit: R.head)
+        state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [again]), now: later(2))
+        let now = try #require(try state.reviewed[key(305)])
+        #expect(now.verdict == .approve && !now.isDismissed)
+        #expect(now.stored.object?["dismissed"] == nil)
     }
 
     @Test func aDamagedMarkGoesAndTheRestStay() throws {

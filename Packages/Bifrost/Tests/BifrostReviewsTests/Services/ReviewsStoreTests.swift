@@ -199,7 +199,7 @@ struct ReviewsStoreTests {
         try put(FixtureFiles.data("state-request-round"), at: layout.stateFile)
         let store = try await openStore(layout)
         let state = store.state
-        let reason = "Bifrost stopped this round before it finished. Choose Try again."
+        let reason = "Bifrost stopped this before it finished. Choose Try again."
 
         let fixing = try #require(state.prs[key("owner-a/repo-b#7")])
         #expect(fixing.outbox == nil && fixing.round == nil)

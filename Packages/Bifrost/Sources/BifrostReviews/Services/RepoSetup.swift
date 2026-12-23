@@ -2,10 +2,11 @@
 // and trust"). It runs after each good poll, and the Trust needed strip of the Reviews panel shows
 // what it found.
 //
-// - The set-up: the first run with no end of the set-up in the state (the first turn-on, or the
-//   first poll of a user who turned Watch GitHub on before the review rounds) clones each
-//   repository of the open PRs and requests that is not ignored, one at a time, then lists the
-//   ones that need trust. It sends no notification, so the user can do all the trust steps at
+// - A clone is made when somebody opens a PR or a round starts, and not for every repository of a
+//   poll. Only where a round can start by itself, on one of your own PRs, does a run clone ahead,
+//   so that you can give the trust before the round needs it.
+// - The set-up is the first run that does that. It clones one repository at a time, then lists
+//   the ones that need trust, and sends no notification, so you can do all the trust steps at
 //   once. Then the state records the end of the set-up.
 // - Each later run clones a repository that shows for the first time, and sends one
 //   notification when its new clone needs trust. The state keeps the notice, so it comes once.
@@ -78,7 +79,7 @@ package final class RepoSetup {
     // The count of the PRs of each repository in the last run.
     @ObservationIgnored private var counts: [RepoName: Int] = [:]
     // The newest poll that waits for a run, and the run that works now.
-    @ObservationIgnored private var waiting: (PollAnswer, [IgnoreEntry])?
+    @ObservationIgnored private var waiting: (PollAnswer, [IgnoreEntry], startsAlone: Bool)?
     @ObservationIgnored private var running: Task<Void, Never>?
     // True after stop(): no new run starts.
     @ObservationIgnored private var stopped = false
@@ -102,11 +103,14 @@ package final class RepoSetup {
         CloneStates(cloning: cloning, needsTrust: Set(needsTrust.keys))
     }
 
-    // Clone the repositories of the poll that are not ignored, then read their trust. The call
-    // returns at the end of the run that takes this poll.
-    package func run(for answer: PollAnswer, ignoring: [IgnoreEntry]) async {
+    // Read the trust of the clones of the poll's repositories, leaving out the ignored ones.
+    // startsAlone: rounds can start by themselves on your PRs, so their repositories get a clone
+    // first. The call returns at the end of the run that takes this poll.
+    package func run(
+        for answer: PollAnswer, ignoring: [IgnoreEntry], startsAlone: Bool
+    ) async {
         guard !stopped else { return }
-        waiting = (answer, ignoring)
+        waiting = (answer, ignoring, startsAlone)
         if let running {
             await running.value
             return
@@ -114,7 +118,7 @@ package final class RepoSetup {
         let task = Task {
             while let next = waiting {
                 waiting = nil
-                await pass(next.0, next.1)
+                await pass(next.0, next.1, next.startsAlone)
             }
             running = nil
         }
@@ -188,7 +192,7 @@ package final class RepoSetup {
         await TrustCheck.isTrusted(repos.layout.clone(repo), home: home)
     }
 
-    // Open a trust terminal: claude with no arguments in the clone of the repository, after the
+    // Open a trust terminal: claude with no prompt in the clone of the repository, after the
     // check of the folder (TrustRuns.check). nil: no PTY manager, no clone, or the open failed.
     package func openTrust(_ repo: RepoName) async -> PTYRun? {
         let layout = repos.layout
@@ -242,7 +246,9 @@ package final class RepoSetup {
 
     // MARK: - The run
 
-    private func pass(_ answer: PollAnswer, _ ignoring: [IgnoreEntry]) async {
+    private func pass(
+        _ answer: PollAnswer, _ ignoring: [IgnoreEntry], _ startsAlone: Bool
+    ) async {
         let hidden = store.state.hidden
         // The PRs of each repository, in the order of the poll. A PR that the user removed in
         // Bifrost counts nowhere.
@@ -255,7 +261,9 @@ package final class RepoSetup {
             counts[repo, default: 0] += 1
         }
         var missing: [RepoName] = []
-        for repo in order where !repos.failedRecently(repo) {
+        // No round starts by itself on a PR from a fork.
+        let ahead = answer.mine.filter { startsAlone && !$0.isCrossRepository }.map(\.key.repo)
+        for repo in order where ahead.contains(repo) && !repos.failedRecently(repo) {
             if !(await repos.hasClone(repo)) { missing.append(repo) }
         }
         cloning = Set(missing)
@@ -304,7 +312,7 @@ package final class RepoSetup {
             endTrustStep(repo)
             onTrusted(repo)
         }
-        await notice(Set(needs.keys).intersection(cloned))
+        if startsAlone { await notice(Set(needs.keys).intersection(cloned)) }
     }
 
     // The end of a run. The first run ends the set-up and notifies nothing. A later run notifies

@@ -12,6 +12,8 @@ package struct SkillExport: Sendable, Equatable, Encodable {
     package var mergedPrs: Bool
     package var source: DailySource
     package var you: String
+    // The folders of the picked repositories, so the mode by hand reads no other one.
+    package var repos: [String]
 
     // A tool with a write word goes out, as it does from the input of a run
     // (ToolProposal.mayCall), so the mode by hand of the skill never gets it either.
@@ -28,10 +30,11 @@ package struct SkillExport: Sendable, Equatable, Encodable {
             source = DailySource()
         }
         you = settings.you
+        repos = settings.repos.map(\.path)
     }
 
     private enum Key: String, CodingKey {
-        case version, areas, format, mergedPrs, source, you
+        case version, areas, format, mergedPrs, source, you, repos
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -42,5 +45,6 @@ package struct SkillExport: Sendable, Equatable, Encodable {
         try container.encode(mergedPrs, forKey: .mergedPrs)
         try container.encode(source, forKey: .source)
         try container.encode(you, forKey: .you)
+        if !repos.isEmpty { try container.encode(repos, forKey: .repos) }
     }
 }

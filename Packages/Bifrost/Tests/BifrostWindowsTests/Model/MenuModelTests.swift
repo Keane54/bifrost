@@ -116,11 +116,11 @@ struct MenuModelTests {
             ].map { chord($0) })
         let own = allItems(make()).filter { item in
             switch item.action {
-            case .checkForUpdates, .mode, .toggleFullScreen, .zoom, .closePanel: true
+            case .checkForUpdates, .settings, .mode, .toggleFullScreen, .zoom, .closePanel: true
             default: false
             }
         }
-        #expect(own.count == 8)
+        #expect(own.count == 9)
         for item in own {
             guard let key = item.key else { continue }
             #expect(!kept.contains(key), "\(item.title)")
@@ -138,6 +138,18 @@ struct MenuModelTests {
         let custom = make(keys: changed)
         #expect(item(custom, "Window", "Close Panel")?.key == cmd("Shift+W"))
         #expect(item(custom, "View", "Fullscreen")?.key == cmd("Alt+F"))
+    }
+
+    // A menu key without Cmd would be taken from every text box, so Settings shows its key only
+    // when it has one. The key itself still works.
+    @Test func settingsShowsItsKeyOnlyWithCmd() {
+        #expect(item(make(), "Bifrost", "Settings…")?.key == cmd(","))
+        let moved = make(keys: KeyMap(keyChanges(["settings:mod": "Mod+Shift+,"])))
+        #expect(item(moved, "Bifrost", "Settings…")?.key == cmd("Shift+,"))
+        for binding in [KeyBinding.off, .chord(chord("Control+P"))] {
+            let model = make(keys: KeyMap([.settings: binding]))
+            #expect(item(model, "Bifrost", "Settings…")?.key == nil)
+        }
     }
 
     @Test
@@ -179,10 +191,13 @@ struct MenuModelTests {
         #expect(MenuModel.zoomStep(80, .reset) == 100)
     }
 
-    // Each key of the model is in the list: the native model gives the role items their keys.
+    // Each key of the model is in the list: the native model gives the role items their keys. Only
+    // Settings shares its key with a binding, and both open Settings.
     @Test
     func noKeyOfTheDefaultMap() {
-        let renderer = Set(KeyMap.defaults.activeBindings.map { binding($0.chord) })
+        let renderer = Set(
+            KeyMap.defaults.activeBindings.filter { $0.slot != .settings }
+                .map { binding($0.chord) })
         let keys = allItems(make()).compactMap(\.key)
         let texts = Set(keys.map(binding))
         #expect(texts.count == keys.count)
@@ -204,10 +219,11 @@ struct MenuModelTests {
                 return item.title + key
             }
         }
-        #expect(model.menus.map(\.title) == ["Bifrost Dev", "Edit", "View", "Window"])
+        #expect(model.menus.map(\.title) == ["Bifrost Dev", "Edit", "View", "Window", "Help"])
         #expect(
             entries(model, "Bifrost Dev").map(row) == [
-                "About Bifrost Dev", "Check for Updates…", "-", "Hide Bifrost Dev [Mod+H]",
+                "About Bifrost Dev", "Check for Updates…", "-", "Settings… [Mod+,]", "-",
+                "Hide Bifrost Dev [Mod+H]",
                 "Hide Others [Mod+Alt+H]", "Show All", "-", "Quit Bifrost Dev [Mod+Q]",
             ])
         #expect(
@@ -222,7 +238,11 @@ struct MenuModelTests {
             ])
         #expect(
             entries(model, "Window").map(row) == [
-                "Close Panel [Mod+W]", "Minimize [Mod+M]", "Zoom",
+                "Open Review Window", "-", "Close Panel [Mod+W]", "Minimize [Mod+M]", "Zoom",
+            ])
+        #expect(
+            entries(model, "Help").map(row) == [
+                "Keyboard Shortcuts", "Event Log", "Performance", "Release Notes", "Introduction",
             ])
     }
 
@@ -244,8 +264,82 @@ struct MenuModelTests {
         #expect(disabled { $0.windowOpen = false } == modes)
         #expect(disabled { $0.panelShows = false } == [.closePanel])
         let zoom: [MenuItemModel.Action] = [.zoom(.zoomIn), .zoom(.zoomOut), .zoom(.reset)]
-        #expect(disabled { $0.settingsOpen = false } == zoom)
+        let settings = [MenuItemModel.Action.settings] + zoom
+        let help = HelpItem.allCases.map(MenuItemModel.Action.help)
+        #expect(disabled { $0.settingsOpen = false } == settings + help)
+        // The build that only reviews has no Settings.
+        #expect(disabled { $0.isReviewOnly = true } == [.settings] + help)
         #expect(disabled { $0.canCheckForUpdates = false } == [.checkForUpdates])
+    }
+
+    // MARK: - The review window in front
+
+    private func ready(_ front: FrontWindow) -> MenuState {
+        MenuState(
+            mode: .borderless, windowOpen: true, panelShows: false, settingsOpen: true,
+            canCheckForUpdates: true, front: front)
+    }
+
+    // Its menu and Cmd+0 are only there while it's in front, as a chat has that key otherwise. A
+    // letter is only in the menu bar with Cmd, as it would be taken from a text box.
+    @Test func theReviewMenuComesWithItsWindow() {
+        #expect(!make().menus.contains { $0.title == "Review" })
+        let model = MenuModel.make(
+            appName: "Bifrost", keys: .defaults, review: true, explains: true)
+        #expect(model.menus.map(\.title) == ["Bifrost", "Edit", "View", "Review", "Window", "Help"])
+        let commands = items(model, "Review").compactMap { item -> ReviewCommand? in
+            if case .review(let command) = item.action { command } else { nil }
+        }
+        #expect(Set(commands) == Set(ReviewCommand.allCases))
+        // With no agent there's no item for one either.
+        let without = MenuModel.make(appName: "Bifrost", keys: .defaults, review: true)
+        #expect(!items(without, "Review").contains { $0.action == .review(.explain) })
+        #expect(items(without, "Review").count == commands.count - 1)
+        let keys = items(model, "Review").compactMap(\.key)
+        #expect(keys == [cmd("F"), cmd("G"), chord("Mod+Shift+G"), chord("Mod+Shift+Enter")])
+        #expect(item(model, "View", "Actual Size")?.key == cmd("0"))
+    }
+
+    @Test func theWindowMenuOpensTheReviewWindow() {
+        #expect(items(make(), "Window").first?.action == .openReviewWindow)
+    }
+
+    @Test func theItemsActOnTheReviewWindow() {
+        let state = ready(
+            .review(ReviewMenuState(on: [.files], off: [.codeOnly], isFullScreen: true)))
+        #expect(MenuItemModel.title(of: .closePanel, in: state) == "Close Window")
+        #expect(MenuItemModel.Action.closePanel.isEnabled(in: state))
+        #expect(!MenuItemModel.Action.mode(.borderless).isEnabled(in: state))
+        #expect(!MenuItemModel.Action.mode(.borderless).isChecked(in: state))
+        #expect(MenuItemModel.Action.toggleFullScreen.isChecked(in: state))
+        #expect(MenuItemModel.Action.review(.files).isChecked(in: state))
+        #expect(!MenuItemModel.Action.review(.codeOnly).isEnabled(in: state))
+        // An item that can't act says why, where there's more than one reason.
+        let update = MenuItemModel.Action.review(.updateBranch)
+        #expect(MenuItemModel.title(of: update, in: state) == "Update Branch\u{2026}")
+        let held = ready(
+            .review(
+                ReviewMenuState(
+                    off: [.updateBranch], why: [.updateBranch: "conflicts with main"])))
+        #expect(
+            MenuItemModel.title(of: update, in: held) == "Update Branch (conflicts with main)")
+        #expect(!update.isEnabled(in: held))
+        let main = ready(.main)
+        #expect(MenuItemModel.title(of: .closePanel, in: main) == "Close Panel")
+        #expect(!MenuItemModel.Action.review(.files).isEnabled(in: main))
+        #expect(MenuItemModel.Action.mode(.borderless).isChecked(in: main))
+    }
+
+    // Under a sheet only closing it is left.
+    @Test func aSheetLeavesOnlyClosing() {
+        let state = ready(.review(ReviewMenuState(hasSheet: true)))
+        #expect(MenuItemModel.Action.closePanel.isEnabled(in: state))
+        for action in [.review(.files), .toggleFullScreen, .zoom(.zoomIn)]
+            as [MenuItemModel.Action]
+        {
+            #expect(!action.isEnabled(in: state))
+        }
+        #expect(!MenuItemModel.Action.closePanel.isEnabled(in: ready(.other(closable: false))))
     }
 
     // Close Panel closes the active panel of the top frame that is not minimised. With no frame,

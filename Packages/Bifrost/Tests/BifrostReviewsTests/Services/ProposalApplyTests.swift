@@ -61,6 +61,22 @@ private final class ApplyGit: CommandRunner {
 private final class ApplyFixture {
     static let lines = (1...9).map { "line \($0)\n" }.joined()
     static let lineFive = lines.replacingOccurrences(of: "line 5\n", with: "line five\n")
+    static let lineOne = lines.replacingOccurrences(of: "line 1\n", with: "line one\n")
+    static let lineNine = lines.replacingOccurrences(of: "line 9\n", with: "line nine\n")
+    // A function with that first line, long enough for its last line to have it as the heading.
+    static func function(_ name: String, last: String = "return user") -> String {
+        """
+        func \(name) {
+          let key = id
+          let url = base + key
+          log(url)
+          let data = load(url)
+          let user = decode(data)
+          \(last)
+        }
+
+        """
+    }
     static let workflow = ".github/workflows/ci.yml"
     // A ticket edit to the criteria of the PR's ticket, with the texts the card showed.
     static let current = "Given a PR\n- it runs the checks"
@@ -88,10 +104,10 @@ private final class ApplyFixture {
     init(
         config: ReviewsConfig = ReviewsConfig(), clock: any Clock<Duration> = GapClock(),
         threads: [String] = ["PRRT_1"], comments: [WritesData.Comment] = [],
-        decisions: [WritesData.Decision] = []
+        decisions: [WritesData.Decision] = [], text: String = ApplyFixture.lines
     ) async throws {
         self.config = config
-        repo = try await PushTestRepo.make(files: ["b.txt": Self.lines])
+        repo = try await PushTestRepo.make(files: ["b.txt": text])
         let layout = repo.repo.layout
         repoGit = RepoGit(
             path: testGit, environment: repo.repo.env, layout: layout,
@@ -180,8 +196,33 @@ private final class ApplyFixture {
         return board
     }
 
-    func apply(_ ids: [String]) async throws -> [NodeID: ApplyEnd] {
-        await rounds.applyProposals(pr, items: try ids.map(ReviewData.node))
+    func apply(_ ids: [String], asking: [String]? = nil) async throws -> [NodeID: ApplyEnd] {
+        await rounds.applyProposals(pr, items: try ids.map(ReviewData.node), asking: asking)
+    }
+
+    // The latest decisions on GitHub from now on, by login.
+    func decide(_ decisions: KeyValuePairs<String, String>) {
+        github.answers[RequestQueries.contextName] = .success(
+            WritesData.context(
+                head: repo.head, decisions: decisions.map { .init(login: $0.key, state: $0.value) }
+            ))
+    }
+
+    // The people of each request for another review that went to GitHub.
+    var asked: [[String]] {
+        written.compactMap { write in
+            guard case .requestReviews(_, let users) = write else { return nil }
+            return users.map(\.text)
+        }
+    }
+
+    // The conversation is resolved on GitHub once the Apply has resolved it.
+    func resolvesOnGitHub(then: @escaping @MainActor () -> Void = {}) {
+        github.onWrite = { [unowned self] write in
+            guard case .resolveThread = write else { return }
+            conversations(["PRRT_1": true])
+            then()
+        }
     }
 
     var state: PRState? { store.state.prs[pr] }
@@ -275,6 +316,51 @@ private final class ApplyFixture {
     }
 
     var clone: String { repo.repo.clone }
+
+    // Two held changes of b.txt, line five and the given text, as a draft has them.
+    func twoFixes(_ second: String) async throws -> [DraftFix] {
+        let first = try await held("PRRT_1", ["b.txt": Self.lineFive])
+        let other = try await held("PRRT_2", ["b.txt": second], message: "fix: another line")
+        try await ask("PRRT_1", .change(first))
+        try await ask("PRRT_2", .change(other), minutes: -20)
+        return [first, other].map { DraftFix(id: $0.owner, commit: $0.commit) }
+    }
+
+    // GitHub gives each conversation as resolved or not.
+    func conversations(_ resolved: [String: Bool]) {
+        github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads(
+                resolved.sorted { $0.key < $1.key }
+                    .map { WritesData.thread($0.key, resolved: $0.value) }))
+    }
+
+    // GitHub gives the PR as open, for the read right before a push.
+    func opens() {
+        github.answers[HeadQueries.name] = .success(
+            ReviewData.json([
+                "data": [
+                    "repository": [
+                        "pullRequest": [
+                            "state": "OPEN", "author": ["login": .string(Rows.viewer)],
+                            "repository": ["defaultBranchRef": ["name": "main"]],
+                            "mergeable": "MERGEABLE", "baseRefOid": .string(repo.head.hex),
+                            "baseRefName": "main", "headRefName": "feat",
+                            "headRefOid": .string(repo.head.hex), "isCrossRepository": false,
+                            "commits": ["nodes": []],
+                        ]
+                    ]
+                ]
+            ]))
+    }
+
+    // What the window's own read of the PR brings into the clone.
+    func fetch() async throws {
+        _ = try await repo.repo.setup(["fetch", "-q", repo.repo.source, "feat"], in: clone)
+    }
+
+    func refusal(of push: SentPush, checked: Set<NodeID> = []) async -> String? {
+        await rounds.refusal(of: push, on: pr, checked: checked, shown: [:])
+    }
 
     struct PatchMissing: Error {}
 }
@@ -872,12 +958,13 @@ struct ProposalApplyTests {
     }
 
     // A quit cut the Apply off before its push, and somebody asked something before the next start.
-    // It doesn't go on by itself: the card comes back, the Event log says why, and the first click
-    // shows the question.
+    // It doesn't go on by itself: the card comes back, the Event log says why without a word of the
+    // question or who asked, and the first click shows it.
     @Test func aCutOffApplyWaitsWhenSomebodyAskedSomething() async throws {
         let f = try await ApplyFixture()
-        let events = Recorder<String>()
-        f.rounds.eventLine = { events.record($0) }
+        let (lines, log) = (Recorder<String>(), TestLog())
+        f.rounds.eventLine = { lines.record($0) }
+        f.rounds.log = log.writer
         let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
         try await f.ask("PRRT_1", .change(held))
         try await f.keep(held, for: "PRRT_1", stopped: false)
@@ -886,7 +973,14 @@ struct ProposalApplyTests {
         f.rounds.afterPoll(f.answer)
         _ = await ended(try #require(f.rounds.applies[f.pr]))
         #expect(f.written.isEmpty && f.git.pushes.isEmpty && f.state?.outbox == nil)
-        #expect(events.values.last?.hasSuffix(Self.newComment) == true)
+        let record = try #require(log.records.first)
+        #expect(record.text == "Bifrost didn't go on with what you applied on \(f.pr.text).")
+        #expect(record.why == "Somebody has written in the conversation since.")
+        #expect(log.records.count == 1 && lines.values.isEmpty)
+        var kept = log.log
+        let saved = String(decoding: try JSONEncoder().encode(kept.saved(at: 1)), as: UTF8.self)
+        #expect(saved.contains("Somebody has written"))
+        #expect(!saved.contains("user-b") && !saved.contains("old rows"))
         let item = try ReviewData.node("PRRT_1")
         #expect(try await f.apply(["PRRT_1"]) == [item: .failed(Self.newComment)])
         #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: held.commit)])
@@ -1501,6 +1595,76 @@ struct ProposalApplyTests {
         await f.end()
     }
 
+    // Something may have gone to the board that Bifrost couldn't confirm. Nothing is posted, the
+    // conversation stays open and the edit keeps that, also after a restart and a poll. Nothing
+    // writes it again, not even a click: that only sends the reply.
+    @Test func aDoubtfulWritePostsNothingAndNeverGoesAgain() async throws {
+        let f = try await ApplyFixture()
+        let board = f.board()
+        board.write = .doubtful
+        try await f.ask("PRRT_1", .ticket(ApplyFixture.ticket))
+        let item = try ReviewData.node("PRRT_1")
+        #expect(try await f.apply(["PRRT_1"]) == [item: .ticketDoubtful])
+        #expect(f.written.isEmpty && f.state?.outbox == nil)
+        var edit = ApplyFixture.ticket
+        edit.doubtful = true
+        #expect(try f.question("PRRT_1")?.ask == .ticket(edit))
+        let state = try #require(f.state)
+        #expect(ProposalRules.applicable(state, canEdit: { _ in true }).isEmpty)
+        await f.restart()
+        f.rounds.board = board
+        f.rounds.afterPoll(f.answer)
+        #expect(f.rounds.applies.isEmpty && f.written.isEmpty)
+        #expect(try f.question("PRRT_1")?.ask == .ticket(edit))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
+        #expect(board.calls == [ApplyFixture.ticketApply])
+        #expect(
+            f.written == [
+                .replyToThread(thread: item, body: ApplyFixture.ticket.reply),
+                .resolveThread(item),
+            ])
+        #expect(f.state?.questions.isEmpty == true)
+        await f.end()
+    }
+
+    // Two edits to one field were both read before either went. Apply all writes the first, and the
+    // second goes back to reading rather than out of date, so its card shows its change on top of
+    // the first one. It only goes with a click on that. An edit to another field keeps its texts.
+    @Test func anAppliedEditRefreshesTheOthersOnThatField() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2", "PRRT_3"])
+        let board = f.board()
+        board.fieldTexts["PTF-0808"] = ApplyFixture.current
+        var second = ApplyFixture.ticket
+        second.change = "add that it runs on forks too"
+        second.texts = TicketTexts(
+            current: ApplyFixture.current, new: ApplyFixture.current + "\n- on forks too")
+        var other = ApplyFixture.ticket
+        other.field = .description
+        try await f.ask("PRRT_1", .ticket(ApplyFixture.ticket), minutes: -30)
+        try await f.ask("PRRT_2", .ticket(second), minutes: -20)
+        try await f.ask("PRRT_3", .ticket(other), minutes: -10)
+        let onTop = TicketTexts(
+            current: ApplyFixture.new, new: ApplyFixture.new + "\n- on forks too")
+        board.texts["PTF-0808"] = onTop
+        let (one, two) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        #expect(
+            try await f.apply(["PRRT_1", "PRRT_2"]) == [one: .done(pushed: nil), two: .outOfDate])
+        #expect(board.writes == [ApplyFixture.new])
+        await ended(f.rounds.ticketPreps[f.pr])
+        second.texts = onTop
+        let question = try #require(try f.question("PRRT_2"))
+        #expect(question.ask == .ticket(second) && !question.outOfDate)
+        #expect(try f.question("PRRT_3")?.ask == .ticket(other))
+        #expect(
+            board.calls == [
+                ApplyFixture.ticketApply,
+                .prepare(key: "PTF-0808", field: .criteria, change: second.change),
+            ])
+        #expect(try await f.apply(["PRRT_2"]) == [two: .done(pushed: nil)])
+        #expect(board.writes == [ApplyFixture.new, onTop.new])
+        await f.end()
+    }
+
     // A field that isn't set up for edits, an edit with no texts yet and no board at all are
     // never applied: nothing is read, written or asked of the board, and the card stays.
     @Test func aTicketWithAFieldThatIsntSetUpIsNotApplied() async throws {
@@ -1648,6 +1812,152 @@ struct ProposalApplyTests {
                 == .replyToThread(
                     thread: try ReviewData.node("PRRT_1"), body: "Fixed by \(pushed.short)"))
         #expect(f.written.count == 2)
+        await f.end()
+    }
+
+    // The question before a push names who it asks for another review, and those are the people the
+    // Apply asks: not somebody with a conversation or a comment that's still open, and no bot.
+    @Test func theQuestionNamesWhoTheApplyAsks() async throws {
+        let f = try await ApplyFixture(
+            comments: [
+                .init(id: "IC_1", login: "user-e", body: "And the docs?", at: Rows.at(-100))
+            ],
+            decisions: [
+                .init(login: "user-b"), .init(login: "user-c"), .init(login: "user-d"),
+                .init(login: "user-e"), .init(login: "user-f", state: "APPROVED"),
+                .init(login: "ci-bot", typename: "Bot"),
+            ])
+        let item = try ReviewData.node("PRRT_1")
+        let github = f.github
+        func conversations(_ isResolved: Bool) {
+            var open = WritesData.thread("PRRT_2")
+            open.comments[0].login = "user-c"
+            github.answers[RequestQueries.threadsName] = .success(
+                WritesData.threads([WritesData.thread("PRRT_1", resolved: isResolved), open]))
+        }
+        conversations(false)
+        github.onWrite = { if $0 == .resolveThread(item) { conversations(true) } }
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+
+        let full = try await RequestQueries.full(f.pr, client: GitHubClient(access: github))
+        let named = OutboxRules.reviewersToAsk(
+            after: held, full, of: f.pr, viewer: Rows.viewer, in: f.store.state)
+        #expect(named.map(\.login) == ["user-b", "user-d"])
+        // The push makes a new commit, so having been asked for this one doesn't count.
+        var before = f.store.state
+        before.prs[f.pr]?.askedReviewers = ["user-b": full.headSHA]
+        #expect(
+            OutboxRules.reviewersToAsk(
+                after: held, full, of: f.pr, viewer: Rows.viewer, in: before) == named)
+
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: held.commit)])
+        let asked = f.written.compactMap { write -> [NodeID]? in
+            if case .requestReviews(_, let users) = write { users } else { nil }
+        }
+        #expect(asked == [named.compactMap(\.userID)])
+        await f.end()
+    }
+
+    // Between the yes and the request somebody else asks for changes, and one of the people on the
+    // sheet approves. Only who was named and still needs asking is asked. With nobody left nothing
+    // goes, and the Event log says so. A click that showed no names goes by the rules.
+    @Test(
+        arguments: [
+            (["user-b", "user-d"], [["U_user-b"]]), (["user-d"], []), ([], []),
+            (nil, [["U_user-b", "U_user-c"]]),
+        ] as [([String]?, [[String]])])
+    func anApplyAsksNobodyWhoWasNotNamed(_ named: [String]?, _ asked: [[String]]) async throws {
+        let f = try await ApplyFixture(decisions: [.init(login: "user-b"), .init(login: "user-d")])
+        let lines = Recorder<String>()
+        f.rounds.eventLine = { lines.record($0) }
+        f.resolvesOnGitHub {
+            f.decide([
+                "user-b": "CHANGES_REQUESTED", "user-c": "CHANGES_REQUESTED", "user-d": "APPROVED",
+            ])
+        }
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let item = try ReviewData.node("PRRT_1")
+        #expect(try await f.apply(["PRRT_1"], asking: named) == [item: .done(pushed: held.commit)])
+        #expect(f.asked == asked && f.state?.outbox == nil)
+        let isEmptied = named == ["user-d"]
+        #expect(lines.values == (isEmptied ? [ProposalTexts.nobodyToAskEvent(f.pr)] : []))
+        await f.end()
+    }
+
+    // GitHub never answered the request, Bifrost quit, and by the next start somebody else has
+    // asked for changes. Try again only asks who was named. An Apply that an earlier version saved
+    // doesn't say whether names were confirmed, so it asks nobody.
+    @Test(arguments: [false, true])
+    func theNamesHoldThroughARestart(_ isOld: Bool) async throws {
+        let f = try await ApplyFixture(decisions: [.init(login: "user-b")])
+        f.resolvesOnGitHub()
+        f.github.queued["requestReviews"] = [.failure(.timedOut)]
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        _ = try await f.apply(["PRRT_1"], asking: ["user-b"])
+        #expect(f.asked == [["U_user-b"]] && f.state?.outbox?.stopped == true)
+
+        var file = try #require(f.state?.outbox?.stored.object)
+        if isOld {
+            let posts = try #require(file["posts"]?.array)
+            file["posts"] = .array(
+                posts.map { post in
+                    var fields = post.object ?? [:]
+                    fields["confirmed"] = nil
+                    return .object(fields)
+                })
+        }
+        var dropped = DroppedFields()
+        let read = try #require(Outbox(stored: .object(file), dropped: &dropped))
+        let pr = f.pr
+        await f.store.update { $0.prs[pr]?.outbox = read }
+        await f.restart()
+        f.decide(["user-b": "CHANGES_REQUESTED", "user-c": "CHANGES_REQUESTED"])
+        await f.rounds.tryAgain(pr)
+        _ = await ended(try #require(f.rounds.applies[pr]))
+        #expect(f.asked == (isOld ? [["U_user-b"]] : [["U_user-b"], ["U_user-b"]]))
+        #expect(f.state?.outbox == nil)
+        await f.end()
+    }
+
+    // The branch moved, so the change is rebuilt and all of the writes are planned again, in the
+    // same Apply or at Try again on one that stopped. The names stay the ones of the click.
+    @Test(arguments: [false, true])
+    func aRebuiltApplyKeepsTheNames(_ isKept: Bool) async throws {
+        let f = try await ApplyFixture(decisions: [.init(login: "user-b"), .init(login: "user-c")])
+        f.resolvesOnGitHub()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        if isKept {
+            try await f.keep(held, for: "PRRT_1", stopped: true)
+            let pr = f.pr
+            await f.store.update { $0.prs[pr]?.outbox?.confirmed = ["user-b"] }
+            _ = try await f.move(["c.txt": "three\n"])
+            await f.rounds.tryAgain(f.pr)
+            _ = await ended(try #require(f.rounds.applies[f.pr]))
+        } else {
+            f.move(atFetch: 2, "c.txt", "three\n", heads: Recorder<CommitID>())
+            _ = try await f.apply(["PRRT_1"], asking: ["user-b"])
+        }
+        #expect(f.git.merges == 1 && f.asked == [["U_user-b"]])
+        await f.end()
+    }
+
+    // An Apply that stopped goes on with the names it was clicked with, until a new click shows
+    // other ones.
+    @Test(arguments: [(nil, "U_user-b"), (["user-c"], "U_user-c")] as [([String]?, String)])
+    func onlyANewYesChangesTheNames(_ named: [String]?, _ asked: String) async throws {
+        let f = try await ApplyFixture(decisions: [.init(login: "user-b"), .init(login: "user-c")])
+        f.resolvesOnGitHub()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.keep(held, for: "PRRT_1", stopped: true)
+        let pr = f.pr
+        await f.store.update { $0.prs[pr]?.outbox?.confirmed = ["user-b"] }
+        _ = try await f.apply(["PRRT_1"], asking: named)
+        #expect(f.asked == [[asked]] && f.state?.outbox == nil)
         await f.end()
     }
 
@@ -2022,9 +2332,9 @@ extension ProposalApplyTests {
                     + "GitHub yet.",
                 "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: something else is "
                     + "running.",
-                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: a round is running.",
-                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: it has unsent changes "
-                    + "from an earlier round.",
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: Bifrost is working on it.",
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: it has earlier "
+                    + "changes that weren't sent.",
                 "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: the proposal is gone.",
             ])
         #expect(f.github.calls.count == calls && f.git.all.count == runs)
@@ -2042,7 +2352,8 @@ extension ProposalApplyTests {
         try await f.ask("PRRT_2", .reply("It's on purpose."), minutes: -20)
         let (pr, rounds) = (f.pr, f.rounds)
         let links = ProposalsLinks(
-            apply: { await rounds.applyProposals(pr, items: $0) }, rework: { _, _ in false },
+            apply: { await rounds.applyProposals(pr, items: $0, asking: $1) },
+            rework: { _, _ in false },
             redoTicket: { _ in false }, answer: { _ in false }, answerCI: { _ in false },
             ciQuestion: { nil }, applying: { rounds.applying(pr) }, lacksWorkflowScope: { false },
             board: { .none }, patch: { _ in .missing })
@@ -2061,9 +2372,445 @@ extension ProposalApplyTests {
         #expect(cards.allSatisfy { $0.actions.first == .apply })
         #expect(
             lines.values == [
-                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: a round is running."
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: Bifrost is working on it."
             ])
         #expect(f.written.isEmpty)
+        await f.end()
+    }
+
+    // MARK: - The fixes of a submission
+
+    // Two fixes in one file go as one commit on the head, once: a look finds nothing before the
+    // push and the same commit after it. Then their cards go, as after an Apply, and doing that
+    // again changes nothing.
+    @Test func twoFixesGoAsOneCommit() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2"])
+        let fixes = try await f.twoFixes(ApplyFixture.lineOne)
+        let made = try await f.rounds.putTogether(fixes, on: f.repo.head, of: f.pr).get()
+        #expect(made.draft == fixes && made.mayHold == nil && made.push.from == f.repo.head)
+        #expect(made.push.paths == ["b.txt"])
+        #expect(
+            made.push.message
+                == "fix: line five and 1 more\n\nfix: line five\n\nfix: another line")
+        #expect(f.git.pushes.isEmpty && f.github.calls.isEmpty)
+
+        f.opens()
+        #expect(await f.refusal(of: made.push) == nil)
+        await #expect(throws: PushRefusal.unknown("")) {
+            try await f.rounds.push(made.push, on: f.pr, sends: false)
+        }
+        #expect(f.git.pushes.isEmpty)
+        #expect(try await f.rounds.push(made.push, on: f.pr, sends: true) == made.push.to)
+        #expect(try await f.rounds.push(made.push, on: f.pr, sends: false) == made.push.to)
+        #expect(try await f.branch() == made.push.to && f.git.pushes.count == 1)
+        #expect(try await f.parent(made.push.to) == f.repo.head)
+        let text = try await f.repo.output(["show", "\(made.push.to.hex):b.txt"], in: f.clone)
+        #expect(text.contains("line five") && text.contains("line one"))
+
+        await f.rounds.landed(made.push, on: f.pr)
+        let state = f.state
+        await f.rounds.landed(made.push, on: f.pr)
+        #expect(state?.questions.isEmpty == true && f.state == state)
+        #expect(Set(state?.handled.keys.map(\.text) ?? []) == ["PRRT_1", "PRRT_2"])
+        #expect(state?.heldCommits.isEmpty == true)
+        #expect(f.written.isEmpty)
+        await f.end()
+    }
+
+    // Both change the same line, so the second one is named and there's nothing to push.
+    @Test func fixesThatDontFitTogetherSayWhichOne() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2"])
+        let other = ApplyFixture.lines.replacingOccurrences(of: "line 5\n", with: "line 5b\n")
+        let fixes = try await f.twoFixes(other)
+        let second = try ReviewData.node("PRRT_2")
+        let made = await f.rounds.putTogether(fixes, on: f.repo.head, of: f.pr)
+        #expect(made == .failure(.doesNotFit(second, "fix: another line")))
+        // Alone it does.
+        let alone = try await f.rounds.putTogether([fixes[1]], on: f.repo.head, of: f.pr).get()
+        #expect(alone.push.to == fixes[1].commit)
+        #expect(f.git.pushes.isEmpty)
+        await f.end()
+    }
+
+    // Somebody settled the first fix's conversation a moment ago. The second one's is still open,
+    // but that doesn't take the first along.
+    @Test func eachFixIsCheckedByItself() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2"])
+        let fixes = try await f.twoFixes(ApplyFixture.lineOne)
+        let made = try await f.rounds.putTogether(fixes, on: f.repo.head, of: f.pr).get()
+        #expect(made.push.fixes.map(\.name) == ["fix: line five", "fix: another line"])
+        #expect(made.push.fixes.map(\.paths) == [["b.txt"], ["b.txt"]])
+        let settled = RoundFailure.alreadyResolved.message(for: .request)
+        f.conversations(["PRRT_1": true, "PRRT_2": false])
+        #expect(await f.refusal(of: made.push) == "\u{201c}fix: line five\u{201d}: \(settled)")
+        #expect(
+            await f.rounds.putTogether(fixes, on: f.repo.head, of: f.pr)
+                == .failure(.gone(fixes[0].id)))
+        await f.end()
+    }
+
+    // The list only ticks the fix's conversation, and somebody resolved it after the list was
+    // looked at. While it's open it counts as one that still needs the fix.
+    @Test func aTickDoesNotCarryAFixNobodyNeeds() async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let fix = DraftFix(id: held.owner, commit: held.commit)
+        let made = try await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr).get()
+        #expect(await f.refusal(of: made.push, checked: [held.owner]) == nil)
+        f.conversations(["PRRT_1": true])
+        #expect(
+            await f.refusal(of: made.push, checked: [held.owner])
+                == RoundFailure.alreadyResolved.message(for: .request))
+        await f.end()
+    }
+
+    // One fix for two comments goes as long as one of them is open, whether the list looks at that
+    // one itself or not. With both resolved nobody needs it.
+    @Test func aFixForTwoCommentsNeedsOneOfThem() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2"])
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.ask("PRRT_2", .change(held))
+        let fix = DraftFix(id: held.owner, commit: held.commit)
+        let second = try ReviewData.node("PRRT_2")
+        f.conversations(["PRRT_1": true, "PRRT_2": false])
+        var made = try await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr).get()
+        #expect(await f.refusal(of: made.push) == nil)
+        #expect(await f.refusal(of: made.push, checked: [second]) == nil)
+        // The first one's card is quiet now.
+        #expect(f.state?.questions[held.owner]?.isQuiet == true)
+        made = try await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr).get()
+        f.conversations(["PRRT_1": true, "PRRT_2": true])
+        #expect(
+            await f.refusal(of: made.push, checked: [second])
+                == RoundFailure.alreadyResolved.message(for: .request))
+        #expect(
+            await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr) == .failure(.gone(fix.id)))
+        await f.end()
+    }
+
+    // The first fix renames the function and puts one like it below. Git puts the second fix in the
+    // new one, and the heading only shows that when the function starts at the margin. So they
+    // don't go together, nothing's lost, and each goes by itself.
+    @Test(arguments: ["", "class Users {\n", "{\n"])
+    func aFixThatWouldLandInACopyFromAnotherFixIsRefused(_ start: String) async throws {
+        func file(_ functions: String...) -> String {
+            let text = functions.joined(separator: "\n")
+            if start.isEmpty { return text }
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            return start + lines.map { $0.isEmpty ? "" : "  \($0)" }.joined(separator: "\n") + "}\n"
+        }
+        let f = try await ApplyFixture(
+            threads: ["PRRT_1", "PRRT_2"], text: file(ApplyFixture.function("fetchUser(id)")))
+        let copied = file(
+            ApplyFixture.function("fetchUserById(id)"),
+            ApplyFixture.function("fetchUserByName(id)"))
+        let first = try await f.held("PRRT_1", ["b.txt": copied], message: "fix: by name")
+        let second = try await f.held(
+            "PRRT_2",
+            ["b.txt": file(ApplyFixture.function("fetchUser(id)", last: "return cached(user)"))],
+            message: "fix: cache")
+        try await f.ask("PRRT_1", .change(first))
+        try await f.ask("PRRT_2", .change(second), minutes: -20)
+        let fixes = [first, second].map { DraftFix(id: $0.owner, commit: $0.commit) }
+        let before = f.state
+        let refused = FixProblem.doesNotFit(second.owner, "fix: cache")
+        let made = await f.rounds.putTogether(fixes, on: f.repo.head, of: f.pr)
+        #expect(made == .failure(refused))
+        if case .success(let made) = made {
+            let text = try await f.repo.output(["show", "\(made.push.to.hex):b.txt"], in: f.clone)
+            Issue.record("It went in like this:\n\(text)")
+        }
+        #expect(f.state == before && f.git.pushes.isEmpty)
+        for fix in fixes {
+            let alone = try await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr).get()
+            #expect(alone.push.to == fix.commit && alone.draft == [fix])
+        }
+        // With the first one on the branch the second still doesn't go in the copy.
+        let moved = try await f.move(["b.txt": copied])
+        try await f.fetch()
+        #expect(
+            await f.rounds.putTogether([fixes[1]], on: moved, of: f.pr) == .failure(refused))
+        #expect(f.state == before)
+        await f.end()
+    }
+
+    // Fixes further apart in one file and one in another file go together, also when the first
+    // moves the lines of the next one.
+    @Test func fixesInOneFileAndInAnotherGoTogether() async throws {
+        let (one, two) = (ApplyFixture.function("one(id)"), ApplyFixture.function("two(id)"))
+        let f = try await ApplyFixture(
+            threads: ["PRRT_1", "PRRT_2", "PRRT_3"], text: one + "\n" + two)
+        let longer = ApplyFixture.function("one(id)", last: "log(user)\n  return user")
+        let cached = ApplyFixture.function("two(id)", last: "return cached(user)")
+        let held = [
+            try await f.held("PRRT_1", ["b.txt": longer + "\n" + two], message: "fix: log"),
+            try await f.held("PRRT_2", ["b.txt": one + "\n" + cached], message: "fix: cache"),
+            try await f.held("PRRT_3", ["c.txt": "other\n"], message: "fix: other"),
+        ]
+        for (id, change) in zip(["PRRT_1", "PRRT_2", "PRRT_3"], held) {
+            try await f.ask(id, .change(change))
+        }
+        let fixes = held.map { DraftFix(id: $0.owner, commit: $0.commit) }
+        let made = try await f.rounds.putTogether(fixes, on: f.repo.head, of: f.pr).get()
+        #expect(made.push.paths == ["b.txt", "c.txt"])
+        let text = try await f.repo.output(["show", "\(made.push.to.hex):b.txt"], in: f.clone)
+        #expect(text.trimmed() == (longer + "\n" + cached).trimmed())
+        await f.end()
+    }
+
+    // The first fix changes the first line of a function, which is the heading Git gives the second
+    // one's lines further down in it. That can't be told from another function, so they don't go
+    // together.
+    @Test func aFixUnderAChangedHeadingIsRefused() async throws {
+        let f = try await ApplyFixture(
+            threads: ["PRRT_1", "PRRT_2"], text: ApplyFixture.function("fetchUser(id)"))
+        let first = try await f.held("PRRT_1", ["b.txt": ApplyFixture.function("fetchUser(key)")])
+        let second = try await f.held(
+            "PRRT_2",
+            ["b.txt": ApplyFixture.function("fetchUser(id)", last: "return cached(user)")],
+            message: "fix: cache")
+        try await f.ask("PRRT_1", .change(first))
+        try await f.ask("PRRT_2", .change(second), minutes: -20)
+        let fixes = [first, second].map { DraftFix(id: $0.owner, commit: $0.commit) }
+        #expect(
+            await f.rounds.putTogether(fixes, on: f.repo.head, of: f.pr)
+                == .failure(.doesNotFit(second.owner, "fix: cache")))
+        await f.end()
+    }
+
+    // Somebody renamed the function and put a copy with another name below it. Git puts the fix in
+    // the copy, so it's refused, also behind another fix.
+    @Test func aFixThatLandsInACopyIsRefused() async throws {
+        let f = try await ApplyFixture(
+            threads: ["PRRT_1", "PRRT_2"], text: ApplyFixture.function("fetchUser(id)"))
+        let first = try await f.held("PRRT_1", ["c.txt": "other\n"], message: "fix: other")
+        let second = try await f.held(
+            "PRRT_2",
+            ["b.txt": ApplyFixture.function("fetchUser(id)", last: "return cached(user)")],
+            message: "fix: cache")
+        try await f.ask("PRRT_1", .change(first))
+        try await f.ask("PRRT_2", .change(second), minutes: -20)
+        let moved = try await f.move([
+            "b.txt": ApplyFixture.function("fetchUserById(id)") + "\n"
+                + ApplyFixture.function("fetchUserByName(id)")
+        ])
+        try await f.fetch()
+        let fixes = [first, second].map { DraftFix(id: $0.owner, commit: $0.commit) }
+        for fixes in [fixes, [fixes[1]]] {
+            #expect(
+                await f.rounds.putTogether(fixes, on: moved, of: f.pr)
+                    == .failure(.doesNotFit(second.owner, "fix: cache")))
+        }
+        await f.end()
+    }
+
+    // A fix counts as the one you saw as long as its patch is the same, on another head too. With
+    // other contents, or without its card, you have to look again.
+    @Test func aFixMadeAgainHasToBeSeenAgain() async throws {
+        let f = try await ApplyFixture()
+        let item = try ReviewData.node("PRRT_1")
+        let seen = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(seen))
+        let fix = DraftFix(id: item, commit: seen.commit)
+        let moved = try await f.move(["c.txt": "other\n"])
+        try await f.fetch()
+        let made = try await f.rounds.putTogether([fix], on: moved, of: f.pr).get()
+        #expect(made.push.from == moved && made.push.to != seen.commit)
+
+        // A round keeps its rebuilt commit in the card.
+        let keeper = HeldChanges(git: f.repoGit)
+        guard case .same(let rebuilt) = try await keeper.rebuild(seen, onto: moved, pr: f.pr)
+        else { throw ApplyFixture.PatchMissing() }
+        try await f.ask("PRRT_1", .change(rebuilt))
+        let again = try await f.rounds.putTogether([fix], on: moved, of: f.pr).get()
+        #expect(again.push.to == rebuilt.commit)
+
+        let other = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineNine])
+        try await f.ask("PRRT_1", .change(other))
+        #expect(
+            await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr)
+                == .failure(.changed(item, "fix: line five")))
+        // The list was made with the one from before.
+        #expect(await f.refusal(of: again.push) == ProposalTexts.fixesChanged)
+        await f.store.update { [pr = f.pr] in $0.prs[pr]?.questions[item]?.answer = "Shorter." }
+        #expect(
+            await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr) == .failure(.gone(item)))
+        await f.end()
+    }
+
+    // Someone pushed after the sheet was made, so nothing goes, and a look doesn't find it either.
+    @Test(arguments: [false, true]) func aPushBySomeoneElseStopsIt(_ signed: Bool) async throws {
+        let f = try await ApplyFixture(config: ReviewsConfig(signedCommits: signed))
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let fix = DraftFix(id: held.owner, commit: held.commit)
+        let made = try await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr).get()
+        let moved = try await f.move(["c.txt": "other\n"])
+        f.opens()
+        for sends in [true, false] {
+            await #expect(throws: PushRefusal.moved) {
+                try await f.rounds.push(made.push, on: f.pr, sends: sends)
+            }
+        }
+        #expect(try await f.branch() == moved && f.git.pushes.isEmpty && f.written.isEmpty)
+        await f.end()
+    }
+
+    // With signed commits GitHub makes the commit, and a later look finds the same one.
+    @Test func aSignedPushGivesTheCommitGitHubMade() async throws {
+        let f = try await ApplyFixture(config: ReviewsConfig(signedCommits: true))
+        SignedPusherTests.playGitHub(f.github, f.repo)
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let fix = DraftFix(id: held.owner, commit: held.commit)
+        let made = try await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr).get()
+        f.opens()
+        let pushed = try await f.rounds.push(made.push, on: f.pr, sends: true)
+        #expect(try await f.branch() == pushed && pushed != made.push.to && f.git.pushes.isEmpty)
+        #expect(try await f.rounds.push(made.push, on: f.pr, sends: false) == pushed)
+        #expect(f.written.count == 1)
+        await f.end()
+    }
+
+    // What stands before an Apply stands before this push too: the workflow scope, a new comment in
+    // a conversation the submission doesn't look at itself, other work on the PR, and the look for
+    // something that shouldn't get out.
+    @Test func whatStopsAnApplyStopsThePush() async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held(
+            "PRRT_1", [ApplyFixture.workflow: "path: \(f.repo.repo.root)/x\n"], message: "ci: path")
+        try await f.ask("PRRT_1", .change(held))
+        let fix = DraftFix(id: held.owner, commit: held.commit)
+        let made = try await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr).get()
+        #expect(made.mayHold == .homePath)
+        #expect(await f.refusal(of: made.push) == nil)
+
+        f.rounds.lacksWorkflowScope = { true }
+        #expect(await f.refusal(of: made.push) == ProposalTexts.noWorkflowScope)
+        f.rounds.lacksWorkflowScope = { false }
+
+        let new = WritesData.Comment(id: "new", login: "user-b", body: "Wait.", at: Rows.at(-5))
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", replies: [new])]))
+        #expect(await f.refusal(of: made.push, checked: [held.owner]) == nil)
+        #expect(await f.refusal(of: made.push) != nil)
+        // You've been told now.
+        #expect(await f.refusal(of: made.push) == nil)
+
+        f.rounds.ownRuns[f.pr] = Task {}
+        #expect(await f.refusal(of: made.push) == ProposalTexts.notNow(.otherRuns))
+        f.rounds.ownRuns[f.pr] = nil
+        #expect(f.git.pushes.isEmpty && f.written.isEmpty)
+        await f.end()
+    }
+
+    // MARK: - The page of a fix
+
+    // What the page shows is the commit that goes: on the head it was made for, and made again on
+    // another one. When it doesn't come out the same there, there's nothing to show.
+    @Test func thePageHasTheCommitThatGoes() async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let reader = OpenPRReader(
+            github: GitHubClient(access: f.github), repos: f.repos, files: f.store.files)
+        func head(_ commit: CommitID) -> PRHead {
+            PRHead(read: HeadRead(author: Rows.viewer, headRef: "feat", head: commit))
+        }
+        let first = try await reader.fix(held, on: head(f.repo.head), of: f.pr, by: f.rounds).get()
+        #expect(first.push.to == held.commit && first.push.from == f.repo.head)
+        #expect(first.comparison.files.map(\.path) == ["b.txt"])
+        let file = try #require(first.comparison.files.first)
+        let diff = try await reader.reader(f.pr).diff(file, in: first.comparison)
+        #expect(diff.line(5, .left) == "line 5" && diff.line(5, .right) == "line five")
+
+        let moved = try await f.move(["c.txt": "other\n"])
+        try await f.fetch()
+        let again = try await reader.fix(held, on: head(moved), of: f.pr, by: f.rounds).get()
+        #expect(again.push.from == moved && again.push.to != held.commit)
+        #expect(try await f.parent(again.push.to) == moved)
+        #expect(again.comparison.files == first.comparison.files)
+
+        let other = ApplyFixture.lines.replacingOccurrences(of: "line 5\n", with: "line 5b\n")
+        let taken = try await f.move(["b.txt": other])
+        try await f.fetch()
+        #expect(
+            try await reader.fix(held, on: head(taken), of: f.pr, by: f.rounds)
+                == .failure(.doesNotFit(held.owner, "fix: line five")))
+        #expect(f.git.pushes.isEmpty && f.written.isEmpty)
+        await f.end()
+    }
+
+    // Another message gives the same change another commit. The card has it, the draft still takes
+    // the fix for the one you've seen, and an Apply pushes it.
+    @Test func aNewMessageIsTheOneThatGoes() async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let long = String(repeating: "a", count: RequestResult.maxMessage + 1)
+        #expect(
+            await f.rounds.rewordFix(held.commit, to: long, on: f.pr)
+                == ProposalTexts.messageTooLong)
+        #expect(try f.question("PRRT_1")?.ask == .change(held))
+
+        let new = "fix: say five in words\n\nAs the reviewer asked."
+        #expect(await f.rounds.rewordFix(held.commit, to: new, on: f.pr) == nil)
+        guard case .change(let now)? = try f.question("PRRT_1")?.ask else {
+            throw ApplyFixture.PatchMissing()
+        }
+        #expect(now.message == new && now.commit != held.commit && now.base == held.base)
+        #expect(try await f.message(now.commit) == new)
+        #expect(try await f.patch(now) == f.patch(held))
+        // The one from before isn't on a card any more.
+        #expect(
+            await f.rounds.rewordFix(held.commit, to: "fix: b", on: f.pr)
+                == ProposalTexts.notNow(.changed))
+        let seen = DraftFix(id: held.owner, commit: held.commit)
+        let made = try await f.rounds.putTogether([seen], on: f.repo.head, of: f.pr).get()
+        #expect(made.push.to == now.commit && made.push.message == new)
+        #expect(f.git.pushes.isEmpty)
+
+        _ = try await f.apply(["PRRT_1"])
+        #expect(try await f.branch() == now.commit)
+        await f.end()
+    }
+
+    // While a submission isn't finished, the card of its fix says so and takes no click, and an
+    // Apply sends nothing.
+    @Test func aCardSaysItsFixIsInASubmission() async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let fix = DraftFix(id: held.owner, commit: held.commit)
+        let made = try await f.rounds.putTogether([fix], on: f.repo.head, of: f.pr).get()
+        var draft = ReviewDraft()
+        draft.include(fix)
+        let list = try Submission.list(
+            draft, nil,
+            on: PRNow(key: f.pr, head: f.repo.head, target: "main", tip: f.repo.head),
+            mergeBases: [f.repo.head], account: Rows.viewer, isOwn: true, known: [], fixes: made,
+            at: Rows.now, shows: { _ in true }
+        ).get()
+        #expect(await f.store.files.save(f.pr) { _ = $0.start(list) })
+
+        let (pr, rounds) = (f.pr, f.rounds)
+        let links = ProposalsLinks(
+            apply: { await rounds.applyProposals(pr, items: $0, asking: $1) },
+            rework: { _, _ in false },
+            redoTicket: { _ in false }, answer: { _ in false }, answerCI: { _ in false },
+            ciQuestion: { nil }, applying: { rounds.applying(pr) }, lacksWorkflowScope: { false },
+            board: { .none }, patch: { _ in .missing })
+        let flow = ProposalsFlow(pr: pr, store: f.store, links: links)
+        let card = try #require(flow.cards.first)
+        #expect(card.phase.text == ProposalTexts.notNow(.inSubmission) && card.actions.isEmpty)
+        #expect(try await f.apply(["PRRT_1"]) == [held.owner: .notNow(.inSubmission)])
+        #expect(await f.rounds.rework(pr, item: held.owner, notes: "Shorter.") == false)
+        #expect(f.git.pushes.isEmpty && f.written.isEmpty)
+        // Back in the draft, it's an ordinary card again.
+        #expect(await f.store.files.save(pr) { _ = $0.putBack() })
+        #expect(flow.cards.first?.actions.contains(.handleMyself) == true)
         await f.end()
     }
 }

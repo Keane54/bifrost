@@ -23,7 +23,7 @@ private let runCount = 500
 private let maxActions = 30
 
 private let panels: [PanelID] = [
-    "settings", "watchlist", "event-log", "usage-hud", "overview:1", "overview:2",
+    "daily-update", "watchlist", "event-log", "usage-hud", "overview:1", "overview:2",
     "overview-settings:1", "chat:123e4567-e89b-12d3-a456-426614174000",
     "chat:123e4567-e89b-12d3-a456-426614174001", "module:alpha-one:main",
 ].map {

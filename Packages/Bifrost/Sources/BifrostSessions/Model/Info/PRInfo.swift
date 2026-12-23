@@ -29,7 +29,7 @@ package enum PRUnavailable: Sendable, Equatable {
 
     package var text: String {
         switch self {
-        case .notInstalled: "GitHub CLI (gh) isn't installed."
+        case .notInstalled: "Bifrost can't find GitHub CLI (gh)."
         case .timedOut: "GitHub CLI (gh) didn't answer within 10 seconds."
         case .failed: "GitHub CLI (gh) couldn't check for a PR."
         case .noFolder: "The session folder isn't there any more."

@@ -26,6 +26,17 @@ package struct DailySnapshot: Sendable, Equatable {
         package var sentAt: Date?
         // The start of the run that made the items.
         package var since: Date?
+        // The pieces of work and the sentences behind the draft, for a run from the picked
+        // repositories.
+        package var work: AreaWork?
+        // True while the last change made in the evidence can be taken back.
+        package var canUndo = false
+    }
+
+    // One area, or one heading of it, that's being written again.
+    package struct Rewrite: Sendable, Equatable {
+        package var area: String
+        package var heading: Int?
     }
 
     package var status: DailyStatus
@@ -39,8 +50,23 @@ package struct DailySnapshot: Sendable, Equatable {
     package var skipped: Bool
     // The failure of the last run, or nil when the last run was good or no run failed.
     package var failure: DailyFailure?
+    // What the last good run couldn't read.
+    package var notices: [DailyNotice] = []
     // The end of the last good run, or nil.
     package var lastRefresh: Date?
+    // What the last run found that's in no draft.
+    package var day: DayWork?
+    // The IDs of the pieces that the user left out today.
+    package var leftOut: Set<String> = []
+    package var isLonger = false
+    package var rewrite: Rewrite?
+    // Why the last of those didn't come. The draft is as it was.
+    package var rewriteFailure: String?
+    // What was sent for the drafts, word for word. It isn't kept, so it's empty after a start of
+    // the app until the next run.
+    package var sent: [String] = []
+    // The user's format.
+    package var template = DraftTemplate("")
 
     package static let idle = DailySnapshot(
         status: .noDrafts, due: false, deadline: DailySettings.defaults.deadline, tabs: [],
@@ -144,6 +170,11 @@ package final class DailyUpdateService {
     // schedule that finds a run going waits for it and uses its result.
     @ObservationIgnored private var running: Task<Outcome, Never>?
     @ObservationIgnored private var queue: [Step] = []
+    // Only for as long as the app runs (DailySnapshot).
+    @ObservationIgnored private var undo: [String: DailyState.Before] = [:]
+    @ObservationIgnored private var rewriting: DailySnapshot.Rewrite?
+    @ObservationIgnored private var rewriteFailure: String?
+    @ObservationIgnored private var sent: [String] = []
     @ObservationIgnored private var drain: Task<Void, Never>?
     // The task of the last run of the user (Refresh, Redo, the open of the panel). A test waits
     // for it.
@@ -320,7 +351,7 @@ package final class DailyUpdateService {
     // MARK: - The runs
 
     // The panel opened. It runs the drafts only when no run goes and the last run ended more than
-    // the guard ago.
+    // the guard ago. With every area sent, there's nothing left to write.
     package func panelOpened() {
         guard !isRunning else { return }
         // A gap below zero (the clock went back) runs.
@@ -332,7 +363,8 @@ package final class DailyUpdateService {
         manualRun(area: nil)
     }
 
-    // Refresh and Redo always run, unless a run goes.
+    // Refresh and Redo always run, unless a run goes. A Refresh leaves the areas that were sent
+    // today as they were sent, and only a Redo writes them again.
     package func refresh() { manualRun(area: nil) }
 
     package func redo(_ area: String) { manualRun(area: area) }
@@ -344,8 +376,11 @@ package final class DailyUpdateService {
     // A run with no area on, or a Redo of an area that is off, does nothing.
     private func manualRun(area: String?) {
         let areas = (settings() ?? .defaults).areas
+        let sent = todayMarks().sent
         guard life == .started, !isRunning,
-            areas.contains(where: { $0.on && (area == nil || $0.id == area) })
+            areas.contains(where: {
+                $0.on && (area == nil ? sent[$0.id] == nil : $0.id == area)
+            })
         else { return }
         manual = Task {
             _ = await self.runDrafts(only: area)
@@ -371,29 +406,175 @@ package final class DailyUpdateService {
         return outcome
     }
 
-    private func execute(only area: String?) async -> Outcome {
-        var config = settings() ?? .defaults
-        if let area {
-            config.areas = config.areas.map { item in
-                var item = item
-                item.on = item.on && item.id == area
-                return item
-            }
+    // MARK: - The work behind a draft
+
+    // Longer, or shorter again: the draft of the area is written once more from the same work,
+    // and the runs after it keep to that length.
+    package func setLonger(_ isLonger: Bool, showing area: String) {
+        guard isLonger != state.isLonger, !isRunning else { return }
+        guard state.work[area] != nil, todayMarks().sent[area] == nil else {
+            change { $0.isLonger = isLonger }
+            return
         }
+        rewrite(area, heading: nil, isLonger: isLonger)
+    }
+
+    // Another go at what's under one heading.
+    package func redoPart(_ heading: Int, of area: String) {
+        rewrite(area, heading: heading, isLonger: state.isLonger)
+    }
+
+    private func rewrite(_ id: String, heading: Int?, isLonger: Bool) {
+        let config = settings() ?? .defaults
+        guard life == .started, !isRunning, todayMarks().sent[id] == nil,
+            let area = config.areas.first(where: { $0.id == id && $0.on }),
+            let work = state.work[id]
+        else { return }
+        rewriting = DailySnapshot.Rewrite(area: id, heading: heading)
+        rewriteFailure = nil
+        let task = Task {
+            await self.executeRewrite(config, area, heading, work, isLonger: isLonger)
+        }
+        running = task
+        refreshSnapshot()
+        manual = Task {
+            _ = await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            self.running = nil
+            self.rewriting = nil
+            self.refreshSnapshot()
+            if !Task.isCancelled { self.manual = nil }
+        }
+    }
+
+    private func executeRewrite(
+        _ config: DailySettings, _ area: WorkArea, _ heading: Int?, _ work: AreaWork,
+        isLonger: Bool
+    ) async -> Outcome {
         do throws(RunFailure) {
-            let result = try await runner.run(config, state: state, now: now())
+            let new = try await runner.rewrite(
+                config, area: area, heading: heading, work: work, leftOut: state.leftOut,
+                isLonger: isLonger, refused: state.refusedAgent)
             guard life == .started, !Task.isCancelled else { return .skipped }
+            sent = new.sent
+            let template = DraftTemplate(config.format.template)
+            changeWork(of: area.id) { state in
+                if let heading {
+                    let own = new.work.sentences.filter { $0.heading == heading }
+                    state.rewrite(heading, of: area.id, with: own, template)
+                } else {
+                    // Something can have been left out or added while it was written.
+                    var work = new.work
+                    work.pieces = state.work[area.id]?.pieces ?? work.pieces
+                    state.resize(area.id, to: work, template)
+                    state.isLonger = isLonger
+                }
+            }
+            return .done
+        } catch {
+            guard life == .started, !Task.isCancelled, error != .stopped else { return .skipped }
+            noteRefused(error)
+            rewriteFailure = error.message
+            return .failed
+        }
+    }
+
+    package func leaveOut(_ piece: String, of area: String) {
+        let time = now()
+        changeWork(of: area) { [template] in
+            $0.leaveOut(piece, of: area, at: time, template)
+        }
+    }
+
+    package func add(_ piece: String, to area: String) {
+        changeWork(of: area) { [template] in $0.add(piece, to: area, template) }
+    }
+
+    package func note(_ text: String, in area: String) {
+        changeWork(of: area) { [template] in $0.note(text, in: area, template) }
+    }
+
+    package func useNewer(_ sentence: String, in area: String) {
+        changeWork(of: area) { [template] in $0.useNewer(sentence, in: area, template) }
+    }
+
+    package func keepOwn(_ sentence: String, in area: String) {
+        changeWork(of: area) { $0.keepOwn(sentence, in: area) }
+    }
+
+    // It isn't a change of the draft, so there's no Undo for it.
+    package func closeNote(_ id: String, in area: String) { change { $0.closeNote(id, in: area) } }
+
+    // Take the last of these back. Typing in the draft ends it, as the editor has its own undo.
+    package func undoChange(_ area: String) {
+        guard let before = undo.removeValue(forKey: area) else { return }
+        change { $0.restore(before, of: area) }
+        refreshSnapshot()
+    }
+
+    // What the agent makes of the user's examples. Nothing is saved.
+    package func suggestStyle() async throws(RunFailure) -> String {
+        do throws(RunFailure) {
+            return try await runner.suggestStyle(
+                settings() ?? .defaults, refused: state.refusedAgent)
+        } catch {
+            noteRefused(error)
+            throw error
+        }
+    }
+
+    private var template: DraftTemplate {
+        DraftTemplate((settings() ?? .defaults).format.template)
+    }
+
+    // A draft that was sent stays as it was sent.
+    private func changeWork(of area: String, _ edit: (inout DailyState) -> Void) {
+        guard todayMarks().sent[area] == nil, state.work[area] != nil else { return }
+        let before = state.before(area)
+        change(edit)
+        guard state.before(area) != before else { return }
+        // Only the newest can be taken back, as an older one would undo this one too.
+        undo = [area: before]
+        refreshSnapshot()
+    }
+
+    private func noteRefused(_ failure: RunFailure) {
+        guard case .notSealed(let version) = failure else { return }
+        change { $0.refusedAgent = version }
+    }
+
+    // MARK: - One run
+
+    // A Redo sends every area as a Refresh does and keeps only its own. With the others left out,
+    // their work would fit no other area and land in the one that takes the rest.
+    private func execute(only area: String?) async -> Outcome {
+        let config = settings() ?? .defaults
+        do throws(RunFailure) {
+            let start = now()
+            let result = try await runner.run(config, state: state, now: start)
+            guard life == .started, !Task.isCancelled else { return .skipped }
+            undo = [:]
+            rewriteFailure = nil
+            sent = result.sent
             var next = state
             let end = now()
+            next.rollDay(to: DayMarks.dateText(end, calendar: calendar))
             if let area {
                 if let one = result.areas.first(where: { $0.id == area }) {
-                    next.redo(one, since: result.since[area])
+                    next.redo(one, since: result.since[area], readTo: start)
+                    next.day = result.day
                     next.lastRun = DailyRun(at: end, ok: true)
                 }
             } else {
                 next.apply(
-                    run: result.areas, unplaced: result.unplaced, at: end, since: result.since)
+                    run: result.areas, unplaced: result.unplaced, at: end, since: result.since,
+                    readTo: start, template: DraftTemplate(config.format.template))
+                next.day = result.day
             }
+            next.notices = result.notices
             update(next)
             return .done
         } catch {
@@ -402,6 +583,7 @@ package final class DailyUpdateService {
             }
             var next = state
             next.failRun(at: now(), code, detail: error.detail)
+            if case .notSealed(let version) = error { next.refusedAgent = version }
             update(next)
             return .failed
         }
@@ -410,6 +592,7 @@ package final class DailyUpdateService {
     // MARK: - The edits of the user
 
     package func edit(_ area: String, _ text: String) {
+        undo[area] = nil
         change { $0.editDraft(area, text: text) }
     }
 
@@ -421,6 +604,7 @@ package final class DailyUpdateService {
     // never moves the start of the next draft.
     package func markSent(_ area: String) {
         let time = now()
+        undo[area] = nil
         change { if $0.marks.sent[area] == nil { $0.markSent(area, at: time) } }
     }
 
@@ -466,7 +650,8 @@ package final class DailyUpdateService {
                 id: area.id, name: area.name, channel: area.channel, hasDraft: view != nil,
                 items: view?.items ?? [], moved: view?.moved ?? false, draft: view?.draft ?? "",
                 edited: view?.edited ?? false, pending: view?.pending, sentAt: marks.sent[area.id],
-                since: view?.since)
+                since: view?.since, work: view == nil ? nil : state.work[area.id],
+                canUndo: undo[area.id] != nil)
         }
         let run = state.lastRun
         var failure: DailyFailure?
@@ -495,7 +680,10 @@ package final class DailyUpdateService {
         snapshot = DailySnapshot(
             status: status, due: due, deadline: config.deadline, tabs: tabs,
             unplaced: state.unplaced, isRunning: isRunning, skipped: marks.skipped,
-            failure: failure, lastRefresh: run?.ok == true ? run?.at : nil)
+            failure: failure, notices: run?.ok == true ? state.notices : [],
+            lastRefresh: run?.ok == true ? run?.at : nil, day: state.day,
+            leftOut: Set(state.leftOut), isLonger: state.isLonger, rewrite: rewriting,
+            rewriteFailure: rewriteFailure, sent: sent, template: template)
         showsMarker = DailySchedule.showsMarker(
             now: current, config, marks, calendar: calendar)
     }

@@ -30,16 +30,23 @@ public enum HomeLocator {
     /// Tests set this variable to move the development app to a safe folder.
     public static let testHomeKey = "BIFROST_TEST_HOME"
 
+    /// The homes of Bifrost Inside and of the trial build, in the real one.
+    static let insideFolder = ".bifrost-inside", trialFolder = ".bifrost-trial"
+
     /// The home of the app. The release app always uses the real home folder, and it ignores
     /// the test home variable. The development app uses the real home folder when the variable
     /// is not set, and the test home when testHome accepts the value. A value that testHome
     /// refuses gives refused: the app must not start, so it never uses the real home by mistake.
     /// realHome is the home folder of the user in the user database, from the launch code.
+    /// Bifrost Inside and the trial build have a folder in the real home that stands in for it
+    /// (own, AppIdentity.ownHome).
     public static func choose(
-        variant: AppVariant, environment: [String: String], realHome: URL, check: PathCheck
+        variant: AppVariant, own: String? = nil, environment: [String: String], realHome: URL,
+        check: PathCheck
     ) -> HomeChoice {
         guard variant == .development, let value = environment[testHomeKey] else {
-            return .home(realHome, isTest: false)
+            let home = own.map { realHome.appendingPathComponent($0, isDirectory: true) }
+            return .home(home ?? realHome, isTest: false)
         }
         let real = realHome.path(percentEncoded: false)
         guard let home = testHome(environment: environment, realHome: real, check: check) else {
@@ -51,7 +58,8 @@ public enum HomeLocator {
     /// The folders of the real home that hold the shared state of Claude Code and the data of
     /// Bifrost: the same folders that the test sandbox refuses (scripts/test-sandbox.sb).
     static let sharedFolders = [
-        ".claude", ".claude.json", ".bifrost", ".bifrost-native-dev",
+        ".claude", ".claude.json", ".bifrost", ".bifrost-native-dev", insideFolder,
+        trialFolder,
         "Library/Application Support/Bifrost", "Library/Application Support/Bifrost Native Dev",
     ]
 

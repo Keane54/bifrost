@@ -73,7 +73,7 @@ struct FixedLayoutViewTests {
             window = SnapshotWindow(
                 contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            bodies.titles = [.settings: "Settings"]
+            bodies.titles = [.dailyUpdate: "Daily update"]
             canvas = CanvasView(model: layout, bodies: bodies, settings: CanvasSettings())
             model = FixedLayoutModel(selection: selection, store: store)
             view = FixedLayoutView(
@@ -258,8 +258,8 @@ struct FixedLayoutViewTests {
         f.enter()
         f.model.pick(s1)
         let chat = try #require(f.bodies.views[one])
-        f.layout.apply(.open(.settings))
-        let settings = try #require(f.bodies.views[.settings])
+        f.layout.apply(.open(.dailyUpdate))
+        let daily = try #require(f.bodies.views[.dailyUpdate])
         let frames = FixedLayoutRules.frames(in: LayoutSize(w: 1200, h: 800), rightShows: true)
         let middle = f.points(frames.middle)
         #expect(!f.view.tabStrip.isHidden)
@@ -274,7 +274,7 @@ struct FixedLayoutViewTests {
                 == CGRect(
                     x: middle.minX + 1, y: middle.minY + 29, width: middle.width - 2, height: 44))
         #expect(
-            f.place(of: settings)
+            f.place(of: daily)
                 == CGRect(
                     x: middle.minX + 1, y: middle.minY + 73, width: middle.width - 2,
                     height: middle.height - 74))
@@ -282,18 +282,18 @@ struct FixedLayoutViewTests {
         #expect(chat.window == nil)
         #expect(f.bodies.released.isEmpty)
         let tabs = f.view.tabStrip.rootView.tabs
-        #expect(tabs.map(\.title) == ["alpha", "Settings"])
+        #expect(tabs.map(\.title) == ["alpha", "Daily update"])
         #expect(tabs.map(\.front) == [false, true])
         #expect(tabs.map { $0.close == nil } == [true, false])
-        // The chat tab brings the same body back, and Settings is kept in turn.
+        // The chat tab brings the same body back, and the Daily update is kept in turn.
         tabs[0].show()
         #expect(chat.isDescendant(of: f.view))
-        #expect(settings.window == nil)
+        #expect(daily.window == nil)
         #expect(f.bodies.made[one] == 1)
         #expect(f.bodies.released.isEmpty)
         // Closing the last tab lets go of its body and the strip goes.
         f.view.tabStrip.rootView.tabs[1].close?()
-        #expect(f.bodies.released == [.settings])
+        #expect(f.bodies.released == [.dailyUpdate])
         #expect(f.view.tabStrip.isHidden)
         #expect(!f.header.isHidden)
     }
@@ -314,11 +314,11 @@ struct FixedLayoutViewTests {
         #expect(body.isDescendant(of: f.view.middleBox))
         #expect(body.reports == [true])
         #expect(f.layout.layout.frame(of: module) == nil)
-        f.layout.apply(.open(.settings))
+        f.layout.apply(.open(.dailyUpdate))
         #expect(body.window == nil)
         #expect(body.reports == [true, false])
         let tabs = f.view.tabStrip.rootView.tabs
-        #expect(tabs.map(\.title) == [FixedTexts.chatTab, "Notes", "Settings"])
+        #expect(tabs.map(\.title) == [FixedTexts.chatTab, "Notes", "Daily update"])
         tabs[1].show()
         #expect(body.isDescendant(of: f.view.middleBox))
         #expect(body.reports == [true, false, true])
@@ -344,7 +344,7 @@ struct FixedLayoutViewTests {
         f.enter()
         f.layout.apply(.open(main))
         f.layout.apply(.open(inbox))
-        f.layout.apply(.open(.settings))
+        f.layout.apply(.open(.dailyUpdate))
         f.view.tabStrip.rootView.tabs[2].show()
         #expect(f.model.front == .panel(inbox))
         let bodies = try [main, inbox].map { try #require(f.bodies.views[$0]) }
@@ -358,7 +358,7 @@ struct FixedLayoutViewTests {
             #expect(f.bodies.made[panel] == 1)
         }
         #expect(f.layout.layout.topFrame?.active == inbox)
-        #expect(f.layout.layout.frame(of: .settings) != nil)
+        #expect(f.layout.layout.frame(of: .dailyUpdate) != nil)
         // Only the right column's bodies, which no frame holds, are let go.
         #expect(f.bodies.released == [PanelID.reviews, .usageHud, .serviceStatus].sorted())
     }
@@ -371,14 +371,14 @@ struct FixedLayoutViewTests {
         f.layout.apply(.open(one))
         f.enter()
         f.model.pick(s1)
-        f.layout.apply(.open(.settings))
-        let held = [one, .reviews, .usageHud, .serviceStatus, .settings].compactMap {
+        f.layout.apply(.open(.dailyUpdate))
+        let held = [one, .reviews, .usageHud, .serviceStatus, .dailyUpdate].compactMap {
             f.bodies.views[$0]
         }
         #expect(held.count == 5)
         f.view.tearDown()
         #expect(held.allSatisfy { !$0.isDescendant(of: f.view) })
-        #expect(f.bodies.released == [PanelID.usageHud, .serviceStatus, .settings].sorted())
+        #expect(f.bodies.released == [PanelID.usageHud, .serviceStatus, .dailyUpdate].sorted())
         // Out of the window, as in Panels, a change of the model asks for no body.
         f.view.removeFromSuperview()
         let made = f.bodies.made
@@ -446,7 +446,7 @@ struct FixedLayoutViewTests {
         #expect(f.view.subviews.last === dialogs)
         #expect(dialogs.frame == f.view.bounds)
         f.model.pick(s1)
-        f.layout.apply(.open(.settings))
+        f.layout.apply(.open(.dailyUpdate))
         #expect(f.view.subviews.last === dialogs)
         f.view.setFrameSize(NSSize(width: 1300, height: 820))
         #expect(dialogs.frame == f.view.bounds)
@@ -486,13 +486,13 @@ struct FixedLayoutViewTests {
                     x: middle.minX + 1, y: middle.minY + 45, width: middle.width - 2,
                     height: middle.height - 46))
         // With a tab open the chat's tab says Chat, and it brings the text back.
-        f.layout.apply(.open(.settings))
+        f.layout.apply(.open(.dailyUpdate))
         #expect(f.view.emptyMiddle.isHidden)
         let chatTab = try #require(f.view.tabStrip.rootView.tabs.first)
         #expect(chatTab.title == FixedTexts.chatTab)
         chatTab.show()
         #expect(!f.view.emptyMiddle.isHidden)
-        #expect(try #require(f.bodies.views[.settings]).window == nil)
+        #expect(try #require(f.bodies.views[.dailyUpdate]).window == nil)
     }
 
     // A part that comes after the start gives a new body (PanelBodiesHub.add). Fixed drops its
@@ -503,7 +503,7 @@ struct FixedLayoutViewTests {
         f.enter()
         let old = try #require(f.bodies.views[.reviews])
         f.bodies.replaceBody(of: .reviews)
-        f.view.reloadBodies([.reviews, .settings])
+        f.view.reloadBodies([.reviews, .dailyUpdate])
         let new = try #require(f.bodies.views[.reviews])
         #expect(new !== old)
         #expect(old.superview == nil)

@@ -156,6 +156,18 @@ struct AttachAppTests {
         #expect(r.terminalOf("aaaaaaaa-1111") == warp)
     }
 
+    // A client in tmux gives no app, but the session is open in a terminal all the same.
+    @Test func aClientWithNoAppStillHasTheSessionOpen() {
+        var r = running()
+        let changed = r.applyAttachClients([clientOf(.idStart("aaaaaaaa"), app: nil)])
+        #expect(changed)
+        #expect(r.row("aaaaaaaa-1111")?.inTerminal == true)
+        #expect(r.row("aaaaaaaa-1111")?.terminalApp == nil)
+        #expect(r.row("bbbbbbbb-2222")?.inTerminal == false)
+        r.applyAttachClients([])
+        #expect(r.row("aaaaaaaa-1111")?.inTerminal == false)
+    }
+
     @Test func aScanWithNoClientRemovesTheApp() {
         var r = running()
         r.applyAttachClients([clientOf(.idStart("aaaaaaaa"))])

@@ -4,7 +4,7 @@ import Testing
 
 @testable import BifrostReviews
 
-// The rows of both tabs from a real poll answer (Fixtures/poll-basic.json), and the To review rows
+// The rows of both tabs from a real poll answer (Fixtures/poll-basic.json), and the For review rows
 // that stay while their PR has an approval progress.
 
 private typealias R = Rows
@@ -46,7 +46,7 @@ struct ReviewRowTests {
         #expect(mine[1].mineState?.status == .approved)
         #expect(mine[1].reviewers == [Reviewer(name: "user-f", tone: .green)])
         // Its CI passed, so it shows the green tick.
-        #expect(mine[1].notes.isEmpty && mine[1].tag?.tip == "CI passed.")
+        #expect(mine[1].notes.isEmpty && mine[1].tag?.tip == "The checks passed.")
     }
 
     // A held row that the new rows drop stays at its old place, or at the end. A held row that

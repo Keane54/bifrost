@@ -94,6 +94,8 @@ struct Page<Node: Decodable>: Decodable {
     var items: [Lenient<Node>] = []
     // True when the page info says that GitHub has more items.
     var isCut = false
+    // True when the ones it doesn't have came before these.
+    var lacksFirst = false
     // False when nodes is missing, null or not a list.
     var readNodes = false
     // False when pageInfo is missing, null or has no readable hasNextPage or hasPreviousPage.
@@ -110,6 +112,7 @@ struct Page<Node: Decodable>: Decodable {
         let info = try? container.decode(Info.self, forKey: .pageInfo)
         readInfo = info?.hasNextPage != nil || info?.hasPreviousPage != nil
         isCut = info?.hasNextPage == true || info?.hasPreviousPage == true
+        lacksFirst = info?.hasPreviousPage == true
     }
 
     var nodes: [Node] { items.compactMap(\.decoded) }
@@ -202,17 +205,22 @@ struct CheckWire: Decodable {
         }
         struct Run: Decodable {
             var databaseId: Int?
+            var createdAt: String?
 
             init(from decoder: any Decoder) throws {
-                databaseId = try decoder.container(keyedBy: AnyKey.self).lenient("databaseId")
+                let fields = try decoder.container(keyedBy: AnyKey.self)
+                databaseId = fields.lenient("databaseId")
+                createdAt = fields.lenient("createdAt")
             }
         }
         var app: App?
+        var createdAt: String?
         var workflowRun: Run?
 
         init(from decoder: any Decoder) throws {
             let fields = try decoder.container(keyedBy: AnyKey.self)
             app = fields.lenient("app")
+            createdAt = fields.lenient("createdAt")
             workflowRun = fields.lenient("workflowRun")
         }
     }
@@ -222,12 +230,16 @@ struct CheckWire: Decodable {
     var status: String?
     var conclusion: String?
     var databaseId: Int?
+    // Only in the second list of the open PR (PullRequestWire.required).
+    var isRequired: Bool?
     var detailsUrl: String?
+    var startedAt: String?
     var checkSuite: Suite?
     // A commit status.
     var context: String?
     var state: String?
     var targetUrl: String?
+    var createdAt: String?
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: AnyKey.self)
@@ -236,11 +248,14 @@ struct CheckWire: Decodable {
         status = fields.lenient("status")
         conclusion = fields.lenient("conclusion")
         databaseId = fields.lenient("databaseId")
+        isRequired = fields.lenient("isRequired")
         detailsUrl = fields.lenient("detailsUrl")
+        startedAt = fields.lenient("startedAt")
         checkSuite = fields.lenient("checkSuite")
         context = fields.lenient("context")
         state = fields.lenient("state")
         targetUrl = fields.lenient("targetUrl")
+        createdAt = fields.lenient("createdAt")
     }
 }
 
@@ -275,6 +290,15 @@ struct HeadCommitWire: Decodable {
         let key = AnyKey(stringValue: "statusCheckRollup")
         let isNull = (try? fields.decodeNil(forKey: key)) == true
         rollup = isNull ? .absent : Rollup(state: statusCheckRollup?.state)
+    }
+}
+
+// An event of the timeline that Bifrost only needs the time of.
+struct EventTimeWire: Decodable {
+    var createdAt: String?
+
+    init(from decoder: any Decoder) throws {
+        createdAt = try decoder.container(keyedBy: AnyKey.self).lenient("createdAt")
     }
 }
 
@@ -322,12 +346,19 @@ struct PullRequestWire: Decodable {
     var reviewThreads: Page<ThreadWire>?
     var comments: Page<CommentWire>?
     var commits: Commits?
+    // The same checks once more, with only whether each is required (OpenPRReader.required). The
+    // poll doesn't ask for it.
+    var required: Commits?
     var headRefName: String?
     var headRefOid: String?
     var baseRefName: String?
     var baseRefOid: String?
     var isCrossRepository: Bool?
     var mergeable: String?
+    var potentialMergeCommit: HeadCommitWire?
+    // True when GitHub gave null for the test merge, and not when it left the field out.
+    var hasNoTestMerge = false
+    var retarget: Page<EventTimeWire>?
     var mergeStateStatus: String?
     var baseRepository: MergeSettingsWire?
     // Only a PR of the reviewed and closed searches reads these.
@@ -358,12 +389,17 @@ struct PullRequestWire: Decodable {
         reviewThreads = fields.lenient("reviewThreads")
         comments = fields.lenient("comments")
         commits = fields.lenient("commits")
+        required = fields.lenient("required")
         headRefName = fields.lenient("headRefName")
         headRefOid = fields.lenient("headRefOid")
         baseRefName = fields.lenient("baseRefName")
         baseRefOid = fields.lenient("baseRefOid")
         isCrossRepository = fields.lenient("isCrossRepository")
         mergeable = fields.lenient("mergeable")
+        potentialMergeCommit = fields.lenient("potentialMergeCommit")
+        let testMerge = AnyKey(stringValue: "potentialMergeCommit")
+        hasNoTestMerge = (try? fields.decodeNil(forKey: testMerge)) == true
+        retarget = fields.lenient("retarget")
         mergeStateStatus = fields.lenient("mergeStateStatus")
         baseRepository = fields.lenient("baseRepository")
         state = fields.lenient("state")
@@ -406,7 +442,7 @@ extension PullRequestWire {
             return counts ? at : nil
         }.max()
 
-        // A To review PR does not ask for the reviews, the threads or the comments.
+        // A For review PR does not ask for the reviews, the threads or the comments.
         let mine = !isToReview
         var threadList: [PRThread] = [], threadCut = reviewThreads.mayLack(asked: mine)
         for node in reviewThreads?.nodes ?? [] {
@@ -425,8 +461,11 @@ extension PullRequestWire {
         let opinions = latestOpinionatedReviews?.nodes ?? []
         let headSHA = headRefOid ?? ""
         let headChecks = self.headChecks(&faults)
+        let ci = CIState(
+            rollup: head?.statusCheckRollup?.state, commit: head?.oid, head: headSHA
+        )?.with(headChecks.testMerge)
         // A PR of the user with no draft flag reads as a draft, so it never shows the Merge button.
-        // A To review PR doesn't use the flag.
+        // A For review PR doesn't use the flag.
         if mine && isDraft == nil { faults.add(.isDraft) }
         if mine {
             if baseRefOid == nil { faults.add(.baseRefOid) }
@@ -446,10 +485,11 @@ extension PullRequestWire {
             decisions: isToReview ? [] : opinions.compactMap(\.review),
             threads: threadList, comments: (comments?.nodes ?? []).compactMap(\.comment),
             // The rollup state counts the checks that the query does not read. A failed rollup
-            // with no failed check in the first page gives one failed check.
-            failedChecks: max(headChecks.checks.count(where: \.isFailed), rollupFailed ? 1 : 0),
-            ci: CIState(
-                rollup: head?.statusCheckRollup?.state, commit: head?.oid, head: headSHA),
+            // with no failed check in the first page gives one failed check, and so does a test
+            // merge that failed.
+            failedChecks: max(
+                headChecks.checks.count(where: \.isFailed), rollupFailed || ci == .failing ? 1 : 0),
+            ci: ci,
             checks: headChecks, headRef: headRefName ?? "", headSHA: headSHA,
             baseRef: baseRefName ?? "", baseSHA: baseRefOid ?? "",
             mergeable: mine ? mergeState(&faults) : nil,
@@ -514,14 +554,14 @@ extension PullRequestWire {
             case "CLOSED": .closed
             default: nil
             }
+        let commits = recentCommits?.nodes?.map { $0.decoded?.commit?.oid }
         return ReviewedPR(
             key: key, title: title ?? "", author: author?.login ?? "ghost",
             updatedAt: Self.date(updatedAt) ?? Self.never, closure: closure,
             closedAt: closure == nil ? nil : Self.date(mergedAt) ?? Self.date(closedAt),
             yours: yours,
-            since: CommitsSince(
-                after: yours, head: headRefOid,
-                commits: recentCommits?.nodes?.map { $0.decoded?.commit?.oid }))
+            since: CommitsSince(after: yours, head: headRefOid, commits: commits),
+            target: PRTarget(baseRefName, baseRefOid), head: headRefOid, recentCommits: commits)
     }
 
     // The merge state, or nil when GitHub gave none or a value that Bifrost does not know.
@@ -558,19 +598,49 @@ extension PullRequestWire {
             unread = unread || !contexts.readNodes || !contexts.readInfo
         }
         var list: [HeadCheck] = []
+        let needs = self.needs
         for item in rollup?.contexts?.items ?? [] {
-            guard let check = item.decoded?.check(&faults) else {
+            guard var check = item.decoded?.check(&faults) else {
                 faults.add(.checkNode)
                 unread = true
                 continue
             }
+            check.need = item.decoded?.key.flatMap { needs[$0] } ?? .notKnown
             list.append(check)
         }
         let head = headRefOid ?? ""
         return HeadChecks(
             rollup: commit?.rollup ?? .unread, checks: list,
             cut: unread || (rollup?.contexts?.isCut ?? false),
-            onHead: !head.isEmpty && commit?.oid == head)
+            onHead: !head.isEmpty && commit?.oid == head, testMerge: testMerge,
+            targetChanged: (retarget?.nodes ?? []).compactMap { Self.date($0.createdAt) }.max())
+    }
+
+    // What GitHub says of each check in the second list. One that isn't in there isn't known.
+    private var needs: [CheckWire.Key: CheckNeed] {
+        let checks = required?.nodes?.first?.decoded?.commit?.statusCheckRollup?.contexts?.items
+        var needs: [CheckWire.Key: CheckNeed] = [:]
+        for check in (checks ?? []).compactMap(\.decoded) {
+            guard let key = check.key, let isRequired = check.isRequired else { continue }
+            needs[key] = isRequired ? .required : .notRequired
+        }
+        return needs
+    }
+
+    // The test merge, by GitHub's own word on whether the PR merges (mergeable). While that's
+    // unknown, a commit that's still listed can be the one for the old head or the old target, so
+    // it doesn't count. No commit only means there's none once GitHub has settled the merge.
+    private var testMerge: TestMerge {
+        switch mergeable.flatMap(Mergeable.init(rawValue:)) {
+        case .unknown: .beingMade
+        case .mergeable, .conflicting:
+            if let commit = potentialMergeCommit {
+                .made(commit.rollup)
+            } else {
+                hasNoTestMerge ? .none : .unread
+            }
+        case nil: .unread
+        }
     }
 
     private static let failedStates: Set<String> = ["FAILURE", "ERROR"]
@@ -597,6 +667,17 @@ extension CheckWire {
     // The app of the check runs of GitHub Actions.
     static let actionsApp = "github-actions"
 
+    // What tells a check from the others of its commit. Two check runs can have the same name.
+    enum Key: Hashable { case run(Int), status(String) }
+
+    var key: Key? {
+        switch typename {
+        case "CheckRun": databaseId.map(Key.run)
+        case "StatusContext": context.map(Key.status)
+        default: nil
+        }
+    }
+
     // The check, or nil for a node of another type. A failed check run or a failed status is
     // failed, also when the check is optional. A field that GitHub always gives and that reads as
     // missing goes to faults.
@@ -606,12 +687,15 @@ extension CheckWire {
             if name == nil { faults.add(.checkRunName) }
             return HeadCheck(
                 name: name ?? "", outcome: runOutcome(&faults), source: runSource(&faults),
-                url: Self.address(detailsUrl))
+                url: Self.address(detailsUrl),
+                began: PullRequestWire.date(
+                    checkSuite?.workflowRun?.createdAt ?? startedAt ?? checkSuite?.createdAt),
+                passedAs: passedAs)
         case "StatusContext":
             if context == nil { faults.add(.statusContext) }
             return HeadCheck(
                 name: context ?? "", outcome: statusOutcome(&faults), source: .status,
-                url: Self.address(targetUrl))
+                url: Self.address(targetUrl), began: PullRequestWire.date(createdAt))
         default:
             return nil
         }
@@ -631,6 +715,14 @@ extension CheckWire {
         case "FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED":
             return .failed(conclusion)
         default: return .other
+        }
+    }
+
+    private var passedAs: PassedAs? {
+        switch conclusion {
+        case "SKIPPED": .skipped
+        case "NEUTRAL": .neutral
+        default: nil
         }
     }
 
@@ -716,6 +808,7 @@ package enum WireFault: String, Sendable, Comparable, CaseIterable {
     case runID = "CheckRun.checkSuite.workflowRun.databaseId"
     case statusContext = "StatusContext.context"
     case statusState = "StatusContext.state"
+    case isRequired = "required.contexts.nodes.isRequired"
     // The issues that a PR closes, in the read of a review round: the list, a node that is not an
     // issue (no number), and a field of an issue that is missing or not a text.
     case closingIssues = "closingIssuesReferences"
@@ -799,11 +892,12 @@ extension ThreadWire {
     // nil when the thread has no valid ID. A bad comment of the thread is left out.
     var thread: PRThread? {
         guard let id = id.flatMap(NodeID.init) else { return nil }
-        let first = comments?.nodes.first
+        let lacksFirst = comments?.lacksFirst ?? false
+        let first = lacksFirst ? nil : comments?.nodes.first
         return PRThread(
             id: id, resolved: isResolved, path: path ?? "", line: line,
             reviewID: first?.pullRequestReview?.id.flatMap(NodeID.init),
             comments: (comments?.nodes ?? []).compactMap(\.comment),
-            commentsCut: comments?.mayLack ?? true)
+            commentsCut: comments?.mayLack ?? true, lacksFirst: lacksFirst)
     }
 }

@@ -1,4 +1,4 @@
-// The state of the key recorder of Settings > Keys (docs/behaviour/keys.md, "Changing a key").
+// The state of the key recorder of Settings > Keyboard (docs/behaviour/keys.md, "Changing a key").
 import BifrostTestSupport
 import Testing
 

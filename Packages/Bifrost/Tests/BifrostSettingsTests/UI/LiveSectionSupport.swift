@@ -11,7 +11,7 @@ import Testing
 @testable import BifrostLive
 @testable import BifrostSettings
 
-// The parts of the tests of Settings > Live details and Settings > Skills: the real Live details
+// The parts of the tests of Live details in Settings and Skills in Settings: the real Live details
 // control and the real skills control in a test home in a short temporary folder, each with a
 // runner of its plugin commands that runs no program. The shared paths are the paths of the test
 // home, so the mod goes to <test home>/.bifrost/mod and the server listens on

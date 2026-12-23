@@ -101,7 +101,7 @@ private let kindRows: [([String: JSONValue], LiveEvent?)] = [
         state(.turnAborted, message: "1\n2")
     ),
     (["answer": "A", "kind": "turn.complete", "reason": "error"], state(.stopFailure)),
-    (["error": "boom", "kind": "stop.failure"], state(.stopFailure)),
+    (["error": "boom", "kind": "stop.failure"], state(.stopFailure, reason: "boom")),
     (["kind": "stop.failure"], state(.stopFailure)),
     (usageFields, .usage(sessionId: S, at: 1000, fullUsage)),
     (["kind": "usage"], .usage(sessionId: S, at: 1000, LiveUsage())),

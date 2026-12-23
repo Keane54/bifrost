@@ -192,9 +192,9 @@ final class NoticeText: NSTextField {
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 }
 
-// The button of the notice: the panel edge colour as the border, the text colour, the hover
-// colour under the pointer and the cyan tint during a press.
-final class NoticeButton: NSButton {
+// The button of the notice, and of a chat whose connection ended: the panel edge colour as the
+// border, the text colour, the hover colour under the pointer and the cyan tint during a press.
+package final class NoticeButton: NSButton {
     // The hover colour: white at 5 %.
     static let hoverColour = TokenColour.rgb(255, 255, 255, alpha: 0.05).cgColor
 
@@ -206,7 +206,7 @@ final class NoticeButton: NSButton {
     private var height: CGFloat = 20
     private var textFont = NSFont.systemFont(ofSize: 12)
 
-    init() {
+    package init() {
         super.init(frame: .zero)
         isBordered = false
         wantsLayer = true
@@ -221,12 +221,14 @@ final class NoticeButton: NSButton {
     required init?(coder: NSCoder) { nil }
 
     // The width of the text and its inset at each side, and the height of the button.
-    override var intrinsicContentSize: NSSize {
+    package override var intrinsicContentSize: NSSize {
         let text = (title as NSString).size(withAttributes: [.font: textFont]).width.rounded(.up)
         return NSSize(width: text + textInset * 2, height: height)
     }
 
-    func setTitle(_ text: String, font: NSFont, textInset: CGFloat, height: CGFloat) {
+    package func setTitle(
+        _ text: String, font: NSFont, textInset: CGFloat, height: CGFloat
+    ) {
         textFont = font
         self.textInset = textInset
         self.height = height
@@ -238,20 +240,20 @@ final class NoticeButton: NSButton {
     }
 
     // The look of the state: the cyan tint during a press, the hover colour under the pointer.
-    override var wantsUpdateLayer: Bool { true }
+    package override var wantsUpdateLayer: Bool { true }
 
-    override func updateLayer() {
+    package override func updateLayer() {
         layer?.borderWidth = 1
         layer?.borderColor = ThemeTokens.panelEdge.cgColor
         layer?.backgroundColor =
             isHighlighted ? TitleButton.pressColour : hovered ? Self.hoverColour : nil
     }
 
-    override func mouseEntered(with event: NSEvent) {
+    package override func mouseEntered(with event: NSEvent) {
         hovered = true
     }
 
-    override func mouseExited(with event: NSEvent) {
+    package override func mouseExited(with event: NSEvent) {
         hovered = false
     }
 }

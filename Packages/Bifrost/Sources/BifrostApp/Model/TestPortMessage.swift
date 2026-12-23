@@ -31,7 +31,7 @@
 //   object, the one raw value of a request. Each field is a field of settings.json with its new
 //   value. The change checks the fields (SettingsPatch), so the parse keeps each field and value.
 // - {"op":"live","action":"install" | "enable" | "disable" | "uninstall"} and the same with
-//   "op":"skills": run the action of Settings > Live details or of Settings > Skills, as its
+//   "op":"skills": run the action of Live details in Settings or of Skills in Settings, as its
 //   button does (LiveAction).
 // - {"op":"resume","session":"<session ID>"}: run the session command Resume on the row of the
 //   session, as the Resume action does.
@@ -50,7 +50,7 @@
 //   through the session input, as the send box does. The text has at least one character. The
 //   answer comes at the end of the send.
 // - {"op":"releaseNotes"}: open the release notes dialog, as the Release notes button of
-//   Settings > Updates does.
+//   Updates in Settings does.
 // - {"op":"daily","action":"refresh"}: run the drafts of the Daily update, as Refresh does. The
 //   answer comes at once, and the state shows the run and its result.
 // - {"op":"daily","action":"mark-sent","area":"<area ID>"}: mark the area as sent, as Mark as
@@ -60,9 +60,14 @@
 //   key is "Owner/Repo#n" (PRKey.text). The answer comes at once, and the state shows the result.
 // - {"op":"quit"}: quit the app after the answer.
 //
+// This one also needs a test home (needsTestHome):
+// - {"op":"review-window","pr":"<PR key>","tab":"overview" | "files" | "checks"}: open the review
+//   window at that pull request and that tab. The answer comes at once, and the state's
+//   reviewWindow says what the window shows, once it isn't loading any more.
+//
 // These drive the Marketplace screenshot copy, and only a test home takes them (needsTestHome):
-// - {"op":"settings-section","section":"<section ID>"}: open Settings at that section
-//   (SettingsSection), as a click on its tab does.
+// - {"op":"settings-section","section":"<section ID>"}: open Settings at that page
+//   (SettingsPage).
 // - {"op":"window-size","w":<n>,"h":<n>}: make the window n by n points, as long as that fits
 //   on its screen. Each is a whole number, at least the window's own minimum.
 // - {"op":"frame","panel":"<panel ID>","x":<n>,"y":<n>,"w":<n>,"h":<n>}: move and size the
@@ -99,7 +104,7 @@ public enum TestPortRequest: Sendable, Equatable {
     case resume(String)
     case action(TestAction)
     case send(SessionID, text: String)
-    // Open the release notes dialog, as the Release notes button of Settings > Updates does.
+    // Open the release notes dialog, as the Release notes button of Updates in Settings does.
     case releaseNotes
     // An action of the Daily update panel.
     case daily(TestDailyAction)
@@ -115,12 +120,17 @@ public enum TestPortRequest: Sendable, Equatable {
     case moduleInstall(String)
     case heimdall(TestHeimdallAction)
     case slack(TestSlackAction)
+    // The review window at a pull request and a tab. The PR is the text of a PR key, and the tab
+    // the name of a ReviewSection.
+    case reviewWindow(pr: String, tab: String)
 
-    // The requests that drive Slack, Heimdall's panel and the window for the screenshot copy,
-    // which only a test home takes, as they reach the real Slack and change what the user sees.
+    // The requests that drive Slack, Heimdall's panel and the windows, which only a test home
+    // takes, as they reach the real Slack and change what the user sees.
     public var needsTestHome: Bool {
         switch self {
-        case .settingsSection, .windowSize, .frame, .moduleInstall, .heimdall, .slack: true
+        case .settingsSection, .windowSize, .frame, .moduleInstall, .heimdall, .slack,
+            .reviewWindow:
+            true
         default: false
         }
     }
@@ -158,7 +168,7 @@ private enum Field: String, CodingKey {
     case op, panel, text, key, ms, plan, chats, name, sort, patch, action, session
     case blur, background, list, minimised, streaming, metal, scrollback
     case id, confirm, folder, area, pr
-    case section, w, h, x, y, names
+    case section, w, h, x, y, names, tab
 }
 
 // The run of an action of the test port: a session action on a session, or a global action, with
@@ -202,7 +212,7 @@ extension TestPortRequest: Decodable {
         case state, open, overview, type, key, hold, bench, quit, setting, live, skills, resume
         case action, send, releaseNotes, daily, reviews, frame, heimdall, slack
         case settingsSection = "settings-section", windowSize = "window-size"
-        case moduleInstall = "module-install"
+        case moduleInstall = "module-install", reviewWindow = "review-window"
 
         // The fields that the form must have, and the fields that it can have.
         var fields: (required: Set<Field>, optional: Set<Field>) {
@@ -223,6 +233,7 @@ extension TestPortRequest: Decodable {
             case .moduleInstall: ([.op, .folder], [])
             case .heimdall: ([.op, .action], [.names])
             case .slack: ([.op, .action], [])
+            case .reviewWindow: ([.op, .pr, .tab], [])
             case .type: ([.op, .text], [])
             case .key: ([.op, .key], [])
             case .hold: ([.op, .key, .ms], [])
@@ -320,7 +331,7 @@ extension TestPortRequest: Decodable {
             self = .reviews(action, pr: pr.text)
         case .settingsSection:
             let id = try fields.decode(String.self, forKey: .section)
-            guard SettingsSection(rawValue: id) != nil else { throw Self.bad(fields, "a section") }
+            guard SettingsPage(rawValue: id) != nil else { throw Self.bad(fields, "a section") }
             self = .settingsSection(id)
         case .windowSize:
             let width = try fields.decode(Int.self, forKey: .w)
@@ -347,6 +358,12 @@ extension TestPortRequest: Decodable {
                 throw Self.bad(fields, "connect or disconnect")
             }
             self = .slack(action)
+        case .reviewWindow:
+            let tab = try fields.decode(String.self, forKey: .tab)
+            guard let pr = PRKey(text: try fields.decode(String.self, forKey: .pr)),
+                ReviewSection.allCases.contains(where: { "\($0)" == tab })
+            else { throw Self.bad(fields, "the key of a pull request and a tab") }
+            self = .reviewWindow(pr: pr.text, tab: tab)
         }
     }
 
@@ -708,7 +725,7 @@ package enum TestPortMessage {
         return ["bars": .array(bars), "source": .string(source)]
     }
 
-    // The Reviews panel: each row of To review, then of My PRs, with its PR key, its tab, its
+    // The Reviews panel: each row of For review, then of My PRs, with its PR key, its tab, its
     // flash, whether it is paused, the text at the right of line 2 ("" for a new request, which
     // shows its buttons, and "merge" for a row that shows the Merge button in its place) and,
     // while a round of the PR runs, the step of the round; the consent of

@@ -1,0 +1,744 @@
+// Everything you write in the review window (docs/behaviour/review-window.md, "Writing"): comments,
+// replies and ticks to resolve, and where each stands in the code.
+// - It has no text of its own. Each letter goes into your draft in the pull request's file, so
+//   whatever closes a box, there's nothing in it to lose. A box is only open or shut.
+// - Nothing here goes to GitHub, apart from Reopen, which is switched off.
+import BifrostFoundation
+import BifrostReviews
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+package final class ReviewWriting {
+    package struct Refused: Equatable {
+        package var place: FindingPlace
+        package var why: WritingText.Refusal
+    }
+
+    @ObservationIgnored private let links: ReviewPageLinks
+    @ObservationIgnored private let files: FilesPage
+    @ObservationIgnored private let facts: PRFacts
+
+    // What stands between the lines of the code, in its order.
+    package private(set) var cards: [CardPlace] = []
+    // A box stands where the bar about the selection would be. It's kept and not worked out by the
+    // view, as that would then draw the code again with every letter.
+    package private(set) var hidesBar = false
+    // The lines the open boxes are about, kept for the same reason.
+    package private(set) var picked: [FindingPlace] = []
+    // The line you wanted to comment on that takes none.
+    package private(set) var refused: Refused?
+    // The box that takes the keyboard as soon as it's there. Until then a letter is nobody's.
+    package private(set) var focus: UUID?
+    private var open: Set<UUID> = []
+    // What a finished text said when you opened it again. While it still says that it's finished.
+    @ObservationIgnored private var before: [UUID: String] = [:]
+    // The comparison your draft was last moved to.
+    private var movedTo: UUID?
+    package private(set) var isMoving = false
+    package private(set) var moveProblem: String?
+    package private(set) var reopening: NodeID?
+    // Something to say about a conversation, under it.
+    package private(set) var says: [NodeID: String] = [:]
+
+    // Where the conversations are in the version that's up. After a push GitHub gives the lines of
+    // the new one, and nothing may move while you still read the old.
+    @ObservationIgnored private var known: (head: CommitID, places: [NodeID: CardPlace])?
+    @ObservationIgnored private var follow: Task<Void, Never>?
+    @ObservationIgnored private var followTicks: Task<Void, Never>?
+    // The work that runs. A test waits for it.
+    @ObservationIgnored package private(set) var moving: Task<Void, Never>?
+    @ObservationIgnored package private(set) var reopens: Task<Void, Never>?
+    // Gives the keyboard back, once a box is done with it.
+    @ObservationIgnored var leave: () -> Void = {}
+    // Something else stands under that line already.
+    @ObservationIgnored var isCovered: (FindingPlace) -> Bool = { _ in false }
+
+    init(links: ReviewPageLinks, files: FilesPage, facts: PRFacts) {
+        self.links = links
+        self.files = files
+        self.facts = facts
+        files.onPressed = { [weak self] in self?.comment(on: $0) }
+        files.onMoved = { [weak self] in self?.moved() }
+        // GitHub, another comparison and the sheet change what's to be shown as well.
+        let changes = Observations { [weak self] in self?.placed() ?? [] }
+        follow = Task { [weak self] in
+            for await cards in changes { self?.take(cards) }
+        }
+        let lost = Observations { [weak self] in self?.lostTicks ?? [] }
+        followTicks = Task { [weak self] in
+            for await gone in lost where !gone.isEmpty {
+                self?.change { $0.resolves.removeAll { gone.contains($0.conversation) } }
+            }
+        }
+    }
+
+    isolated deinit {
+        follow?.cancel()
+        followTicks?.cancel()
+    }
+
+    // MARK: - The draft
+
+    private var saved: SavedReview { files.pr.map(links.saved) ?? SavedReview() }
+    package var draft: ReviewDraft { saved.draft }
+    package var trouble: DraftTrouble? { files.pr.flatMap(links.draftTrouble) }
+
+    package func note(_ id: UUID) -> DraftNote? { draft.comments.first { $0.id == id } }
+    package func reply(in conversation: NodeID) -> DraftReply? {
+        draft.replies.first { $0.conversation == conversation }
+    }
+    package func isTicked(_ conversation: NodeID) -> Bool {
+        draft.resolves.contains { $0.conversation == conversation }
+    }
+    // You've said something to it or ticked it, and Bifrost keeps what was newest there for that.
+    // So it's shown whole from then on, or that would be something you haven't seen.
+    package func isAnswering(_ conversation: NodeID) -> Bool {
+        reply(in: conversation) != nil || isTicked(conversation) || isEditing(in: conversation)
+    }
+
+    // You're changing something you've sent there (SentComments).
+    private func isEditing(in conversation: NodeID) -> Bool {
+        let edited = saved.edits.map(\.comment)
+        guard !edited.isEmpty, let thread = thread(conversation) else { return false }
+        return thread.thread.comments.contains { edited.contains($0.id) }
+    }
+
+    // Replies to conversations that GitHub doesn't have any more. While it gives only a part of
+    // them, nobody can tell.
+    package var lostReplies: [DraftReply] {
+        guard let talk = facts.talk?.value, !talk.truncated else { return [] }
+        let there = Set(talk.threads.map(\.thread.id))
+        return draft.replies.filter { !there.contains($0.conversation) }
+    }
+
+    // Ticks of conversations that GitHub doesn't have any more. There's nothing left to resolve and
+    // nowhere to untick them, and one would hold the whole submission.
+    private var lostTicks: [NodeID] {
+        guard let talk = facts.talk?.value, !talk.truncated, talk.key == files.pr else { return [] }
+        let there = Set(talk.threads.map(\.thread.id))
+        return draft.resolves.map(\.conversation).filter {
+            !there.contains($0) && !isLocked($0)
+        }
+    }
+
+    package func thread(_ id: NodeID) -> FullThread? {
+        facts.talk?.value?.threads.first { $0.thread.id == id }
+    }
+
+    package func isOpen(_ id: UUID) -> Bool { open.contains(id) }
+
+    // A part of a submission that isn't done yet stays as it was sent.
+    package func isLocked(_ id: UUID) -> Bool {
+        sent.contains {
+            switch $0 {
+            case .review(let review): review.notes.contains(id)
+            case .reply(let reply): reply.draft == id
+            default: false
+            }
+        }
+    }
+    package func isLocked(_ conversation: NodeID) -> Bool {
+        sent.contains {
+            if case .resolve(let tick) = $0 { tick.conversation == conversation } else { false }
+        }
+    }
+    private var sent: [Submission.Operation.Content] {
+        guard let submission = saved.submission, submission.isOpen else { return [] }
+        return submission.operations.compactMap(\.content)
+    }
+
+    private func change(_ body: (inout ReviewDraft) -> Void) {
+        guard let pr = files.pr else { return }
+        links.type(pr) { $0.changeDraft(body) }
+        take(placed())
+        moved()
+    }
+
+    // MARK: - The pull request
+
+    // You go to another pull request, or close the window. Boxes with nothing in them go, and the
+    // others are as you left them when you come back.
+    func left() {
+        focus = nil
+        let empty =
+            draft.comments.filter { $0.text.trimmed().isEmpty }.map(\.id)
+            + draft.replies.filter { $0.text.trimmed().isEmpty }.map(\.id)
+        guard !empty.isEmpty else { return }
+        open.subtract(empty)
+        change { draft in
+            draft.comments.removeAll { empty.contains($0.id) }
+            draft.replies.removeAll { empty.contains($0.id) }
+        }
+    }
+
+    func opened() {
+        moving?.cancel()
+        reopens?.cancel()
+        isMoving = false
+        reopening = nil
+        refused = nil
+        movedTo = nil
+        moveProblem = nil
+        says = [:]
+        // An empty one is left when Bifrost quit with it open.
+        left()
+        take(placed())
+        moved()
+    }
+
+    // A private note's box takes its turn for the keyboard here too, as only one can have it.
+    func giveFocus(_ id: UUID) { focus = id }
+
+    // Nothing waits for the keyboard any more.
+    package func dropFocus() { if focus != nil { focus = nil } }
+
+    // The box has the keyboard.
+    package func tookFocus(_ id: UUID) { if focus == id { focus = nil } }
+
+    // The line you're on is another one, or what stands under it is.
+    func moved() {
+        let place = files.reading.currentLine.map(plain)
+        let hides =
+            place.map { place in
+                isCovered(place)
+                    || draft.comments.contains { open.contains($0.id) && $0.anchor.place == place }
+            } ?? false
+        if hides != hidesBar { hidesBar = hides }
+        let about = draft.comments.filter { open.contains($0.id) && isPlaced($0) }
+            .map(\.anchor.place)
+        if about != picked { picked = about }
+    }
+
+    // MARK: - A comment
+
+    // The line a key acts on. In a folded file the caret waits at the header, and a box there would
+    // be out of sight.
+    var current: FindingPlace? {
+        files.reading.currentLine.flatMap { files.file($0.path)?.folded == false ? $0 : nil }
+    }
+
+    // C, or the bar at the selection.
+    package func comment() {
+        // Out of sight, the first press only shows where you are.
+        guard let place = current else { return files.goToCaret() }
+        comment(on: place)
+    }
+
+    package func comment(on place: FindingPlace) {
+        guard files.comparison != nil else { return }
+        // One you haven't finished there goes on.
+        if let note = draft.comments.first(where: {
+            !$0.finished && $0.anchor.place == plain(place) && isPlaced($0)
+        }) {
+            files.bringUp(place)
+            return edit(note.id)
+        }
+        if let why = refusal(place) {
+            return refuse(Refused(place: place, why: why))
+        }
+        guard let anchor = anchor(place) else { return }
+        refused = nil
+        let note = DraftNote(anchor: anchor, text: "", finished: false)
+        open.insert(note.id)
+        focus = note.id
+        change { $0.comments.append(note) }
+        files.bringUp(place)
+    }
+
+    // A finding of the agent becomes a comment of yours. It's finished, as that's what you asked
+    // for, and you can still edit it.
+    func add(_ anchor: Anchor, _ text: String, finding: String) {
+        guard !draft.comments.contains(where: { $0.finding == finding }) else { return }
+        change {
+            $0.comments.append(
+                DraftNote(anchor: anchor, text: text, finished: true, finding: finding))
+        }
+    }
+
+    // A fix goes into your draft, with an answer in each conversation it's for and its Resolve
+    // ticked. One you've written there already is the answer then, and one that waited for the fix
+    // is finished again.
+    func add(_ fix: DraftFix, answering conversations: [NodeID]) {
+        let locked = Set(draft.replies.map(\.id).filter(isLocked))
+        let ticks = Set(
+            conversations.filter { canResolve($0) && !isLocked($0) && !isTicked($0) })
+        change { draft in
+            draft.include(fix)
+            for conversation in conversations {
+                guard let thread = thread(conversation), let seen = newest(conversation) else {
+                    continue
+                }
+                if ticks.contains(conversation) {
+                    draft.resolves.append(
+                        ResolveTick(conversation: conversation, lastSeen: seen, fix: fix.id))
+                }
+                guard
+                    let at = draft.replies.firstIndex(where: { $0.conversation == conversation })
+                else {
+                    guard thread.viewerCanReply else { continue }
+                    draft.replies.append(
+                        DraftReply(
+                            conversation: conversation, lastSeen: seen, text: FixText.reply,
+                            finished: true, fix: fix.id))
+                    continue
+                }
+                let reply = draft.replies[at]
+                if locked.contains(reply.id) { continue }
+                if reply.fix == fix.id, !open.contains(reply.id), !reply.text.trimmed().isEmpty {
+                    draft.replies[at].finished = true
+                    draft.replies[at].lastSeen = seen
+                }
+                draft.replies[at].fix = fix.id
+            }
+        }
+    }
+
+    func canResolve(_ conversation: NodeID) -> Bool {
+        thread(conversation).map { $0.viewerCanResolve && !$0.thread.isResolved } ?? false
+    }
+
+    // These fixes leave your draft without having been pushed.
+    func takeOut(_ fixes: [NodeID]) {
+        change { draft in fixes.forEach { draft.takeOut($0) } }
+    }
+
+    // Says under the line why it can't be written on, or stops saying it.
+    func refuse(_ new: Refused?) {
+        refused = new
+        take(placed())
+    }
+
+    package func dismissRefusal() {
+        refuse(nil)
+        leave()
+    }
+
+    // Why those lines can't take a comment, or nil.
+    package func refusal(_ place: FindingPlace) -> WritingText.Refusal? {
+        guard let comparison = files.comparison else { return nil }
+        if let trouble, trouble.stopsTyping { return .draft(trouble) }
+        if let state = facts.head?.value?.read.state, state != .open { return .notOpen(state) }
+        let diff = files.wholeDiff(place.path)
+        if place.side == .left || comparison.unread.contains(place.path) && diff == nil {
+            if files.sinceViewed.contains(place.path) { return .wholeDiff }
+            if comparison.scope == .sinceReview { return .allChanges }
+        }
+        return comparison.takes(plain(place), diff: diff) ? nil : .outside
+    }
+
+    // GitHub takes a range only when it has more than one line.
+    func plain(_ place: FindingPlace) -> FindingPlace {
+        var place = place
+        if place.startLine == place.line { place.startLine = nil }
+        return place
+    }
+
+    // The lines as they are now, with their text.
+    func anchor(_ place: FindingPlace) -> Anchor? {
+        guard let bases = files.comparison?.bases, let base = bases.base.mergeBases.first,
+            let diff = files.file(place.path)?.diff
+        else { return nil }
+        let place = plain(place)
+        let first = place.startLine ?? place.line
+        guard first >= 1, first <= place.line, place.line <= diff.lineCount(place.side) else {
+            return nil
+        }
+        let text = (first...place.line).map { diff.line($0, place.side) }
+        return Anchor(
+            commit: bases.head, base: base, place: place, text: text.joined(separator: "\n"))
+    }
+
+    // MARK: - A reply
+
+    // R: answers the conversation on the line you're on.
+    package func reply() {
+        guard let place = current else { return files.goToCaret() }
+        let lines = min(place.startLine ?? place.line, place.line)...place.line
+        for card in cards.reversed() {
+            guard let under = card.under, card.path == place.path, under.side == place.side,
+                lines.contains(under.line),
+                case .conversation(let id)? = WritingCardID(card.id),
+                let thread = thread(id), !thread.thread.isResolved, thread.viewerCanReply
+            else { continue }
+            files.bringUp(FindingPlace(path: card.path, line: under.line, side: under.side))
+            return reply(to: id)
+        }
+    }
+
+    package func reply(to conversation: NodeID) {
+        if let reply = reply(in: conversation) { return edit(reply.id) }
+        if let trouble, trouble.stopsTyping {
+            says[conversation] = trouble.message
+            return
+        }
+        guard let seen = newest(conversation) else { return }
+        let reply = DraftReply(
+            conversation: conversation, lastSeen: seen, text: "", finished: false)
+        open.insert(reply.id)
+        focus = reply.id
+        change { $0.replies.append(reply) }
+    }
+
+    // The newest thing that's been said there and that's on the screen. It's of the full read, as
+    // only that one knows about edits.
+    private func newest(_ conversation: NodeID) -> Date? {
+        facts.talk?.value?.newestTime(of: conversation)
+    }
+
+    // MARK: - A box
+
+    package func text(_ id: UUID) -> String? {
+        note(id)?.text ?? draft.replies.first { $0.id == id }?.text
+    }
+
+    package func edit(_ id: UUID) {
+        guard !isLocked(id), let text = text(id) else { return }
+        let isFinished =
+            note(id)?.finished ?? draft.replies.first { $0.id == id }?.finished ?? false
+        if isFinished { before[id] = text }
+        open.insert(id)
+        focus = id
+        moved()
+    }
+
+    // Every letter comes here, and goes to the draft at once.
+    package func type(_ id: UUID, _ text: String) {
+        guard !isLocked(id), self.text(id) != text else { return }
+        let isFinished = before[id] == text
+        change { draft in
+            if let at = draft.comments.firstIndex(where: { $0.id == id }) {
+                draft.comments[at].text = text
+                draft.comments[at].finished = isFinished
+            } else if let at = draft.replies.firstIndex(where: { $0.id == id }) {
+                draft.replies[at].text = text
+                draft.replies[at].finished = isFinished
+            }
+        }
+    }
+
+    // Add to draft: it goes with the next submission.
+    package func finish(_ id: UUID) {
+        guard let text = text(id), !text.trimmed().isEmpty, !isLocked(id) else { return close(id) }
+        change { draft in
+            if let at = draft.comments.firstIndex(where: { $0.id == id }) {
+                draft.comments[at].finished = true
+            } else if let at = draft.replies.firstIndex(where: { $0.id == id }) {
+                draft.replies[at].finished = true
+                // You want to say it without the fix, so it's a reply like any other.
+                if draft.lacksFix(draft.replies[at]) { draft.replies[at].fix = nil }
+                // You've had what was said there meanwhile right above it.
+                if let seen = newest(draft.replies[at].conversation) {
+                    draft.replies[at].lastSeen = seen
+                }
+            }
+        }
+        shut(id)
+    }
+
+    // The text stays, as unfinished when you've changed it. Only an empty box is gone, and when it
+    // was a finished one, Cmd+Z in the code brings it back as it was.
+    package func close(_ id: UUID) {
+        if text(id)?.trimmed().isEmpty == true {
+            if let old = before[id] {
+                type(id, old)
+                keepForUndo(id)
+            }
+            remove(id)
+        }
+        shut(id)
+    }
+
+    private func shut(_ id: UUID) {
+        open.remove(id)
+        before[id] = nil
+        moved()
+        tookFocus(id)
+        leave()
+    }
+
+    // Cmd+Z in the code brings it back.
+    package func delete(_ id: UUID) {
+        guard !isLocked(id) else { return }
+        keepForUndo(id)
+        remove(id)
+        shut(id)
+    }
+
+    private func keepForUndo(_ id: UUID) {
+        if let note = note(id), !note.text.trimmed().isEmpty {
+            files.undo.registerUndo(withTarget: self) { $0.bringBack(note) }
+        } else if let reply = draft.replies.first(where: { $0.id == id }),
+            !reply.text.trimmed().isEmpty
+        {
+            files.undo.registerUndo(withTarget: self) { $0.bringBack(reply) }
+        }
+    }
+
+    private func remove(_ id: UUID) {
+        change { draft in
+            draft.comments.removeAll { $0.id == id }
+            draft.replies.removeAll { $0.id == id }
+        }
+    }
+
+    private func bringBack(_ note: DraftNote) {
+        change { $0.comments.append(note) }
+        files.undo.registerUndo(withTarget: self) { $0.delete(note.id) }
+    }
+
+    private func bringBack(_ reply: DraftReply) {
+        // You may have begun another one there. Two in a conversation can't go, so they're one.
+        if let other = self.reply(in: reply.conversation) {
+            let text = [reply.text, other.text].filter { !$0.trimmed().isEmpty }
+            type(other.id, text.joined(separator: "\n\n"))
+        } else {
+            change { $0.replies.append(reply) }
+            files.undo.registerUndo(withTarget: self) { $0.delete(reply.id) }
+        }
+    }
+
+    // Puts the lines into the box as a suggestion. GitHub takes one for new lines only.
+    package func suggest(_ id: UUID) {
+        guard let note = note(id), note.anchor.place.side == .right else { return }
+        type(id, WritingText.suggesting(note.anchor.text, after: note.text))
+        focus = id
+    }
+
+    // MARK: - Resolve and Reopen
+
+    // Only a tick in the draft. It has the newest that was on the screen, so a question that comes
+    // later is seen before it goes.
+    package func resolve(_ conversation: NodeID, _ isOn: Bool) {
+        guard !isLocked(conversation) else { return }
+        if isOn, let trouble, trouble.stopsTyping {
+            says[conversation] = trouble.message
+            return
+        }
+        let seen = newest(conversation)
+        change { draft in
+            draft.resolves.removeAll { $0.conversation == conversation }
+            if isOn, let seen {
+                draft.resolves.append(ResolveTick(conversation: conversation, lastSeen: seen))
+            }
+        }
+    }
+
+    package var canReopen: Bool { links.reopen != nil && reopening == nil }
+
+    // The only write of the window itself, and only a person's own click. What's there is read
+    // again first. If it's open already or somebody has written since, nothing goes.
+    package func reopen(_ conversation: NodeID, click: UserClick) {
+        guard canReopen, let write = links.reopen, let pr = files.pr,
+            let seen = newest(conversation)
+        else { return }
+        reopening = conversation
+        says[conversation] = nil
+        reopens = Task { [links] in
+            var problem: String?
+            do {
+                let now = try await links.talk(pr)
+                try Task.checkCancellation()
+                let thread = now.threads.first { $0.thread.id == conversation }?.thread
+                if thread == nil {
+                    problem = "This conversation was deleted."
+                } else if thread?.resolved != true {
+                    problem = "This conversation is open already."
+                } else if thread?.commentsCut == true {
+                    problem =
+                        "This conversation is too long for Bifrost. Reopen it on GitHub."
+                } else if now.newestTime(of: conversation) != seen {
+                    problem = "There\u{2019}s a new comment in this conversation."
+                } else {
+                    try await write(pr, conversation, click)
+                }
+            } catch {
+                problem = PRFacts.reason(error) ?? "Couldn\u{2019}t reopen this conversation"
+            }
+            guard !Task.isCancelled else { return }
+            reopening = nil
+            says[conversation] = problem
+            facts.read()
+        }
+    }
+
+    // MARK: - After a push
+
+    // The comments with a text whose lines aren't surely the ones on the screen.
+    package var unplaced: [DraftNote] {
+        guard let bases = files.comparison?.bases, let base = bases.base.mergeBases.first
+        else { return [] }
+        return draft.notPlaced(on: bases.head, base: base).filter { !$0.text.trimmed().isEmpty }
+    }
+
+    package func isPlaced(_ note: DraftNote) -> Bool {
+        guard let bases = files.comparison?.bases, let base = bases.base.mergeBases.first
+        else { return true }
+        return !draft.notPlaced(on: bases.head, base: base).contains { $0.id == note.id }
+    }
+
+    // Your draft was moved to this comparison, so what's left are lines that have changed.
+    package var hasMoved: Bool { movedTo == files.comparisonID }
+
+    // Moves the whole draft to the version that's up. A comment whose lines read otherwise stays,
+    // and you say where it goes.
+    package func moveDraft() {
+        guard !isMoving, let pr = files.pr, let comparison = files.comparison,
+            let base = comparison.bases.base.mergeBases.first
+        else { return }
+        let (id, head, now) = (files.comparisonID, comparison.bases.head, draft)
+        let from = now.notPlaced(on: head, base: base).map(\.anchor)
+        isMoving = true
+        moveProblem = nil
+        moving = Task { [links] in
+            do {
+                // All at once, as the comments on one file share the work.
+                let to = try await links.move(pr, from, comparison)
+                let moves = try await now.moves(to: head, base: base) { anchor in
+                    zip(from, to).first { $0.0 == anchor }?.1
+                }
+                guard !Task.isCancelled else { return }
+                isMoving = false
+                guard files.comparisonID == id else { return }
+                movedTo = id
+                change { $0.move(moves, to: head, base: base) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                isMoving = false
+                moveProblem = PRFacts.reason(error) ?? "Couldn\u{2019}t move your draft"
+            }
+        }
+    }
+
+    // Puts one comment on the line you're on.
+    package var canMoveHere: Bool {
+        current.map { refusal($0) == nil } ?? false
+    }
+
+    package func moveHere(_ id: UUID) {
+        guard !isLocked(id), let place = current, refusal(place) == nil,
+            let anchor = anchor(place)
+        else { return }
+        change { draft in
+            if let at = draft.comments.firstIndex(where: { $0.id == id }) {
+                draft.comments[at].anchor = anchor
+            }
+        }
+        files.bringUp(place)
+    }
+
+    // MARK: - Where it stands
+
+    private func take(_ new: [CardPlace]) { if new != cards { cards = new } }
+
+    // The conversations of a line first, then yours, then why it takes none.
+    private func placed() -> [CardPlace] {
+        guard files.changes == .shown, let comparison = files.comparison else { return [] }
+        let head = comparison.bases.head
+        var all: [CardPlace] = []
+        if let talk = facts.talk?.value {
+            let isSame = talk.headSHA == head
+            var places = known?.head == head ? known?.places ?? [:] : [:]
+            for full in talk.threads {
+                let thread = full.thread
+                guard !thread.comments.isEmpty else { continue }
+                let before = places[thread.id]
+                // One whose line is gone is in Overview.
+                if full.isOutdated, isSame || before == nil { continue }
+                var card = CardPlace(
+                    id: WritingCardID.conversation(thread.id).text, path: thread.path, under: nil)
+                if isSame {
+                    if let line = thread.line, let side = full.side {
+                        card.under = LinePlace(path: thread.path, side: side, line: line)
+                    }
+                    places[thread.id] = card
+                } else if let before {
+                    card = before
+                }
+                card.under = shown(card.under, comparison)
+                all.append(card)
+            }
+            known = (head, places)
+        }
+        for note in draft.comments {
+            let place = note.anchor.place
+            let line = LinePlace(path: place.path, side: place.side, line: place.line)
+            all.append(
+                CardPlace(
+                    id: WritingCardID.note(note.id).text, path: place.path,
+                    under: isPlaced(note) ? shown(line, comparison) : nil))
+        }
+        if let place = refused?.place {
+            all.append(
+                CardPlace(
+                    id: WritingCardID.refusal.text, path: place.path,
+                    under: LinePlace(path: place.path, side: place.side, line: place.line)))
+        }
+        return all
+    }
+
+    // Since your review, or since you viewed a file, the left side has other lines than the pull
+    // request, so nothing about an old line can stand there. It's under the header then.
+    func shown(_ place: LinePlace?, _ comparison: Comparison) -> LinePlace? {
+        guard let place, place.side == .left else { return place }
+        let isOther =
+            comparison.scope == .sinceReview || files.sinceViewed.contains(place.path)
+        return isOther ? nil : place
+    }
+
+    // MARK: - The sheet
+
+    package var isOwn: Bool {
+        guard let author = facts.talk?.value?.author, let account = links.list().account
+        else { return false }
+        return author.lowercased() == account.lowercased()
+    }
+
+    package var submitTitle: String { WritingText.submit(saved, isOwn: isOwn) }
+
+    // What the sheet starts from, or nil while something of it isn't here.
+    package var submitFacts: SubmitFacts? {
+        guard let now = files.now, let comparison = files.comparison, files.changes == .shown,
+            let talk = facts.talk?.value, let account = links.list().account
+        else { return nil }
+        let draft = draft
+        // What you'd seen when you wrote, and nothing that came later: that has to be shown to you.
+        var seen: [NodeID: Date] = [:]
+        for tick in draft.resolves { seen[tick.conversation] = tick.lastSeen }
+        for reply in draft.replies {
+            seen[reply.conversation] = max(
+                reply.lastSeen, seen[reply.conversation] ?? .distantPast)
+        }
+        var comments: [NodeID: Date] = [:]
+        for thread in talk.prThreads {
+            guard let last = seen[thread.id] else { continue }
+            for comment in thread.comments where comment.changedAt <= last {
+                comments[comment.id] = comment.changedAt
+            }
+        }
+        let known = talk.reviews.filter {
+            $0.author.login.lowercased() == account.lowercased() && $0.state != .pending
+        }
+        let whole = Dictionary(
+            comparison.unread.compactMap { path in files.wholeDiff(path).map { (path, $0) } },
+            uniquingKeysWith: { first, _ in first })
+        return SubmitFacts(
+            now: now, mergeBases: comparison.bases.base.mergeBases, account: account,
+            isOwn: isOwn, known: known.map(\.id.text),
+            // After a read that failed nobody knows who has decided what since.
+            reviewers: isOwn && !facts.isTalkOld
+                ? OutboxRules.reviewersToOffer(talk, viewer: account) : [],
+            comments: comments,
+            shows: { comment in
+                // Nobody has looked at a file Git was too slow for, so there GitHub decides.
+                if comparison.unread.contains(comment.path), whole[comment.path] == nil {
+                    return true
+                }
+                return comparison.takes(
+                    FindingPlace(
+                        path: comment.path, line: comment.line, side: comment.side,
+                        startLine: comment.startLine), diff: whole[comment.path])
+            })
+    }
+}

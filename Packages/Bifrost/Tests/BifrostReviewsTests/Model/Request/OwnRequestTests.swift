@@ -108,13 +108,13 @@ struct OwnRequestTests {
         let kept = "Your change is still in Bifrost's copy of this pull request."
         #expect(
             OwnRequestStop.badFile(ResultRefusal("an unknown field")).message
-                == "Claude wrote a commit request Bifrost couldn't use (an unknown field), so "
-                + "Bifrost didn't commit your change. \(kept) Ask Claude in its session to try "
+                == "The agent wrote a commit request Bifrost couldn't use (an unknown field), so "
+                + "Bifrost didn't commit your change. \(kept) Ask the agent in its session to try "
                 + "again.")
         #expect(
             OwnRequestStop.wrote(.pushFailed(.conflict)).message
                 == "Someone pushed to this branch, and your change doesn't merge cleanly, so "
-                + "Bifrost didn't push it. \(kept) Ask Claude in its session to undo it, choose "
+                + "Bifrost didn't push it. \(kept) Ask the agent in its session to undo it, choose "
                 + "Handle now, then ask for it again.")
         #expect(
             OwnRequestStop.wrote(.commitRefused(.workflow)).message
@@ -130,9 +130,20 @@ struct OwnRequestTests {
         // The worktree holds the merge of a conflict round, which is not on GitHub.
         #expect(
             OwnRequestStop.conflictMerge.message
-                == "Claude was resolving merge conflicts in Bifrost's copy of this pull request, "
-                + "so Bifrost didn't commit your change or push the merge. \(kept) Choose Discard "
-                + "these changes, then ask Claude again.")
+                == "The agent was resolving merge conflicts in Bifrost's copy of this pull "
+                + "request, so Bifrost didn't commit your change or push the merge. \(kept) Choose "
+                + "Discard these changes, then ask the agent again.")
+        let look =
+            "Open the session to look at it, then choose Try again to push it as it is, or Don't "
+            + "send the rest to keep it in Bifrost's copy."
+        #expect(
+            OwnRequestStop.wrote(.ownWaits(.token)).message
+                == "Bifrost didn't push your change. Check this before it's posted, as it may "
+                + "contain a token. \(look)")
+        #expect(
+            OwnRequestStop.wrote(.ownWaits(nil)).message
+                == "Bifrost can't tell whether you asked for this change, so it didn't push it. "
+                + look)
         // No text names a path or holds a text of the file.
         #expect(!OwnRequestStop.notSaved.message.contains("own-request"))
     }

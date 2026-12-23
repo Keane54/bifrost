@@ -78,7 +78,8 @@ private final class ShownSlack {
         window.isReleasedWhenClosed = false
         window.contentView = NSView(frame: frame)
         let host = NSHostingView(
-            rootView: ModulesSection(model: model).environment(\.accessibilityEnabled, true))
+            rootView: SettingsPageContent(model: model, page: .modules)
+                .environment(\.accessibilityEnabled, true))
         host.frame = frame
         window.contentView?.addSubview(host)
         self.host = host
@@ -151,7 +152,6 @@ struct SlackGroupTests {
         let p = try await SettingsParts()
         let fake = FakeSlack()
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownSlack(p.model)
         defer { shown.close() }
         let connected = "Connected to example-team."
@@ -195,33 +195,30 @@ struct SlackGroupTests {
     }
 
     // Only a build with the module host shows the group, and the search finds it by its heading
-    // there. With no host the section keeps its later text, the group's buttons never show, and
-    // the search finds nothing. The links' default is no account, which reads as not connected.
+    // there. The links' default is no account, which reads as not connected.
     @Test func theGroupShowsOnlyWithTheHost() async throws {
         #expect(ModulesLinks.none.slack.row() == .notConnected(problem: nil))
         let p = try await SettingsParts()
         let fake = FakeSlack()
         fake.available = false
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownSlack(p.model)
         defer { shown.close() }
-        await shown.wait { shown.shows(LaterSection.text) }
+        shown.host.layoutSubtreeIfNeeded()
         for text in ["Slack", SlackRows.hint, SlackRows.connectButton] {
             #expect(!shown.shows(text), "\(text)")
         }
-        p.model.query = "slack"
-        #expect(p.model.content == .noMatch("No settings match \"slack\"."))
+        func isFound() -> Bool {
+            p.model.navigator.search("slack")
+            return p.model.navigator.results?.contains { $0.target?.row == .modules(.slack) }
+                == true
+        }
+        #expect(!isFound())
 
         fake.available = true
         await shown.wait { shown.button(SlackRows.connectButton) != nil }
         #expect(shown.shows("Slack") && shown.shows(SlackRows.hint))
-        #expect(!shown.shows(LaterSection.text))
-        let hit = SearchHit(id: .modules, title: "Modules", whole: false, rows: ["Slack"])
-        #expect(p.model.hits?.first { $0.id == .modules } == hit)
-        #expect(await shownLabels(ModulesSection(model: p.model)) == ["Slack"])
-        p.model.query = "developer"
-        #expect(await shownLabels(ModulesSection(model: p.model)) == ["Developer mode"])
+        #expect(isFound())
     }
 
     // Use your own Slack app sits under its arrow at the foot of the group. Open, it has the hint
@@ -239,7 +236,6 @@ struct SlackGroupTests {
         let p = try await SettingsParts()
         let fake = FakeSlack()
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownSlack(p.model)
         defer { shown.close() }
         let open = "Use your own Slack app"
@@ -286,7 +282,6 @@ struct SlackGroupTests {
         let p = try await SettingsParts()
         let fake = FakeSlack()
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownSlack(p.model)
         defer { shown.close() }
         let refusal =
@@ -404,7 +399,6 @@ struct SlackGroupTests {
         let fake = FakeSlack()
         fake.row = .connected(workspace: dirty)
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownSlack(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows("Connected to example-team.") }

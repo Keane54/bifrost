@@ -259,7 +259,7 @@ usual single-key action when you let go (<code>HoldGate</code> keeps track of th
 while Cmd is held, so pressing Cmd makes Bifrost forget any held key, and so does the window losing focus.</p>
 
 <h2 id="recorder">Changing a key</h2>
-<p class="lead">In Settings &gt; Keys you change a shortcut by pressing the new one. While the
+<p class="lead">In Settings &gt; Keyboard you change a shortcut by pressing the new one. While the
 <a class="g" href="#g-key-recorder">key recorder</a> (<code>KeyRecorderView</code>) records, it has the focus, so the
 <a class="g" href="#g-zone">focus zone</a> is modal and no Bifrost shortcut runs.</p>
 <div class="grid2">
@@ -493,7 +493,7 @@ sent to the PTY all match exactly.</p>
   <tr><td><code>BifrostSessions/Services</code></td><td><code>SessionInput</code>, which runs the send and Interrupt jobs and opens a hidden attach when a session has no chat open</td></tr>
   <tr><td><code>BifrostKeyboard/UI</code></td><td>The link to AppKit: <code>KeyEvents.swift</code> turns an <code>NSEvent</code> into a <code>KeyEvent</code>, <code>FocusTargets.swift</code> works out the focus zone of a view, and <code>USKeyboard</code> builds US keyboard events for the key scenarios</td></tr>
   <tr><td><code>BifrostWindows/UI</code></td><td><code>WindowKeyFilter</code>, <code>KeyCommands</code> and <code>BifrostWindow</code></td></tr>
-  <tr><td><code>BifrostSettings/UI</code></td><td><code>KeyRecorderView</code>, the key recorder of Settings &gt; Keys</td></tr>
+  <tr><td><code>BifrostSettings/UI</code></td><td><code>KeyRecorderView</code>, the key recorder of Settings &gt; Keyboard</td></tr>
   <tr><td><code>BifrostDictation/UI</code></td><td>What you see while dictating: <code>DictationGlow</code>, <code>DictationMeter</code> and <code>DictationNoticeView</code></td></tr>
   <tr><td><code>BifrostChat/UI</code></td><td><code>ChatTerminal</code> and its SwiftTerm view, <code>ChatTerminalView</code></td></tr>
   <tr><td><code>docs/behaviour</code></td><td>The full rules, in <code>keys.md</code>, <code>dictation.md</code> and <code>input.md</code></td></tr>
@@ -509,7 +509,7 @@ sent to the PTY all match exactly.</p>
   <div id="g-hidden-attach"><dt>Hidden attach</dt><dd>An attach with no window. Bifrost opens one briefly when it needs to type into a session that has no chat open.</dd></div>
   <div id="g-input-method"><dt>Input method</dt><dd>The macOS tool for typing languages such as Japanese, Chinese or Korean, where you build up a word over several keys and then commit it.</dd></div>
   <div id="g-key-filter"><dt>Key filter</dt><dd>Bifrost's code in the main window that sees every key event before any view does, and runs Bifrost's shortcuts.</dd></div>
-  <div id="g-key-recorder"><dt>Key recorder</dt><dd>The part of Settings &gt; Keys that records a new shortcut. While it records, it takes every key you press.</dd></div>
+  <div id="g-key-recorder"><dt>Key recorder</dt><dd>The part of Settings &gt; Keyboard that records a new shortcut. While it records, it takes every key you press.</dd></div>
   <div id="g-kitty"><dt>Kitty key</dt><dd>A key sent using the kitty keyboard protocol, a richer way for a terminal to report keys, which Claude Code turns on.</dd></div>
   <div id="g-owned"><dt>Owned session</dt><dd>A session that runs as a Claude Code background job, which Bifrost can attach to. For a session running in some other terminal, Bifrost can only show its status.</dd></div>
   <div id="g-pty"><dt>PTY</dt><dd>Short for pseudo-terminal, a software stand-in for a real terminal. Claude Code reads it as if it were one, so the bytes Bifrost writes to it arrive as typed keys.</dd></div>

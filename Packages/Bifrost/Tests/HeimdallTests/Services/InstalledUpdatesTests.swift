@@ -259,7 +259,7 @@ struct InstalledUpdatesTests {
             await rig.installed.checkForUpdates()
             let state = rig.installed.updates["demo"]
             #expect(state == .retry(.release(refusal), offer: offer), "\(refusal)")
-            #expect(rig.log.values.last == "Couldn't check for updates: \(refusal.text)")
+            #expect(rig.log.values.last == refusal.text)
         }
         rig.host.answer(repoID: .failure(.offline))
         #expect(await rig.unasked(rig.updating()) == .release(.offline))
@@ -359,8 +359,7 @@ struct InstalledUpdatesTests {
             rig.log.values == [
                 "demo: Installed 1.2.0 from github.com/example-owner/demo-module.",
                 "other: Installed 1.0.0 from github.com/example-owner/other-module.",
-                "Couldn't check for updates: Bifrost couldn't reach GitHub. Check your "
-                    + "connection and try again.",
+                "Bifrost couldn't reach GitHub. Check your connection and try again.",
             ])
     }
 
@@ -384,7 +383,7 @@ struct InstalledUpdatesTests {
             await rig.installed.checkForUpdates()
             #expect(rig.installed.updates["demo"] == .retry(.release(refusal), offer: offer))
             #expect(rig.installed.updates["demo"]?.offeredVersion == "1.3.0")
-            #expect(rig.log.values.last == "Couldn't check for updates: \(refusal.text)")
+            #expect(rig.log.values.last == refusal.text)
         }
 
         let content: [ReleaseRefusal] = [
@@ -819,7 +818,7 @@ struct InstalledUpdatesTests {
         }
         #expect(refusal.text == "1.3.0 is incompatible. Keeping 1.2.0.")
         #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
-        #expect(!rig.log.values.contains { $0.hasPrefix("Couldn't check for updates") })
+        #expect(!rig.log.values.contains(refusal.text ?? ""))
         #expect(await rig.unasked(rig.updating()) == refusal)
         #expect(rig.demo == before)
         #expect(rig.host.calls.isEmpty)

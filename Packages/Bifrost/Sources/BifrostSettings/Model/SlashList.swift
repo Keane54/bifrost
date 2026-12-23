@@ -1,4 +1,4 @@
-// The edits of the list of slash commands in Settings > Slash commands
+// The edits of the list of slash commands in Settings
 // (docs/behaviour/settings.md, "The slash list"). Each edit gives a new list. The section saves
 // the new list with an edit of the settings.
 package enum SlashList {

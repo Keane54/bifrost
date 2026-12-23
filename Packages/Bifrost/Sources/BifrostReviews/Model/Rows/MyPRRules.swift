@@ -33,18 +33,21 @@ package struct OpenItems: Sendable, Equatable {
     // The items that a write of the outbox names. The outbox sends or drops their writes first.
     package var posting: [Item] = []
 
-    // The items of the lists of a PR. baseline holds the items that were open at the first
-    // turn-on, and since is the start of new work: an item from before it is older. The first
-    // Copilot review is the one that the state saved, so a deleted first review never makes a
-    // later review the first. posted holds the comments Bifrost posted, which never count as the
-    // user's own answer in a thread (ThreadNeed).
+    // The items of the lists of a PR. baseline holds the items that were open at the first turn-on,
+    // and since is the start of new work: an item from before it is older. The first Copilot review
+    // is the one that the state saved, so a deleted first review never makes a later review the
+    // first. With none saved and reviews that lack some (reviewsCut), nobody knows which was the
+    // first, so every Copilot thread waits for Handle Copilot comments. posted holds the comments
+    // Bifrost posted, which never count as the user's own answer in a thread (ThreadNeed).
     package init(
         threads: [PRThread], reviews: [PRReview], comments: [PRComment], viewer: String,
-        state: PRState, baseline: Set<NodeID>, since: Date?, posted: Set<NodeID> = []
+        state: PRState, baseline: Set<NodeID>, since: Date?, posted: Set<NodeID> = [],
+        reviewsCut: Bool = false
     ) {
         let posting = Set(state.outbox?.posts.compactMap(\.item) ?? [])
         let held = Set(state.held)
-        let firstCopilot = state.firstCopilotReview ?? Self.firstCopilotReview(reviews)
+        let firstCopilot =
+            state.firstCopilotReview ?? (reviewsCut ? nil : Self.firstCopilotReview(reviews))
         func trustedAfter(_ comments: [PRComment], _ time: Date) -> Bool {
             comments.contains { Self.isTrustedHuman($0.author, viewer) && $0.createdAt > time }
         }
@@ -110,12 +113,22 @@ package struct OpenItems: Sendable, Equatable {
         for thread in threads {
             guard thread.resolved != true, let opener = thread.comments.first else { continue }
             let human = Self.isTrustedHuman(opener.author, viewer)
-            guard human || Authors.isCopilot(opener.author) else { continue }
+            // Of a long thread only the newest comments are here, and any of them can count.
+            let counts =
+                thread.lacksFirst
+                ? thread.comments.contains {
+                    Self.isTrustedHuman($0.author, viewer) || Authors.isCopilot($0.author)
+                } : human || Authors.isCopilot(opener.author)
+            guard counts else { continue }
             let item = Item(id: thread.id, kind: .thread)
             let answered = ThreadNeed.of(thread, viewer: viewer, posted: posted) == .answered
             var place = known(item.id, thread.comments, answered: answered)
             if place == .new {
-                if human || (thread.reviewID != nil && thread.reviewID == firstCopilot) {
+                if thread.lacksFirst {
+                    // Who opened it isn't known, so the row shows it and it starts nothing by
+                    // itself. A cut list has the whole PR read anyway (WorkRule.startsRound).
+                    place = state.handleOlder ? .work : .older
+                } else if human || (thread.reviewID != nil && thread.reviewID == firstCopilot) {
                     place = fresh(item.id, opener.createdAt, answered: answered)
                 } else {
                     place = state.handleCopilot ? .work : .laterCopilot
@@ -194,7 +207,7 @@ enum MyPRRules {
             let items = OpenItems(
                 threads: pr.threads, reviews: pr.reviews, comments: pr.comments,
                 viewer: answer.viewer, state: prState, baseline: baseline, since: since,
-                posted: posted)
+                posted: posted, reviewsCut: pr.truncatedReviews)
             let status = Self.status(pr, viewer: answer.viewer, items: items)
             let ciQuestion = CIRule.visibleQuestion(pr, prState.ci, allowed: showsCI)
             let asks = Self.openAsks(prState, ciQuestion: ciQuestion)
@@ -204,9 +217,13 @@ enum MyPRRules {
             let later = items.laterCopilot.count
             let unused = CIHold.hasUnused(in: prState) ? 1 : 0
             let waiting = items.older.count + (autoFix ? 0 : items.work.count)
+            let note = RowText.oldTarget(pr.checks, base: pr.baseRef)
+            var checks = RowText.checksMark(failed: pr.failedChecks, ci: pr.ci)
+            let tip = RowText.joined(checks?.tip, note)
+            checks?.tip = tip
             let row = ReviewRow(
                 id: pr.key, state: .mine(status, claude), repo: pr.key.repo.name, title: pr.title,
-                dot: nil, tag: RowText.checksMark(failed: pr.failedChecks, ci: pr.ci),
+                dot: nil, tag: checks,
                 review: RowText.status(status, cut: isCut(pr)),
                 reviewers: reviewers(pr, viewer: answer.viewer),
                 notes: [
@@ -215,12 +232,19 @@ enum MyPRRules {
                     unused == 0 ? nil : RowText.unusedFixes(unused),
                     asks.quiet == 0 ? nil : RowText.unusedProposals(asks.quiet),
                 ].compactMap { $0 },
-                status: RowText.claude(claude), waiting: waiting, laterCopilot: later,
+                checks: pr.ci == .passed ? nil : prState.checksNote.flatMap(RowText.checksNote),
+                status: RowText.claude(claude, heldUp: clones.heldUp.contains(pr.key)),
+                head: pr.headSHA.isEmpty ? nil : String(pr.headSHA.prefix(7)),
+                checksNote: note, waiting: waiting,
+                laterCopilot: later,
                 questions: asks.proposals + asks.questions, unusedFixes: unused,
                 unusedProposals: asks.quiet,
                 unsentUpdates: Self.hasUnsentUpdates(prState),
                 unsavedFiles: prState.waiting?.fileCount ?? 0,
-                resolvable: Self.isResolvable(pr, prState, queue: state.queue))
+                next: prState.next,
+                copyWaits: prState.waiting != nil && prState.lastError == nil,
+                resolvable: Self.isResolvable(pr, prState, queue: state.queue),
+                merge: Self.waitingMerge(pr, prState, queue: state.queue))
             return (pr, row, rank(status, claude))
         }
         // A row that needs the user first, then the groups of the status, then the last update
@@ -246,10 +270,34 @@ enum MyPRRules {
 
     // True when Resolve now can start a conflict round: GitHub says that the PR has conflicts,
     // the PR does not come from a fork, no round runs, no round of the user's side waits in the
-    // queue, and no writes wait (an outbox).
+    // queue, no writes wait (an outbox), and no finished merge waits, which Push merge and Discard
+    // are for.
     static func isResolvable(_ pr: PullRequest, _ prState: PRState, queue: [QueueEntry]) -> Bool {
-        pr.mergeable == .conflicting && !pr.isCrossRepository && prState.round == nil
+        pr.mergeable == .conflicting && isFree(pr, prState, queue: queue)
+            && prState.conflict?.merge(for: pr) == nil
+    }
+
+    private static func isFree(_ pr: PullRequest, _ prState: PRState, queue: [QueueEntry]) -> Bool {
+        !pr.isCrossRepository && prState.round == nil
             && !queue.contains { $0.pr == pr.key && $0.kind.isMine } && prState.outbox == nil
+    }
+
+    // The finished merge that waits for a click, while nothing else of the PR runs or waits. It's
+    // still there while GitHub works out the conflicts again, and gone once there are none.
+    static func waitingMerge(
+        _ pr: PullRequest, _ prState: PRState, queue: [QueueEntry]
+    ) -> WaitingMerge? {
+        guard pr.mergeable != .mergeable, isFree(pr, prState, queue: queue),
+            let mark = prState.conflict, let kept = mark.merge(for: pr)
+        else { return nil }
+        let reason =
+            switch mark.outcome {
+            case .resolved(let why), .failed(let why): why
+            case .working, .pushed, .discarded: ""
+            }
+        return WaitingMerge(
+            commit: kept.commit, head: mark.head, base: mark.base, branch: pr.headRef,
+            target: pr.baseRef, files: kept.files, reason: reason.isEmpty ? nil : reason)
     }
 
     // True when the writes of a stopped round wait for Try again (a kept outbox), with no round.
@@ -352,8 +400,9 @@ enum MyPRRules {
     // 5. The last round failed.
     // 6. A re-run of the failed jobs of the head waits for its result.
     // 7. The PR comes from a fork.
-    // 8. GitHub says that the PR has conflicts. The row gives the reason of the failed attempt
-    //    only when that attempt was on this head and this base.
+    // 8. A finished merge waits to be pushed (waitingMerge), or GitHub says that the PR has
+    //    conflicts. The row gives the reason of the failed attempt
+    //    only when that attempt was on this head and this base, or keeps a merge for this head.
     // 9. GitHub says that the PR can merge now and no writes of Bifrost's own wait or run in an
     //    outbox (a round's, an Apply's or an own request's): the row offers the Merge button
     //    (MergeRule).
@@ -376,7 +425,8 @@ enum MyPRRules {
         }
         if asks.proposals + asks.questions > 0 {
             return .proposals(
-                proposals: asks.proposals, questions: asks.questions, reason: prState.lastError)
+                proposals: asks.proposals, questions: asks.questions,
+                reason: prState.lastError ?? prState.waiting?.reason)
         }
         if let waiting = prState.waiting {
             switch waiting.kind {
@@ -390,16 +440,18 @@ enum MyPRRules {
         if let reason = prState.lastError { return .error(reason) }
         if CIRule.isRetrying(pr, prState.ci) { return .retryingCI }
         if pr.isCrossRepository { return .fork }
+        if let merge = waitingMerge(pr, prState, queue: queue) { return .mergeReady(merge.reason) }
         if pr.mergeable == .conflicting { return .conflicts(conflictFailure(pr, prState.conflict)) }
         if prState.outbox == nil, let offer = MergeRule.offer(pr) { return .readyToMerge(offer) }
         return .waiting
     }
 
-    // The reason of a failed conflict attempt on the head and the base of the PR, or nil. A
+    // The reason of a failed conflict attempt on the head and the base of the PR, or of one that
+    // keeps a finished merge for the head (ConflictMark.holds), or nil. A
     // failure with no reason (a mark that Bifrost could not read in full) gives nil, so the row
     // shows the tip of Resolve now.
     private static func conflictFailure(_ pr: PullRequest, _ mark: ConflictMark?) -> String? {
-        guard let mark, mark.matches(pr), case .failed(let reason) = mark.outcome,
+        guard let mark, mark.holds(pr), case .failed(let reason) = mark.outcome,
             !reason.isEmpty
         else { return nil }
         return reason

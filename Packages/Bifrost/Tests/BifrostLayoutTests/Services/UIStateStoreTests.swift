@@ -363,6 +363,7 @@ struct UIStateStoreTests {
         #expect(
             log.values == [
                 .saveFailed(what: "the UI state", error: error),
+                .savedAgain(what: "the UI state"),
                 .tooLarge(file: path(file), what: "the UI state", limit: UIState.maxBytes),
             ])
         #expect(field(try readSaved(file), "performance") == 2)

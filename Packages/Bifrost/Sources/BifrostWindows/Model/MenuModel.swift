@@ -7,24 +7,48 @@ import BifrostSettings
 // of a menu key. When the menu validates its items, the View items get their check mark from the
 // display mode (isChecked), and an item that cannot act is grey (isEnabled).
 //
-// The Window menu has no item that closes the window: the key of Close Panel (Cmd+W) closes the
-// active panel. The native app has no Reload item and no developer tools item.
+// Close Panel (Cmd+W) closes the active panel of the main window. The items act on the window
+// that's in front (FrontWindow), so in the review window the same item is Close Window. The Review
+// menu is there only while that window is in front, so its keys never take one from a chat. The
+// native app has no Reload item and no developer tools item.
 
 // The steps of Zoom In, Zoom Out and Actual Size (docs/behaviour/shell.md).
 public enum ZoomStep: Sendable {
     case zoomIn, zoomOut, reset
 }
 
+// The items of the Help menu. Fixed hides the side bar, so for the Event log and Performance this
+// is the one way that's always there.
+public enum HelpItem: Sendable, CaseIterable {
+    case shortcuts, eventLog, performance, releaseNotes, introduction
+
+    package var title: String {
+        switch self {
+        case .shortcuts: "Keyboard Shortcuts"
+        case .eventLog: "Event Log"
+        case .performance: "Performance"
+        case .releaseNotes: "Release Notes"
+        case .introduction: "Introduction"
+        }
+    }
+}
+
 public struct MenuItemModel: Sendable, Equatable {
     public enum Action: Sendable, Equatable {
         // The app menu.
-        case about, checkForUpdates, hide, hideOthers, showAll, quit
+        case about, checkForUpdates, settings, hide, hideOthers, showAll, quit
         // The Edit menu.
         case undo, redo, cut, copy, paste, selectAll
         // The View menu.
         case mode(DisplayMode), toggleFullScreen, zoom(ZoomStep)
         // The Window menu. zoomWindow is the Zoom item of macOS, not a step of the scale.
         case closePanel, minimize, zoomWindow
+        // The Review menu.
+        case review(ReviewCommand)
+        // Opens the review window. Only a Debug build has the item for now.
+        case openReviewWindow
+        // The Help menu.
+        case help(HelpItem)
     }
 
     package var title: String
@@ -39,6 +63,15 @@ public struct MenuItemModel: Sendable, Equatable {
     }
 }
 
+// The window that the menu acts on.
+public enum FrontWindow: Sendable, Equatable {
+    // Bifrost's main window, or none.
+    case main
+    case review(ReviewMenuState)
+    // Another one, such as About.
+    case other(closable: Bool)
+}
+
 // What the menu reads when it opens: the display mode for the check marks, and what each Bifrost
 // item can act on. The Human Interface Guidelines make an item that cannot act grey.
 public struct MenuState: Sendable, Equatable {
@@ -51,26 +84,32 @@ public struct MenuState: Sendable, Equatable {
     package var settingsOpen: Bool
     // The updater can start a check.
     package var canCheckForUpdates: Bool
+    package var front: FrontWindow
+    // The build that only has the review window has no Settings, and none of what Help opens.
+    package var isReviewOnly: Bool
 
     package init(
         mode: DisplayMode, windowOpen: Bool, panelShows: Bool, settingsOpen: Bool,
-        canCheckForUpdates: Bool
+        canCheckForUpdates: Bool, front: FrontWindow = .main, isReviewOnly: Bool = false
     ) {
         self.mode = mode
         self.windowOpen = windowOpen
         self.panelShows = panelShows
         self.settingsOpen = settingsOpen
         self.canCheckForUpdates = canCheckForUpdates
+        self.front = front
+        self.isReviewOnly = isReviewOnly
     }
 
     // The state of the app. With no layout (before the shell opens), no panel shows.
     public init(
         mode: DisplayMode, windowOpen: Bool, layout: WindowLayout?, settingsOpen: Bool,
-        canCheckForUpdates: Bool
+        canCheckForUpdates: Bool, front: FrontWindow = .main, isReviewOnly: Bool = false
     ) {
         self.init(
             mode: mode, windowOpen: windowOpen, panelShows: layout?.topFrame != nil,
-            settingsOpen: settingsOpen, canCheckForUpdates: canCheckForUpdates)
+            settingsOpen: settingsOpen, canCheckForUpdates: canCheckForUpdates, front: front,
+            isReviewOnly: isReviewOnly)
     }
 }
 
@@ -84,17 +123,60 @@ extension MenuItemModel.Action {
         }
     }
 
+    // The check mark for the window in front. The review window has a full screen of its own, and
+    // the other two modes are only the main window's.
+    package func isChecked(in state: MenuState) -> Bool {
+        guard case .review(let review) = state.front else { return isChecked(in: state.mode) }
+        return switch self {
+        case .toggleFullScreen: review.isFullScreen
+        case .review(let command): review.on.contains(command)
+        default: false
+        }
+    }
+
     // True when the item can act. The items of macOS always can.
     package func isEnabled(in state: MenuState) -> Bool {
         switch self {
         case .checkForUpdates: state.canCheckForUpdates
-        case .mode, .toggleFullScreen: state.windowOpen
-        case .zoom: state.settingsOpen
-        case .closePanel: state.panelShows
+        case .mode: state.front == .main && state.windowOpen
+        case .toggleFullScreen:
+            switch state.front {
+            case .main: state.windowOpen
+            case .review(let review): !review.hasSheet
+            case .other: false
+            }
+        case .zoom:
+            switch state.front {
+            case .main: state.settingsOpen
+            case .review(let review): !review.hasSheet
+            case .other: false
+            }
+        case .closePanel:
+            switch state.front {
+            case .main: state.panelShows
+            case .review: true
+            case .other(let closable): closable
+            }
+        case .review(let command):
+            if case .review(let review) = state.front { review.can(command) } else { false }
+        case .settings, .help: state.settingsOpen && !state.isReviewOnly
+        case .openReviewWindow: true
         case .about, .hide, .hideOthers, .showAll, .quit, .undo, .redo, .cut, .copy, .paste,
             .selectAll, .minimize, .zoomWindow:
             true
         }
+    }
+}
+
+extension MenuItemModel {
+    // The title for the window in front: Cmd+W closes a panel in the main window, and any other
+    // window whole. An item of the review window can say why it can't act.
+    package static func title(of action: Action, in state: MenuState) -> String? {
+        if case .review(let command) = action, case .review(let review) = state.front {
+            return review.title(command)
+        }
+        guard action == .closePanel else { return nil }
+        return state.front == .main ? "Close Panel" : "Close Window"
     }
 }
 
@@ -117,6 +199,9 @@ public struct MenuModel: Sendable, Equatable {
     // (CanvasMetrics.scaleChoices).
     static let scaleStep = 10, scaleMin = 80, scaleMax = 150
 
+    // macOS puts its own search field in the menu with this title (MainMenu.install).
+    package static let helpTitle = "Help"
+
     package var menus: [Menu]
 
     package init(menus: [Menu]) {
@@ -124,13 +209,20 @@ public struct MenuModel: Sendable, Equatable {
     }
 
     // The menu for the app name and the key map. A slot with no key gives an item with no key.
-    public static func make(appName: String, keys: KeyMap) -> MenuModel {
-        MenuModel(menus: [
-            Menu(title: appName, entries: appEntries(appName)),
-            Menu(title: "Edit", entries: editEntries),
-            Menu(title: "View", entries: viewEntries(keys)),
-            Menu(title: "Window", entries: windowEntries(keys)),
-        ])
+    // review: the review window is in front.
+    public static func make(
+        appName: String, keys: KeyMap, review: Bool = false, explains: Bool = false
+    ) -> MenuModel {
+        MenuModel(
+            menus: [
+                Menu(title: appName, entries: appEntries(appName, keys)),
+                Menu(title: "Edit", entries: editEntries),
+                Menu(title: "View", entries: viewEntries(keys, review: review)),
+                review ? Menu(title: "Review", entries: reviewEntries(explains: explains)) : nil,
+                Menu(title: "Window", entries: windowEntries(keys)),
+                Menu(
+                    title: helpTitle, entries: HelpItem.allCases.map { item($0.title, .help($0)) }),
+            ].compactMap { $0 })
     }
 
     // The Interface scale after a Zoom item. A step stays from 80 to 150 percent. Actual Size
@@ -156,11 +248,16 @@ public struct MenuModel: Sendable, Equatable {
         Chord(more.union(.command), key: .character(key))
     }
 
-    // The app menu of macOS, with Check for Updates.
-    private static func appEntries(_ name: String) -> [MenuEntry] {
-        [
+    // The app menu of macOS, with Check for Updates and Settings. A menu only shows a key with
+    // Cmd: one without it would be taken from every text field.
+    private static func appEntries(_ name: String, _ keys: KeyMap) -> [MenuEntry] {
+        let chord = keys[.settings].chord
+        let key = chord.flatMap { $0.modifiers.contains(.command) ? $0 : nil }
+        return [
             item("About \(name)", .about),
             item("Check for Updates…", .checkForUpdates),
+            .separator,
+            item("Settings…", .settings, key),
             .separator,
             item("Hide \(name)", .hide, cmd("H")),
             item("Hide Others", .hideOthers, cmd("H", .option)),
@@ -181,8 +278,8 @@ public struct MenuModel: Sendable, Equatable {
         item("Select All", .selectAll, cmd("A")),
     ]
 
-    // The three modes as radio items, then the Zoom items.
-    private static func viewEntries(_ keys: KeyMap) -> [MenuEntry] {
+    // The three modes as radio items, then the Zoom items. Cmd+0 is a chat's in the main window.
+    private static func viewEntries(_ keys: KeyMap, review: Bool) -> [MenuEntry] {
         [
             item("Window", .mode(.window)),
             item("Borderless", .mode(.borderless)),
@@ -190,12 +287,33 @@ public struct MenuModel: Sendable, Equatable {
             .separator,
             item("Zoom In", .zoom(.zoomIn), cmd("=")),
             item("Zoom Out", .zoom(.zoomOut), cmd("-")),
-            item("Actual Size", .zoom(.reset)),
+            item("Actual Size", .zoom(.reset), review ? cmd("0") : nil),
         ]
+    }
+
+    // Everything the review window can do. Only a key with Cmd is here, so the menu never takes a
+    // letter from a text box. The window's own list of shortcuts has them all. Explain is only
+    // there with an agent.
+    private static func reviewEntries(explains: Bool) -> [MenuEntry] {
+        let groups: [[ReviewCommand]] = [
+            [.overview, .files, .checks],
+            [.pullRequests, .allPullRequests, .fileList, .notes, .codeOnly],
+            [.previousPullRequest, .nextPullRequest, .search, .refresh],
+            [.previousFile, .nextFile, .previousChange, .nextChange],
+            [.viewed, .toggleViewed, .hideViewed],
+            [.sinceReview, .sideBySide],
+            [.find, .nextMatch, .previousMatch],
+            [.comment, .note] + (explains ? [.explain] : []) + [.reply, .submit],
+            [.updateBranch, .openOnGitHub],
+            [.shortcuts],
+        ]
+        let items = groups.map { group in group.map { item($0.title, .review($0), $0.chord) } }
+        return Array(items.joined(separator: [.separator]))
     }
 
     private static func windowEntries(_ keys: KeyMap) -> [MenuEntry] {
         [
+            item("Open Review Window", .openReviewWindow), .separator,
             item("Close Panel", .closePanel, keys[.closePanel].chord),
             item("Minimize", .minimize, cmd("M")),
             item("Zoom", .zoomWindow),

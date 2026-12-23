@@ -35,8 +35,8 @@ package enum ModulesRows {
         "Modules were running in another copy of Bifrost when this one opened. Quit that one if "
         + "it's still open, then open this one again to use them here."
     package static func notLockedHint(_ reason: String) -> String {
-        "Modules are off in this copy of Bifrost, as it couldn't check whether another one is "
-            + "running them. Put that right, then open this one again to use them here. \(reason)"
+        "Modules are off, because Bifrost couldn't check whether another copy is running them. "
+            + "Quit any other copy, then open this one again. \(reason)"
     }
 
     // The installed modules, which show with the module host whether Developer mode is on or

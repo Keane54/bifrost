@@ -47,7 +47,7 @@ caller can check.
   once the program has ended, after the grace and a SIGKILL if it needs them, so the caller knows
   that nothing of the run still runs. Such a command needs SIGKILL or a grace, or the wait could
   last for ever.
-- A command can ask to own its process group (`ownsGroup`), which only a module job does.
+- A command can ask to own its process group (`ownsGroup`), as module jobs and Explain do.
   Foundation's `Process` starts each program as the leader of a group of its own, and the runner
   checks that straight after the start, killing a program that doesn't lead one so its run ends
   `notStarted`. Every signal then goes to the whole group and to the program itself, in case it
@@ -161,9 +161,16 @@ and which environment to run it in.
   claude comes from the same environment that the claude runs get.
 - The script prints `command -v claude` between two claude markers, then `/usr/bin/env -0`
   between two env markers. The shell can print a banner or other text outside the markers.
-- The shell has 5 s. On a timeout, a failure, or output that doesn't parse (a missing marker, an
-  entry with no `=` or with an empty key, or no `PATH`), the app uses its own environment and logs
-  one line with the reason and the time the shell took.
+- The shell has 5 s. If it runs out of time, Bifrost asks it once more and gives it 15 s, because a
+  shell that's slow just after a login or on a busy Mac usually answers then. The start waits for
+  that second answer: the first claude run can start Claude Code's background service, and every
+  session would keep the environment of that moment.
+- On a second timeout, a failure, or output that doesn't parse (a missing marker, an entry with no
+  `=` or with an empty key, or no `PATH`), the app uses its own environment, with `~/.local/bin`,
+  `/opt/homebrew/bin` and `/usr/local/bin` at the end of its `PATH` so that a `gh` from Homebrew
+  still works. The unified log gets one line with the reason and the time the shell took. The Event
+  log gets a warning, `Your login shell didn't say where your tools are, so Bifrost only looks in
+  the usual folders.`, with the reason and what to do when a tool seems to be missing.
 - The path of claude is the last line between its markers, and only an absolute path counts, so
   an alias doesn't.
 - If the shell gives no path, the first claude on the app's own `PATH` wins, then the first
@@ -171,25 +178,26 @@ and which environment to run it in.
   `/usr/local/bin/claude`.
 - With a test home, the app uses the first claude on its own `PATH`, with its own environment,
   and never runs a real login shell.
-- Without claude, the app reads no session list and logs `Bifrost cannot find claude, so it does
-  not read the session list.` Each Overview then shows `Bifrost can't find Claude Code. Install
-  it, then open Bifrost again.` in its error line. Try again in Settings > Live details, in Skills
-  or in the Setup dialog runs the same lookup, login shell included, and the start goes on if it
-  finds claude ([shell.md](shell.md)).
+- Without claude, the app reads no session list and logs `Bifrost cannot find claude, so it does not
+  read the session list.` Each Overview then shows `Bifrost can't find Claude Code. Install it, then
+  open Bifrost again.` in its error line. Try again under Live details in Settings, in Skills or in
+  the Setup dialog runs the same lookup, login shell included, and the start goes on if it finds
+  claude ([shell.md](shell.md)).
 
 ## Running claude
 
-- Each claude run gets the child environment made from the login environment, and never gets
-  input, because claude adds piped stdin to its prompt.
-- A print run (`claude -p`: the daily update, its probe, the ticket jobs and the module jobs) also
-  gets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`, on top of the clean environment. Claude Code opens
-  every file that an `@path` in a prompt names, anywhere on the Mac, with no tool call and without
-  asking, so without it a review comment or a ticket could pull a file of yours into a run that
-  nobody is watching. `ClaudeRunner` adds it to every run with `-p` or `--print` in its arguments,
-  so one that goes through it can't forget it, and the probe, which builds its own command, takes
-  its environment from the same place. No other command gets it, because any of them can start the
-  background service of Claude Code, which hands its own environment to your sessions, and there
-  your mentions have to keep working.
+- Each claude run gets the child environment made from the login environment, and gets no
+  input, because claude adds piped stdin to its prompt. Module jobs and Explain are the exception,
+  as their whole prompt goes in that way.
+- A print run (`claude -p`: the daily update, its probe, the ticket jobs, the module jobs and
+  Explain) also gets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`, on top of the clean environment. Claude
+  Code opens every file that an `@path` in a prompt names, anywhere on the Mac, with no tool call
+  and without asking, so without it a review comment or a ticket could pull a file of yours into a
+  run that nobody is watching. `ClaudeRunner` adds it to every run with `-p` or `--print` in its
+  arguments, so one that goes through it can't forget it, and the probe, which builds its own
+  command, takes its environment from the same place. No other command gets it, because any of them
+  can start the background service of Claude Code, which hands its own environment to your sessions,
+  and there your mentions have to keep working.
 - `listAgents` runs `claude agents --json`, with `--all` only when asked, and a 10 s limit. A run
   that doesn't succeed gives its trimmed stderr as the error, or, when stderr is empty, a text for
   how it ended (for example `claude stopped with code <n>.`).
@@ -234,8 +242,8 @@ stands in for your home.
   it, also through a symbolic link and with different letter case.
 - The app writes its shared state into the test home, so the check also refuses a folder inside
   the real data of Claude Code and Bifrost: `~/.claude`, `~/.claude.json`, `~/.bifrost`,
-  `~/.bifrost-native-dev` and the two Bifrost folders in `~/Library/Application Support`. These
-  are the folders that the test sandbox refuses.
+  `~/.bifrost-native-dev`, `~/.bifrost-inside`, `~/.bifrost-trial` and the two Bifrost folders in
+  `~/Library/Application Support`. These are the folders that the test sandbox refuses.
 - A refused value stops the app, so it never falls back to the real home by mistake. The app
   shows an alert, `<name> can't start`, with `Bifrost can't use the test home <value>. Use an
   absolute folder that isn't /, your home folder, a parent of it, or a data folder of Claude Code

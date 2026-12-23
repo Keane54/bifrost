@@ -1,10 +1,12 @@
 // Every write that Bifrost can make on GitHub (docs/behaviour/reviews.md, "Safety"). This file is
 // the only code that names a GraphQL mutation or builds the argv of a write (the forbidden rule
-// github-write). Only the Merge button's write merges. No case turns on auto-merge, dismisses,
-// unresolves, closes or reopens a PR, edits a PR or a ref, or edits or deletes a comment (the rule
-// github-never), and none makes, adds to, edits or submits a pending review. An approve, a review
-// of a commit, a merge or the delete of an old pending review needs a UserClick, which only the
-// Reviews panels make (the rule user-click).
+// github-write). Only the Merge button's write merges a PR, and only Update branch has GitHub merge
+// the target into a branch. No case rebases a branch, turns on auto-merge, dismisses, unresolves,
+// closes or reopens a PR, makes a PR a draft, or edits a PR or a ref (the rule github-never), and
+// none makes, adds to, edits or submits a pending review. Only a comment of your own in a
+// conversation can be edited or deleted. Those two, Ready for review, an approve, a review of a
+// commit, a merge, an update and the delete of an old pending review need a UserClick, which only
+// the Reviews panels make (the rule user-click).
 //
 // Each value goes in a variable of the JSON on the stdin of gh, never in the text of a mutation
 // and never in the argv. The event of an approve and of a review of a commit is a part
@@ -118,6 +120,16 @@ package enum GitHubWrite: Sendable, Equatable {
     // refuses it unless the PR's head is still the one the row showed, so a PR that moved since
     // isn't merged. It never deletes the branch.
     case mergePR(pr: NodeID, head: CommitID, method: MergeMethod, click: UserClick)
+    // updatePullRequestBranch: GitHub merges the newest commit of the target into the PR's branch,
+    // if that still has the head that was on the screen. The same mutation can rebase, which would
+    // replace commits, so its method is fixed in the text and there's no value for it here.
+    case updateBranch(pr: NodeID, head: CommitID, click: UserClick)
+    // Your draft PR asks for reviews from then on. Nothing here makes it a draft again.
+    case readyForReview(pr: NodeID, click: UserClick)
+    // Another text for a comment of yours in a conversation, and its end. OwnChanges has read the
+    // comment right before.
+    case editComment(NodeID, body: String, click: UserClick)
+    case deleteComment(NodeID, click: UserClick)
 
     // The GraphQL field of the write, or nil for the one REST write.
     package var mutation: String? {
@@ -132,6 +144,10 @@ package enum GitHubWrite: Sendable, Equatable {
         case .reviewCommit: "addPullRequestReview"
         case .discardDraft: "deletePullRequestReview"
         case .mergePR: "mergePullRequest"
+        case .updateBranch: "updatePullRequestBranch"
+        case .readyForReview: "markPullRequestReadyForReview"
+        case .editComment: "updatePullRequestReviewComment"
+        case .deleteComment: "deletePullRequestReviewComment"
         }
     }
 
@@ -170,10 +186,74 @@ package enum GitHubWrite: Sendable, Equatable {
         answerNode(answer)?["submittedAt"]?.string.flatMap { try? Date($0, strategy: .iso8601) }
     }
 
+    // What a body changes on GitHub, for the trial build, which may only write to one pull request
+    // (TrialWrites).
+    package enum Target: Sendable, Equatable {
+        case pull(NodeID), thread(NodeID), comment(NodeID)
+    }
+
+    // Only for the writes that build needs, and only for a body that's one of them to the byte. The
+    // rest gives nil: an approval, a request for changes, a merge, a commit on a branch, a comment
+    // on the pull request itself, a request for reviews, the delete of a pending review and a
+    // re-run of the checks.
+    package static func target(of body: Data) -> Target? {
+        guard let whole = try? JSONDecoder().decode(JSONValue.self, from: body),
+            GitHubJSON.encode(whole) == body, let fields = whole.object, fields.count == 2,
+            let text = fields["query"]?.string, let variables = fields["variables"]?.object
+        else { return nil }
+        return switch text {
+        case reviewText(.comment), readyText, updateText:
+            variables["pr"]?.nodeID.map(Target.pull)
+        case replyText, resolveText: variables["thread"]?.nodeID.map(Target.thread)
+        case editText, deleteText: variables["comment"]?.nodeID.map(Target.comment)
+        default: nil
+        }
+    }
+
     // The body of a GraphQL write: the text of its one mutation and its variables.
     private static func request(_ text: String, _ variables: [String: JSONValue]) -> JSONValue {
         ["query": .string(text), "variables": .object(variables)]
     }
+
+    // The texts the trial build knows a write by (target(of:)).
+    private static let updateText = """
+        mutation UpdateBranch($pr: ID!, $head: GitObjectID!) {
+          updatePullRequestBranch(input: {
+            pullRequestId: $pr, expectedHeadOid: $head, updateMethod: MERGE
+          }) { pullRequest { id } }
+        }
+        """
+    private static let readyText = """
+        mutation ReadyForReview($pr: ID!) {
+          markPullRequestReadyForReview(input: { pullRequestId: $pr }) {
+            pullRequest { id isDraft }
+          }
+        }
+        """
+    private static let editText = """
+        mutation EditComment($comment: ID!, $body: String!) {
+          updatePullRequestReviewComment(input: {
+            pullRequestReviewCommentId: $comment, body: $body
+          }) { pullRequestReviewComment { id body } }
+        }
+        """
+    private static let deleteText = """
+        mutation DeleteComment($comment: ID!) {
+          deletePullRequestReviewComment(input: { id: $comment }) { clientMutationId }
+        }
+        """
+    private static let replyText = """
+        mutation ReplyToThread($thread: ID!, $body: String!) {
+          addPullRequestReviewThreadReply(input: {
+            pullRequestReviewThreadId: $thread, body: $body
+          }) { comment { id createdAt state } }
+        }
+        """
+    private static let resolveText = """
+        mutation ResolveThread($thread: ID!) {
+          resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } }
+        }
+        """
 
     // The JSON body of the write.
     private var body: JSONValue {
@@ -194,24 +274,35 @@ package enum GitHubWrite: Sendable, Equatable {
                     "method": .string(method.rawValue),
                 ]
             )
+        case .updateBranch(let pr, let head, _):
+            Self.request(
+                Self.updateText,
+                ["pr": .string(pr.text), "head": .string(head.hex)]
+            )
+        case .readyForReview(let pr, _):
+            Self.request(
+                Self.readyText,
+                ["pr": .string(pr.text)]
+            )
+        case .editComment(let comment, let body, _):
+            Self.request(
+                Self.editText,
+                ["comment": .string(comment.text), "body": .string(body)]
+            )
+        // It asks for nothing back about the comment, as that's gone by then.
+        case .deleteComment(let comment, _):
+            Self.request(
+                Self.deleteText,
+                ["comment": .string(comment.text)]
+            )
         case .replyToThread(let thread, let body):
             Self.request(
-                """
-                mutation ReplyToThread($thread: ID!, $body: String!) {
-                  addPullRequestReviewThreadReply(input: {
-                    pullRequestReviewThreadId: $thread, body: $body
-                  }) { comment { id createdAt state } }
-                }
-                """,
+                Self.replyText,
                 ["thread": .string(thread.text), "body": .string(body)]
             )
         case .resolveThread(let thread):
             Self.request(
-                """
-                mutation ResolveThread($thread: ID!) {
-                  resolveReviewThread(input: { threadId: $thread }) { thread { id isResolved } }
-                }
-                """,
+                Self.resolveText,
                 ["thread": .string(thread.text)]
             )
         case .addPRComment(let pr, let body):

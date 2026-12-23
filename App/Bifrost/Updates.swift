@@ -11,7 +11,7 @@ import Sparkle
 final class Updates {
     private let controller: SPUStandardUpdaterController
     private let started: Bool
-    /// What the updater does now and when it last checked. Settings > Updates reads it. The
+    /// What the updater does now and when it last checked. Updates in Settings reads it. The
     /// delegate of Sparkle changes it at the events of the updater: a check starts, and an update
     /// cycle ends.
     let state = UpdaterState()

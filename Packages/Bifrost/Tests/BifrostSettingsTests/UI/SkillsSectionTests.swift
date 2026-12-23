@@ -8,7 +8,7 @@ import Testing
 @testable import BifrostLive
 @testable import BifrostSettings
 
-// Settings > Skills (docs/behaviour/skills.md, "Settings > Skills"): the state line and the
+// Skills in Settings (docs/behaviour/skills.md, "Skills in Settings"): the state line and the
 // buttons, the steps before Install, Remove with its confirm, the reload note after a change, the
 // skills of the app with their group labels and the hint (also with no claude), the one status
 // read for each open of Settings, the buttons that are off while Live details is busy, and the
@@ -22,7 +22,7 @@ private let bundledSkills = [
 ]
 
 @MainActor
-@Suite("Settings > Skills", .serialized, .testTimeLimit, .tags(.window))
+@Suite("Skills in Settings", .serialized, .testTimeLimit, .tags(.window))
 struct SkillsSectionTests {
     @Test func beforeTheControlsTheSectionChecks() async throws {
         let p = try await SettingsParts()
@@ -158,7 +158,7 @@ struct SkillsSectionTests {
         await l.model.readOnce(.skills)?.value
         #expect(l.skillsPlugins.lists == 2)
         #expect(l.model.readOnce(.skills) == nil)
-        p.model.panelClosed()
+        p.model.windowClosed()
         await l.model.readOnce(.skills)?.value
         #expect(l.skillsPlugins.lists == 3)
         // The read of Skills does not read Live details.
@@ -173,9 +173,9 @@ struct SkillsSectionTests {
         #expect(
             l.model.words(.skills)
                 == ["Skills", "plugin", "Not installed.", "Install"] + bundledSkills)
-        p.model.query = "hand-over"
-        #expect(p.model.hits?.map(\.id) == [.skills])
-        p.model.query = "skills"
-        #expect(p.model.hits?.first(where: { $0.id == .skills })?.whole == true)
+        p.model.navigator.search("hand-over")
+        #expect(p.model.navigator.results?.first?.target?.row == .skills)
+        p.model.navigator.search("skills")
+        #expect(p.model.navigator.results?.first?.target?.row == .skills)
     }
 }

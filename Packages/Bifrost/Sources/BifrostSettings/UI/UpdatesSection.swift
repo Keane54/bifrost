@@ -1,9 +1,8 @@
-// Settings > Updates (docs/behaviour/updates.md, "Settings > Updates"): the setting of the
-// automatic checks, the version of the app, the time of the last check, Check now and Release
-// notes. The updater of the app, Sparkle, shows an update and its progress with its own window,
-// so the section has no state line and no Update button. Check now is off unless the updater
-// runs (it is off in Bifrost Dev), and the row then says why. The rows come from UpdatesRow, so
-// the search finds each row by its label.
+// The rows of Updates in Settings (docs/behaviour/updates.md, "Updates in Settings"): the setting
+// of the automatic checks, the version of the app, the time of the last check, Check now and
+// Release notes. The updater of the app, Sparkle, shows an update and its progress with its own
+// window, so the section has no state line and no Update button. Check now is off unless the
+// updater runs (it is off in Bifrost Dev), and the row then says why.
 import BifrostLook
 import Foundation
 import SwiftUI
@@ -37,15 +36,13 @@ package struct UpdatesLinks {
     }
 }
 
-package struct UpdatesSection: View {
+@MainActor
+package struct UpdatesSection {
     let model: SettingsModel
 
     package init(model: SettingsModel) {
         self.model = model
     }
-
-    // The rows, in their order.
-    package static let rows = UpdatesRow.allCases
 
     private var links: UpdatesLinks { model.links.updates }
 
@@ -83,39 +80,40 @@ package struct UpdatesSection: View {
 
     // MARK: - The view
 
-    package var body: some View {
+    @ViewBuilder
+    func rowView(_ row: UpdatesRow) -> some View {
         let style = PanelStyle(model)
-        VStack(alignment: .leading, spacing: 0) {
+        let label = row.rawValue
+        switch row {
+        case .auto:
             CheckRow(
-                model: model, row: id(.auto), label: UpdatesRow.auto.rawValue,
+                model: model, row: id(row), label: label,
                 isOn: model.store.settings.autoUpdate, set: { $0.autoUpdate = $1 })
-            SettingRow(model: model, row: id(.version), label: UpdatesRow.version.rawValue) {
-                Text(versionText).textSelection(.enabled)
+        case .version:
+            SettingRow(model: model, row: id(row), label: label) {
+                Text(versionText).foregroundStyle(SettingsLook.second).textSelection(.enabled)
             }
-            SettingRow(model: model, row: id(.lastCheck), label: UpdatesRow.lastCheck.rawValue) {
-                Text(lastCheckText).textSelection(.enabled)
+        case .lastCheck:
+            SettingRow(model: model, row: id(row), label: label) {
+                Text(lastCheckText).foregroundStyle(SettingsLook.second).textSelection(.enabled)
             }
-            SettingRow(
-                model: model, row: id(.checkNow), label: UpdatesRow.checkNow.rawValue,
-                hint: checkNowReason
-            ) {
+        case .checkNow:
+            SettingRow(model: model, row: id(row), label: label, hint: checkNowReason) {
                 Button(UpdatesRows.checkNowButton) { checkNow() }
-                    .buttonStyle(DialogButtonStyle(style: style))
+                    .buttonStyle(SettingsLook.button(style))
                     .disabled(!canCheck)
-                    .accessibilityLabel(UpdatesRow.checkNow.rawValue)
+                    .accessibilityLabel(label)
             }
-            SettingRow(
-                model: model, row: id(.releaseNotes), label: UpdatesRow.releaseNotes.rawValue
-            ) {
+        case .releaseNotes:
+            SettingRow(model: model, row: id(row), label: label) {
                 Button(UpdatesRows.releaseNotesButton) { openReleaseNotes() }
-                    .buttonStyle(DialogButtonStyle(style: style))
-                    .accessibilityLabel(UpdatesRow.releaseNotes.rawValue)
+                    .buttonStyle(SettingsLook.button(style))
+                    .accessibilityLabel(label)
             }
         }
     }
 
-    // The ID of a row: the search finds it by its label.
     private func id(_ row: UpdatesRow) -> SettingsRowID {
-        SettingsRowID(.updates, .found(row.rawValue))
+        SettingsRowID(.updates, row.rawValue)
     }
 }

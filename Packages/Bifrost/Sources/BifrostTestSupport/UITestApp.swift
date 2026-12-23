@@ -11,7 +11,7 @@ package enum UITestApp {
         // AppKit posts, so a panel that opens can end the whole run part way with exit 0. This
         // default is only for this process, nothing is saved.
         UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicsEnabled": false])
-        let app = TestApplication.shared
+        let app = NSApplication.shared
         if app.activationPolicy() != .prohibited { app.setActivationPolicy(.prohibited) }
         if app.appearance?.name != .darkAqua { app.appearance = NSAppearance(named: .darkAqua) }
     }
@@ -20,17 +20,37 @@ package enum UITestApp {
     // a Tab that no view took to the app's key window, where it once went to the window that had
     // the event, and a test window is never the real one.
     package static func send(_ event: NSEvent, to window: NSWindow) {
-        prepare()
-        let app = NSApplication.shared as? TestApplication
-        app?.windowOfEvent = window
-        defer { app?.windowOfEvent = nil }
-        window.sendEvent(event)
+        asKeyWindow(window) { window.sendEvent(event) }
     }
+
+    // Runs the work with the window as the app's key window. An action of the menu with no target
+    // goes to that one too.
+    package static func asKeyWindow<Value>(_ window: NSWindow, _ work: () -> Value) -> Value {
+        prepare()
+        _ = answersForTheEvent
+        windowOfEvent = window
+        defer { windowOfEvent = nil }
+        return work()
+    }
+
+    fileprivate static weak var windowOfEvent: NSWindow?
+
+    // NSApplication itself gives the window of the event as its key window. An app class of our
+    // own can't do that for sure: the first code that touches the app decides its class, and that
+    // can be a view that a test makes before prepare().
+    private static let answersForTheEvent: Void = {
+        let app = NSApplication.self
+        guard
+            let real = class_getInstanceMethod(app, #selector(getter: NSApplication.keyWindow)),
+            let ours = class_getInstanceMethod(app, #selector(NSApplication.keyWindowInTests))
+        else { preconditionFailure("NSApplication has no keyWindow") }
+        method_exchangeImplementations(real, ours)
+    }()
 }
 
-// The app of the tests, whose key window can be a test's own while it handles an event.
-private final class TestApplication: NSApplication {
-    weak var windowOfEvent: NSWindow?
-
-    override var keyWindow: NSWindow? { windowOfEvent ?? super.keyWindow }
+extension NSApplication {
+    // After the exchange this name leads to AppKit's own keyWindow.
+    @objc fileprivate dynamic func keyWindowInTests() -> NSWindow? {
+        UITestApp.windowOfEvent ?? keyWindowInTests()
+    }
 }

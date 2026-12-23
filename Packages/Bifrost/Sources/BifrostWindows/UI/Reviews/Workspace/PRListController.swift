@@ -1,0 +1,398 @@
+// The queue at the left of the review window: its own part of the bar, a search, the groups, and
+// the groups that are further down (docs/behaviour/review-window.md, "The list").
+import AppKit
+import BifrostLook
+import BifrostReviews
+import SwiftUI
+
+@MainActor
+final class PRListController: NSViewController {
+    static let signInCommand = "gh auth login -s workflow"
+
+    let page: ReviewPage
+    let bar: ReviewBarState
+    let search = SearchBox("Search pull requests")
+    let list = RowTable(hasLines: true)
+    let below = QueueBelow()
+    // Esc in an empty search field, or Return in the list, gives the focus back to the content.
+    var onLeave: () -> Void = {}
+    private var follow: Task<Void, Never>?
+    // The pull request the list was last scrolled to.
+    private var revealed: PRKey?
+    // The width the heights of the rows were worked out for.
+    private var width: CGFloat = 0
+    private var height: CGFloat = 0
+
+    init(page: ReviewPage, bar: ReviewBarState) {
+        self.page = page
+        self.bar = bar
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    isolated deinit { follow?.cancel() }
+
+    override func loadView() {
+        search.onType = { [page] in page.search = $0 }
+        search.onLeave = { [weak self] in self?.onLeave() }
+        search.onGo = { [weak self] in self?.openFirst() }
+        list.table.setAccessibilityLabel("Pull requests")
+        list.onSelect = { [weak self] _, last in
+            guard let self else { return }
+            if let row = page.queue.rows.first(where: { Self.id($0.id) == last }) {
+                page.open(row.id)
+            } else {
+                // A click below the last row. The open one stays marked.
+                refresh()
+            }
+        }
+        list.onReturn = { [weak self] in self?.onLeave() }
+        list.onPointer = { [weak self] in self?.page.pointer(isOverList: $0) }
+        list.onSight = { [weak self] _ in self?.lookBelow() }
+        below.go = { [weak self] in self?.list.scroll(to: "group:\($0)", atTop: true) }
+        let top = BarHost(rootView: AnyView(QueueBar(page: page, state: bar)))
+        // As wide as the queue also when it's empty, or it would hold the queue at its narrowest.
+        let chips = NSHostingView(rootView: FilterChips(page: page).frame(maxWidth: .infinity))
+        let foot = NSHostingView(rootView: QueueFoot(page: page, below: below))
+        for view in [chips, foot] as [NSView] {
+            view.setContentHuggingPriority(.required, for: .vertical)
+            // What's in them never decides how wide the queue is.
+            view.setContentHuggingPriority(.init(1), for: .horizontal)
+            view.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        }
+        chips.sizingOptions = .intrinsicContentSize
+        foot.sizingOptions = .intrinsicContentSize
+        let view = FilledView(Look.sideBar)
+        for part in [top, search, chips, list, foot] as [NSView] {
+            part.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(part)
+        }
+        for part in [top, chips, list, foot] as [NSView] {
+            part.leadingAnchor.constraint(equalTo: view.leadingAnchor).isActive = true
+            part.trailingAnchor.constraint(equalTo: view.trailingAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: view.topAnchor),
+            top.heightAnchor.constraint(equalToConstant: BarLook.height),
+            search.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 7),
+            search.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
+            search.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
+            chips.topAnchor.constraint(equalTo: search.bottomAnchor),
+            list.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 8),
+            list.bottomAnchor.constraint(equalTo: foot.topAnchor),
+            foot.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        self.view = view
+        refresh()
+        let changes = Observations { [page] in page.listSeen }
+        follow = Task { [weak self] in
+            for await _ in changes { self?.refresh() }
+        }
+    }
+
+    // A row's height depends on where its title breaks.
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let size = list.contentView.bounds.size
+        // Only what's there instead of a list is as high as the view.
+        guard size.width != width || size.height != height && QueueRows.isEmpty(page) else {
+            return
+        }
+        (width, height) = (size.width, size.height)
+        refresh()
+    }
+
+    // Shows the list of now. A list that says the same changes nothing at all.
+    func refresh() {
+        search.show(page.search)
+        list.show(
+            QueueRows.make(page, height: height) { QueueRows.narrow($0, width: self.width) })
+        list.select(page.pr.map { [Self.id($0)] } ?? [])
+        // Only when another one opens, and never because of a poll.
+        if page.pr != revealed, list.canScroll {
+            revealed = page.pr
+            if let pr = page.pr { list.scroll(to: Self.id(pr), atTop: false) }
+        }
+        lookBelow()
+    }
+
+    // The groups that start below what you can see. Snoozed and Closed can wait.
+    private func lookBelow() {
+        let ids = Set(list.below(slack: QueueLook.heading).filter(\.isHeading).map(\.id))
+        let new = page.queue.groups
+            .filter { ids.contains("group:\($0.id)") && !$0.id.startsFolded }
+            .map { QueueRows.heading($0, page) }
+        if new != below.headings { below.headings = new }
+    }
+
+    func focusSearch() { search.focus() }
+
+    private func openFirst() {
+        refresh()
+        if let first = page.queue.rows.first?.id { page.open(first) }
+        view.window?.makeFirstResponder(list.table)
+    }
+
+    // GitHub can write one repository in two cases, and it's the same row then.
+    static func id(_ pr: PRKey) -> String { pr.text.lowercased() }
+}
+
+// MARK: - The rows
+
+// The rows of the queue and of the table of all pull requests, which only differ in how one looks.
+@MainActor
+enum QueueRows {
+    // How a row looks and how high it is.
+    struct Made {
+        var height: CGFloat
+        var shows: AnyHashable
+        var view: @MainActor () -> AnyView
+    }
+
+    static func narrow(_ row: QueueRow, width: CGFloat) -> Made {
+        // It has no width before its first layout.
+        let shape = QueueRowShape(row, width: width > 0 ? width : PanelRoom.list)
+        return Made(
+            height: shape.height, shows: shape, view: { AnyView(QueueRowView(shape: shape)) })
+    }
+
+    static func wide(_ row: QueueRow, width: CGFloat) -> Made {
+        let shape = AllRowShape(row, columns: TableColumns(width: width > 0 ? width : 1280))
+        return Made(
+            height: shape.height, shows: shape, view: { AnyView(AllRowView(shape: shape)) })
+    }
+
+    static func heading(_ group: PRQueue.Group, _ page: ReviewPage) -> QueueHeading {
+        QueueHeading(
+            group: group.id, count: page.queue.count(group), new: group.new,
+            isFolded: page.isFolded(group.id))
+    }
+
+    static func isEmpty(_ page: ReviewPage) -> Bool {
+        note(page, page.list, page.queue) != nil
+    }
+
+    static func make(
+        _ page: ReviewPage, isWide: Bool = false, height: CGFloat = 0, row make: (QueueRow) -> Made
+    ) -> [TableRow] {
+        let list = page.list
+        let queue = page.queue
+        if let note = note(page, list, queue) {
+            return [
+                TableRow(
+                    id: "note", height: max(160, height.rounded(.down)), isSelectable: false,
+                    shows: note,
+                    view: { AnyView(QueueNote(note: note, page: page)) })
+            ]
+        }
+        var rows: [TableRow] = []
+        if list.queue.first == nil {
+            rows.append(
+                TableRow(
+                    id: "nothing", height: 72, isSelectable: false, shows: queue.isPart,
+                    view: { AnyView(NothingToDo(isPart: queue.isPart)) }))
+        }
+        let unsent = page.unsent
+        for group in queue.groups where !group.rows.isEmpty {
+            let head = heading(group, page)
+            rows.append(
+                TableRow(
+                    id: "group:\(group.id)", height: QueueLook.heading, isSelectable: false,
+                    isHeading: true, shows: head,
+                    view: {
+                        AnyView(
+                            QueueHeadingView(heading: head, isWide: isWide) {
+                                page.fold(group.id)
+                            })
+                    }))
+            if head.isFolded { continue }
+            for row in group.rows {
+                let made = make(
+                    QueueRow(
+                        row, isOpen: row.id == page.pr, unsent: unsent[row.id],
+                        newCommits: row.id == page.pr ? page.files.newCommits : nil,
+                        now: page.now, zone: page.zone))
+                rows.append(
+                    TableRow(
+                        id: PRListController.id(row.id), height: made.height, shows: made.shows,
+                        view: made.view,
+                        // What can act is read at the click, as it changes no word of the row.
+                        menu: {
+                            page.list.queue[row.id].map {
+                                PRRowMenu.menu($0, links: page.links, now: Date())
+                            }
+                        }))
+            }
+        }
+        return rows
+    }
+
+    private static func note(
+        _ page: ReviewPage, _ list: ReviewList, _ queue: PRQueue
+    ) -> QueueNote.Note? {
+        switch list.phase {
+        case .off: return .off
+        case .noClaude: return .text(ReviewsPanelModel.noClaudeText)
+        case .refused(let error): return .text(error.message)
+        case .starting: return .text(ReviewsPanelModel.checkingText)
+        case .on: break
+        }
+        if list.lastPoll == nil {
+            switch list.problem {
+            case .notLoggedIn: return .signedOut
+            case .notInstalled: return .text("Bifrost can\u{2019}t find GitHub CLI")
+            case nil: return .text(ReviewsPanelModel.checkingText)
+            default: return .unreachable
+            }
+        }
+        guard queue.rows.isEmpty else { return nil }
+        if !page.search.isEmpty { return .noResults(page.search) }
+        if page.repo != nil || page.onlyNew { return .noResults("") }
+        return queue.isPart ? .text(NothingToDo.part) : .none(account: list.account)
+    }
+}
+
+private struct NothingToDo: View {
+    static let part = "Couldn\u{2019}t load the whole list"
+    // GitHub gave a part of the list, so nobody knows that nothing does.
+    let isPart: Bool
+
+    var body: some View {
+        Text(isPart ? Self.part : "Nothing needs attention")
+            .font(QueueLook.font(isPart ? .name : .heading))
+            .foregroundStyle(Look.second.color)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// What stands in the place of the list.
+struct QueueNote: View {
+    enum Note: Hashable {
+        case off, signedOut, unreachable
+        case none(account: String?)
+        // For what you searched for, or for the filter when that's empty.
+        case noResults(String)
+        case text(String)
+    }
+
+    let note: Note
+    let page: ReviewPage
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(text).font(QueueLook.font(.heading)).multilineTextAlignment(.center)
+            switch note {
+            case .off: button("Open Settings") { page.links.openSettings() }
+            case .signedOut:
+                button("Copy command") { page.links.copy(PRListController.signInCommand) }
+            case .unreachable: button("Try again") { page.links.run(.refresh) }
+            case .noResults(let search):
+                button(search.isEmpty ? "Show all" : "Clear search") {
+                    if search.isEmpty { page.showAll() } else { page.search = "" }
+                }
+            case .none(let account?):
+                Text("Signed in as \(account)").font(QueueLook.font(.second))
+            case .none(nil), .text: EmptyView()
+            }
+        }
+        .foregroundStyle(Look.second.color)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func button(_ title: String, _ run: @escaping () -> Void) -> some View {
+        Button(title, action: run)
+            .buttonStyle(LookButtonStyle(style: QueueLook.style, small: true))
+    }
+
+    private var text: String {
+        switch note {
+        case .off: "Watch GitHub is off"
+        case .signedOut: "GitHub CLI is signed out"
+        case .unreachable: "Couldn\u{2019}t reach GitHub"
+        case .none: "No pull requests"
+        case .noResults(""): "No results"
+        case .noResults(let search): "No results for \u{201c}\(search)\u{201d}"
+        case .text(let text): text
+        }
+    }
+}
+
+// What the list is narrowed to, right below the search, so it's never a mystery why a row is
+// missing. A click takes it off.
+struct FilterChips: View {
+    let page: ReviewPage
+
+    var body: some View {
+        if page.repo != nil || page.onlyNew {
+            HStack(spacing: 4) {
+                if let repo = page.repo {
+                    let title = page.list.queue.repos.first { $0.name == repo }?.title ?? repo.name
+                    chip(title) { page.repo = nil }
+                }
+                if page.onlyNew { chip("New") { page.onlyNew = false } }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+        }
+    }
+
+    private func chip(_ title: String, _ remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            HStack(spacing: 6) {
+                Text(title).lineLimit(1)
+                Image(systemName: "xmark").imageScale(.small)
+            }
+        }
+        .buttonStyle(ChipStyle(isOn: true))
+        .help("Remove this filter")
+        .accessibilityLabel("\(title), remove this filter")
+    }
+}
+
+struct ChipStyle: ButtonStyle {
+    let isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, isOn: isOn)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let isOn: Bool
+        @State private var isPointed = false
+
+        var body: some View {
+            configuration.label
+                .font(QueueLook.font(.name))
+                .foregroundStyle((isOn || isPointed ? Look.strong : Look.second).color)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(
+                    (isOn ? Look.selected : isPointed ? Look.hover : nil)?.color ?? .clear
+                )
+                .contentShape(.rect)
+                .onHover { isPointed = $0 }
+        }
+    }
+}
+
+// A view that's one colour, for behind a table.
+final class FilledView: NSView {
+    private let colour: TokenColour
+
+    init(_ colour: TokenColour) {
+        self.colour = colour
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = colour.cgColor }
+}

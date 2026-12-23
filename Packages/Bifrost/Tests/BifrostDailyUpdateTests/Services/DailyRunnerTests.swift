@@ -44,13 +44,16 @@ struct DailyRunnerTests {
         let result = try await runner.run(boardOnly(), state: .empty, now: now)
         #expect(result.areas.map(\.id) == ["area-1"])
         #expect(result.areas.first?.items.first?.id == "T-1")
-        #expect(home.events == [.started, .finished])
+        #expect(home.events == [.started, .boardRead, .finished])
 
         try home.write("fake-daily-result.json", output(#"{"version":1,"failure":"no-user"}"#))
         await #expect(throws: RunFailure.noUser) {
             try await runner.run(boardOnly(), state: .empty, now: now)
         }
-        #expect(home.events == [.started, .finished, .started, .failed(.noUser)])
+        #expect(
+            home.events == [
+                .started, .boardRead, .finished, .started, .boardRead, .failed(.noUser),
+            ])
     }
 
     @Test func nothingToReadRunsNoClaude() async throws {
@@ -81,7 +84,7 @@ struct DailyRunnerTests {
         #expect(!isGone(pid))
         home.clock.advance(by: .seconds(1))
         #expect(await outcome(run) == .timeout)
-        #expect(home.events == [.started, .failed(.timeout)])
+        #expect(home.events == [.started, .boardRead, .failed(.timeout)])
         // The run ends only after the program of claude ended.
         #expect(isGone(pid))
     }
@@ -97,7 +100,7 @@ struct DailyRunnerTests {
         let pid = try #require(home.hangingPid)
         run.cancel()
         #expect(await outcome(run) == .stopped)
-        #expect(home.events == [.started])
+        #expect(home.events == [.started, .boardRead])
         #expect(isGone(pid))
     }
 
@@ -191,7 +194,10 @@ struct DailyRunnerTests {
         defer { home.finish() }
         try home.write("fake-daily-result.json", output(goodResult, denials: 2))
         _ = try await home.runner().run(boardSettings(), state: .empty, now: now)
-        #expect(home.events == [.started, .callsDenied(2), .finished])
+        #expect(
+            home.events == [
+                .started, .pullRequestsRead, .boardRead, .callsDenied(2), .finished,
+            ])
         // The search starts at the start of the last due day: Tuesday.
         let since = moment(2026, 11, 17, 0, 0, in: calendar())
         #expect(home.gh.commands.first?.arguments == MergedPRs.args(since: since))
@@ -206,22 +212,57 @@ struct DailyRunnerTests {
         _ = try await failing.runner().run(boardSettings(), state: .empty, now: now)
         #expect(
             failing.events == [
-                .started, .mergedPRsMissing(.failed("gh: not logged in")), .finished,
+                .started, .pullRequestsMissing(.failed("gh: not logged in")), .boardRead,
+                .finished,
             ])
     }
 
-    @Test func theLinesOfTheEventLog() {
+    // With merged PRs to write from, a board that isn't connected costs the drafts nothing else.
+    // Before, the run threw here although the PRs had been read already.
+    @Test func aBoardThatDoesNotAnswerStillGivesADraft() async throws {
+        let pr = """
+            [{"number":12,"title":"Add refunds",\
+            "url":"https://github.com/example/pay/pull/12",\
+            "repository":{"nameWithOwner":"example/pay"},"closedAt":"2026-11-17T16:05:09Z",\
+            "body":""}]
+            """
+        let home = try RunHome(ghResult: ExecResult(.exited(0), stdout: pr))
+        defer { home.finish() }
+        try home.write("fake-daily-result.json", output(goodResult))
+        var settings = boardSettings()
+        settings.source = DailySource(server: "claude.ai Claude Docs", tools: docsTools)
+        let result = try await home.runner().run(settings, state: .empty, now: now)
+        #expect(result.areas.map(\.id) == ["area-1"])
+        #expect(result.notices == [DailyNotice(.boardMissing)])
+        #expect(
+            home.events == [
+                .started, .pullRequestsRead,
+                .boardMissing(
+                    .sourceUnavailable(server: "claude.ai Claude Docs", status: "needs-auth")),
+                .finished,
+            ])
+        // The skill is told that there's no board, and it may call none of its tools.
+        let folder = try #require(home.runFolders.first)
+        let file = home.layout.runsFolder.appending(path: "\(folder)/input.json")
+        let input = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
+        #expect(input.object?["source"] == ["server": .null, "tools": []])
+        let run = try #require(home.runCalls.first)
+        #expect(run.contains("--disallowedTools") && run.contains("mcp__claude_ai_Claude_Docs"))
+    }
+
+    // A record goes to disk, so it says what happened and never what anybody wrote.
+    @Test func whatTheEventLogGets() throws {
         #expect(DailyRunEvent.started.line == "Daily update: Bifrost is writing the drafts.")
         #expect(DailyRunEvent.finished.line == "Daily update: the drafts are ready.")
-        #expect(
-            DailyRunEvent.failed(.timeout).line
-                == "Daily update: The run took more than 5 minutes, so Bifrost stopped it.")
-        #expect(
-            DailyRunEvent.callsDenied(1).line
-                == "Daily update: Claude tried 1 tool call that the run isn't allowed to make.")
-        #expect(
-            DailyRunEvent.mergedPRsMissing(.timedOut).line
-                == "Daily update: Bifrost couldn't read your merged PRs, so the drafts leave them "
-                + "out. GitHub CLI (gh) took too long to answer.")
+        #expect(DailyRunEvent.finished.worked == DailyTask.drafts)
+        let late = try #require(DailyRunEvent.failed(.timeout).record)
+        #expect(late.task == DailyTask.drafts && late.severity == .error)
+        #expect(late.why == FailureCode.timeout.text())
+        #expect(DailyRunEvent.failed(.stopped).record == nil)
+        #expect(DailyRunEvent.callsDenied(1).record?.detail == "1 call")
+        // The line of gh is a detail, so another line is still the same row of the log.
+        let gh = try #require(DailyRunEvent.pullRequestsMissing(.failed("HTTP 502")).record)
+        #expect(gh.why == "GitHub CLI (gh) stopped with an error." && gh.detail == "HTTP 502")
+        #expect(gh.severity == .warning)
     }
 }

@@ -33,7 +33,7 @@ package final class BifrostDataService: BifrostDataCalls {
     package func serviceStatus(for module: CallingModule) async
         -> Result<[ServiceSummary], CallRefusal>
     {
-        .success(links.serviceStatus())
+        .success(await links.serviceStatus())
     }
 
     // Bifrost's sessions apart from the ones Discuss started, matched by row id and by short id,

@@ -22,7 +22,8 @@
 //    the one request session of the PR (PRSessions.beginTurn). The turn first waits until no
 //    person can use the session. Only then does the round change the folders of the session
 //    (prepare): the safety net first, then the worktree at the head, the round folder and the
-//    files of the round, each with the round ID of a new token in its name.
+//    files of the round, each with the round ID of a new token in its name. In a repository with
+//    a submodule, where Bifrost never commits, no session starts and the round asks its question.
 // 6. The wait for the end of the turn on the result file of the round, at most the limit.
 // 7. needs-you: the copy goes back to the head, and the question goes to the Proposals panel.
 // 8. retry: the copy goes back to the head. A fresh read must show the same head and the same
@@ -30,16 +31,16 @@
 //    write for each workflow run of the failed jobs, in the order of the run IDs, each with the
 //    gate checked again just before it. After a write that fails, the rest does not go, and a
 //    write that GitHub may have made never goes again.
-// 9. fix: the work of a person stops the fix (an own request file, or a change that no round
-//    made), then the commit of the fix (RoundWrites.commit, with its checks of the listed paths),
-//    a fresh read and the gate again, which say whether the fix is still needed (FixNeed), and the
-//    rule that holds a fix for the user (CIFixRule) on the paths and the patch git gives for the
-//    commit. A fix that goes has one save of the fix (posting), the gate again, and the push
-//    (RoundWrites.push: Pusher with BranchMoved.stop, or SignedPusher, never force). A fix that
-//    waits, for the rule or because nothing says it's still needed, goes under a held ref, and one
-//    save adds its question (CIHold), counts it and ends the round, before the worktree goes back
-//    to the head. So does a fix whose head passed or moved, also when only the push finds the
-//    move, but its question is out of date from the start.
+// 9. fix: the work of a person stops the fix (an own request file, or an edit of a listed file
+//    that no round made), then the commit of the fix (RoundWrites.commit, with its checks of the
+//    listed paths), a fresh read and the gate again, which say whether the fix is still needed
+//    (FixNeed), and the rule that holds a fix for the user (CIFixRule) on the paths and the patch
+//    git gives for the commit. A fix that goes has one save of the fix (posting), the gate again,
+//    and the push (RoundWrites.push: Pusher with BranchMoved.stop, or SignedPusher, never force).
+//    A fix that waits, for the rule or because nothing says it's still needed, goes under a held
+//    ref, and one save adds its question (CIHold), counts it and ends the round, before the
+//    worktree goes back to the head. So does a fix whose head passed or moved, also when only the
+//    push finds the move, but its question is out of date from the start.
 // From step 5 on, each failure resets the worktree to the head while nobody uses the session, and
 // only when the worktree has no change that no round made (RepoStore.resetIfKnown). A round whose
 // session ran when Bifrost started goes on at step 6 (resume). One that was posting its fix looks
@@ -86,11 +87,14 @@ final class CIRound {
         case asked(String)
         // The fix waits for the user as a held change. The round saved it and ended itself.
         case held
-        // The failure was over before the fix could go, so it's kept as a held change that's out
-        // of date. The round saved it and ended itself.
+        // The failure was over, or the PR closed, before the fix could go, so it's kept as a held
+        // change that's out of date. The round saved it and ended itself.
         case unused(CIUnused)
         // The chain has no fix and no re-run left. The round had no session.
         case limits
+        // The PR is back on a commit that Bifrost already made another one for (CIRule.takenOff).
+        // The round had no session.
+        case takenOff
     }
 
     // The services of the rounds.
@@ -124,7 +128,7 @@ final class CIRound {
         case needed(HeadRead)
         // GitHub doesn't say, so the fix waits for the user.
         case unclear(CIHoldReason)
-        // The head passed or moved.
+        // The head passed or moved, or the PR closed.
         case over(CIUnused)
     }
 
@@ -139,17 +143,6 @@ final class CIRound {
         case maybePushed(question: String?)
     }
 
-    // Where the fix of a round that was posting when Bifrost quit is now (look).
-    private enum Landed {
-        // On the branch, as this commit.
-        case yes(CommitID)
-        case no
-        // Bifrost can't look.
-        case unknown
-        // The PR isn't open and its branch is gone.
-        case branchGone
-    }
-
     // A finished fix, with what its card shows. counted: the save before the push counted it in
     // the chain already, so a hold after it doesn't.
     private struct MadeFix {
@@ -158,6 +151,10 @@ final class CIRound {
         var message: String
         var paths: [String]
         var summary: String
+        // What the agent reported of its checks, which a restart forgets, and what the outgoing
+        // check found in it.
+        var checks: ChecksState?
+        var mayHold: OutgoingCheck.Hit?
         var counted = false
     }
 
@@ -186,9 +183,18 @@ final class CIRound {
     // The local fix of an unsigned push whose outcome Bifrost can't tell, so it can join the
     // chain.
     private(set) var unknownFix: CommitID?
+    // The fix of a posting round that git couldn't read, so no card can hold it yet. The CI
+    // question keeps it for the next poll.
+    private(set) var unreadFix: CommitID?
+    // The fix of a round that was posting when Bifrost quit. Its push may have begun, so it joins
+    // the chain however the round ends (CIRule.takenOff).
+    private(set) var begunFix: CommitID?
     // The head of a re-run that the round saved and did not send: the gate closed before the
     // first write. nil once a write goes, because GitHub can then have the re-run.
     private(set) var unsentRetry: CommitID?
+    // The commit of the fix that this round made in the copy, and the files to put back when the
+    // fix leaves it.
+    private var made: (fix: CommitID, paths: [String])?
 
     private let parts: Parts
     // The title of the PR in the poll, for the input file.
@@ -241,8 +247,7 @@ final class CIRound {
         do throws(RepoError) {
             try await repos.ensureClone(pr.repo)
         } catch {
-            Self.logger.error("\(error.message, privacy: .private)")
-            throw .failed(.session(.prepareFailed))
+            throw .failed(.session(.prepareFailed(StepReason(error.message))))
         }
         try checkHalt()
         guard store.state.prs[pr]?.outbox == nil else { throw .quiet }
@@ -263,6 +268,7 @@ final class CIRound {
         key = read.checks.jobKey
         takenNames = Set(failed.map(\.name))
         answered = Self.isAnswered(mark, head: read.head)
+        if !answered, CIRule.takenOff(mark, head: read.head) { return .takenOff }
         let allowed: Set<CIAction>
         switch CIRule.step(mark, answered: answered) {
         case .limits: return .limits
@@ -272,15 +278,14 @@ final class CIRound {
         let logs = await CILogs.read(failed, repo: pr.repo, client: parts.github)
         try checkHalt()
         guard let branch = BranchName(read.baseRef) else {
-            throw .failed(.session(.prepareFailed))
+            throw .failed(.session(.badBase))
         }
         let fetched: FetchedPR
         do throws(RepoError) {
             fetched = try await repos.fetchPR(pr, base: branch)
         } catch {
             try checkHalt()
-            Self.logger.error("\(error.message, privacy: .private)")
-            throw .failed(.session(.prepareFailed))
+            throw .failed(.session(.prepareFailed(StepReason(error.message))))
         }
         try checkHalt()
         guard fetched.head == read.head else { throw .quiet }
@@ -293,7 +298,9 @@ final class CIRound {
             written = made.input
             return made.turn
         }
-        guard let input = written else { throw .failed(.session(.startFailed)) }
+        guard let input = written else {
+            throw .failed(.session(.startFailed(.unknown)))
+        }
         let row = begun.row
         let (pr, time) = (pr, parts.now())
         await store.update { state in
@@ -369,6 +376,9 @@ final class CIRound {
         guard let head = round.headSHA, let fix = round.fixSHA else {
             throw .failed(.session(.endFailed))
         }
+        begunFix = fix
+        // The record of the turn went with the quit, so its files can't be put back one by one.
+        made = (fix, [])
         if let mark = store.state.prs[pr]?.ci, mark.handledHead == head {
             saved = (head, mark.handled, (nil, []))
             key = mark.handled
@@ -381,9 +391,16 @@ final class CIRound {
             let posted = try await postedFix(fix, head: head)
             return try await hold(posted, as: .maybePushed(question: stop.question))
         }
-        switch try await look(for: fix, head: head, read: read) {
+        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
+        let found = await pusher.look(for: fix, on: head, read: read, pr: pr, signed: true)
+        if case .yes = found {} else { try checkHalt() }
+        switch found {
         case .yes(let commit): return .pushed(commit)
-        case .branchGone: throw await drop(.branchGone, head: head)
+        case .branchGone where read.state == .merged:
+            throw await drop(.branchGone, head: head)
+        case .branchGone:
+            let posted = try await postedFix(fix, head: head)
+            return try await hold(posted, as: .unused(.closed))
         case .unknown:
             let posted = try await postedFix(fix, head: head)
             return try await hold(posted, as: .maybePushed(question: nil))
@@ -395,33 +412,6 @@ final class CIRound {
         case .needed: return try await hold(posted, as: .waiting(.notOnBranch))
         case .unclear(let why): return try await hold(posted, as: .waiting(.notOnBranch, and: why))
         case .over(let why): return try await hold(posted, as: .unused(why))
-        }
-    }
-
-    // Look for the fix on the branch as GitHub has it now: the commit Bifrost made, or GitHub's
-    // signed commit of the same files, whatever the signing setting says today. It never goes by
-    // the head of the read, which can be behind the branch.
-    private func look(for fix: CommitID, head: CommitID, read: HeadRead) async throws(Stop)
-        -> Landed
-    {
-        guard let target = PushTarget(read), !target.isFork else { return .unknown }
-        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
-        do throws(PushRefusal) {
-            let remote = try await pusher.fetchBranch(target.branch, pr: pr)
-            if try await pusher.isAncestor(fix, of: remote, pr: pr) { return .yes(fix) }
-            let tree = try await pusher.object(fix, pr: pr).tree
-            let signed = try await pusher.signedCommit(
-                of: tree, on: head, remote: remote, pr: pr)
-            return signed.map(Landed.yes) ?? .no
-        } catch {
-            try checkHalt()
-            if case .deleted = error, read.state != .open { return .branchGone }
-            Self.logger.error(
-                """
-                Bifrost couldn't look for the CI fix of \
-                \(self.pr.text, privacy: .private). \(error.detail ?? "", privacy: .private)
-                """)
-            return .unknown
         }
     }
 
@@ -474,6 +464,10 @@ final class CIRound {
             try await repos.placeWorktree(pr, head: read.head)
         }
         placed = true
+        // No fix could go here, so no session starts. When git can't say, the commit asks again.
+        if await repos.git.holdsSubmodule(pr) == true {
+            throw .commitRefused(.repositoryWithSubmodule)
+        }
         if Task.isCancelled { throw .stopped }
         let folder = try await RequestSessionTurn.repoStep { () async throws(RepoError) in
             try await repos.roundFolder(pr)
@@ -521,7 +515,7 @@ final class CIRound {
             FileManager.default.contents(
                 atPath: skills.appending(path: modeFile).path(percentEncoded: false))
         }
-        guard let mode else { throw .inputFailed }
+        guard let mode else { throw .skillsMissing }
         let names = input.files
         var written: [(name: String, data: Data)] = [
             (names.mode.lastPathComponent, mode), (names.input.lastPathComponent, input.fileData),
@@ -537,8 +531,7 @@ final class CIRound {
         do throws(RepoError) {
             try await repos.writeInput(pr, written)
         } catch {
-            Self.logger.error("\(error.message, privacy: .private)")
-            throw .inputFailed
+            throw .inputFailed(StepReason(error.message))
         }
         return input
     }
@@ -553,9 +546,10 @@ final class CIRound {
         case .retry:
             await resetWorktree(to: turn.head)
             return try await retry(turn)
-        case .fix(let plan, _, let changesBehaviour):
+        case .fix(let plan, let checks, let changesBehaviour):
             return try await fix(
-                plan, changesBehaviour: changesBehaviour, summary: outcome.reason, turn: turn)
+                plan, changesBehaviour: changesBehaviour, summary: outcome.reason, checks: checks,
+                turn: turn)
         }
     }
 
@@ -569,13 +563,17 @@ final class CIRound {
             ended = try await shared.waitForEnd(
                 session: turn.session, startedAt: turn.startedAt, resultFile: input.files.result,
                 begun: turn.begun, check: { try? CIResult.check($0, input: input).get() },
+                refusal: { CIResult.check($0, input: input).refusal },
+                listed: { answer in
+                    if case .fix(let plan, _, _) = answer.decision { Set(plan.paths) } else { [] }
+                },
                 reset: { await resetWorktree(to: turn.head, stoppedIt: $0) })
         } catch .timeout {
             throw .failed(.session(.timeout))
         } catch .halted {
             throw .halted
         } catch {
-            throw .failed(.session(.stopped))
+            throw .failed(.session(.sessionEnded))
         }
         let (accepted, blocked) = (ended.accepted, ended.blocked)
         try checkHalt()
@@ -588,15 +586,8 @@ final class CIRound {
         if blocked { throw .failed(.session(.blocked)) }
         let limit = CIResult.maxBytes
         let read = await repos.readResult(at: input.files.result, limit: limit)
-        throw .failed(
-            .session(
-                read.failure(limit: limit) { data in
-                    if case .failure(let refusal) = CIResult.check(data, input: input) {
-                        refusal
-                    } else {
-                        nil
-                    }
-                }))
+        let failure = read.failure(limit: limit) { CIResult.check($0, input: input).refusal }
+        throw .failed(.session(parts.sessions.noResult(failure, of: turn.session)))
     }
 
     // Step 8: a fresh read, the gate, one save of the re-run, then one re-run write for each
@@ -653,7 +644,7 @@ final class CIRound {
     // Step 9: the checks of the work of a person, the commit, whether the fix is still needed, the
     // rule that holds a fix, then one save of the fix and the push, or the hold.
     private func fix(
-        _ plan: CommitPlan, changesBehaviour: Bool, summary: String, turn: Turn
+        _ plan: CommitPlan, changesBehaviour: Bool, summary: String, checks: ChecksState, turn: Turn
     ) async throws(Stop) -> Ended {
         let head = turn.head
         switch await shared.personWork() {
@@ -664,18 +655,21 @@ final class CIRound {
             // the listed files, so the fix does not go, and the worktree stays.
             throw .untried
         case .changes(let files):
+            // A file that the fix doesn't have stays out of its commit, and stays in the copy for
+            // the next round to name.
+            guard files.contains(where: Set(plan.paths).contains) else { break }
             Self.logger.notice(
                 """
-                The copy of \(self.pr.text, privacy: .private) changed after the turn of the CI \
-                round, so Bifrost doesn't push the fix.
+                A file of the fix of the CI round of \(self.pr.text, privacy: .private) changed \
+                after its turn, so Bifrost doesn't push the fix.
                 """)
             throw .forYou(waiting(files))
         case .unreadable:
             throw .failed(.commit(.git("git didn't show the changes in its copy.")))
         }
-        let made: RoundWrites.CommitResult
+        let result: RoundWrites.CommitResult
         do throws(FixCommitFailure) {
-            made = try await parts.writes.commit(
+            result = try await parts.writes.commit(
                 plan.paths, message: plan.message, head: head, pr: pr, own: false, stamps: nil)
         } catch {
             if Task.isCancelled { throw .halted }
@@ -685,18 +679,24 @@ final class CIRound {
             throw .failed(.commit(error))
         }
         let fix: CommitID
-        switch made {
+        switch result {
         case .made(let commit): fix = commit
         case .edited(let files):
             // git moved the commit back to changes already.
             throw .forYou(waiting(files))
         }
+        made = (fix, plan.paths)
+        // From here the round's commit is known to be Bifrost's own, and a PR that merges or closes
+        // lets the round decide about the fix itself (ReviewRounds.endsItself).
+        await save(fix)
         try checkHalt()
         let need = try await need(of: head)
-        let (choice, paths) = try await route(fix, head: head, changesBehaviour: changesBehaviour)
+        let message = parts.writes.commitMessage(plan.message)
+        let (choice, paths, hit) = try await route(
+            fix, message: message, head: head, changesBehaviour: changesBehaviour)
         var ready = MadeFix(
-            commit: fix, head: head, message: parts.writes.commitMessage(plan.message),
-            paths: paths, summary: summary)
+            commit: fix, head: head, message: message, paths: paths, summary: summary,
+            checks: checks, mayHold: hit)
         let read: HeadRead
         switch (need, choice) {
         case (.needed(let fresh), .push): read = fresh
@@ -727,9 +727,18 @@ final class CIRound {
         return try await push(ready, read: read)
     }
 
+    // The commit of the fix on the round, which still runs: nothing has begun to push it.
+    private func save(_ fix: CommitID) async {
+        let pr = pr
+        await store.update { state in
+            guard state.prs[pr]?.round?.kind == .ci else { return }
+            state.prs[pr]?.round?.fixSHA = fix
+        }
+    }
+
     // Whether the finished fix is still needed (CIRule.need), by a fresh read of the head. A read
-    // that fails can't say, so the fix waits. A PR that closed or isn't the user's, and a gate that
-    // closed, drop it.
+    // that fails can't say, so the fix waits. A PR that merged or isn't the user's, and a gate that
+    // closed, drop it. One that closed can open again, so its fix is kept as out of date.
     private func need(of head: CommitID) async throws(Stop) -> FixNeed {
         var read: HeadRead?
         do throws(Stop) {
@@ -744,10 +753,11 @@ final class CIRound {
     private func need(_ read: HeadRead?, head: CommitID) async throws(Stop) -> FixNeed {
         guard consent() != nil else { throw await drop(.turnedOff, head: head) }
         guard let read, let viewer = hooks.viewer() else { return .unclear(.cantTell) }
-        guard read.state == .open else { throw await drop(.closed, head: head) }
+        guard read.state != .merged else { throw await drop(.merged, head: head) }
         guard read.author.lowercased() == viewer.lowercased(), !read.isFork else {
             throw await drop(.notYours, head: head)
         }
+        guard read.state == .open else { return .over(.closed) }
         guard read.head == head else { return .over(.moved) }
         switch CIRule.need(read.checks, for: key) {
         case .needed: return .needed(read)
@@ -772,8 +782,10 @@ final class CIRound {
     // the head and their patch, as git gives them in the clone, never from the result. A patch git
     // can't hand over is nil, so a test-only fix waits. git failing to list the paths stops the
     // fix, and the worktree goes back to the head.
-    private func route(_ fix: CommitID, head: CommitID, changesBehaviour: Bool)
-        async throws(Stop) -> (CIFixRoute, [String])
+    // A fix that would go still waits when the outgoing check finds something in it, and one that
+    // waits anyway keeps what it found, for its card.
+    private func route(_ fix: CommitID, message: String, head: CommitID, changesBehaviour: Bool)
+        async throws(Stop) -> (CIFixRoute, [String], OutgoingCheck.Hit?)
     {
         let listed = await repos.git.run(.changedPaths(head, fix), in: .clone(pr.repo))
         guard listed.succeeded else {
@@ -790,7 +802,10 @@ final class CIRound {
         try checkHalt()
         let choice = CIFixRule.route(
             paths: paths, patch: patch, changesBehaviour: changesBehaviour)
-        return (choice, paths)
+        let check = shared.outgoing()
+        let hit = check.hit(message) ?? check.hit(read: patch)
+        if choice == .push, let hit { return (.hold(.mayHold(hit)), paths, hit) }
+        return (choice, paths, hit)
     }
 
     // A fix that's kept rather than pushed: its commit goes under a held ref, and one save adds its
@@ -798,9 +813,9 @@ final class CIRound {
     // drops a CI question the round answered, clears an old reason to wait (the round proved the
     // copy clean) and ends the round, so a quit after the save never holds or counts the fix twice,
     // and a quit before it finds the commit again. A fix that may be on the branch joins the chain
-    // in that save. Then the worktree goes back to the head, and the
-    // ref of a held fix it replaced goes. A fix Bifrost couldn't hold stops as a commit that didn't
-    // go.
+    // in that save, and so does an unused one whose push had begun, as somebody may have taken it
+    // off (CIRule.takenOff). Then the worktree goes back to the head, and the ref of a held fix it
+    // replaced goes. A fix Bifrost couldn't hold stops as a commit that didn't go.
     private func hold(_ fix: MadeFix, as kept: Kept) async throws(Stop) -> Ended {
         let head = fix.head
         let plan = HeldPlan(owner: CIHold.item, message: fix.message, paths: fix.paths)
@@ -813,6 +828,7 @@ final class CIRound {
             await resetWorktree(to: head)
             switch error {
             case .refused(let refusal): throw .failed(.commit(.refused(refusal)))
+            case .git(let line) where fix.counted: throw await unread(fix.commit, line)
             case .git(let line): throw .failed(.commit(.git(line)))
             }
         }
@@ -832,7 +848,9 @@ final class CIRound {
                         held, why: .maybePushed, summary: fix.summary, at: parts.now()), .held
                 )
             }
-        let (names, time) = (jobNames, parts.now())
+        question.checks = fix.checks
+        question.mayHold = fix.mayHold
+        let (names, time, taken) = (jobNames, parts.now(), saved)
         var replaced: CommitID?
         var done = false
         await store.update { state in
@@ -844,12 +862,12 @@ final class CIRound {
                     .cut(utf16: Question.maxLine)
             }
             if !fix.counted { ci.fixes += 1 }
-            if ci.question?.answer != nil { ci.question = nil }
+            if ci.question?.answer != nil || ci.question?.fix == fix.commit { ci.question = nil }
             let (reached, text): (Bool, String?) =
                 switch kept {
                 case .maybePushed(let text): (true, text)
                 case .waiting(.notOnBranch, _): (true, nil)
-                case .waiting, .unused: (false, nil)
+                case .waiting, .unused: (fix.counted, nil)
                 }
             if reached {
                 if !ci.chain.contains(fix.commit) { ci.chain.append(fix.commit) }
@@ -858,6 +876,9 @@ final class CIRound {
                         text: text, head: head, jobs: names, at: time, byClaude: false)
                 }
             }
+            // A PR that opens again with the same failure gets a round for it, or the question
+            // about a fix that was taken off.
+            if case .unused(.closed) = kept { ci = ReviewRounds.keyBack(ci, taken) ?? ci }
             prState.ci = ci
             prState.questions[CIHold.item] = question
             prState.waiting = nil
@@ -933,20 +954,37 @@ final class CIRound {
 
     // The fix of a round that was posting when Bifrost quit, from its commit: the paths against the
     // head and the message. The session's reason isn't in the state, so the first line of the
-    // message stands for it. The save before the push counted it.
+    // message stands for it. The commit is saved before the outgoing check looks at it, so that
+    // check runs here for the card. The save before the push counted it. When git can't read it,
+    // the fix stays for the next poll (unread), unless its commit is gone.
     private func postedFix(_ fix: CommitID, head: CommitID) async throws(Stop) -> MadeFix {
         let listed = await repos.git.run(.changedPaths(head, fix), in: .clone(pr.repo))
         let read = await repos.git.run(.catFile(fix.hex), in: .clone(pr.repo))
         guard listed.succeeded, read.succeeded, let object = CommitObject(read.stdout) else {
             try checkHalt()
             await resetWorktree(to: head)
-            throw .failed(.push(.git(RepoStore.reason(listed.succeeded ? read : listed))))
+            let line = RepoStore.reason(listed.succeeded ? read : listed)
+            if await HeldChanges(git: repos.git).isGone(fix, pr: pr) {
+                throw .failed(.push(.git(line)))
+            }
+            throw await unread(fix, line)
         }
         let message = object.message.trimmed()
+        let paths = listed.stdout.split(separator: "\0").map(String.init)
+        let check = shared.outgoing()
+        let patch = try? await repos.diff(pr.repo, from: head, to: fix, paths: paths)
         return MadeFix(
-            commit: fix, head: head, message: message,
-            paths: listed.stdout.split(separator: "\0").map(String.init),
-            summary: String(message.prefix { $0 != "\n" }), counted: true)
+            commit: fix, head: head, message: message, paths: paths,
+            summary: String(message.prefix { $0 != "\n" }),
+            mayHold: check.hit(message) ?? check.hit(read: patch), counted: true)
+    }
+
+    // The finished fix that git couldn't read stays under its held ref, and the round ends with a
+    // question that keeps it (failCI).
+    private func unread(_ fix: CommitID, _ line: String) async -> Stop {
+        await HeldChanges(git: repos.git).keep(fix, pr: pr)
+        unreadFix = fix
+        return .failed(.unread(line))
     }
 
     // The reason of the row and the files for a round that the work of a person stopped.
@@ -983,9 +1021,10 @@ final class CIRound {
     // Put the worktree at the head of the round: the files of the session go. It does not run
     // while a person can use the session (it works or shows a box), and it keeps a change that no
     // round made (RepoStore.resetIfKnown). stoppedIt: the round stopped the session, so nobody
-    // uses it.
+    // uses it. When it doesn't run, the fix still leaves the copy (RepoStore.takeBack).
     private func resetWorktree(to commit: CommitID, stoppedIt: Bool = false) async {
-        await shared.reset(to: commit, use: .request, stoppedIt: stoppedIt)
+        if await shared.reset(to: commit, use: .request, stoppedIt: stoppedIt) { return }
+        if let made { await repos.takeBack(pr, made.fix, paths: made.paths, to: commit) }
     }
 
     private func checkHalt() throws(Stop) {

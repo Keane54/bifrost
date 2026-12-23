@@ -56,13 +56,13 @@ struct KeyScenarioTests {
         #expect(result.pass, "\(result.summary)")
     }
 
-    // The filter does not see the events. The 75 scenarios that still pass are the keys that
+    // The filter does not see the events. The 77 scenarios that still pass are the keys that
     // Bifrost leaves alone: the text boxes, the dialogs and the menu slots.
-    @Test func theBypassControlFails243Scenarios() async {
+    @Test func theBypassControlFails241Scenarios() async {
         let results = await runScenarios(KeyScenarios.all, options: ScenarioOptions(bypass: true))
         #expect(results.count == 318)
         let failed = results.filter { !$0.pass }
-        #expect(failed.count == 243, "passed: \(results.filter(\.pass).map(\.id))")
+        #expect(failed.count == 241, "passed: \(results.filter(\.pass).map(\.id))")
     }
 
     // A hold time of 100 ms in place of 250 ms: the taps of 100 to 150 ms become holds. Four of

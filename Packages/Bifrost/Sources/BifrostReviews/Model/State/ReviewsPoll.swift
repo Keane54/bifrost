@@ -98,7 +98,7 @@ extension ReviewsState {
     }
 
     // Record which new requests notify after a good poll, and give them in the order of the rows.
-    // rows are the To review rows of the poll, and arrived holds the requests that came with it
+    // rows are the For review rows of the poll, and arrived holds the requests that came with it
     // (recordPoll). A new request notifies one time, at the first poll where its row flashes. The
     // rules:
     // - A request that came while its CI failed does not flash (ReviewRow.flash). Its notice
@@ -119,7 +119,7 @@ extension ReviewsState {
         return due
     }
 
-    // Remove the To review row of the PR in Bifrost: it shows nowhere until a new request for the
+    // Remove the For review row of the PR in Bifrost: it shows nowhere until a new request for the
     // review. Nothing changes on GitHub. A request time after the clock of this computer is the
     // time of the remove, so the same request never shows the PR again.
     package mutating func hide(_ pr: PullRequest, now: Date) {
@@ -133,7 +133,8 @@ extension ReviewsState {
         for pr in answer.mine {
             let open = OpenItems(
                 threads: pr.threads, reviews: pr.reviews, comments: pr.comments,
-                viewer: answer.viewer, state: PRState(), baseline: [], since: nil)
+                viewer: answer.viewer, state: PRState(), baseline: [], since: nil,
+                reviewsCut: pr.truncatedReviews)
             for item in open.work + open.older where seen.insert(item.id).inserted {
                 items.append(item.id)
             }

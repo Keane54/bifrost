@@ -236,7 +236,7 @@ always in this order:</p>
 <h2 id="panels">Panels and their bodies</h2>
 <p class="lead">A <a class="g" href="#g-panel">panel</a> is anything you can open on the canvas. Each one has an ID
 (<code>PanelID</code>) that says exactly which panel it is, such as the chat for one particular session, and a kind
-(<code>PanelKind</code>) that says what sort of panel it is and sets its default size. There are 18 kinds in all. In
+(<code>PanelKind</code>) that says what sort of panel it is and sets its default size. There are 17 kinds in all. In
 a chat or Show Info ID, the session ID can be written in upper or lower case.</p>
 <div class="scroll"><table class="stack">
   <tr><th>Panel ID</th><th>Kind</th><th>Default size</th><th>What it shows now</th></tr>
@@ -246,7 +246,7 @@ a chat or Show Info ID, the session ID can be written in upper or lower case.</p
   <tr><td><code>overview-settings:&lt;n&gt;</code></td><td>Overview Settings</td><td>360 × 420</td><td>The tab settings of <code>overview:&lt;n&gt;</code> (<code>OverviewSettingsPanels</code>)</td></tr>
   <tr><td><code>module:&lt;module&gt;:&lt;panel&gt;</code></td><td>Module</td><td>560 × 420</td><td>A placeholder for now (<code>LaterPanel</code>)</td></tr>
   <tr><td><code>selected-item</code></td><td>Selected Item</td><td>360 × 300</td><td>The selected session with its actions and its send box (<code>SelectedItemPanels</code>). The panel stays empty until Bifrost has found <code>claude</code>, because its actions need the session commands</td></tr>
-  <tr><td><code>settings</code></td><td>Settings</td><td>720 × 540</td><td>Settings, with its search and its tabs (<code>SettingsPanels</code>)</td></tr>
+  <tr><td><code>settings</code></td><td>Settings</td><td>720 × 540</td><td>None any more. Settings has a window of its own, and only an older saved layout still names the panel</td></tr>
   <tr><td><code>event-log</code></td><td>Event log</td><td>640 × 360</td><td>The newest events of the sessions, newest first, with a session filter (<code>EventLogPanels</code>)</td></tr>
   <tr><td><code>usage-hud</code></td><td>Usage HUD</td><td>360 × 180</td><td>A bar for each usage limit and where the values come from (<code>UsageHUDPanels</code>)</td></tr>
   <tr><td><code>watchlist</code></td><td>Watchlist</td><td>320 × 280</td><td>The watched sessions in their colours, in an order you set by dragging (<code>WatchlistPanels</code>)</td></tr>

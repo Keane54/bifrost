@@ -929,13 +929,13 @@ struct CanvasTests {
             .answer: .messageCircleQuestionMark, .chat: .messageSquare,
             .dailyUpdate: .messageSquareText, .eventLog: .scrollText, .heimdall: .shield,
             .module: .puzzle, .overview: .list, .overviewSettings: .slidersHorizontal,
-            .performance: .heartPulse, .reviewDraft: .filePen, .reviews: .gitPullRequest,
+            .performance: .heartPulse, .reviews: .gitPullRequest,
             .selectedItem: .crosshair, .serviceStatus: .activity, .settings: .settings,
             .showInfo: .info, .trust: .shieldCheck, .usageHud: .gauge, .watchlist: .eye,
         ]
         #expect(icons.count == PanelKind.allCases.count)
         #expect(PanelKind.allCases.allSatisfy { $0.icon == icons[$0] })
-        #expect(Set(PanelKind.allCases.map(\.icon)).count == 18)
+        #expect(Set(PanelKind.allCases.map(\.icon)).count == 17)
     }
 }
 

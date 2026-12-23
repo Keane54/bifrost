@@ -12,19 +12,24 @@ package enum HeadQueries {
 
     private static let logger = Logger(bifrost: "reviews")
 
-    static let text = """
-        query PRHead($owner: String!, $repo: String!, $number: Int!) {
+    static let text = text("PRHead")
+
+    // The same read under another name, with more fields.
+    static func text(_ name: String, and more: String = "") -> String {
+        """
+        query \(name)($owner: String!, $repo: String!, $number: Int!) {
           repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
               state
               author { login }
               repository { defaultBranchRef { name } }
-              \(PollQuery.mergeState)
+              \([PollQuery.baseCommit, more].joined(separator: " ").trimmed())
               \(PollQuery.checks(PollQuery.mineChecksLimit))
             }
           }
         }
         """
+    }
 
     static func query(_ pr: PRKey) -> GitHubQuery {
         GitHubQuery(

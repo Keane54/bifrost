@@ -103,12 +103,29 @@ sent the session a prompt.
 - Bifrost has one notifier, which the box alerts and the usage notification
   (`docs/behaviour/usage.md`) share. The app makes it as it starts, so a click on a notification
   reaches Bifrost even when it comes in early.
-- If macOS refuses a notification, for example because notifications are off for Bifrost in
-  System Settings, the Event log shows one line: "macOS didn't show a notification. Allow
-  notifications for Bifrost in System Settings." The system log records the first refusal of each
+- If macOS refuses a notification, for example because notifications are off for Bifrost in System
+  Settings, the Event log says "macOS didn't show a notification." once, with how often it happened,
+  and that you can allow them in System Settings. The system log records the first refusal of each
   run.
-- Bifrost remembers the click action of its 20 newest open notifications. Clicking an older one
-  only brings the app to the front, as macOS does for any notification.
+- A session has at most one notification, and a newer one takes its place. It goes as soon as the
+  session has no box any more, because you answered it, it was stopped or it left the list, say.
+- The notification of a finished turn stays while nobody has answered it, also when the session
+  wakes itself: a background agent reports back, the box goes for a while, and the woken turn ends
+  quietly, so nothing would take the notification's place. A prompt of a person ends that, and so
+  does a permission prompt, a question or an error, a park, or the session leaving the list. It
+  needs the prompts from the Live details mod ("A finished turn" above). Without them the
+  notification goes with the box, and the next finished turn gives a new one.
+- The summary goes once no session needs you any more.
+- When Bifrost starts, it takes away in the same way what's left from before, as soon as the session
+  list is there. It doesn't save the boxes, though, so it can't tell whether a session that sits
+  there quietly still waits for your answer. The notification of such a session stays until the
+  session works, parks or leaves the list.
+- macOS keeps all of this. The identifier of the notification holds the session's row ID, so
+  Bifrost saves nothing of its own. A notification that a version before 2.0 showed has no such
+  identifier, so it stays until you clear it.
+- For its other notifications (usage, Reviews, the Daily update and the modules), Bifrost remembers
+  the click action of the 20 newest. Clicking an older one, or one from before a restart, only
+  brings the app to the front, as macOS does for any notification.
 - A test home (a start with `BIFROST_TEST_HOME`) records each notification in memory and shows
   none, so a test run never puts a real notification on screen.
 
@@ -130,6 +147,8 @@ sent the session a prompt.
   minimised and making Bifrost the active app, except in a test home, which never takes the
   focus. Bifrost then selects the session's row and opens it, just as a double-click on the row
   in the Overview does.
+- A notification from before a restart opens its session too, also when the click is what starts
+  Bifrost. The session then opens once the session list is there.
 - If the window was closed, the click opens it first, and the session opens as soon as the
   window shows. It opens only once, so reopening the window later doesn't open it again.
 - If a newer click comes while a session is still waiting for the window, the newer session

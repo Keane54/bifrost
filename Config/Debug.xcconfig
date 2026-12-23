@@ -3,8 +3,13 @@
 
 #include "Base.xcconfig"
 
-PRODUCT_BUNDLE_IDENTIFIER = $(BIFROST_RELEASE_BUNDLE_ID).native-dev
-PRODUCT_NAME = Bifrost Dev
+// scripts/inside.sh builds it a second time as Bifrost Inside or as the trial build, with
+// Config/Inside.xcconfig or Config/Trial.xcconfig, which give these three another value.
+BIFROST_DEV_NAME = Dev
+BIFROST_DEV_ID = native-dev
+BIFROST_DEV_SCHEME = bifrost-dev
+PRODUCT_BUNDLE_IDENTIFIER = $(BIFROST_RELEASE_BUNDLE_ID).$(BIFROST_DEV_ID)
+PRODUCT_NAME = Bifrost $(BIFROST_DEV_NAME)
 
 // Xcode turns off the hardened runtime for this ad hoc build. An ad hoc signature has no team ID,
 // so library validation does not let the app load a library that is not a part of macOS.
@@ -18,7 +23,8 @@ PRODUCT_NAME = Bifrost Dev
 // (BifrostFakeClaude, from SRCROOT). The bench runs only with that claude. It also names the module
 // host that scripts/build-module-host.sh builds (BifrostModuleHost), which Settings > Modules needs
 // to load a module from a folder. The Release app has neither key. It also claims the bifrost-dev
-// URL scheme, where Slack's sign-in comes back to Bifrost Dev.
+// URL scheme, where Slack's sign-in comes back to Bifrost Dev. BifrostTrialPR is the pull request
+// of the trial build, and it's empty in every other.
 INFOPLIST_FILE = Config/Debug-Info.plist
 BIFROST_APP_ICON = AppIconDev
-EXCLUDED_SOURCE_FILE_NAMES = AppIcon.icns
+EXCLUDED_SOURCE_FILE_NAMES = AppIcon.icns AppIconInside.icns AppIconTrial.icns

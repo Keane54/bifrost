@@ -212,9 +212,9 @@ the plugin list, the skills folder, the bundled skills and the marketplace list 
 `SkillsControlTests` checks the start rule, the four actions, their refusals and the status with
 the fake claude in a test home.
 
-## Settings > Skills
+## Skills in Settings
 
-The Skills section of Settings works like the Live details section (see "Settings > Live details"
+The Skills section of Settings works like the Live details section (see "Live details in Settings"
 in `live.md`): one state line, the buttons for that state, the steps before Install, a confirm
 before Remove, the reload note after a change and an error line for a failed action. Its rules and
 texts are in `SkillsNotice`. The Setup dialog has the skills as one of its rows, with the same
@@ -223,7 +223,7 @@ install and a switch once they're installed ("The Setup dialog" in `live.md`).
 | State | The line |
 | --- | --- |
 | No status read yet | `Checking the skills...` |
-| Not installed | `Not installed.`, with the dim line "You can install the skills later in Settings > Skills. The Hand over button works without them." |
+| Not installed | `Not installed.`, with the dim line "You can install the skills later in Settings > Sessions. The Hand over button works without them." |
 | Off | `Off.` |
 | On, with the app's files | `On.` |
 | The list can't be read | the status error, else `Bifrost couldn't check the skills.` |
@@ -243,10 +243,10 @@ shows its name as you'd type it, such as `/bifrost-review`, then its group label
 normal text colour or "Called by name" in the dim one, and its description underneath.
 
 With no claude there's no skills control, so the section says `claude was not found.` with Try
-again, which looks for claude again ([live.md](live.md), "Settings > Live details"), but it still
+again, which looks for claude again ([live.md](live.md), "Live details in Settings"), but it still
 lists the skills of the app's bundled folder under that line. If that folder can't be read, its
 reason follows: `claude was not found. Bifrost couldn't read its skills. <reason>`.
 
 The section reads its status once each time you open Settings, in the same way as Live details,
-and the search finds it by its title, the word "plugin", the state line, the button labels and the
-name of each skill, so "hand-over" finds it.
+and the search finds it by its name, the state line and the button labels, and each skill by its own
+name, so "hand-over" leads to that skill.

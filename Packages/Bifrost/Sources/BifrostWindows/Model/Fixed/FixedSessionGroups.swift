@@ -25,13 +25,16 @@ package struct FixedSessionGroup: Sendable, Equatable {
 
 package enum FixedSessionGroups {
     // The groups in FixedGroup order, leaving out the empty ones. Needs you holds the error rows
-    // as well, the starts lead Working, and the rows keep the order they came in. A start whose
-    // row is already listed is left out, so it never shows twice.
+    // as well, the starts lead Working, or Needs you while they wait for the user's trust, and the
+    // rows keep the order they came in. A start whose row is already listed is left out, so it
+    // never shows twice.
     package static func groups(_ rows: [SessionRow], starting: [StartingSession])
         -> [FixedSessionGroup]
     {
+        let starts = StartingSession.shown(starting, rows: rows)
         var items: [FixedGroup: [FixedItem]] = [
-            .working: StartingSession.shown(starting, rows: rows).map(FixedItem.starting)
+            .needsYou: starts.filter { $0.refused != nil }.map(FixedItem.starting),
+            .working: starts.filter { $0.refused == nil }.map(FixedItem.starting),
         ]
         for row in rows { items[group(of: row.state), default: []].append(.row(row)) }
         return FixedGroup.allCases.compactMap { group in

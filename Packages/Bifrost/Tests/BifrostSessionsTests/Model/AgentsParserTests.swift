@@ -212,6 +212,15 @@ struct AgentsParserTests {
             ])
     }
 
+    // The state of a background job, and nil for one that this version doesn't know.
+    @Test func theStateOfAJobIsReadAndAnUnknownOneIsNotKnown() {
+        let states = [#""blocked""#, #""failed""#, #""done""#, #""asleep""#, "3", "null"]
+        let entries = states.map { #"{"sessionId":"a\#($0.count)","state":\#($0)}"# }
+        let list = AgentList(output: "[" + entries.joined(separator: ",") + "]")
+        #expect(list.entries.map(\.jobState) == [.blocked, .failed, .done, nil, nil, nil])
+        #expect(!list.partial)
+    }
+
     // The registry keeps a session ID in lower case, so the row of a session and its chat panel
     // have one ID. A session ID that is not a UUID stays as it is.
     @Test func anUpperCaseSessionIDIsKeptInLowerCase() {

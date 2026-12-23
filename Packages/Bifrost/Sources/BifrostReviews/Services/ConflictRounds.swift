@@ -1,7 +1,8 @@
 // The conflict part of the PR rounds (docs/behaviour/reviews.md, "Merge conflicts"): the poll,
-// Resolve now, and the run and the end of each conflict job, as an extension of ReviewRounds,
-// which owns the queue, the gates (the halts, the one start of an untrusted clone, Remove all
-// clones) and the other parts. ConflictRound holds the steps of one round.
+// Resolve now, Push merge and Discard, and the run and the end of each conflict job, as an
+// extension of ReviewRounds, which owns the queue, the gates (the halts, the one start of an
+// untrusted clone, Remove all clones) and the other parts. ConflictRound holds the steps of one
+// round.
 // - A good poll queues a conflict round for each PR of the user that ConflictRule accepts: the
 //   setting "Resolve merge conflicts automatically" and its consent, and one attempt for each
 //   pair of a head and a base (the conflict mark). Resolve now starts one also with the gate
@@ -12,6 +13,10 @@
 //   gate closed) removes its working mark: the pair was not tried. A round that the work of a
 //   person stops (the safety net, or an own request file of its turn) removes its working mark
 //   too, and the row shows Needs you.
+// - A finished merge waits in the mark (ConflictMark.kept) until the user pushes or discards it, or
+//   goes by itself where they allow that and nothing stands against it. A failed push and one that
+//   a quit cut off leave it there too. No round starts on that head by itself, and only Push merge
+//   pushes it. When the branch or the target moves on it no longer fits, and it's never pushed.
 // - A pushed merge keeps its commit in the mark, goes on the CI chain of the head, and polls at
 //   once.
 // - A record of a PR that Bifrost could not read in full can lack the mark of a pair that a
@@ -19,6 +24,7 @@
 //   tried and spends the CI budget of its head, so the damage never starts a second automatic try
 //   (settleMarksInDoubt).
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 import OSLog
 
@@ -96,7 +102,7 @@ extension ReviewRounds {
                 }
                 if let base = CommitID(pr.baseSHA) {
                     prState.markInDoubt = false
-                    if prState.conflict?.matches(pr) != true {
+                    if prState.conflict?.holds(pr) != true {
                         prState.conflict = ConflictMark(
                             head: head, base: base, at: time, outcome: .failed(""))
                         tried.append(pr.key)
@@ -139,9 +145,58 @@ extension ReviewRounds {
             queue.runningJob(of: pr) == nil, ownRuns[pr] == nil, applies[pr] == nil,
             drops[pr] == nil, discards[pr] == nil
         else { return }
-        let time = now()
         // A click on a clone that needs trust gives one start, which claude judges.
         setup.allowOneStart(pr.repo)
+        await queueClick(pr)
+    }
+
+    // Push merge: the merge that was on the screen goes to the branch, with no new session
+    // (ConflictRound.pushKept). It needs all that Resolve now needs, and the PR must still have
+    // that merge.
+    package func pushMerge(_ pr: PRKey, _ merge: CommitID, click: UserClick) async {
+        guard waits(merge, on: pr) else { return }
+        await queueClick(pr)
+    }
+
+    // Discard: the merge and its ref go, and the branch has its conflicts as before. No round
+    // makes it again by itself until the branch has a new commit.
+    package func discardMerge(_ pr: PRKey, _ merge: CommitID) async {
+        guard waits(merge, on: pr) else { return }
+        let time = now()
+        await store.update { state in
+            guard var prState = state.prs[pr], prState.round == nil, !prState.resolveNow,
+                var mark = prState.conflict, mark.kept?.commit == merge
+            else { return }
+            mark.kept = nil
+            mark.outcome = .discarded
+            mark.at = time
+            prState.conflict = mark
+            state.prs[pr] = prState
+        }
+        changed()
+        await dropRefs([merge], of: pr)
+    }
+
+    // True while that merge waits on the PR of the last poll, and nothing else of the PR runs.
+    private func waits(_ merge: CommitID, on pr: PRKey) -> Bool {
+        guard !removing, let polled = answer()?.mine.first(where: { $0.key == pr }) else {
+            return false
+        }
+        let state = store.state
+        let waiting = MyPRRules.waitingMerge(polled, state.prs[pr] ?? PRState(), queue: state.queue)
+        return waiting?.commit == merge && queue.runningJob(of: pr) == nil && ownRuns[pr] == nil
+            && applies[pr] == nil && drops[pr] == nil && discards[pr] == nil
+    }
+
+    // The refs of the merges that the mark doesn't keep any more.
+    private func dropRefs(_ merges: [CommitID], of pr: PRKey) async {
+        let held = store.state.prs[pr]?.heldCommits ?? []
+        let gone = Set(merges).subtracting(held)
+        if !gone.isEmpty { await HeldChanges(git: repos.git).drop(gone, of: pr) }
+    }
+
+    private func queueClick(_ pr: PRKey) async {
+        let time = now()
         await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             prState.resolveNow = true
@@ -151,13 +206,14 @@ extension ReviewRounds {
             }
         }
         changed()
-        queue.add(QueuedJob(pr: pr, kind: .conflict, since: time))
+        queue.add(QueuedJob(pr: pr, kind: .conflict, since: time, rank: .asked))
     }
 
     // MARK: - The jobs
 
     // The round of a conflict job. saved: the round of the state, of a job that goes on after a
-    // restart: a running round waits for its session, and a posting round pushes its merge again.
+    // restart: a running round waits for its session, and a posting round looks for its merge on
+    // the branch.
     // yields: the times that the job let an own request go first.
     func runConflict(_ job: QueuedJob, saved: ActiveRound?, yields: Int = 0) async {
         let pr = job.pr
@@ -182,7 +238,8 @@ extension ReviewRounds {
         changed()
         await settleConflict(job, round, polled: polled, yields: yields) {
             () async throws(ConflictRound.Stop) in
-            try await round.start()
+            if let end = try await round.pushKept() { return end }
+            return try await round.start()
         }
     }
 
@@ -195,7 +252,7 @@ extension ReviewRounds {
             pr: pr,
             parts: ConflictRound.Parts(
                 store: store, github: github, repos: repos, setup: setup, sessions: sessions,
-                own: own, skills: skills, userHome: userHome, now: now),
+                own: own, turns: turns, skills: skills, userHome: userHome, now: now),
             pair: polled.flatMap(Self.pair), title: polled?.title ?? "",
             clicked: store.state.prs[pr]?.resolveNow == true, model: config.requestModel,
             coAuthor: config.coAuthor,
@@ -203,28 +260,40 @@ extension ReviewRounds {
                 guard let self else { return false }
                 return self.store.state.allowsConflictFix(self.config.resolveConflicts)
             },
+            pushes: { [weak self] in
+                guard let self else { return false }
+                return self.store.state.allowsMergePush(self.config.pushMerges)
+            },
             hooks: roundHooks(pr))
     }
 
-    // Run the steps of the conflict round, then end it by how they stopped: a pushed merge polls
-    // at once; a failure goes to the mark, and a push that may have reached GitHub polls at once;
-    // an own request of the user goes first, then the round starts again.
+    // Run the steps of the conflict round, then end it by how they stopped: a pushed merge polls at
+    // once; a resolved one waits in the mark; a failure goes to the mark, and a push that may have
+    // reached GitHub polls at once; an own request of the user goes first, then the round starts
+    // again.
     private func settleConflict(
         _ job: QueuedJob, _ round: ConflictRound, polled: ConflictRound.Pair?, yields: Int = 0,
-        _ steps: () async throws(ConflictRound.Stop) -> CommitID
+        _ steps: () async throws(ConflictRound.Stop) -> ConflictRound.End
     ) async {
         let pr = job.pr
+        let before = store.state.prs[pr]?.conflict?.kept?.commit
         do throws(ConflictRound.Stop) {
-            let merge = try await steps()
+            let end = try await steps()
             quietPairs[pr] = nil
-            await pushedConflict(pr, merge: merge, pair: round.pair)
-            ended()
+            log.worked(.round(.conflict, pr))
+            switch end {
+            case .pushed(let merge):
+                await pushedConflict(pr, merge: merge, pair: round.pair)
+                ended()
+            case .resolved(let merge, let why):
+                await resolvedConflict(pr, merge, why: why, pair: round.pair)
+            }
         } catch {
             // A cancel stops the round, whatever the step that saw it gave.
             let stop: ConflictRound.Stop = Task.isCancelled ? .halted : error
             switch stop {
             case .failed(let failure):
-                await failConflict(pr, failure, pair: round.pair)
+                await failConflict(pr, failure, pair: round.pair, kept: round.kept)
                 if case .push = failure { ended() }
             case .quiet:
                 // The pair of the poll waits, so the next polls do not start the same round.
@@ -244,27 +313,99 @@ extension ReviewRounds {
             case .halted: await Task { await self.halted(job, chosen: []) }.value
             }
         }
+        // A merge that the mark let go can lose its ref.
+        await dropRefs([before, round.kept?.commit].compactMap(\.self), of: pr)
     }
 
     // MARK: - The ends
 
     // A merge on GitHub: the round and its click end, the mark keeps the merge, and a CI chain
-    // whose last commit is the head gets the merge, so the merge counts in the budget of the head
-    // that the user pushed.
+    // that holds the head gets the merge, so the merge counts in the budget of the head that the
+    // user pushed.
     private func pushedConflict(_ pr: PRKey, merge: CommitID, pair: ConflictRound.Pair?) async {
         let time = now()
         await store.update { state in
             guard var prState = state.prs[pr] else { return }
-            if prState.round?.kind == .conflict { prState.round = nil }
-            prState.resolveNow = false
-            // The prepare of the round proved the copy clean, so an old reason no longer holds.
-            prState.waiting = nil
+            Self.endRound(&prState)
             if let pair {
                 prState.conflict = ConflictMark(
                     head: pair.head, base: pair.base, at: time, outcome: .pushed(merge))
-                if var ci = prState.ci, ci.chain.last == pair.head {
-                    ci.chain.append(merge)
-                    prState.ci = ci
+                Self.joinChain(merge, on: pair.head, &prState)
+                // The branch has moved on, as after a CI fix that landed (CIHold.land).
+                prState.ci?.dropAsked(about: pair.head)
+            }
+            state.prs[pr] = prState
+        }
+        changed()
+    }
+
+    // A finished merge that waits for the user: the round and its click end, and the mark keeps it.
+    private func resolvedConflict(
+        _ pr: PRKey, _ merge: KeptMerge, why: String, pair: ConflictRound.Pair?
+    ) async {
+        let time = now()
+        await store.update { state in
+            guard var prState = state.prs[pr] else { return }
+            Self.endRound(&prState)
+            if let pair {
+                prState.conflict = ConflictMark(
+                    head: pair.head, base: pair.base, at: time, outcome: .resolved(why),
+                    kept: merge)
+            }
+            state.prs[pr] = prState
+        }
+        changed()
+    }
+
+    // The good end of a round and its click. A round with a session proved the copy clean before
+    // it began, so an old reason no longer holds. One without never looked at the copy.
+    private static func endRound(_ prState: inout PRState) {
+        if prState.round?.sessionID != nil { prState.waiting = nil }
+        if prState.round?.kind == .conflict { prState.round = nil }
+        prState.resolveNow = false
+    }
+
+    // The merge joins the CI chain of its head, so a failure on it keeps that budget.
+    private static func joinChain(_ merge: CommitID, on head: CommitID, _ prState: inout PRState) {
+        guard var ci = prState.ci, ci.chain.contains(head), !ci.chain.contains(merge) else {
+            return
+        }
+        ci.chain.append(merge)
+        prState.ci = ci
+    }
+
+    // A failed conflict round: the round and its click end, and the mark of the pair gets the
+    // text (ConflictFailure.message), so the row shows it and no automatic round tries the pair
+    // again. With no pair, the working mark of the state gets it. An empty text (a quiet end)
+    // removes the working mark instead. The detail of git or of the push goes to the Event log.
+    // kept: the finished merge that waits for Push merge. If it may be on GitHub, it joins the CI
+    // chain. A merge that the mark of this head keeps already stays kept.
+    func failConflict(
+        _ pr: PRKey, _ failure: ConflictFailure, pair: ConflictRound.Pair?, kept: KeptMerge? = nil
+    ) async {
+        let head = (pair ?? Self.working(store.state.prs[pr]?.conflict))?.head
+        let old = store.state.prs[pr]?.conflict.flatMap { $0.head == head ? $0.kept : nil }
+        let merge = kept ?? old
+        let (message, time) = (failure.message(kept: merge != nil), now())
+        // With no mark to show the text, the Event log keeps a trace of each end.
+        let shown = pair != nil || Self.working(store.state.prs[pr]?.conflict) != nil
+        logFailure(failure.record(for: pr, kept: merge != nil, shown: shown))
+        guard !message.isEmpty else {
+            // The branch moved before the push, so the merge fits nothing any more.
+            await endQuietly(pr, without: merge?.commit)
+            return
+        }
+        quietPairs[pr] = nil
+        await store.update { state in
+            guard var prState = state.prs[pr] else { return }
+            if prState.round?.kind == .conflict { prState.round = nil }
+            prState.resolveNow = false
+            if let pair = pair ?? Self.working(prState.conflict) {
+                prState.conflict = ConflictMark(
+                    head: pair.head, base: pair.base, at: time, outcome: .failed(message),
+                    kept: merge)
+                if let kept, failure.mayHaveLanded {
+                    Self.joinChain(kept.commit, on: pair.head, &prState)
                 }
             }
             state.prs[pr] = prState
@@ -272,51 +413,15 @@ extension ReviewRounds {
         changed()
     }
 
-    // A failed conflict round: the round and its click end, and the mark of the pair gets the
-    // text (ConflictFailure.message), so the row shows it and no automatic round tries the pair
-    // again. With no pair, the working mark of the state gets it. An empty text (a quiet end)
-    // removes the working mark instead. The detail of git or of the push goes to the Event log.
-    func failConflict(_ pr: PRKey, _ failure: ConflictFailure, pair: ConflictRound.Pair?) async {
-        if let detail = failure.detail {
-            eventLine(
-                TokenMask.mask(
-                    "Reviews: Bifrost didn't push a merge of the base branch into \(pr.text). "
-                        + "git said: \(detail)", token: nil))
-        }
-        let (message, time) = (failure.message, now())
-        guard !message.isEmpty else {
-            await endQuietly(pr)
-            return
-        }
-        quietPairs[pr] = nil
-        if pair == nil, Self.working(store.state.prs[pr]?.conflict) == nil {
-            // No mark can show the text, so the Event log keeps a trace of it.
-            eventLine(
-                TokenMask.mask(
-                    "Reviews: Bifrost couldn't resolve the conflicts of \(pr.text). \(message)",
-                    token: nil))
-        }
-        await store.update { state in
-            guard var prState = state.prs[pr] else { return }
-            if prState.round?.kind == .conflict { prState.round = nil }
-            prState.resolveNow = false
-            if let pair = pair ?? Self.working(prState.conflict) {
-                prState.conflict = ConflictMark(
-                    head: pair.head, base: pair.base, at: time, outcome: .failed(message))
-            }
-            state.prs[pr] = prState
-        }
-        changed()
-    }
-
     // A round that ends with no text: the round and its click end, and the working mark goes, so
-    // the pair counts as not tried.
-    private func endQuietly(_ pr: PRKey) async {
+    // the pair counts as not tried. gone: a merge that the mark lets go.
+    private func endQuietly(_ pr: PRKey, without gone: CommitID? = nil) async {
         await store.update { state in
             guard var prState = state.prs[pr] else { return }
             if prState.round?.kind == .conflict { prState.round = nil }
             prState.resolveNow = false
             prState.conflict = Self.withoutWorking(prState.conflict)
+            if let gone, prState.conflict?.kept?.commit == gone { prState.conflict = nil }
             state.prs[pr] = prState
         }
         changed()

@@ -8,7 +8,7 @@ import Foundation
 // kept in lower case (SessionID), so the row of the session and its chat panel have the same ID.
 extension AgentEntry: Decodable {
     private enum Key: String, CodingKey {
-        case sessionId, cwd, kind, startedAt, name, status, pid, id, waitingFor
+        case sessionId, cwd, kind, startedAt, name, status, pid, id, waitingFor, state
     }
 
     package init(from decoder: any Decoder) throws {
@@ -33,6 +33,7 @@ extension AgentEntry: Decodable {
         // so it can never reach claude attach.
         id = (value(.id) as String?).flatMap { ShortID($0) }
         waitingFor = (value(.waitingFor) as String?).map { cleanText($0) }
+        jobState = (value(.state) as String?).flatMap(AgentJobState.init(rawValue:))
     }
 }
 

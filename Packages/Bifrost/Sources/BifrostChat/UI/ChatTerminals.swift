@@ -112,6 +112,11 @@ public final class ChatTerminals: PanelBodiesPart {
     let start: ContinuousClock.Instant
     let now: @Sendable () -> ContinuousClock.Instant
     let dictation: ChatDictationParts?
+    // Where a chat that lost its connection writes it down. The shell gives the Event log.
+    package var log = LogWriter.none
+    // True while Bifrost runs an action on the session, a Stop for example, which ends its attach.
+    // The shell gives the action runner's answer.
+    package var isActing: (_ sessionId: String) -> Bool = { _ in false }
     // The listen of each terminal to the dictation service, by session ID.
     private var dictationListens: [String: Task<Void, Never>] = [:]
     #if DEBUG

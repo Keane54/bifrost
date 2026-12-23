@@ -159,6 +159,7 @@ struct ChoiceEdgeTests {
         arguments: [
             "accountUsage", "animatedBackground", "autoUpdate", "developerMode", "notifications",
             "redBoxSound", "reviewsAICoAuthor", "reviewsAutoFix", "reviewsFixCI",
+            "reviewsPushMerges",
             "reviewsResolveConflicts", "reviewsSignedCommits", "reviewsTeamRequests",
             "reviewsWatch", "rowFlash", "setupDone", "startAtLogin",
         ])
@@ -182,7 +183,7 @@ struct ChoiceEdgeTests {
             ("notifications", \.notifications),
             ("redBoxSound", \.redBoxSound), ("reviewsAICoAuthor", \.reviewsAICoAuthor),
             ("reviewsAutoFix", \.reviewsAutoFix),
-            ("reviewsFixCI", \.reviewsFixCI),
+            ("reviewsFixCI", \.reviewsFixCI), ("reviewsPushMerges", \.reviewsPushMerges),
             ("reviewsResolveConflicts", \.reviewsResolveConflicts),
             ("reviewsSignedCommits", \.reviewsSignedCommits),
             ("reviewsTeamRequests", \.reviewsTeamRequests), ("reviewsWatch", \.reviewsWatch),

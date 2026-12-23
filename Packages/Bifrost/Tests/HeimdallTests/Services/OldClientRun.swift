@@ -272,7 +272,7 @@ struct OldClientRun: Sendable {
             manifest: dev.manifest, code: code, hostPath: host,
             environment: HostEnvironment(locale: "en-GB", timeZone: "Europe/London"),
             limits: .standard, relay: ScreenRelay(wake: {}), router: routing(router),
-            clock: clock, log: { log.record($0) })
+            clock: clock, log: { log.record($0) }, records: .reasons(log))
         runtime.setPanels(dev.manifest.panels.map(\.id))
         let ends = Recorder<RuntimeEnd>()
         let ended = TestSignal()

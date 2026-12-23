@@ -36,14 +36,6 @@ struct KeyLabelsTests {
             #expect(!slot.label.hasSuffix("..."), "\(slot)")
         }
     }
-
-    @Test("each group has a title")
-    func groups() {
-        #expect(SlotGroup.always.title == "Shortcuts that work at all times")
-        #expect(SlotGroup.single.title == "Single keys (not in a chat window or a text box)")
-        #expect(SlotGroup.hold.title == "Hold a key and click a row")
-        #expect(SlotGroup.dictation.title == "Hold to dictate in a chat window")
-    }
 }
 
 // The release of a hold key and the changes of the gate are in the release table

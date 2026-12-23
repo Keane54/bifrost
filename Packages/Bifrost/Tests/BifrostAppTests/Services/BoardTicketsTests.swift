@@ -32,7 +32,9 @@ private final class PrintedVersion: Sendable {
 private final class BoardFixture {
     let folder: TemporaryFolder
     var settings = boardSettings()
-    let lines = Recorder<String>()
+    let records = Recorder<LogRecord>()
+    let worked = Recorder<LogTask>()
+    let pr: PRKey
     let version = PrintedVersion()
     // It answers --version, and every other run fails.
     let claude: FakeRunner
@@ -42,6 +44,7 @@ private final class BoardFixture {
     init(layout: DailyLayout? = nil) throws {
         let folder = try TemporaryFolder()
         self.folder = folder
+        pr = try #require(PRKey(text: "owner-a/repo-a#7"))
         claude = FakeRunner { [version] command in
             guard command.arguments == ["--version"] else { return ExecResult(.exited(1)) }
             return ExecResult(.exited(0), stdout: version.text.withLock { $0 })
@@ -50,10 +53,10 @@ private final class BoardFixture {
             claude: claude.claude(),
             layout: layout ?? DailyLayout(folder: folder.url.appending(path: "daily-update")),
             clock: ManualClock())
-        let lines = lines
+        let (records, worked) = (records, worked)
         board = BoardTickets(
             runner: runner, settings: { [unowned self] in self.settings },
-            eventLine: { lines.record($0) })
+            log: LogWriter(record: { records.record($0) }, worked: { worked.record($0) }))
     }
 
     func end() {
@@ -105,8 +108,8 @@ struct BoardTicketsTests {
         }
     }
 
-    // A job that fails gives nil and one line in the Event log, with the job's reason after the
-    // line that names the ticket. Both jobs here fail before the probe, so nothing runs.
+    // A job that fails gives nil and one record in the Event log, which names the ticket and the PR
+    // and has the job's reason. Both jobs here fail before the probe, so nothing runs.
     @Test func aFailedJobWritesItsReasonToTheEventLog() async throws {
         let blocker = try TemporaryFolder()
         defer { blocker.remove() }
@@ -116,44 +119,83 @@ struct BoardTicketsTests {
         let f = try BoardFixture(layout: DailyLayout(folder: file.appending(path: "daily-update")))
         defer { f.end() }
         let texts = await f.board.prepare(
-            key: "PTF-0808", field: .criteria, change: "Leave Dependabot PRs out of the rule.")
+            f.pr, key: "PTF-0808", field: .criteria,
+            change: "Leave Dependabot PRs out of the rule.")
         #expect(texts == .failed)
         let write = await f.board.apply(
-            key: "PTF-0808", field: .description, expected: "Given a PR", new: "Given a PR.")
+            f.pr, key: "PTF-0808", field: .description, expected: "Given a PR", new: "Given a PR.")
         #expect(write == nil)
+        let about = LogSubject.pr("owner-a/repo-a#7")
         #expect(
-            f.lines.values == [
-                "Reviews: Bifrost couldn't read PTF-0808 from board. Bifrost couldn't prepare "
-                    + "the run.",
-                "Reviews: Bifrost couldn't update PTF-0808. The board has no tool to read or "
-                    + "update that field, check its tools in Settings > Reviews > Ticket edits.",
+            f.records.values == [
+                LogRecord(
+                    LogTask(.github, "Reading PTF-0808's acceptance criteria", about: about),
+                    fault: nil,
+                    "Bifrost couldn't read PTF-0808 from board.",
+                    why: "The ticket job stopped before it finished.",
+                    next: "Choose Try again on the ticket's card.",
+                    said: "Bifrost couldn't prepare the run."),
+                LogRecord(
+                    LogTask(.github, "Updating PTF-0808's description", about: about), .info,
+                    fault: .setting,
+                    "Bifrost couldn't update PTF-0808.",
+                    why: "The board has no tool to read or update that field, check its tools in "
+                        + "Settings > Pull requests > Ticket edits."),
             ])
+        #expect(f.worked.values.isEmpty)
         #expect(f.claude.commands.isEmpty)
     }
 
+    // A write Bifrost couldn't confirm goes to the Event log with the ticket's key and none of its
+    // text. It isn't taken for an update that worked, and one that's right ends the row.
+    @Test func aDoubtfulWriteIsWrittenDown() throws {
+        let f = try BoardFixture()
+        defer { f.end() }
+        let about = LogSubject.pr("owner-a/repo-a#7")
+        let updating = LogTask(.github, "Updating PTF-0808's title", about: about)
+        let checking = LogTask(.github, "Checking PTF-0808's new title", about: about)
+        #expect(f.board.told(.unchecked, key: "PTF-0808", field: .title, f.pr) == .doubtful)
+        #expect(
+            f.records.values == [
+                LogRecord(
+                    checking, .warning, fault: nil,
+                    "PTF-0808 may have been edited, but Bifrost couldn't confirm the text.",
+                    why: "The board's answer didn't confirm it.",
+                    next: "Check the ticket, correct it if you need to, then choose Reply and "
+                        + "resolve on its card.")
+            ])
+        #expect(f.worked.values.isEmpty)
+        #expect(f.board.told(.changed, key: "PTF-0808", field: .title, f.pr) == .changed)
+        #expect(f.worked.values == [updating])
+        #expect(f.board.told(.written, key: "PTF-0808", field: .title, f.pr) == .written)
+        #expect(f.worked.values == [updating, updating, checking])
+    }
+
     // A Claude Code that's too old, or one slow version check, says nothing about the ticket. The
-    // edit waits and every poll asks again, so the line comes once for each version.
-    @Test func aClaudeThatsTooOldWaitsAndSaysSoOnce() async throws {
+    // edit waits and every poll asks again. The record is the same one each time, so the Event log
+    // counts it in one row.
+    @Test func aClaudeThatsTooOldWaitsAndSaysSo() async throws {
         let f = try BoardFixture()
         defer { f.end() }
         func prepare() async -> TicketRead {
-            await f.board.prepare(key: "PTF-0808", field: .criteria, change: "Leave bots out.")
+            await f.board.prepare(
+                f.pr, key: "PTF-0808", field: .criteria, change: "Leave bots out.")
         }
-        let start = "Reviews: Bifrost couldn't read PTF-0808 from board. "
-        let old = start + TicketJobFailure.claudeTooOld("2.1.298").message
-        let unread = start + TicketJobFailure.claudeTooOld(nil).message
-        for (text, lines) in [
-            ("2.1.298 (Claude Code)", [old]), ("hello", [old, unread]),
-            ("2.1.298 (Claude Code)", [old, unread]),
-        ] {
+        let cases: [(String, ClaudeCodeVersion?)] = [
+            ("2.1.298 (Claude Code)", "2.1.298"), ("hello", nil),
+        ]
+        for (text, version) in cases {
             f.version.text.withLock { $0 = text }
             for _ in 1...2 { #expect(await prepare() == .later) }
-            #expect(f.lines.values == lines)
+            let last = f.records.values.suffix(2)
+            #expect(last.first == last.last && last.last?.severity == .warning)
+            #expect(last.last?.why == TicketJobFailure.claudeTooOld(version).message)
         }
+        #expect(f.records.values.count == 4)
         // The right version gets the job past the check. The probe has no claude to run here.
         f.version.text.withLock { $0 = "2.1.299 (Claude Code)" }
         #expect(await prepare() == .failed)
-        #expect(f.lines.values.count == 3)
+        #expect(f.records.values.count == 5)
     }
 
     // The board says why it can't read, for the cards, from the last version check.
@@ -168,26 +210,29 @@ struct BoardTicketsTests {
         for (text, wait) in cases {
             f.version.text.withLock { $0 = text }
             _ = await f.board.prepare(
-                key: "PTF-0808", field: .criteria, change: "Leave bots out.")
+                f.pr, key: "PTF-0808", field: .criteria, change: "Leave bots out.")
             #expect(f.board.wait == wait, "\(text)")
         }
     }
 
     // The user switches the field off while a prepare waits for its turn: the job reads the
     // settings at its turn and stops with no tool or no board, and that's no failure of the board,
-    // so the Event log gets no line. Nothing runs either way.
+    // so the Event log gets no record. Nothing runs either way.
     @Test func aFieldSwitchedOffWhileThePrepareWaitsLogsNothing() async throws {
         let f = try BoardFixture()
         defer { f.end() }
-        let change = "Leave Dependabot PRs out of the rule."
+        func prepare() async -> TicketRead {
+            await f.board.prepare(
+                f.pr, key: "PTF-0808", field: .criteria, change: "Leave bots out of the rule.")
+        }
         f.settings.ticketEdits.fields.remove(.criteria)
-        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == .failed)
+        #expect(await prepare() == .failed)
         f.settings = boardSettings()
         f.settings.ticketEdits.tools[.criteria] = nil
-        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == .failed)
+        #expect(await prepare() == .failed)
         f.settings = boardSettings()
         f.settings.source = DailySource()
-        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == .failed)
-        #expect(f.lines.values.isEmpty && f.claude.commands.isEmpty)
+        #expect(await prepare() == .failed)
+        #expect(f.records.values.isEmpty && f.claude.commands.isEmpty)
     }
 }

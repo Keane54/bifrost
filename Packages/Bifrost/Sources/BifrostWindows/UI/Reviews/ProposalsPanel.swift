@@ -198,17 +198,24 @@ package final class ProposalsPanels: PanelBodiesPart {
     }
 
     // The label of a card's button, or nil for a pick, whose buttons are the options. Apply on a
-    // held CI fix pushes it with no thread to resolve, so it says so.
+    // held CI fix pushes it with no thread to resolve, and on a ticket that may have been written
+    // already it only replies, so they say so.
     nonisolated package static func label(_ action: CardAction, on card: ProposalCard)
         -> String?
     {
         switch action {
-        case .apply: card.isCI ? ProposalTexts.applyAndPush : ProposalTexts.applyAndResolve
+        case .apply:
+            card.isCI
+                ? ProposalTexts.applyAndPush
+                : card.onlyReplies ? ProposalTexts.replyAndResolve : ProposalTexts.applyAndResolve
         case .askForChanges: ProposalTexts.askForChanges
-        case .redo: ProposalTexts.redoIt
+        case .redo: card.canReadAgain ? ProposalTexts.tryAgain : ProposalTexts.redoIt
         case .somethingElse: ProposalTexts.somethingElse
         case .send: ProposalTexts.send
-        case .handleMyself: ProposalTexts.handleIt
+        case .tryAgain: ProposalTexts.tryAgain
+        case .handleMyself:
+            [.choice, .question, .ci].contains(card.tag)
+                ? ProposalTexts.handleIt : ProposalTexts.discard
         case .bringBack: ProposalTexts.bringBack
         case .clear: ProposalTexts.clear
         case .pick: nil
@@ -227,6 +234,7 @@ package final class ProposalsPanels: PanelBodiesPart {
     package func send(_ id: CardID) { run { await $0.send(id) } }
     package func pick(_ id: CardID, index: Int) { run { await $0.pick(id, index: index) } }
     package func redo(_ id: CardID) { run { await $0.redo(id) } }
+    package func tryAgain(_ id: CardID) { run { await $0.tryAgain(id) } }
     package func handleMyself(_ id: CardID) { run { await $0.handleMyself(id) } }
     package func bringBack(_ id: CardID) { run { await $0.bringBack(id) } }
     package func askForChanges(_ id: CardID) { flow?.askForChanges(id) }
@@ -361,13 +369,20 @@ struct ProposalsPanel: View {
                 }
             }
             if let error = panels.error {
-                ErrorLineView(text: error, metrics: style.metrics) { panels.closeError() }
+                ErrorLineView(text: error, metrics: style.metrics, link: whyLink(error)) {
+                    panels.closeError()
+                }
             }
             footer(style)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .font(style.font)
         .foregroundStyle(ThemeTokens.text.color)
+    }
+
+    private func whyLink(_ error: String) -> ErrorLink? {
+        guard let pr = panels.pr, ErrorLink.namesLog(error) else { return nil }
+        return .why { panels.links.showInLog(pr) }
     }
 
     // The intro with Apply all at its right, then the reason of the last failed round.
@@ -562,6 +577,17 @@ private struct ProposalCardView: View {
             if let line = card.line {
                 Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
             }
+            if let checks = card.agentChecks {
+                HStack(spacing: style.points(6)) {
+                    Text(ProposalTexts.agentChecks).foregroundStyle(style.dim)
+                    Text(checks.text).foregroundStyle(checks.tone.colour)
+                }
+                .accessibilityElement(children: .combine)
+                .tip(checks.tip)
+            }
+            if let leftOut = card.leftOut {
+                Text(verbatim: leftOut).fixedSize(horizontal: false, vertical: true)
+            }
             if let note = card.note {
                 Text(verbatim: note)
                     .foregroundStyle(card.isQuiet ? style.dim : RowTone.amber.colour)
@@ -572,7 +598,8 @@ private struct ProposalCardView: View {
             }
             ProposalFolds(panels: panels, card: card, style: style)
             // A quiet question takes no answer, so its box only stays for text that's in it.
-            if card.tag == .question || card.tag == .ci,
+            // A failure that no hint changes has none either.
+            if card.tag == .question || card.tag == .ci, card.step == nil,
                 !card.isQuiet || panels.flow?.draft(card.id).isEmpty == false
             {
                 ReviewTextArea(
@@ -610,9 +637,9 @@ private struct ProposalCardView: View {
     }
 }
 
-// The buttons of a card's actions, in the card's order, with I'll handle it apart at the right
-// unless the row already pushes them there (split false). A pick's buttons are the options
-// (ChoicesView), and Send of a question card sends its box.
+// The buttons of a card's actions, in the card's order, with Discard or I'll handle it apart at
+// the right unless the row already pushes them there (split false). A pick's buttons are the
+// options (ChoicesView), and Send of a question card sends its box.
 private struct ActionButtons: View {
     let panels: ProposalsPanels
     let card: ProposalCard
@@ -631,7 +658,9 @@ private struct ActionButtons: View {
         }
         if actions.contains(.handleMyself) {
             if split { Spacer(minLength: 0) }
-            QuietButton(label: ProposalTexts.handleIt, style: style) {
+            QuietButton(
+                label: ProposalsPanels.label(.handleMyself, on: card) ?? "", style: style
+            ) {
                 panels.handleMyself(card.id)
             }
         }
@@ -653,6 +682,7 @@ private struct ActionButtons: View {
         case .redo: panels.redo(card.id)
         case .somethingElse: panels.somethingElse(card.id)
         case .send: panels.send(card.id)
+        case .tryAgain: panels.tryAgain(card.id)
         case .handleMyself, .clear: panels.handleMyself(card.id)
         case .bringBack: panels.bringBack(card.id)
         case .pick: break

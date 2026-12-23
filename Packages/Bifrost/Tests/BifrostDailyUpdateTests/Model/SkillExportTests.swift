@@ -30,6 +30,15 @@ struct SkillExportTests {
         #expect(Set(area.keys) == ["id", "on", "name", "channel", "description", "takesRest"])
     }
 
+    // By hand, the skill reads the picked repositories and no other.
+    @Test func thePickedRepositoriesAreExported() throws {
+        var settings = boardSettings()
+        settings.repos = [DailyRepo(path: "/work/shop", area: "area-1")]
+        let json = try JSONDecoder().decode(
+            JSONValue.self, from: JSONFile.encode(SkillExport(settings)))
+        #expect(json.object?["repos"] == ["/work/shop"])
+    }
+
     // The user picked update_item, a write tool. The run never gets it, and the export does not
     // hold it either.
     @Test func aWriteToolIsNotExported() {

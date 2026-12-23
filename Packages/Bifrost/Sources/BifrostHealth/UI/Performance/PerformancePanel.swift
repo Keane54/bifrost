@@ -440,7 +440,7 @@ private struct LimitsDetails: View {
                     Text(PerformanceText.disk(limits.freeSpace))
                 }
                 if let clones = limits.clones {
-                    KeyValueRow(key: "Reviews clones", style: style) {
+                    KeyValueRow(key: "Reviews copies", style: style) {
                         Text(HealthText.memory(clones))
                     }
                 }

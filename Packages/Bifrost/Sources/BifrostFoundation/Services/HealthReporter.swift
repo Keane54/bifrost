@@ -5,9 +5,19 @@ package struct HealthReporter: Sendable {
     package static let kept = 256
 
     private let continuation: AsyncStream<HealthEvent>.Continuation?
+    private let told: (@Sendable (HealthEvent) -> Void)?
 
-    private init(_ continuation: AsyncStream<HealthEvent>.Continuation?) {
+    private init(
+        _ continuation: AsyncStream<HealthEvent>.Continuation?,
+        told: (@Sendable (HealthEvent) -> Void)? = nil
+    ) {
         self.continuation = continuation
+        self.told = told
+    }
+
+    // The same reporter, which tells each event to the closure as well.
+    package func telling(_ told: @escaping @Sendable (HealthEvent) -> Void) -> HealthReporter {
+        HealthReporter(continuation, told: told)
     }
 
     // One reporter and its stream. With no reader, the stream keeps the newest events.
@@ -22,6 +32,7 @@ package struct HealthReporter: Sendable {
 
     package func record(_ event: HealthEvent) {
         continuation?.yield(event)
+        told?(event)
     }
 }
 
@@ -39,4 +50,6 @@ package struct HealthStoreLog: StoreLog {
         base.record(event)
         if case .saveFailed(let what, _) = event { health.record(.saveFailed(what: what)) }
     }
+
+    package func worked(_ work: StoreWork) { base.worked(work) }
 }

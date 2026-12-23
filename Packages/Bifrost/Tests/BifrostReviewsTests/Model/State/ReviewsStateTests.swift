@@ -363,6 +363,57 @@ struct ReviewsStateTests {
         #expect(PRState(stored: .object(fields), dropped: &dropped).outbox == nil)
     }
 
+    // A resolved merge reads back whole. 1.7.0 doesn't know its outcome, so there it's a failure on
+    // the same head and base, whose fields are where they always were, and no round starts on that
+    // pair. One that lost its commit is a failure here too.
+    @Test func aResolvedMergeReadsBackAndOldOnesUnderstandIt() throws {
+        let kept = KeptMerge(commit: try commit("c"), files: ["a.txt", "b.txt"], target: "main")
+        for outcome in [ConflictOutcome.resolved(""), .resolved("Not yet."), .failed("No.")] {
+            let mark = ConflictMark(
+                head: try commit("a"), base: try commit("b"),
+                at: Date(timeIntervalSince1970: 1_794_000_000), outcome: outcome, kept: kept)
+            var dropped = DroppedFields()
+            #expect(ConflictMark(stored: mark.stored, dropped: &dropped) == mark)
+            #expect(dropped.sorted.isEmpty)
+            let fields = try #require(mark.stored.object)
+            #expect(fields["kept"] == .string(kept.commit.hex))
+            #expect(fields["head"] != nil && fields["base"] != nil && fields["at"] != nil)
+        }
+        let gone = ConflictMark(
+            head: try commit("a"), base: try commit("b"),
+            at: Date(timeIntervalSince1970: 1_794_000_000), outcome: .discarded)
+        var dropped = DroppedFields()
+        #expect(ConflictMark(stored: gone.stored, dropped: &dropped) == gone)
+        var lost = try #require(
+            ConflictMark(
+                head: gone.head, base: gone.base, at: gone.at, outcome: .resolved(""), kept: kept
+            ).stored.object)
+        lost["kept"] = nil
+        #expect(ConflictMark(stored: .object(lost), dropped: &dropped)?.outcome == .failed(""))
+    }
+
+    // Pushing merges by itself needs its own yes. Somebody who let Bifrost resolve them before is
+    // asked, and whoever turns that on now has been told that they wait.
+    @Test func pushingMergesHasAConsentOfItsOwn() throws {
+        var old = ReviewsState()
+        old.conflictConsent = true
+        #expect(old.allowsConflictFix(true) && !old.allowsMergePush(true))
+        #expect(old.asksAboutPushes(resolves: true) && !old.asksAboutPushes(resolves: false))
+        #expect(try saved(old).object?["mergePushConsent"] == nil)
+        old.mergePushConsent = false
+        #expect(!old.asksAboutPushes(resolves: true) && !old.allowsMergePush(true))
+        #expect(try stored(JSONFile.encode(old)).state == old)
+        old.consentToMergePush()
+        #expect(old.allowsMergePush(true) && !old.allowsMergePush(false))
+        #expect(try stored(JSONFile.encode(old)).state == old)
+        old.consentToConflictFix()
+        #expect(old.allowsMergePush(true))
+
+        var new = ReviewsState()
+        new.consentToConflictFix()
+        #expect(!new.asksAboutPushes(resolves: true) && !new.allowsMergePush(true))
+    }
+
     // The consents of merge conflicts and of failing CI save under their names and read back,
     // also a refusal (false) and no consent (null). Only a recorded consent with its setting on
     // lets the work start, and a consent changes no other field, also not the start of new work.
@@ -416,7 +467,7 @@ struct ReviewsStateTests {
     // entry of each kind read back, and a round of an unknown kind goes.
     @Test func theMarksRoundTripAndAnUnknownKindDropsItsRound() throws {
         let at = time(1_794_000_000_000)
-        let reason = "Claude couldn't resolve these conflicts: the two sides disagree."
+        let reason = "The agent couldn't resolve these conflicts: the two sides disagree."
         var prState = PRState()
         prState.conflict = ConflictMark(
             head: try commit("a"), base: try commit("b"), at: at, outcome: .failed(reason))
@@ -428,12 +479,19 @@ struct ReviewsStateTests {
             handledHead: try commit("d"), handled: [try job(101), try job(135_562_930_272)],
             retrying: try commit("d"), question: question, userHandles: try commit("e"))
         prState.resolveNow = true
+        prState.checksNote = ChecksNote(
+            tip: "Some checks couldn't run.", refused: [RefusedPlace("/Users/me/.foo", .closed)])
         prState.round = ActiveRound(
             phase: .running, startedAt: at, at: at, headSHA: try commit("a"),
-            baseSHA: try commit("b"), kind: .conflict, token: "t1", startSHA: try commit("f"))
+            baseSHA: try commit("b"), kind: .conflict, token: "t1", startSHA: try commit("f"),
+            target: "main")
         var dropped = DroppedFields()
         #expect(PRState(stored: prState.stored, dropped: &dropped) == prState)
         #expect(dropped.sorted.isEmpty)
+        // The note belongs to the session, so it goes with the copy, and the marks stay.
+        var left = prState
+        left.clearCopy()
+        #expect(left.checksNote == nil && left.ci == prState.ci && left.conflict != nil)
         let fields = try #require(prState.stored.object)
         #expect(fields["resolveNow"] == true)
         #expect(
@@ -547,6 +605,39 @@ struct ReviewsStateTests {
         #expect(prState.reworkOnly)
         prState.spendRework(took: [sent])
         #expect(!prState.reworkOnly)
+    }
+
+    // What can help goes to the file with its reason and goes with it, and an older file, or a
+    // step that a newer Bifrost wrote, offers Try again as before.
+    @Test func theNextStepStaysWithItsReason() throws {
+        var prState = PRState()
+        prState.fail(.readFailed(.notLoggedIn), .request)
+        #expect(prState.next == .afterChange)
+        var dropped = DroppedFields()
+        var read = PRState(stored: prState.stored, dropped: &dropped)
+        #expect(read == prState && read.next == .afterChange && dropped.sorted.isEmpty)
+        read.lastError = "The push failed."
+        #expect(read.next == .again && read.stored.object?["lastErrorStep"] == nil)
+        var fields = try #require(prState.stored.object)
+        fields["lastErrorStep"] = "something-new"
+        #expect(PRState(stored: .object(fields), dropped: &dropped).next == .again)
+        #expect(dropped.sorted.isEmpty)
+        prState.lastError = ProposalTexts.noWorkflowScope
+        #expect(prState.next == .afterChange)
+
+        let question = CIQuestion(
+            text: "Why?", head: try commit("c"), jobs: [], at: time(1_000), byClaude: false,
+            step: .later)
+        #expect(CIQuestion(stored: question.stored, dropped: &dropped) == question)
+        // The answer that a failed round took reads back, and an odd one costs nothing else.
+        var kept = question
+        kept.answered = CIQuestion.Answered(text: "Flaky?", byClaude: true, answer: "Yes.")
+        #expect(CIQuestion(stored: kept.stored, dropped: &dropped) == kept)
+        #expect(kept.triedAgain?.answer == "Yes." && question.triedAgain == nil)
+        guard case .object(var odd) = kept.stored else { return }
+        odd["answered"] = ["text": "Flaky?"]
+        #expect(CIQuestion(stored: .object(odd), dropped: &dropped) == question)
+        #expect(dropped.sorted.isEmpty)
     }
 
     // The workflow scope's reason stays only while a pending card holds a workflow change that
@@ -941,6 +1032,13 @@ struct ReviewsStateTests {
         }
         #expect(read { $0["head"] = "bad" }.0 == nil)
         #expect(read { $0["base"] = nil }.0 == nil)
+        let (waiting, lost) = read { $0["kept"] = .string(head.hex) }
+        #expect(waiting?.kept == KeptMerge(commit: head) && lost.isEmpty)
+        var none = DroppedFields()
+        #expect(waiting.flatMap { ConflictMark(stored: $0.stored, dropped: &none) } == waiting)
+        let (unread, bad) = read { $0["kept"] = "abc" }
+        #expect(unread?.outcome == .failed("It failed.") && unread?.kept == nil)
+        #expect(bad == ["prs.conflict.kept"])
         let (kept, _) = read { $0["outcome"] = "rebased" }
         let mark = try #require(kept)
         var dropped = DroppedFields()

@@ -67,6 +67,8 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
     // The slots that the code names.
     package static let closePanel = KeySlot(.closePanel, .mod, "Mod+W")
     package static let toggleFullscreen = KeySlot(.toggleFullscreen, .mod, "Mod+Control+F")
+    // The menu shows this one too, but the key layer still acts on it first, so it can be any key.
+    package static let settings = KeySlot(.settings, .mod, "Mod+,")
     // Hold the key in a chat window to speak (docs/behaviour/keys.md, "The dictation hold key").
     // The chat input reads this key itself. The ID keeps the variant hold.
     package static let dictation = KeySlot(.dictation, .hold, "Space")
@@ -106,7 +108,7 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
                 KeySlot(.saveLayout, .mod, "Mod+Alt+S"),
                 KeySlot(.eventLog, .mod, "Mod+L"),
                 KeySlot(.usageHud, .mod, "Mod+U"),
-                KeySlot(.settings, .mod, "Mod+,"),
+                settings,
                 toggleFullscreen,
             ]
         let single =

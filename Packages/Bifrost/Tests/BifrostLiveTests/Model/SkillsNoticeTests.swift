@@ -3,8 +3,8 @@ import Testing
 
 @testable import BifrostLive
 
-// The texts and the rules of Settings > Skills and of the skills row of the Setup dialog
-// (docs/behaviour/skills.md, "Settings > Skills").
+// The texts and the rules of Skills in Settings and of the skills row of the Setup dialog
+// (docs/behaviour/skills.md, "Skills in Settings").
 
 // A status of a skills plugin that is on and reads the folder of the app.
 private func status(
@@ -24,7 +24,7 @@ struct SkillsNoticeTests {
             ])
         #expect(
             SkillsNotice.withoutSkills
-                == "You can install the skills later in Settings > Skills. The Hand over button "
+                == "You can install the skills later in Settings > Sessions. The Hand over button "
                 + "works without them.")
         #expect(
             SkillsNotice.removeConfirm

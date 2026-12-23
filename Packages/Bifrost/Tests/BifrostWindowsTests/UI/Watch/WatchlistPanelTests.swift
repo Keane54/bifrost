@@ -155,6 +155,26 @@ struct WatchlistPanelTests {
         #expect(p.look(row: 0)?.watch == ThemeTokens.watchAmber)
     }
 
+    // The state shows in full in a wide panel, in the 298 units a Fixed column would leave and in
+    // the smallest frame, and the name makes room for it. An expansion frame means a cut text.
+    @Test(arguments: [400.0, 298, 198])
+    func theStateIsNeverCut(width: Double) async throws {
+        let p = try await WatchlistParts()
+        p.body.setFrameSize(NSSize(width: width, height: 300))
+        p.body.layoutSubtreeIfNeeded()
+        let cell = try #require(p.cell(row: 0))
+        for state in [SessionState.working, .needsYou, .error, .idle, .parked] {
+            cell.show(
+                SessionRow.test(name: "a-long-name-for-a-small-panel", state: state),
+                icon: try #require(cell.icon.look), metrics: CanvasMetrics(interfaceScale: 100))
+            cell.layoutSubtreeIfNeeded()
+            let field = try #require(cell.state.cell)
+            #expect(field.expansionFrame(withFrame: cell.state.bounds, in: cell.state).isEmpty)
+            #expect(cell.state.frame.maxX <= cell.bounds.width - 8)
+            #expect(cell.name.frame.maxX <= cell.state.frame.minX - 8)
+        }
+    }
+
     @Test func aClickSelectsAndADoubleClickOpens() async throws {
         let p = try await WatchlistParts()
         p.click(row: 1)

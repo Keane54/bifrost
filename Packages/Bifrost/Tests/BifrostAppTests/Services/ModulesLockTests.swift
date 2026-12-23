@@ -87,9 +87,9 @@ struct ModulesLockTests {
             #expect(failure.message.contains(folder.appending("Modules")))
             #expect(
                 HostProblem(error).text
-                    == "Modules are off in this copy of Bifrost, as it couldn't check whether "
-                    + "another one is running them. Put that right, then open this one again to "
-                    + "use them here. \(failure.message)")
+                    == "Modules are off, because Bifrost couldn't check whether another copy is "
+                    + "running them. Quit any other copy, then open this one again. "
+                    + failure.message)
         }
         #expect(clock.sleeperCount == 0)
         #expect(

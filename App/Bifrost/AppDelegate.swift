@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 testHome: testRun)
             return
         }
-        let name = Self.appName(for: identity.variant)
+        let name = Self.appName(for: identity)
         appName = name
         installMenu()
 
@@ -151,7 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             realHome: realHome,
             testHome: isTestHome,
             folders: folders,
-            environment: environment
+            environment: environment,
+            trial: Bundle.main.object(forInfoDictionaryKey: StartPlan.trialKey) as? String
         )
         // The init only makes the session list in the "starting" status, the notifier, the Event
         // log and the account usage poller. start() below does the work (docs/behaviour/shell.md,
@@ -180,7 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // counts, and a build without one gets Settings > Modules to say why. Module jobs run in
         // the per-user temporary folder.
         let hostKey = ModuleHostPath.key(
-            info: Bundle.main.object(forInfoDictionaryKey: ModuleHostPath.infoKey),
+            // Bifrost Inside runs no modules, so it names no host.
+            info: identity.isInside
+                ? nil : Bundle.main.object(forInfoDictionaryKey: ModuleHostPath.infoKey),
             debugBuild: Self.isDebugBuild)
         let app = Bundle.main.bundleURL
         let start = Shell.Start(
@@ -220,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         _ start: Shell.Start, services: AppServices, uiStore: UIStateStore,
         windowStore: WindowStateStore
     ) {
-        // Settings > Updates reads the updater through these closures. Without an updater, Check
+        // Updates in Settings reads the updater through these closures. Without an updater, Check
         // now is off.
         let updater = updates.map { updates in
             UpdaterHooks(
@@ -232,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             keys: keys, updater: updater ?? .none,
             menu: { [weak self] in self?.runMenuAction($0) })
         self.shell = shell
+        shell.onReviewFront = { [weak self] _ in self?.installMenu() }
         // The result of each update cycle and the stop of the automatic checks go to the health
         // log through the shell.
         updates?.cycleResult = { [weak shell] in shell?.updateCycleEnded(ok: $0) }
@@ -239,7 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let settings = services.settings { shell.apply(settings.settings) }
         // The show sends the visibility (a headless window counts as visible) and applies the
         // saved mode.
-        shell.show()
+        shell.openFirstWindow()
     }
 
     #if DEBUG
@@ -268,9 +272,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
-        if !flag {
-            shell?.show()
+        let mainOpen = shell?.window.isOpen ?? false
+        if services?.readsOnly == true {
+            if !flag { shell?.openFirstWindow() }
+            return true
         }
+        if WindowShow.reopensMain(hasVisibleWindows: flag, mainOpen: mainOpen) { shell?.show() }
         return true
     }
 
@@ -342,10 +349,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Builds the menu from the keys of the settings, and makes it the main menu. Before the
     /// settings store opens, the menu has the default keys. The menu reads the store, so it never
     /// shows an older key map. The app builds it again only after a change of a menu key (the
-    /// menu effect). The View items get the mode in validateMenuItem(_:).
+    /// menu effect), and when the review window comes to the front or leaves it. The View items get
+    /// the mode in validateMenuItem(_:).
     private func installMenu() {
         let menuKeys = services?.settings.map { KeyMap(stored: $0.settings.keys) } ?? .defaults
-        let model = MenuModel.make(appName: appName, keys: menuKeys)
+        let model = MenuModel.make(
+            appName: appName, keys: menuKeys, review: shell?.isReviewFront ?? false,
+            explains: shell?.offersExplain ?? false)
         MainMenu.install(MainMenu.build(model, target: self))
     }
 
@@ -355,12 +365,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         runMenuAction(action)
     }
 
-    /// Runs an action of the menu. The key commands call this function too.
+    /// Runs an action of the menu, in the window that's in front. The key commands call this
+    /// function too.
     func runMenuAction(_ action: MenuItemModel.Action) {
+        if shell?.runInFront(action) == true { return }
         let app = NSApplication.shared
         switch action {
         case .about: app.orderFrontStandardAboutPanel(nil)
         case .checkForUpdates: updates?.checkForUpdates()
+        case .settings: shell?.openSettings()
+        case .help(let item): shell?.openHelp(item)
         case .hide: app.hide(nil)
         case .hideOthers: app.hideOtherApplications(nil)
         case .showAll: app.unhideAllApplications(nil)
@@ -374,6 +388,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case .closePanel: shell?.layout.apply(.closeActive)
         case .minimize: shell?.window.window.performMiniaturize(nil)
         case .zoomWindow: shell?.window.window.performZoom(nil)
+        case .openReviewWindow: shell?.openReviewWindow()
+        // Only the review window has these, and it wasn't in front.
+        case .review: break
         }
     }
 
@@ -402,7 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let state = MenuState(
             mode: shell?.window.modes.mode ?? .window, windowOpen: shell?.window.isOpen ?? false,
             layout: shell?.layout.layout, settingsOpen: services?.settings != nil,
-            canCheckForUpdates: updates?.canCheck ?? false)
+            canCheckForUpdates: updates?.canCheck ?? false, front: shell?.front ?? .main,
+            isReviewOnly: services?.readsOnly ?? false)
         return MainMenu.validate(menuItem, state: state)
     }
 
@@ -451,8 +469,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     // MARK: - Helpers
 
     /// The name of the app in the window title and in the app menu.
-    static func appName(for variant: AppVariant) -> String {
-        switch variant {
+    static func appName(for identity: AppIdentity) -> String {
+        switch identity.variant {
+        case .development where identity.isTrial: "Bifrost Trial"
+        case .development where identity.isInside: "Bifrost Inside"
         case .development: "Bifrost Dev"
         case .release: "Bifrost"
         }
@@ -464,6 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     ) -> HomeChoice {
         HomeLocator.choose(
             variant: identity.variant,
+            own: identity.ownHome,
             environment: environment,
             realHome: FileManager.default.homeDirectoryForCurrentUser,
             check: .system

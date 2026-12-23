@@ -1,29 +1,32 @@
-// The labels of the rows of Settings > Reviews (docs/behaviour/reviews.md, "Settings > Reviews").
-// This list is the one source of the labels: each row shows its label, and the search finds a
-// row only by its label.
+// The labels of the rows of Settings > Pull requests (docs/behaviour/reviews.md, "Settings > Pull
+// requests"). This list is the one source of the labels: each row shows its label, and the search
+// finds a row only by its label.
 import BifrostDailyUpdate
 
-// The rows of Settings > Reviews, in the order of the rows in the section. The raw value is the
-// label of the row.
+// The rows of Settings > Pull requests, in the order of the rows in the section. The raw value is
+// the label of the row.
 package enum ReviewsSettingsRow: String, Sendable, CaseIterable {
     case watch = "Watch GitHub"
     case autoFix = "Handle comments on my PRs automatically"
     case resolveConflicts = "Resolve merge conflicts automatically"
+    case pushMerges = "Push resolved merges automatically"
     case fixCI = "Fix failing CI automatically"
     case signedCommits = "Sign commits through GitHub"
     case aiCoAuthor = "Add an AI co-author line to commits"
     case teamRequests = "Show team requests"
     case maxSessions = "Maximum PR sessions"
-    case pauseTime = "Pause time"
+    case pauseTime = "Snooze time"
     case pollInterval = "GitHub poll interval"
     case requestModel = "Model for request sessions"
     case reviewModel = "Model for review sessions"
     case ticketEdits = "Ticket edits"
+    case folders = "Folders the agent can read"
     case ignore = "Repositories to ignore"
-    case removeClones = "Remove all clones"
+    case savedCopies = "Saved copies"
+    case removeClones = "Remove all copies"
 
     // The row of the save tracker. The search finds the row by its label.
-    package var row: SettingsRowID { SettingsRowID(.reviews, .found(rawValue)) }
+    package var row: SettingsRowID { SettingsRowID(.reviews, rawValue) }
 }
 
 // The texts and the rules of the Ticket edits row (docs/behaviour/reviews.md, "Ticket edits").

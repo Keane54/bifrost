@@ -1,0 +1,32 @@
+{
+  "name": "reviewed-commit-missing",
+  "what": "The commit you reviewed isn't in the repository, and there's nowhere to fetch it from.",
+  "seen": {
+    "commit": "1234567890123456789012345678901234567890",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "start",
+    "merged": null
+  },
+  "step": 1,
+  "compare": "all changes",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [],
+  "words": "The version you reviewed isn't available. Showing all changes.",
+  "allChanges": [
+    "a.txt"
+  ],
+  "commits": {
+    "head": "525d28571f26e061ecd725f23f5eb9b3166c9d86",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

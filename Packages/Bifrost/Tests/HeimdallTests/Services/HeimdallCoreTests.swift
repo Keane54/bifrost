@@ -35,6 +35,8 @@ final class LinkCalls {
     let secretList = SecretList()
     // Runs as the desk opens Heimdall's panel, so a test can have the panel close in that turn.
     var onOpen: (@MainActor () -> Void)?
+    // Where the reasons of the Event log's records go, next to the lines of the part under test.
+    var log: Recorder<String>?
 
     var links: HeimdallLinks {
         let seen = seen
@@ -83,7 +85,11 @@ final class LinkCalls {
                 seen.record("openInBrowser")
                 opened.record(url)
                 return self.browserOpens
-            })
+            },
+            records: LogWriter(
+                record: { record in
+                    if let log = self.log { LogWriter.reasons(log).record(record) }
+                }, worked: { _ in }))
     }
 }
 
@@ -392,7 +398,8 @@ struct SlackBed {
         let tokens = FakeTokens(budget: budget)
         let reader = SlackReader(
             tokens: accountTokens ? account : tokens, web: web,
-            clock: rig.clock, now: { SlackBed.now }, log: { lines.record($0) })
+            clock: rig.clock, now: { SlackBed.now }, log: { lines.record($0) },
+            records: .reasons(lines))
         account.onDisconnect = { [weak reader] in await reader?.forgetAll() }
         self.web = web
         self.account = account

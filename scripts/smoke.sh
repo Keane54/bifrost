@@ -45,6 +45,8 @@
 #   request that comes after the first turn-on flashes, Pause stops the flash, and Review runs a
 #   round in a bifrost-test- session of the fake claude. Its result is saved in the test home and
 #   gives a Draft ready row, with no write in gh-writes.jsonl;
+# - open the review window through the test port at the files of that pull request: it has the
+#   pull request in its list, one file and one conversation, and nothing it couldn't read;
 # - run the session actions through the test port and the action runner, with the fake claude
 #   commands: a send of hello types into the fake attach of the fixture session, Rename with a
 #   name sets the local name in registry.json, New session in a session folder of the test home
@@ -751,6 +753,7 @@ fill() {
 }
 poll="$home/fake-reviews-poll.json"
 fill 2026-11-01T09:00:00Z context.json fake-reviews-context.json
+fill 2026-11-01T09:00:00Z open.json fake-reviews-open.json
 fill 2026-11-01T09:00:00Z writes.json fake-reviews-writes.json
 fill 2026-11-01T09:00:00Z result.json fake-review-result.json
 
@@ -813,7 +816,7 @@ echo "the new request of PR 7 flashes, and the Reviews panel opens"
 answer=$(request "{\"op\":\"reviews\",\"action\":\"pause\",\"pr\":\"$pr7\"}")
 [ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the pause of PR 7"
 wait_for_rows 10 "the pause of PR 7" \
-    "$(review_row false true "$pr7" 'Paused [0-9]+m' toReview),$mine_row"
+    "$(review_row false true "$pr7" 'Snoozed [0-9]+m' toReview),$mine_row"
 answer=$(request "{\"op\":\"reviews\",\"action\":\"pause\",\"pr\":\"$pr8\"}")
 [ "$answer" = "{\"error\":\"the row of $pr8 has no pause item now\"}" ] ||
     fail "the test port gave \"$answer\" for the pause of PR 8"
@@ -994,6 +997,27 @@ performance_level() {
 }
 wait_until 30 "a level of the Performance monitor" performance_level
 echo "the Performance monitor of the test home gives a level"
+
+# The review window (docs/behaviour/review-window.md) on PR 7, which the fake gh and the bare
+# repository above know. It comes last, so no other step runs with a second window open. The keys
+# of the state are in order, and "problems" has whatever the window couldn't read.
+review_window_state() {
+    request '{"op":"state"}' | grep -o -E '"reviewWindow":(null|\{[^]]*\],"tab":"[a-z]*"\})'
+}
+answer=$(request "{\"op\":\"review-window\",\"pr\":\"$pr7\",\"tab\":\"files\"}")
+[ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the review window"
+i=0
+while review_window_state | grep -q -F '"loading":true'; do
+    is_running || fail "the app stopped while the review window loaded"
+    [ "$i" -lt 300 ] || fail "the review window still loads after 30 s: $(review_window_state)"
+    sleep 0.1
+    i=$((i + 1))
+done
+wanted='"conversations":1,"files":1,"groups":\{.*"forReview":1,.*\},"loading":false,'
+wanted="$wanted\"pr\":\"$pr7\",\"problems\":\\[\\],\"tab\":\"files\""
+review_window_state | grep -q -E "$wanted" ||
+    fail "the review window doesn't show all of PR 7: $(review_window_state)"
+echo "the review window shows PR 7 with its file and its conversation"
 
 # The quit of the test port runs the quit of the app: the saves, the detach of each chat and the
 # stop of the services (docs/behaviour/shell.md, The window and the menu). The cleanup sends

@@ -26,7 +26,7 @@ package enum ConflictResult {
     // The fields that each file has, in the order of the checks.
     private static let needed = ["version", "pr", "headSha", "baseSha", "round", "outcome"]
     // Also the field of each outcome: files for resolved, reason for needs-you.
-    private static let known = Set(needed + ["files", "reason"])
+    private static let known = Set(needed + ["files", "reason", ChecksClaim.field])
 
     // Check the bytes of the file against the input of the round: the PR, the head, the base,
     // the token and the conflicted paths.

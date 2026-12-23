@@ -91,10 +91,6 @@ package final class SlackAccount: SlackTokenSource {
         "Slack: connected to \(withoutHiddenCharacters(workspace))."
     }
 
-    static func failedLine(_ method: SlackMethod, _ problem: SlackProblem) -> String {
-        "Slack: \(method.rawValue) failed (\(problem.code))."
-    }
-
     // An access token with this long left, or less, is refreshed before it's handed out.
     static let refreshMargin: TimeInterval = 300
 
@@ -106,6 +102,7 @@ package final class SlackAccount: SlackTokenSource {
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let log: @Sendable (String) -> Void
+    @ObservationIgnored private let records: LogWriter
     // How far the clock has come since the account was made.
     @ObservationIgnored private let elapsed: @Sendable () -> Duration
     // The tokens in memory, for secrets(), which the filter reads from any thread.
@@ -135,7 +132,8 @@ package final class SlackAccount: SlackTokenSource {
     package init(
         variant: AppVariant, support: URL, store: any SecretStore, web: any SlackWeb,
         openInBrowser: @escaping @MainActor (URL) async -> Bool, clock: any Clock<Duration>,
-        now: @escaping @Sendable () -> Date, log: @escaping @Sendable (String) -> Void
+        now: @escaping @Sendable () -> Date, log: @escaping @Sendable (String) -> Void,
+        records: LogWriter = .none
     ) {
         self.variant = variant
         self.support = support
@@ -145,6 +143,7 @@ package final class SlackAccount: SlackTokenSource {
         self.clock = clock
         self.now = now
         self.log = log
+        self.records = records
         elapsed = Self.stopwatch(clock)
         opening = Task { [weak self, support] in
             let file = await SlackConnectionFile.read(from: support)
@@ -242,7 +241,7 @@ package final class SlackAccount: SlackTokenSource {
         case .success(let parsed):
             grant = parsed
         case .failure(let problem):
-            log(Self.failedLine(.oauthAccess, problem))
+            noteSignIn(problem)
             // Slack can say ok to an answer Bifrost can't take, such as an org-wide install with
             // no team, or one with only a bot token, and its tokens are revoked all the same.
             if case .body(let data) = reply { await revoke(SlackAnswers.tokens(in: data)) }
@@ -260,7 +259,7 @@ package final class SlackAccount: SlackTokenSource {
         case .success(let url):
             teamURL = url
         case .failure(let problem):
-            log(Self.failedLine(.authTest, problem))
+            noteSignIn(problem)
             await revoke(grant.allTokens)
             if current == attempt { endSignIn(Self.signInProblem(problem)) }
             return
@@ -291,6 +290,7 @@ package final class SlackAccount: SlackTokenSource {
         publishSecrets()
         disconnectFailed = false
         state = .connected(connection)
+        records.worked(.slackSignIn)
         log(Self.connectedLine(connection.teamName))
         onConnect()
     }
@@ -404,7 +404,10 @@ package final class SlackAccount: SlackTokenSource {
                 // nothing to revoke it, so it's revoked now and the user connects again. The old
                 // pair goes too, as a spent refresh token can work once more and the sign-out
                 // deletes the item that holds it.
-                log(Self.unsavedLine)
+                records.record(
+                    LogRecord(
+                        .slackSignIn, fault: .outside, Self.unsavedLine,
+                        next: "Connect Slack again in Settings.", setting: "Slack"))
                 _ = await dropLate(new)
                 await revoke([current.refresh, current.access])
                 guard started == generation else { return .failure(.notConnected) }
@@ -418,14 +421,18 @@ package final class SlackAccount: SlackTokenSource {
             }
             tokens = new
             publishSecrets()
+            records.worked(.slackSignIn)
             return .success(new.access)
         case .failure(.slack(let code)) where SlackCodes.refusedRefresh.contains(code):
             guard started == generation else { return .failure(.notConnected) }
-            log(Self.expiredLine)
+            records.record(
+                LogRecord(
+                    .slackSignIn, .warning, fault: .outside, Self.expiredLine,
+                    next: "Connect Slack again in Settings.", setting: "Slack"))
             await signOut(connection)
             return .failure(.needsConnect)
         case .failure(let problem):
-            log(Self.failedLine(.oauthAccess, problem))
+            noteSignIn(problem)
             guard started == generation else { return .failure(.notConnected) }
             if !force && current.expiresAt > now() { return .success(current.access) }
             return .failure(problem)
@@ -486,7 +493,10 @@ package final class SlackAccount: SlackTokenSource {
                 // connected and the user can try again.
                 disconnecting = false
                 disconnectFailed = true
-                log(Self.keychainClosedLine)
+                records.record(
+                    LogRecord(
+                        .slackSignOut, fault: .outside, Self.keychainClosedLine,
+                        next: "Unlock the keychain, then disconnect again."))
                 return
             }
         }
@@ -494,6 +504,7 @@ package final class SlackAccount: SlackTokenSource {
         await forget(revoking: held)
         disconnecting = false
         state = .notConnected(nil)
+        records.worked(.slackSignOut)
         log(Self.disconnectedLine)
     }
 
@@ -514,6 +525,10 @@ package final class SlackAccount: SlackTokenSource {
         }
     }
 
+    private func noteSignIn(_ problem: SlackProblem) {
+        records.record(problem.record(.slackSignIn, "Bifrost couldn't sign in to Slack."))
+    }
+
     // auth.revoke for each token in turn, each as the bearer. A revoke that fails gets its line
     // and the next one still goes.
     private func revoke(_ held: [String]) async {
@@ -526,7 +541,11 @@ package final class SlackAccount: SlackTokenSource {
                 return answer.ok
                     ? .success(()) : .failure(.slack(SlackCode.clean(answer.error ?? "")))
             }
-            if case .failure(let problem) = outcome { log(Self.failedLine(.authRevoke, problem)) }
+            guard case .failure(let problem) = outcome else { continue }
+            records.record(
+                problem.record(
+                    .slack(.authRevoke), "Slack didn't end an old sign-in of Bifrost.",
+                    next: "You can remove Bifrost in Slack's own settings."))
         }
     }
 

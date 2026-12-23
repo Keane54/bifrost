@@ -16,24 +16,13 @@ import Testing
 // SwiftUI has a type of the same name.
 private typealias Settings = BifrostSettings.Settings
 
-// Settings > General (docs/behaviour/settings.md, "The sections"): the rows with their labels,
-// controls and hints, the saves of the rows, the installed apps of the two app selects, the note
-// of the login item, the display mode and the layout, and the focus when a change removes the
-// focused field. The tests that show views use a window that is never ordered front. The app
-// finder of a test reads a fake list of paths, never the disk.
+// The rows of Bifrost itself (docs/behaviour/settings.md, "Where each row lives"): their labels,
+// controls and hints, the saves of the rows, the installed apps of the two app menus, the note of
+// the login item, the display mode and the layout. The tests that show views use a window that is
+// never ordered front. The app finder of a test reads a fake list of paths, never the disk.
 @MainActor
 @Suite("Settings > General", .serialized, .testTimeLimit, .tags(.window))
 struct GeneralSectionTests {
-    // The labels of the rows in the order of the section: the Electron app's General section,
-    // with Layout after Display mode.
-    private static let rowOrder = [
-        "Terminal app", #"Default app for "Open project""#, "Escalation time",
-        "Row flash", "macOS notification", "Sound for a red box", "Start at login",
-        "Account usage from Anthropic", "Poll interval", "Snap distance", "Panel transparency",
-        "Animated background", "Interface scale", "Terminal font", "Display mode", "Layout",
-        "Introduction",
-    ]
-
     // The paths of the installed apps of the fake finder: Finder, Zed in the home, Warp and
     // Terminal. VS Code, Ghostty and iTerm2 are not installed.
     nonisolated private static let installed: Set<String> = [
@@ -47,27 +36,14 @@ struct GeneralSectionTests {
             exists: { installed.contains($0) })
     }
 
-    @Test func theRowsAreInTheirOrder() async throws {
-        #expect(GeneralSection.rows.map(\.rawValue) == Self.rowOrder)
+    @Test func eachGeneralRowShowsItsLabel() async throws {
         let p = try await SettingsParts()
-        #expect(await shownLabels(GeneralSection(model: p.model)) == Self.rowOrder)
+        let labels = await shownLabels(SectionRows(model: p.model, section: .general))
+        #expect(labels.count == GeneralRow.allCases.count)
+        #expect(Set(labels) == Set(GeneralRow.allCases.map(\.rawValue)))
     }
 
-    // Each row shows its label, the one text that names it: a search for the label shows the
-    // row with that label.
-    @Test func eachGeneralRowHasALabel() async throws {
-        let p = try await SettingsParts()
-        for row in GeneralSection.rows {
-            p.model.query = row.rawValue
-            let labels = await shownLabels(GeneralSection(model: p.model))
-            #expect(labels.contains(row.rawValue), "\(row)")
-        }
-        p.model.query = "flash"
-        #expect(await shownLabels(GeneralSection(model: p.model)) == ["Row flash"])
-    }
-
-    // The background shifts slowly. A check row with a friendly hint turns the motion off, and
-    // the search finds the row by its words.
+    // The background shifts slowly. A check row with a friendly hint turns the motion off.
     @Test func theAnimatedBackgroundRowHasItsHint() async throws {
         #expect(
             GeneralSection.hint(.animatedBackground)
@@ -77,10 +53,6 @@ struct GeneralSectionTests {
         let section = GeneralSection(model: p.model)
         #expect(await section.setCheck(.animatedBackground, false)?.value == true)
         #expect(!p.store.settings.animatedBackground)
-        for query in ["animated", "background", "Animated background"] {
-            p.model.query = query
-            #expect(await shownLabels(section).contains("Animated background"), "\(query)")
-        }
     }
 
     // Each check row saves its own setting, and only that one. Account usage has its hint.
@@ -92,7 +64,7 @@ struct GeneralSectionTests {
             (.redBoxSound, \.redBoxSound), (.startAtLogin, \.startAtLogin),
             (.accountUsage, \.accountUsage), (.animatedBackground, \.animatedBackground),
         ]
-        #expect(GeneralSection.rows.filter { GeneralSection.checkSetting($0) != nil }.count == 6)
+        #expect(GeneralRow.allCases.filter { GeneralSection.checkSetting($0) != nil }.count == 6)
         for (row, setting) in checks {
             #expect(GeneralSection.checkSetting(row) == setting)
             var expected = p.store.settings
@@ -107,18 +79,19 @@ struct GeneralSectionTests {
         #expect(GeneralSection.hint(.startAtLogin) == nil)
     }
 
-    // The scale saves, and the panel zooms with it, as the canvas does.
-    @Test func aScaleChangeZoomsThePanel() async throws {
+    // The scale saves, and the rows zoom with it, as the canvas does.
+    @Test func aScaleChangeZoomsTheRows() async throws {
         let p = try await SettingsParts()
         let section = GeneralSection(model: p.model)
+        let rows = SectionRows(model: p.model, section: .general)
         UITestApp.prepare()
-        let before = NSHostingView(rootView: section).fittingSize
+        let before = NSHostingView(rootView: rows).fittingSize
         #expect(
             CanvasMetrics.scaleChoices.map(GeneralSection.scaleText)
                 == ["80%", "90%", "100%", "110%", "120%", "130%", "140%", "150%"])
         #expect(await section.choose(scale: 120).value)
         #expect(p.store.settings.interfaceScale == 120)
-        let after = NSHostingView(rootView: section).fittingSize
+        let after = NSHostingView(rootView: rows).fittingSize
         #expect(after.height > before.height * 1.1)
         #expect(GeneralSection.transparencyText(0) == "0% (solid)")
         #expect(GeneralSection.transparencyText(15) == "15%")
@@ -216,9 +189,9 @@ struct GeneralSectionTests {
     }
 
     // The family field saves its trimmed text when its edit ends, and not while the user types.
-    // A refused family shows its reason on the row, and the field shows the saved family again.
+    // A refused family shows its reason on the row, and the field keeps it to be put right.
     @Test func aFontFamilyDraftSavesAtTheBlur() async throws {
-        let s = try await ShownSettings()
+        let s = try await ShownSettings(.appearance)
         defer { s.close() }
         let family = try #require(await s.field("Terminal font family"))
         #expect(family.stringValue == "SF Mono")
@@ -232,7 +205,7 @@ struct GeneralSectionTests {
         #expect(s.window.makeFirstResponder(nil))
         #expect(s.model.error(of: .general(.font)) == SettingsRefusal.fontFamily.message)
         #expect(s.store.settings.terminalFont.family == "Menlo")
-        #expect(await waitUntil { family.stringValue == "Menlo" })
+        #expect(family.stringValue == "Bad;Font")
         // A family of the menu saves at once. A draft of the field saves first, so the draft
         // cannot replace the pick at a later blur.
         #expect(GeneralSection.fontFamilies == ["SF Mono", "Menlo", "Monaco", "Courier New"])
@@ -280,8 +253,9 @@ struct GeneralSectionTests {
     @Test func theLoginItemProblemShowsUnderStartAtLogin() async throws {
         let p = try await SettingsParts()
         let section = GeneralSection(model: p.model)
+        let rows = SectionRows(model: p.model, section: .general)
         UITestApp.prepare()
-        let plain = NSHostingView(rootView: section).fittingSize
+        let plain = NSHostingView(rootView: rows).fittingSize
         #expect(section.loginItemNote == nil)
         let links = LinkValues()
         p.model.links.loginItemProblem = { links.problem }
@@ -292,7 +266,7 @@ struct GeneralSectionTests {
                 == LoginItemNote(text: LoginItemError.needsApproval.message, opensSettings: true))
         section.openLoginItems()
         #expect(links.opened == 1)
-        #expect(NSHostingView(rootView: section).fittingSize.height > plain.height)
+        #expect(NSHostingView(rootView: rows).fittingSize.height > plain.height)
         links.problem = .failed(code: 5)
         #expect(
             section.loginItemNote
@@ -306,37 +280,15 @@ struct GeneralSectionTests {
     @Test(arguments: [AccountUsageProblem.notAllowed, .noLogin])
     func theProblemOfAccountUsageShowsUnderItsRow(problem: AccountUsageProblem) async throws {
         let p = try await SettingsParts()
-        let section = GeneralSection(model: p.model)
+        let rows = SectionRows(model: p.model, section: .general)
         UITestApp.prepare()
-        let plain = NSHostingView(rootView: section).fittingSize
+        let plain = NSHostingView(rootView: rows).fittingSize
         let links = LinkValues()
         p.model.links.accountUsageProblem = { links.usageProblem }
         links.usageProblem = problem
-        #expect(NSHostingView(rootView: section).fittingSize.height > plain.height)
+        #expect(NSHostingView(rootView: rows).fittingSize.height > plain.height)
         links.usageProblem = nil
-        #expect(NSHostingView(rootView: section).fittingSize.height == plain.height)
-    }
-
-    // The last line of General is the version of the app, or "Bifrost" with no version. The
-    // notice of the Claude Code version (phase 4d gives its text) shows above the rows. Both
-    // show only with no search.
-    @Test func theVersionLineAndTheNoticeShowWithNoSearch() async throws {
-        let p = try await SettingsParts()
-        let section = GeneralSection(model: p.model)
-        UITestApp.prepare()
-        #expect(section.versionLine == "Bifrost")
-        p.model.links.appVersion = "0.0.1"
-        #expect(section.versionLine == "Bifrost 0.0.1")
-        #expect(section.notice == nil)
-        let plain = NSHostingView(rootView: section).fittingSize
-        let text = "Bifrost couldn't check the Claude Code version."
-        p.model.versionNotice = text
-        #expect(section.notice == text)
-        #expect(NSHostingView(rootView: section).fittingSize.height > plain.height)
-        p.model.query = "flash"
-        #expect(section.versionLine == nil)
-        #expect(section.notice == nil)
-        #expect(await shownLabels(section) == ["Row flash"])
+        #expect(NSHostingView(rootView: rows).fittingSize.height == plain.height)
     }
 
     // The display mode is not a setting: the row asks the window for the mode and changes no
@@ -371,33 +323,6 @@ struct GeneralSectionTests {
         section.choose(layoutMode: .fixed)
         #expect(links.layouts == [.fixed])
         #expect(p.store.settings == before)
-    }
-
-    // A change that removes the field with the focus gives the focus to the search field during
-    // a search, else to the panel, so it never falls to the window, where the single keys act. A
-    // focus that leaves the field while the field stays needs no help. The check of the focus
-    // runs in a task of the main actor, so the test waits with no thread.
-    @Test func aRemovedFocusedFieldGivesTheFocusToTheSearchOrThePanel() async throws {
-        let s = try await ShownSettings()
-        defer { s.close() }
-        let search = try #require(s.host.searchFieldView)
-        var family = try #require(await s.field("Terminal font family"))
-        #expect(s.window.makeFirstResponder(family))
-        s.model.query = "flash"
-        #expect(await waitUntil { s.editingField === search })
-        s.model.query = ""
-        family = try #require(await s.field("Terminal font family"))
-        #expect(s.window.makeFirstResponder(family))
-        s.model.showTab(.keys)
-        #expect(await waitUntil { s.window.firstResponder === s.host })
-        #expect(s.host.focusPlace() == .settings)
-        s.model.showTab(.general)
-        family = try #require(await s.field("Terminal font family"))
-        #expect(s.window.makeFirstResponder(family))
-        #expect(s.window.makeFirstResponder(nil))
-        #expect(s.host.isCheckingFocus)
-        #expect(await waitUntil { !s.host.isCheckingFocus })
-        #expect(s.window.firstResponder === s.window)
     }
 
     // MARK: - Helpers

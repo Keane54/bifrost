@@ -71,7 +71,8 @@ package enum RequestQueries {
               reviewThreads(first: 50, after: $after) {
                 pageInfo { hasNextPage endCursor }
                 nodes {
-                  id isResolved isOutdated path line viewerCanReply
+                  id isResolved isOutdated path line diffSide
+                  viewerCanReply viewerCanResolve viewerCanUnresolve
                   comments(first: 50) {
                     pageInfo { hasNextPage endCursor }
                     nodes { \(comment) pullRequestReview { id } diffHunk }

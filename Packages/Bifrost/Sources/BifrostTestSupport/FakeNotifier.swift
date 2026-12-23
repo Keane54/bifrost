@@ -5,6 +5,9 @@ import BifrostSessions
 @MainActor
 package final class FakeNotifier: Notifier {
     package private(set) var shown: [AlertNote] = []
+    // The sessions of each needYou, in order: those that need the user, then the unsure ones.
+    package private(set) var needs: [[Set<String>]] = []
+    package var onOldClick: ((String) -> Void)?
     private var clicks: [(String?) -> Void] = []
     private var failures: [() -> Void] = []
 
@@ -16,6 +19,10 @@ package final class FakeNotifier: Notifier {
         shown.append(note)
         clicks.append(onClick)
         failures.append(onFailed)
+    }
+
+    package func needYou(_ sessions: Set<String>, unsure: Set<String>) {
+        needs.append([sessions, unsure])
     }
 
     // The user clicks the notification at the index.

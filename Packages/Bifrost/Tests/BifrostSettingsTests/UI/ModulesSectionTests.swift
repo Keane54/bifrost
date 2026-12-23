@@ -19,8 +19,7 @@ import Testing
 // front, and the tests read it through its accessibility elements, which SwiftUI only builds while
 // accessibility is on in the environment.
 
-// Every row's label in the section's order, as they show with no search and as the search reads
-// them.
+// Every row's label in the order of the page.
 private let everyRow = [
     "Slack", "Installed modules", "Daily jobs for all modules", "Developer mode",
 ]
@@ -193,7 +192,8 @@ private final class ShownModules {
         window.isReleasedWhenClosed = false
         window.contentView = NSView(frame: frame)
         let host = NSHostingView(
-            rootView: ModulesSection(model: model).environment(\.accessibilityEnabled, true))
+            rootView: SettingsPageContent(model: model, page: .modules)
+                .environment(\.accessibilityEnabled, true))
         host.frame = frame
         window.contentView?.addSubview(host)
         self.host = host
@@ -234,16 +234,10 @@ private final class ShownModules {
         elements.first { $0.role == .checkBox && $0.label == label }
     }
 
-    // The model the Model menu shows as chosen, as accessibility reads it, or from its AppKit
-    // pop-up button.
+    // The model the Model menu shows as chosen, as accessibility reads it. It's the only menu
+    // here, and SwiftUI gives a menu's label in a form that accessibilityLabel() doesn't read.
     func chosenModel() -> String? {
-        if let chosen = elements.first(where: { $0.role == .popUpButton })?.value { return chosen }
-        var next: [NSView] = [host]
-        while let view = next.popLast() {
-            if let menu = view as? NSPopUpButton { return menu.titleOfSelectedItem }
-            next += view.subviews
-        }
-        return nil
+        elements.first { $0.role == .menuButton }?.value
     }
 
     // The AppKit text field with the accessibility label.
@@ -281,21 +275,22 @@ private final class ShownModules {
 @MainActor
 @Suite("Settings > Modules", .serialized, .testTimeLimit, .tags(.window))
 struct ModulesSectionTests {
-    // A build with no module host keeps the later text, even with Developer mode on in the file,
-    // and the search doesn't find the section by its row or its title.
-    @Test func withNoHostTheSectionKeepsTheLaterText() async throws {
+    // A build with no module host has no Modules page, even with Developer mode on in the file, and
+    // nothing of it is drawn or found.
+    @Test func withNoHostThereIsNoPage() async throws {
         let p = try await SettingsParts()
         try await p.store.edit { $0.developerMode = true }
-        let section = ModulesSection(model: p.model)
-        #expect(!section.available)
+        #expect(!ModulesSection(model: p.model).available)
+        #expect(!p.model.has(.modules))
         let shown = ShownModules(p.model)
         defer { shown.close() }
-        await shown.wait { shown.shows(LaterSection.text) }
+        shown.host.layoutSubtreeIfNeeded()
         #expect(!shown.shows("Developer mode"))
         #expect(!shown.shows(ModulesRows.loadButton))
-        for query in ["developer", "Modules"] {
-            p.model.query = query
-            #expect(p.model.content == .noMatch("No settings match \"\(query)\"."))
+        for query in ["developer", "modules", "install"] {
+            p.model.navigator.search(query)
+            let found = p.model.navigator.results?.contains { $0.target?.page == .modules }
+            #expect(found == false, "\(query)")
         }
     }
 
@@ -306,11 +301,10 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.rows = [ideas]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
         #expect(section.moduleRows.isEmpty)
-        #expect(await shownLabels(section) == everyRow)
+        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.developerModeHint) }
@@ -331,10 +325,9 @@ struct ModulesSectionTests {
         let p = try await SettingsParts()
         let fake = FakeModules()
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
-        #expect(await shownLabels(section) == everyRow)
+        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.emptyList) }
@@ -378,7 +371,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.rows = [ideas]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
         let shown = ShownModules(p.model)
@@ -413,27 +405,8 @@ struct ModulesSectionTests {
         try await p.store.edit { $0.developerMode = true }
         await section.load()
         #expect(p.model.modules.loadError == noManifest)
-        p.model.panelClosed()
+        p.model.windowClosed()
         #expect(p.model.modules.loadError == nil)
-    }
-
-    // With the module host, the search finds Developer mode by its label, and the section by its
-    // title. With none, it finds neither.
-    @Test func theSearchFindsDeveloperMode() async throws {
-        let p = try await SettingsParts()
-        #expect(p.model.index.first { $0.id == .modules } == nil)
-        p.model.query = "developer"
-        #expect(p.model.content == .noMatch("No settings match \"developer\"."))
-        let fake = FakeModules()
-        p.model.links = SettingsLinks(modules: fake.links)
-        #expect(p.model.index.first { $0.id == .modules }?.rows.map(\.id) == everyRow)
-        let hit = SearchHit(id: .modules, title: "Modules", whole: false, rows: ["Developer mode"])
-        #expect(p.model.hits?.first { $0.id == .modules } == hit)
-        #expect(await shownLabels(ModulesSection(model: p.model)) == ["Developer mode"])
-        p.model.query = "modules"
-        #expect(p.model.hits?.first { $0.id == .modules }?.whole == true)
-        p.model.query = "load"
-        #expect(p.model.hits?.contains { $0.id == .modules } != true)
     }
 
     // A folder in the home shows the home as "~". Another folder, or one whose name only starts
@@ -456,7 +429,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.rows = [ideasAsking, quiet]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
         let shown = ShownModules(p.model)
@@ -491,7 +463,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.rows = [ideasAsking]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         ModulesSection(model: p.model).toggle("ideas")
         let shown = ShownModules(p.model)
@@ -557,7 +528,6 @@ struct ModulesSectionTests {
                 permissions: [slack, links])
         ]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         ModulesSection(model: p.model).toggle("finder")
         let shown = ShownModules(p.model)
@@ -589,7 +559,6 @@ struct ModulesSectionTests {
         asking.permissions = [jobsOff, auto]
         fake.rows = [asking]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         ModulesSection(model: p.model).toggle("ideas")
         let shown = ShownModules(p.model)
@@ -614,7 +583,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.rows = [reminders]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
         section.toggle("reminders")
@@ -640,7 +608,7 @@ struct ModulesSectionTests {
 
     // The model choices are the New session dialog's, the menu shows the module's model, and a
     // choice reaches setModel. The cap field sets a whole number from 1 to 500 when its edit
-    // ends, and ignores anything else, or the cap it already has, then shows the saved cap again.
+    // ends. It keeps anything else and says the range, and the cap it already has clears that.
     @Test func theModelAndCapCallTheirLinks() async throws {
         #expect(ModulesSection.modelChoices.map(\.text) == ["Default", "Opus", "Sonnet", "Haiku"])
         #expect(ModulesSection.modelChoices.map(\.value) == [.standard, .opus, .sonnet, .haiku])
@@ -654,7 +622,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.rows = [ideasAsking]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
         section.toggle("ideas")
@@ -667,9 +634,14 @@ struct ModulesSectionTests {
         let field = try #require(shown.field(ModulesRows.dailyCapLabel))
         #expect(field.stringValue == "50")
         #expect(shown.chosenModel() == "Default")
-        for text in ["0", "501", "-3", "2.5", "ten", "", "50"] {
+        for text in ["", "0", "501", "-3", "2.5", "ten"] {
             shown.type(text, into: field)
         }
+        #expect(field.stringValue == "ten")
+        let range = SettingsModel.notSaved(NumberRow.notANumber(ModulesRows.dailyCaps))
+        await shown.wait { shown.shows(range) }
+        shown.type("50", into: field)
+        await shown.wait { !shown.shows(range) }
         #expect(fake.caps.isEmpty)
         await shown.wait { field.stringValue == "50" }
         for text in ["120", " 7 ", "1", "500"] {
@@ -694,7 +666,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.rows = [ideasAsking]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         ModulesSection(model: p.model).toggle("ideas")
         let shown = ShownModules(p.model)
@@ -711,7 +682,7 @@ struct ModulesSectionTests {
     // The daily cap for all modules shows under the installed modules whether Developer mode is
     // on or off, with how many jobs every module has started today under it, and follows the
     // module system as both change. Its field sets a whole number from 1 to 1000 when its edit
-    // ends, ignores anything else or the cap it already has, then shows the saved cap again. The
+    // ends. It keeps anything else and says the range, and the cap it already has clears that. The
     // search finds it by its label, and a search for another row's label leaves it out.
     @Test func theSettingsRowShowsUsedOfCap() async throws {
         #expect(ModulesRows.jobsInAll(used: 3, cap: 200) == "3 of 200 used today")
@@ -730,7 +701,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.jobsInAll = (used: 3, cap: 200)
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         #expect(section.jobsInAll == (used: 3, cap: 200))
         let shown = ShownModules(p.model)
@@ -739,9 +709,14 @@ struct ModulesSectionTests {
         #expect(shown.shows(ModulesRow.jobsInAll.rawValue))
         let field = try #require(shown.field(ModulesRow.jobsInAll.rawValue))
         #expect(field.stringValue == "200")
-        for text in ["0", "1001", "-3", "2.5", "ten", "", "200"] {
+        for text in ["0", "1001", "-3", "2.5", "ten"] {
             shown.type(text, into: field)
         }
+        #expect(field.stringValue == "ten")
+        let range = SettingsModel.notSaved(NumberRow.notANumber(ModulesRows.dailyCapsInAll))
+        await shown.wait { shown.shows(range) }
+        shown.type("200", into: field)
+        await shown.wait { !shown.shows(range) }
         #expect(fake.capsInAll.isEmpty)
         await shown.wait { field.stringValue == "200" }
         for text in ["300", " 7 ", "1", "1000"] {
@@ -756,19 +731,7 @@ struct ModulesSectionTests {
         try await p.store.edit { $0.developerMode = true }
         await shown.wait { shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("4 of 300 used today"))
-        #expect(await shownLabels(section) == everyRow)
-        p.model.query = "developer"
-        await shown.wait { !shown.shows(ModulesRow.jobsInAll.rawValue) }
-        #expect(!shown.shows("4 of 300 used today"))
-        p.model.query = "modules"
-        await shown.wait { shown.shows("4 of 300 used today") }
-        p.model.query = "daily jobs"
-        let hit = SearchHit(
-            id: .modules, title: "Modules", whole: false, rows: ["Daily jobs for all modules"])
-        #expect(p.model.hits?.first { $0.id == .modules } == hit)
-        await shown.wait { !shown.shows(ModulesRows.loadButton) }
-        #expect(shown.shows("4 of 300 used today"))
-        #expect(await shownLabels(section) == ["Daily jobs for all modules"])
+        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
     }
 
     // While the cap for all modules can't be saved, its row says so under the count, in the words
@@ -779,7 +742,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.jobsInAll = (used: 3, cap: 20)
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         let warning = "Bifrost couldn't save this change, so it may be undone after a restart. "
@@ -800,10 +762,9 @@ struct ModulesSectionTests {
                 == "Bifrost couldn't save this change, so it may be undone after a restart.")
     }
 
-    // A build with no host it can run shows why in place of the later text: a Bifrost Dev build
-    // made without the host says how to build it, and a Release app missing its bundled one says
-    // to download Bifrost again. The search still doesn't look at the section, and links that
-    // give no reason keep the later text.
+    // A build with no host it can run says why on the page: a Bifrost Dev build made without the
+    // host says how to build it, and a Release app missing its bundled one says to download Bifrost
+    // again. No row shows, and links that give no reason give no page.
     @Test func withNoHostTheProblemShows() async throws {
         #expect(ModulesLinks.none.hostProblem() == nil)
         let p = try await SettingsParts()
@@ -812,15 +773,12 @@ struct ModulesSectionTests {
         fake.hostProblem = ModulesRows.noHostHint
         p.model.links = SettingsLinks(modules: fake.links)
         try await p.store.edit { $0.developerMode = true }
+        #expect(p.model.has(.modules))
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.noHostHint) }
-        #expect(!shown.shows(LaterSection.text))
         #expect(!shown.shows("Developer mode"))
         #expect(!shown.shows(ModulesRows.loadButton))
-        p.model.query = "modules"
-        #expect(p.model.content == .noMatch("No settings match \"modules\"."))
-        p.model.query = ""
 
         fake.hostProblem = ModulesRows.notBundledHint
         await shown.wait { shown.shows(ModulesRows.notBundledHint) }
@@ -829,12 +787,11 @@ struct ModulesSectionTests {
                 == "This copy of Bifrost is missing its module host, so download Bifrost again "
                 + "to use modules.")
         #expect(!shown.shows(ModulesRows.noHostHint))
-        #expect(!shown.shows(LaterSection.text))
         #expect(!shown.shows("Developer mode"))
 
         fake.hostProblem = nil
-        await shown.wait { shown.shows(LaterSection.text) }
-        #expect(!shown.shows(ModulesRows.notBundledHint))
+        await shown.wait { !shown.shows(ModulesRows.notBundledHint) }
+        #expect(!p.model.has(.modules))
     }
 
     // Combining marks hang below their letter, so a reason, name, id or folder made of them would
@@ -900,7 +857,7 @@ struct ModulesSectionTests {
         let closes: [(@MainActor () -> Void)?] = [nil, {}]
         for (index, close) in closes.enumerated() {
             let line = try ink(
-                of: ClippedErrorLine(text: marks, metrics: style.metrics, close: close)
+                of: ClippedErrorLine(text: marks, style: style, close: close)
                     .font(style.font))
             #expect(line.inside > 0, "line \(index)")
             #expect(line.below == 0, "line \(index)")
@@ -915,10 +872,9 @@ struct ModulesSectionTests {
         let p = try await SettingsParts()
         let fake = FakeModules()
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
-        #expect(await shownLabels(section) == everyRow)
+        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.installedEmpty) }
@@ -937,11 +893,11 @@ struct ModulesSectionTests {
         try await p.store.edit { $0.developerMode = true }
         await shown.wait { shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("Notes") && shown.shows(ModulesRows.emptyList))
-        #expect(await shownLabels(section) == everyRow)
+        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
     }
 
-    // A build with no module host keeps the later text alone: no installed modules, no buttons,
-    // nothing the install links could reach, and the search doesn't find the section.
+    // A build with no module host shows no installed modules and no buttons, and nothing reaches
+    // the install links.
     @Test func withNoHostNothingNewShows() async throws {
         let p = try await SettingsParts()
         try await p.store.edit { $0.developerMode = true }
@@ -953,7 +909,7 @@ struct ModulesSectionTests {
         #expect(section.installedRows.isEmpty)
         let shown = ShownModules(p.model)
         defer { shown.close() }
-        await shown.wait { shown.shows(LaterSection.text) }
+        shown.host.layoutSubtreeIfNeeded()
         for text in [
             "Installed modules", ModulesRows.installedHint, ModulesRows.installFromGitHubButton,
             ModulesRows.installFromFolderButton, ModulesRows.checkForUpdatesButton,
@@ -965,8 +921,6 @@ struct ModulesSectionTests {
         await section.installFromGitHub()
         await section.checkForUpdates()
         #expect(fake.folderInstalls == 0 && fake.gitHubInstalls == 0 && fake.checks == 0)
-        p.model.query = "install"
-        #expect(p.model.content == .noMatch("No settings match \"install\"."))
         #expect(ModulesLinks.none.installed().isEmpty)
     }
 
@@ -983,7 +937,6 @@ struct ModulesSectionTests {
         broken.problem = "This module's files changed on disk after you installed it."
         fake.installed = [notes, broken]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.count("Open") == 2 }
@@ -1023,7 +976,6 @@ struct ModulesSectionTests {
                 tier: "", held: true)
         ]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let shown = ShownModules(p.model)
         defer { shown.close() }
@@ -1052,7 +1004,6 @@ struct ModulesSectionTests {
                 permissions: [optional, sessionsPermission])
         ]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.button("Notes") != nil }
@@ -1071,7 +1022,6 @@ struct ModulesSectionTests {
         offered.update = .available("1.3.0")
         fake.installed = [offered, tasks]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let gate = TestGate()
         defer { gate.openAll() }
         fake.updateGate = gate
@@ -1115,7 +1065,6 @@ struct ModulesSectionTests {
             update: .needsAllow(one))
         fake.installed = [reports]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(one) }
@@ -1134,7 +1083,6 @@ struct ModulesSectionTests {
         kept.goBack = "1.1.0"
         fake.installed = [kept, tasks]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.button("Go back to 1.1.0") != nil }
@@ -1159,7 +1107,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.installed = [notes, tasks]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let gate = TestGate()
         defer { gate.openAll() }
         fake.checkGate = gate
@@ -1201,7 +1148,6 @@ struct ModulesSectionTests {
         let fake = FakeModules()
         fake.installed = [notes]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         let shown = ShownModules(p.model)
         defer { shown.close() }
@@ -1234,7 +1180,7 @@ struct ModulesSectionTests {
         fake.folderAnswer = .refused(taken)
         await section.installFromFolder()
         #expect(p.model.modules.installError == taken)
-        p.model.panelClosed()
+        p.model.windowClosed()
         #expect(p.model.modules.installError == nil)
     }
 
@@ -1253,7 +1199,6 @@ struct ModulesSectionTests {
         fake.installed = [asking]
         fake.rows = [sampled, quiet]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
         for id in ["notes", "ideas", "standup-board"] { section.toggle(id) }
@@ -1285,23 +1230,6 @@ struct ModulesSectionTests {
         #expect(shown.shows(notifyPermission.title))
     }
 
-    // The search finds the installed modules by their row's label, and shows only that row. With
-    // no module host it finds nothing.
-    @Test func theSearchFindsInstall() async throws {
-        let p = try await SettingsParts()
-        p.model.query = "install"
-        #expect(p.model.content == .noMatch("No settings match \"install\"."))
-        let fake = FakeModules()
-        fake.installed = [notes]
-        p.model.links = SettingsLinks(modules: fake.links)
-        let hit = SearchHit(
-            id: .modules, title: "Modules", whole: false, rows: ["Installed modules"])
-        #expect(p.model.hits?.first { $0.id == .modules } == hit)
-        #expect(await shownLabels(ModulesSection(model: p.model)) == ["Installed modules"])
-        p.model.query = "developer"
-        #expect(await shownLabels(ModulesSection(model: p.model)) == ["Developer mode"])
-    }
-
     // Why an update didn't go ahead comes from the row's update state, so it shows on the row
     // whether Update was pressed here or in the module's title bar. Its close button hides it,
     // and it shows again if a later check brings it back.
@@ -1312,7 +1240,6 @@ struct ModulesSectionTests {
         failed.update = .problem(offline)
         fake.installed = [failed]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         let shown = ShownModules(p.model)
         defer { shown.close() }
@@ -1358,7 +1285,6 @@ struct ModulesSectionTests {
         retry.update = .retry(version: "1.3.0", needsAllow: nil, problem: offline)
         fake.installed = [retry]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(offline) && shown.button("Update to 1.3.0…") != nil }
@@ -1387,7 +1313,6 @@ struct ModulesSectionTests {
         kept.goBack = "1.1.0"
         fake.installed = [kept]
         p.model.links = SettingsLinks(modules: fake.links)
-        p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         let changed = "This module's files changed on disk after you installed it."
         fake.goBackAnswer = changed
@@ -1402,6 +1327,29 @@ struct ModulesSectionTests {
         #expect(p.model.modules.refusals.isEmpty && p.model.modules.closed.isEmpty)
         #expect(section.refusal(of: kept) == nil)
         #expect(section.refusal(of: failed) == offline)
+    }
+
+    // With BIFROST_PICTURES=1, the page with an installed module, one of your own that's open and
+    // one that couldn't be found, in .build/pictures, for a person to look at.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BIFROST_PICTURES"] == "1"))
+    func picture() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.installed = [notes, tasks]
+        fake.rows = [ideasAsking, standup]
+        p.model.links = SettingsLinks(modules: fake.links)
+        try await p.store.edit { $0.developerMode = true }
+        ModulesSection(model: p.model).toggle("ideas")
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows(ModulesRows.permissionsHeading) }
+        shown.host.setFrameSize(NSSize(width: 648, height: 1400))
+        await shown.wait { shown.checkBox(notifyPermission.title) != nil }
+        let image = try #require(
+            Snapshot.image(of: shown.host, background: ThemeTokens.bg.nsColor))
+        let folder = try Repo.root().appending(path: ".build/pictures")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Snapshot.png(image)?.write(to: folder.appending(path: "settings-modules.png"))
     }
 }
 

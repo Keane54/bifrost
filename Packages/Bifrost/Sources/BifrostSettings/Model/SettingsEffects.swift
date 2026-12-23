@@ -8,7 +8,7 @@ import BifrostKeyboard
 public enum SettingsEffect: Sendable, Equatable {
     // Start at login: register or remove the login item.
     case loginItem(on: Bool)
-    // The key of a menu slot changed: build the menu again.
+    // A key that the menu shows changed: build the menu again.
     case menu
     // The Interface scale in percent.
     case zoom(scale: Int)
@@ -63,12 +63,14 @@ package enum SettingsEffects {
         settings.startAtLogin == realOn ? nil : realOn
     }
 
-    // True when the key of a menu slot changed. The key map reads the stored keys with the key
+    // True when a key that the menu shows changed. The key map reads the stored keys with the key
     // rules, so a stored default key or an entry that the rules do not read changes no key.
     private static func menuKeysChanged(_ old: Settings, _ new: Settings) -> Bool {
         guard old.keys != new.keys else { return false }
         let before = KeyMap(stored: old.keys)
         let after = KeyMap(stored: new.keys)
-        return KeySlot.all.contains { $0.isMenu && before[$0] != after[$0] }
+        return KeySlot.all.contains { slot in
+            (slot.isMenu || slot == .settings) && before[slot] != after[slot]
+        }
     }
 }

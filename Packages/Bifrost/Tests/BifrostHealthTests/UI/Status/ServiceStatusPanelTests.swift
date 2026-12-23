@@ -22,6 +22,14 @@ private struct TableFetcher: StatusFetcher {
     func fetch(_ url: URL) async -> Data? { answers[url.absoluteString] }
 }
 
+// A window that says it's on the screen, and covered or not, without ever showing.
+private final class CoverableWindow: NSWindow {
+    var covered = false
+
+    override var isVisible: Bool { true }
+    override var occlusionState: NSWindow.OcclusionState { covered ? [] : .visible }
+}
+
 @MainActor
 private final class PanelFixture {
     let clock = ManualClock()
@@ -63,6 +71,7 @@ private final class PanelFixture {
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        monitor.panelShown(true)
         monitor.start()
         await monitor.checkTask?.value
     }
@@ -179,6 +188,40 @@ struct ServiceStatusPanelTests {
         #expect(panels.model.checkedAt == nil)
         #expect(panels.body(for: .serviceStatus) != nil)
         panels.releaseBody(for: .serviceStatus)
+    }
+
+    // The panel asks for checks only while somebody can see it: not in a window that macOS reports
+    // as covered, nor in a hidden view, such as the folded right column of the Fixed layout.
+    @Test func thePanelIsCheckedOnlyWhileSomebodyCanSeeIt() async throws {
+        let f = try await PanelFixture()
+        defer { f.close() }
+        let window = CoverableWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let column = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 300))
+        window.contentView?.addSubview(column)
+        let body = try #require(f.panels.body(for: .serviceStatus))
+        f.monitor.panelShown(false)
+        column.addSubview(body)
+        #expect(f.monitor.timerTask != nil)
+        column.isHidden = true
+        #expect(f.monitor.timerTask == nil)
+        column.isHidden = false
+        #expect(f.monitor.timerTask != nil)
+        // The host follows the notification in a task of its own, so each wait posts it again.
+        for covered in [true, false] {
+            window.covered = covered
+            let told = await waitUntil {
+                NotificationCenter.default.post(
+                    name: NSWindow.didChangeOcclusionStateNotification, object: window)
+                return (f.monitor.timerTask == nil) == covered
+            }
+            #expect(told, "\(covered)")
+        }
+        f.panels.releaseBody(for: .serviceStatus)
+        #expect(f.monitor.timerTask == nil)
     }
 
     // The time of the texts moves each 30 s while the body is in a frame.

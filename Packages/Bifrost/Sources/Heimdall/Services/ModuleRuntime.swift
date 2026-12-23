@@ -95,6 +95,7 @@ package actor ModuleRuntime {
     private let router: any CallRouter
     private let clock: any Clock<Duration>
     private let log: @Sendable (String) -> Void
+    private let records: LogWriter
     private let life = Mutex(Life())
 
     private var began = false
@@ -115,7 +116,8 @@ package actor ModuleRuntime {
         manifest: ModuleManifest, code: ModuleCode, hostPath: String,
         environment: HostEnvironment, inventory: HostInventory? = .current, limits: ModuleLimits,
         relay: ScreenRelay, router: any CallRouter = UnavailableCalls(),
-        clock: any Clock<Duration> = SuspendingClock(), log: @escaping @Sendable (String) -> Void
+        clock: any Clock<Duration> = SuspendingClock(), log: @escaping @Sendable (String) -> Void,
+        records: LogWriter = .none
     ) {
         self.manifest = manifest
         self.code = code
@@ -127,6 +129,7 @@ package actor ModuleRuntime {
         self.router = router
         self.clock = clock
         self.log = log
+        self.records = records
         shadow = ShadowTree(panels: Set(manifest.panels.map(\.id)), limits: limits)
         rate = RateBucket(burst: limits.rateBurst, perSecond: limits.ratePerSecond)
         logRate = RateBucket(burst: limits.logBurst, perSecond: limits.logPerSecond)
@@ -155,13 +158,13 @@ package actor ModuleRuntime {
         let line: [UInt8]
         switch codeLine() {
         case .ready(let bytes): line = bytes
-        case .refused(let failure): return ended(.failedToStart(failure))
+        case .refused(let failure): return await ended(.failedToStart(failure))
         }
         if Task.isCancelled { finish(.stopped) }
         // A stop or a pause can land before the spawn, and it's explained here as it would be
         // once the host had started.
         if let end = life.withLock({ $0.end }) {
-            explain(end)
+            await explain(end)
             return end
         }
         let channel: ProcessChannel
@@ -169,7 +172,7 @@ package actor ModuleRuntime {
             channel = try await ProcessChannel.start(
                 hostPath, outboxLines: limits.outboxLines, stderrTail: limits.stderrTail)
         } catch {
-            return ended(.failedToStart(.spawn(error.code)))
+            return await ended(.failedToStart(.spawn(error.code)))
         }
         // A stop that came during the spawn found no channel to kill, so it's done here.
         let stopped = life.withLock { s in
@@ -187,6 +190,8 @@ package actor ModuleRuntime {
                 s.accepting = s.end == nil
                 _ = s.payOwed()
             }
+            // It runs again, so why it ended last time isn't a problem any more.
+            records.laterWorked(.running(manifest.id))
             await serve(channel, elapsed: elapsed)
         }
         return await close(channel)
@@ -325,17 +330,21 @@ package actor ModuleRuntime {
     private nonisolated var hasEnded: Bool { life.withLock { $0.end != nil } }
 
     // Records an end that came before there was a host, and gives the run's end.
-    private func ended(_ end: RuntimeEnd) -> RuntimeEnd {
+    private func ended(_ end: RuntimeEnd) async -> RuntimeEnd {
         finish(end)
         let final = life.withLock { $0.end } ?? end
-        explain(final)
+        await explain(final)
         return final
     }
 
     // Says in the log why the run ended, for any end but a stop, with more than the panels'
     // notice says, such as which change Bifrost refused or how the host exited.
-    private func explain(_ end: RuntimeEnd) {
-        if let line = end.logLine { log(line) }
+    private func explain(_ end: RuntimeEnd) async {
+        guard let line = end.logLine else { return }
+        guard let record = end.record(of: manifest.id, named: manifest.name) else {
+            return log(line)
+        }
+        await records.record(record)
     }
 
     // Reaps the host and gives the run's end. The stderr tail goes to the log for any end but a
@@ -349,7 +358,7 @@ package actor ModuleRuntime {
             return s.end ?? .stopped
         }
         writeDropCount()
-        explain(end)
+        await explain(end)
         if end != .stopped {
             let tail = cleanText(channel.stderrTail, lines: true)
                 .trimmingCharacters(in: .whitespacesAndNewlines)

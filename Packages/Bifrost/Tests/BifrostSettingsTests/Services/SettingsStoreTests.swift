@@ -145,14 +145,18 @@ private let storeSettings = """
       "projectApp" : null,
       "redBoxSound" : true,
       "reviewsAICoAuthor" : false,
-      "reviewsAutoFix" : true,
+      "reviewsAutoFix" : false,
       "reviewsFixCI" : false,
+      "reviewsFolders" : [
+
+      ],
       "reviewsIgnore" : [
         "owner/*"
       ],
       "reviewsMaxSessions" : 3,
       "reviewsPauseMinutes" : 60,
       "reviewsPollMinutes" : 2,
+      "reviewsPushMerges" : false,
       "reviewsRequestModel" : "",
       "reviewsResolveConflicts" : false,
       "reviewsReviewModel" : "",
@@ -266,10 +270,12 @@ struct SettingsStoreTests {
         try JSONFile.write(try JSONFile.encode(stored), to: file)
         let store = await openStore(file)
         // keys stays raw (the key part is in KeyMapSettingsTests). theme is an unknown field.
+        // A file from before 2.0 without the key still handles comments by itself.
         #expect(
             store.settings
                 == with {
                     $0.keys = keys
+                    $0.reviewsAutoFix = true
                     $0.terminalApp = .warp
                     $0.slashCommands = ["/review"]
                     $0.terminalFont = TerminalFont(family: "Menlo", size: 13)
@@ -596,6 +602,8 @@ struct SettingsStoreTests {
         fields["developerMode"] = false
         fields["reviewsAICoAuthor"] = false
         fields["reviewsFixCI"] = false
+        fields["reviewsFolders"] = []
+        fields["reviewsPushMerges"] = false
         fields["reviewsResolveConflicts"] = false
         #expect(try readSaved(file) == .object(fields))
     }
@@ -669,7 +677,8 @@ struct SettingsStoreTests {
         try write(#"{"terminalApp":"warp","pollSeconds":1e400,"version":1}"#, file)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(store.settings == warp)
+        #expect(store.settings.terminalApp == .warp)
+        #expect(store.settings.pollSeconds == Settings().pollSeconds)
         #expect(log.values == [.defaulted(file: path(file), keys: ["pollSeconds"])])
         try await store.edit { $0.pollSeconds = 5 }
         #expect(try names(dir) == ["settings.json"])

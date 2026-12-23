@@ -29,6 +29,8 @@ public final class KeyCommands {
     // The runner of the session actions. The app sets it when the services found claude. With
     // no runner, the session keys and the global keys do nothing.
     package var runner: ActionRunner?
+    // The sessions column of the Fixed layout, whose lines the keys that pick a row count there.
+    package var fixedSessions: FixedSessionsModel?
 
     // openChat opens the chat of a session ID, or brings its frame to the front. menu runs an
     // action of the menu (the key of toggle-fullscreen).
@@ -47,9 +49,13 @@ public final class KeyCommands {
 
     // The command of a key slot. Esc and the dictation key do nothing here (see the header).
     package func run(_ slot: KeySlot) {
-        // While another view owns the window (Fixed), the Overviews, rows, stacks and named
-        // layouts are hidden, so their keys do nothing (focusRows would focus a hidden view).
-        if layout.router != nil, Self.actsOnPanels(slot.command) { return }
+        // While another view owns the window (Fixed), the Overviews, stacks and named layouts are
+        // hidden, so their keys do nothing (focusRows would focus a hidden view). Only the keys
+        // that pick a row have rows there too, in the sessions column.
+        if layout.router != nil, Self.actsOnPanels(slot.command) {
+            if case .selectRow(let row) = slot.command { pickInFixed(row) }
+            return
+        }
         switch slot.command {
         // The menu gets the keys of the two menu slots first. The debug test port can give them
         // here too.
@@ -197,6 +203,14 @@ public final class KeyCommands {
     private func selectRow(_ number: Int) {
         guard let rows = shownRows, rows.indices.contains(number - 1) else { return }
         selection.selectedId = rows[number - 1]
+    }
+
+    // In Fixed, select-row.<n> picks the n-th session of the column, as a click on it does.
+    private func pickInFixed(_ number: Int) {
+        guard let fixedSessions, fixedSessions.sessionIds.indices.contains(number - 1) else {
+            return
+        }
+        fixedSessions.click(fixedSessions.sessionIds[number - 1])
     }
 
     // The next or the previous row. A step past the first or the last row does nothing. With no

@@ -9,6 +9,9 @@ package struct ReviewsLayout: Sendable, Equatable {
     // The folders of the worktrees and of the input folders of the PRs, in each clone.
     package static let worktreesFolder = ".bifrost-worktrees"
     package static let ioFolder = ".bifrost-io"
+    // The folder in the input folder of a PR where a round's Swift builds go (RequestSandbox). It
+    // holds only what a build made, so it goes before the next round and with a finished copy.
+    package static let buildFolder = "build"
 
     package init(folder: URL) {
         self.folder = folder
@@ -37,6 +40,9 @@ package struct ReviewsLayout: Sendable, Equatable {
 
     // <folder>/repos
     package var reposRoot: URL { folder.appending(path: "repos", directoryHint: .isDirectory) }
+
+    // <folder>/saved: the finished copies with something in them that isn't on GitHub.
+    package var savedRoot: URL { folder.appending(path: "saved", directoryHint: .isDirectory) }
 
     // repos/<owner>/<name> in lower case.
     package func clone(_ repo: RepoName) -> URL {

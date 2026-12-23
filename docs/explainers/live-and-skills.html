@@ -123,7 +123,7 @@ ships inside the app and installs into your home folder, and both are switched o
   session and sends one JSON line for each event (a prompt, a tool, the end of a turn, the latest usage) to a
   <a class="g" href="#g-socket">Unix socket</a> in <code>~/.bifrost</code>. Bifrost's
   <a class="g" href="#g-server">Live server</a> turns each good line into an event for the session's row.</div>
-  <div><b>The switches</b>Settings &gt; Live details and Settings &gt; Skills run <code>claude plugin</code> to
+  <div><b>The switches</b>Live details and the skills in Settings run <code>claude plugin</code> to
   install, turn on, turn off and remove the two plugins, after copying the app's own files into
   <code>~/.bifrost</code>. One <a class="g" href="#g-lock">plugin lock</a> makes sure only one of these changes
   runs at a time.</div>
@@ -298,7 +298,7 @@ reads the same files from its bundle to show them in Settings.</p>
   runs when you type its name, such as <code>/bifrost-review</code> or <code>/bifrost-hand-over</code>. It costs a
   session nothing until then.</p></div>
 </div>
-<p>Settings &gt; Skills lists the shipped skills with their group, from the bundle's
+<p>Skills in Settings lists the shipped skills with their group, from the bundle's
 <code>bifrost-skills</code> folder (<code>SkillsList</code>), so the list shows even when claude can't be found.
 <code>SkillCheck</code> reads the frontmatter with a strict subset of YAML, so every value it accepts means the
 same to Claude Code. A session that already runs picks up a change after <code>/reload-plugins</code> or a
@@ -309,17 +309,17 @@ restart.</p>
 version, and everything in the window that's about Live details reads it, so the sections, the dot and the
 dialog never disagree.</p>
 <div class="grid2">
-  <div class="card win"><h3>Settings &gt; Live details and Skills</h3><p>Each section shows its state, such as
+  <div class="card win"><h3>Live details and the skills in Settings</h3><p>Each section shows its state, such as
   "On. 3 sessions are sending live details.", with the buttons that fit it. Install first shows the steps it will
   take, and Remove asks in Bifrost's own dialog.</p></div>
   <div class="card win"><h3>The warning dot</h3><p>While Live details or Claude Code needs attention, the gear at
-  the bottom of the side bar and the Live details tab show a small square. The model reads again on a back-off of
+  the bottom of the side bar and Sessions in Settings have a mark. The model reads again on a back-off of
   1, 2, 5 and 10 minutes, and when the window gets the focus.</p></div>
   <div class="card win"><h3>The Setup dialog</h3><p>At the first start, one panel offers Live details,
   the skills and Account usage, each with its own control and what it would change. Done closes it, whatever you
   picked, and it doesn't come back by itself. The Introduction row of Settings &gt; General shows it again.</p></div>
-  <div class="card win"><h3>Settings &gt; General</h3><p>A Claude Code older than Bifrost needs, or one Bifrost
-  can't find, gives a notice at the top of General.</p></div>
+  <div class="card win"><h3>The Claude Code notice</h3><p>A Claude Code older than Bifrost needs, or one Bifrost
+  can't find, gives a notice under Live details in Settings.</p></div>
 </div>
 
 <h2 id="code-map">Where the code lives</h2>

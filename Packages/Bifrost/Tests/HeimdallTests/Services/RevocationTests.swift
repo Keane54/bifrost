@@ -386,10 +386,11 @@ struct RevocationTests {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let (saves, clock) = (FailingSaves(), ManualClock())
-        let log = Recorder<StoreEvent>()
+        let (log, records) = (Recorder<StoreEvent>(), TestLog())
         try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
         let store = await HeimdallStore.open(
-            folder: folder.url, clock: clock, log: log, steps: saves.steps)
+            folder: folder.url, clock: clock,
+            log: RecordingStoreLog(log, log: records.writer), steps: saves.steps)
         let stampFolder = GrantStamps(support: folder.url).folder
         try setMode(lockedMode, stampFolder)
         defer { try? setMode(openMode, stampFolder) }
@@ -403,8 +404,10 @@ struct RevocationTests {
         clock.advance(by: .seconds(5))
         #expect(await waitUntil { store.taken["demo"]?.state == .unsaved })
         #expect(stamps(folder.url).isEmpty && log.values.count == 2)
+        #expect(await waitUntil { !records.problems.isEmpty })
         saves.letThrough()
         await store.retryNow()
+        #expect(await waitUntil { records.problems.isEmpty })
         #expect(store.taken.isEmpty && stamps(folder.url) == ["demo"])
         #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
     }
@@ -435,11 +438,12 @@ struct RevocationTests {
     private func core(_ folder: TemporaryFolder, _ saves: FailingSaves, _ log: Recorder<String>)
         -> (HeimdallCore, ManualClock)
     {
-        let clock = ManualClock()
+        let (clock, links) = (ManualClock(), LinkCalls())
+        links.log = log
         let core = HeimdallCore(
             supportFolder: folder.url,
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
-            links: LinkCalls().links, clock: clock, storeLog: Recorder<StoreEvent>(),
+            links: links.links, clock: clock, storeLog: Recorder<StoreEvent>(),
             steps: saves.steps, log: { log.record($0) })
         return (core, clock)
     }
@@ -471,7 +475,7 @@ struct RevocationTests {
         #expect(clock.sleeperCount == 0)
         #expect(
             log.values == [
-                "demo: Bifrost couldn't save a permission that was taken away. It stays off, and "
+                "Bifrost couldn't save a permission that was taken away. It stays off, and "
                     + "Bifrost is trying again.",
                 "demo: The permission that was taken away is saved now.",
             ])
@@ -505,7 +509,7 @@ struct RevocationTests {
         #expect(await waitUntil { core.taken("demo") == nil })
         #expect(
             log.values == [
-                "demo: Bifrost couldn't save a change to what this module may do. It still "
+                "Bifrost couldn't save a change to what this module may do. It still "
                     + "applies, and Bifrost is trying again.",
                 "demo: The change to what this module may do is saved now.",
             ])
@@ -673,7 +677,7 @@ struct RevocationTests {
         #expect(
             heard == [
                 "the module records", "the dev modules", "the installed modules",
-                "a module's storage",
+                "the storage of maps",
             ])
     }
 }

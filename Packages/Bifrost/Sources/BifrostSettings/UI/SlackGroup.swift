@@ -68,45 +68,32 @@ struct SlackGroup: View {
 
     var body: some View {
         let label = ModulesRow.slack.rawValue
-        if section.model.isShown(.modules(.slack)) {
-            let links = section.links.slack
-            let row = links.row()
-            VStack(alignment: .leading, spacing: 0) {
-                Text(label)
-                    .foregroundStyle(ThemeTokens.textStrong.color)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, style.points(12))
-                    .frame(minHeight: style.points(28))
-                SlackLine(row: row, style: style)
-                    .padding(.horizontal, style.points(12))
+        let links = section.links.slack
+        let row = links.row()
+        VStack(alignment: .leading, spacing: 0) {
+            SlackLine(row: row, style: style)
+                .pageSides(style)
+                .padding(.top, style.points(10))
+                .padding(.bottom, style.points(4))
+            if links.ownClientID() != nil {
+                Text(SlackRows.usingOwnApp)
+                    .noteText(style)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pageSides(style)
                     .padding(.bottom, style.points(4))
-                if links.ownClientID() != nil {
-                    Text(SlackRows.usingOwnApp)
-                        .foregroundStyle(style.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, style.points(12))
-                        .padding(.bottom, style.points(4))
-                }
-                button(row, links)
-                if let problem = row.problem {
-                    ClippedErrorLine(text: problem, metrics: style.metrics, close: nil)
-                        .padding(.horizontal, style.points(8))
-                        .padding(.bottom, style.points(8))
-                }
-                if let redirect = links.redirect {
-                    SlackOwnApp(section: section, redirect: redirect, row: row, style: style)
-                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(style.edge).frame(height: style.points(1))
-                    .accessibilityHidden(true)
+            button(row, links)
+            if let problem = row.problem {
+                ClippedErrorLine(text: problem, style: style, close: nil)
             }
-            .accessibilityElement(children: .contain)
-            .preference(key: SettingRowLabels.self, value: [label])
+            if let redirect = links.redirect {
+                SlackOwnApp(section: section, redirect: redirect, row: row, style: style)
+            }
         }
+        .rowShape(style)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .preference(key: SettingRowLabels.self, value: [label])
     }
 
     private func button(_ row: SlackRow, _ links: SlackLinks) -> some View {
@@ -120,9 +107,9 @@ struct SlackGroup: View {
                 Button(SlackRows.disconnectButton) { links.disconnect() }
             }
         }
-        .buttonStyle(DialogButtonStyle(style: style))
+        .buttonStyle(SettingsLook.button(style))
         .fixedSize()
-        .padding(.horizontal, style.points(12))
+        .pageSides(style)
         .padding(.top, style.points(4))
         .padding(.bottom, style.points(row.problem == nil ? 8 : 6))
     }
@@ -173,8 +160,7 @@ struct SlackOwnApp: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: style.points(6)) {
             Text(SlackRows.ownAppHint(redirect: redirect))
-                .foregroundStyle(style.dim)
-                .fixedSize(horizontal: false, vertical: true)
+                .noteText(style)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: style.points(8)) {
                 Text(SlackRows.clientIDLabel)
@@ -182,16 +168,16 @@ struct SlackOwnApp: View {
                     .fixedSize()
                     .accessibilityHidden(true)
                 SettingsTextField(
+                    style: style, width: 240,
                     text: { state.ownClientIDDraft ?? section.links.slack.ownClientID() ?? "" },
-                    label: SlackRows.clientIDLabel,
-                    enabled: !state.changingApp, font: style.nsFont,
+                    label: SlackRows.clientIDLabel, isWrong: state.ownAppRefusal != nil,
+                    enabled: !state.changingApp,
                     onChange: { text in
                         state.ownClientIDDraft = text
                         state.ownAppRefusal = nil
                     },
                     onEnter: { Task { await section.useOwnApp() } }
                 )
-                .fieldLook(style, width: 240)
             }
             HStack(spacing: style.points(8)) {
                 Button(SlackRows.useThisAppButton) { Task { await section.useOwnApp() } }
@@ -201,22 +187,19 @@ struct SlackOwnApp: View {
                     }
                 }
             }
-            .buttonStyle(DialogButtonStyle(style: style))
+            .buttonStyle(SettingsLook.button(style))
             .fixedSize()
             .disabled(state.changingApp)
             if case .connected = row {
                 Text(SlackRows.changingAppDisconnects)
-                    .foregroundStyle(style.dim)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .noteText(style)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, style.points(12))
+        .pageSides(style)
         .padding(.bottom, style.points(8))
         if let refusal = state.ownAppRefusal {
-            ErrorLineView(text: refusal, metrics: style.metrics, close: nil)
-                .padding(.horizontal, style.points(8))
-                .padding(.bottom, style.points(8))
+            RowErrorLine(style: style, text: refusal, close: nil)
         }
     }
 }
@@ -231,24 +214,17 @@ struct SlackLine: View {
     var body: some View {
         switch row {
         case .notConnected:
-            wrapping(SlackRows.hint, colour: style.dim)
+            Text(SlackRows.hint).noteText(style)
         case .waiting:
-            wrapping(SlackRows.waiting, colour: style.dim)
+            Text(SlackRows.waiting).noteText(style)
         case .connected(let workspace, _):
             Text(SlackRows.connected(workspace))
-                .foregroundStyle(style.dim)
+                .foregroundStyle(SettingsLook.second)
                 .lineLimit(1)
                 .clipped()
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .signedOut:
-            wrapping(SlackRows.signedOut, colour: ThemeTokens.boxYellow.color)
+            SignedNote(style: style, text: SlackRows.signedOut)
         }
-    }
-
-    private func wrapping(_ text: String, colour: Color) -> some View {
-        Text(text)
-            .foregroundStyle(colour)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

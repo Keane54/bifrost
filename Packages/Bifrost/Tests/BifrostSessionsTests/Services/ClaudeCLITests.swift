@@ -110,6 +110,7 @@ struct ClaudeRunnerTests {
 private let shellPath = ExecResult(.exited(0), stdout: "/Users/test/.local/bin/claude\n")
 private let shellFailed = ExecResult(.exited(1))
 private let testHome = URL(fileURLWithPath: "/Users/test", isDirectory: true)
+private let knownFolders = "/Users/test/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 
 // The output of the one login shell: the path of claude between the claude markers, then
 // recorded output of "/usr/bin/env -0" between the env markers.
@@ -207,11 +208,53 @@ struct LoginShellTests {
         #expect(checked.withLock { $0 }.isEmpty)
     }
 
+    // A shell that's slow once gets one more try, with more time, and its env is the one that
+    // claude and gh run with.
+    @Test func aShellThatTimesOutOnceIsAskedAgain() async {
+        let log = Recorder<SessionsLogEvent>()
+        let runner = FakeRunner { command in
+            command.timeout == .seconds(5) ? ExecResult(.timedOut) : shellOutput(loginPath)
+        }
+        let loaded = await LoginShell.load(
+            runner: runner, shell: "/bin/zsh", fallback: ["PATH": "/fb"], home: testHome,
+            isRunnable: { _ in false }, log: log)
+        #expect(loaded.claudePath == "/Users/test/.local/bin/claude")
+        #expect(loaded.environment == ["PATH": "/login"])
+        #expect(loaded.failure == nil)
+        #expect(runner.commands.map(\.timeout) == [.seconds(5), .seconds(15)])
+        #expect(log.values.isEmpty)
+    }
+
+    // A shell that never answers is asked twice, and one that fails in another way once, as it
+    // would only fail again.
+    @Test func aShellIsNeverAskedMoreThanTwice() async {
+        let (slow, twice) = await load(ExecResult(.timedOut), fallback: ["PATH": "/fb"])
+        #expect(twice.commands.count == 2 && slow.failure == .timedOut)
+        let (broken, once) = await load(shellFailed, fallback: ["PATH": "/fb"])
+        #expect(once.commands.count == 1 && broken.failure == .exited(1))
+    }
+
+    // The Event log names the shell as what went wrong, each way of failing with its reason.
+    @Test func theRecordNamesTheShellAndWhy() {
+        for (end, why) in [
+            (ExecEnd.timedOut, "It didn't answer in time."),
+            (.exited(0), "Its answer had no PATH that Bifrost can read."),
+            (.exited(1), "It ended with an error when it started."),
+            (.notStarted, "It ended with an error when it started."),
+        ] {
+            let record = LoginShell.record(end)
+            #expect(record.task == LoginShell.logTask && record.severity == .warning)
+            #expect(record.text.hasPrefix("Your login shell didn't say") && record.why == why)
+        }
+        #expect(LoginShell.record(.exited(1)).detail == "exit code 1")
+    }
+
+    // The known folders of claude are on the PATH, so a gh from Homebrew works without the shell.
     @Test func aFailedShellGivesTheFallbackEnvAndOneLogLine() async {
         let log = Recorder<SessionsLogEvent>()
         let (loaded, _) = await load(
             ExecResult(.exited(1), stderr: "x"), shell: nil, fallback: ["PATH": "/fb"], log: log)
-        #expect(loaded.environment == ["PATH": "/fb"])
+        #expect(loaded.environment == ["PATH": "/fb:\(knownFolders)"])
         #expect(log.values.count == 1)
         #expect(failedEnd(log.values.first) == .exited(1), "\(log.values)")
     }
@@ -228,7 +271,7 @@ struct LoginShellTests {
         let (loaded, _) = await load(
             ExecResult(.exited(0), stdout: "banner only"), shell: nil, fallback: ["PATH": "/fb"],
             log: log)
-        #expect(loaded.environment == ["PATH": "/fb"])
+        #expect(loaded.environment == ["PATH": "/fb:\(knownFolders)"])
         #expect(log.values.count == 1)
         #expect(failedEnd(log.values.first) == .exited(0), "\(log.values)")
     }

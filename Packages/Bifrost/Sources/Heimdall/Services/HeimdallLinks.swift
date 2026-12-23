@@ -14,7 +14,7 @@ package struct HeimdallLinks: Sendable {
     // Bifrost's own data, as each call gives it to a module once Heimdall has checked it.
     package var sessions: @MainActor @Sendable () -> [SessionSummary]
     package var usage: @MainActor @Sendable () -> UsageSummary?
-    package var serviceStatus: @MainActor @Sendable () -> [ServiceSummary]
+    package var serviceStatus: @MainActor @Sendable () async -> [ServiceSummary]
     // Starts a session for Discuss and gives its row id. launched gets the session's short id the
     // moment it launches, before the start waits for its row.
     package var startSession:
@@ -31,12 +31,15 @@ package struct HeimdallLinks: Sendable {
     // Opens an https link in the default browser and says whether it did.
     package var openInBrowser: @MainActor @Sendable (URL) async -> Bool
 
+    // The Event log's records of what goes wrong.
+    package var records: LogWriter
+
     package init(
         notificationsOn: @escaping @MainActor @Sendable () -> Bool,
         notify: @escaping @MainActor @Sendable (String, String, String) -> Void,
         sessions: @escaping @MainActor @Sendable () -> [SessionSummary],
         usage: @escaping @MainActor @Sendable () -> UsageSummary?,
-        serviceStatus: @escaping @MainActor @Sendable () -> [ServiceSummary],
+        serviceStatus: @escaping @MainActor @Sendable () async -> [ServiceSummary],
         startSession: @escaping @MainActor @Sendable (
             NewSessionSpec, _ launched: @escaping @MainActor (String) -> Void
         ) async -> Result<String, ActionRefusal>,
@@ -44,7 +47,8 @@ package struct HeimdallLinks: Sendable {
         secrets: @escaping @Sendable () -> [String],
         openHeimdall: @escaping @MainActor @Sendable () -> Void,
         closeHeimdall: @escaping @MainActor @Sendable () -> Void,
-        openInBrowser: @escaping @MainActor @Sendable (URL) async -> Bool
+        openInBrowser: @escaping @MainActor @Sendable (URL) async -> Bool,
+        records: LogWriter = .none
     ) {
         self.notificationsOn = notificationsOn
         self.notify = notify
@@ -57,6 +61,7 @@ package struct HeimdallLinks: Sendable {
         self.openHeimdall = openHeimdall
         self.closeHeimdall = closeHeimdall
         self.openInBrowser = openInBrowser
+        self.records = records
     }
 
     package static let none = HeimdallLinks(

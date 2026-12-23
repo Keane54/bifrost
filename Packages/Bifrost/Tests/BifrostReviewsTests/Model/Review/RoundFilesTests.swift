@@ -22,4 +22,24 @@ struct RoundFilesTests {
                 == "/tmp/io/7/log-101-0f8a2c1e5b7d.txt")
         #expect(RoundFiles(folder: folder, token: "../ab/cd-ef").id == "abcdef")
     }
+
+    // Only the names Bifrost gives, each with its own ending and all 12 digits. Anything close to
+    // one can be a file you asked for.
+    @Test func onlyExactNamesAreBifrostsOwn() {
+        let id = "0f8a2c1e5b7d"
+        for name in [
+            "input-\(id).json", "result-\(id).json", "access-\(id).json", "mode-\(id).md",
+            "rules-\(id).md", "full-\(id).diff", "ours-\(id).diff", "log-101-\(id).txt",
+            "output-\(id).txt", "input.json",
+        ] {
+            #expect(RoundFiles.isOwn(name), "\(name)")
+        }
+        for name in [
+            "rules-1.md", "input-2.txt", "log-1-2.txt", "full-1.diff", "input-\(id).txt",
+            "log-\(id).txt", "access-\(id).md", "input-\(id)0.json", "my-input-\(id).json",
+            "input-\(id).json.bak", "output-1.txt",
+        ] {
+            #expect(!RoundFiles.isOwn(name), "\(name)")
+        }
+    }
 }

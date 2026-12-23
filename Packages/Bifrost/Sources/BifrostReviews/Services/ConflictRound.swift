@@ -1,10 +1,12 @@
-// One conflict round (docs/behaviour/reviews.md, "Merge conflicts"): Bifrost merges the base
-// branch into the head of a PR of the user in its clone, Claude resolves the conflicts in the one
-// request session of the PR, and Bifrost checks the result, commits the merge (never signed) and
-// pushes it (Pusher, never force). Claude never commits, pushes or reaches GitHub, and Bifrost
-// trusts none of the result file (ConflictResult). The coordinator (ConflictRounds) makes one
-// ConflictRound for each run of a job, and ends the round by how its steps stop. Each failure
-// goes to the conflict mark of the pair of the round (ConflictMark), never to lastError.
+// One conflict round (docs/behaviour/reviews.md, "Merge conflicts"): Bifrost merges the base branch
+// into the head of a PR of the user in its clone, Claude resolves the conflicts in the one request
+// session of the PR, and Bifrost checks the result and commits the merge (never signed). It then
+// waits on this Mac for the user, unless they let Bifrost push merges by itself and nothing stands
+// against it (MergeWait). A push is Pusher's, never force. Claude never commits, pushes or reaches
+// GitHub, and Bifrost trusts none of the result file (ConflictResult). The coordinator
+// (ConflictRounds) makes one ConflictRound for each run of a job, and ends the round by how its
+// steps stop. Each failure goes to the conflict mark of the pair of the round (ConflictMark), never
+// to lastError.
 //
 // The steps:
 // 1. The clone and the trust read, as for a request round. Writes that wait (an outbox) end the
@@ -14,7 +16,8 @@
 //    another author or from a fork fails.
 // 3. The mark of the pair of the read (working), so no automatic round tries this pair again.
 // 4. The fetch of the head and of the base branch. A head that moved since the read ends with no
-//    text. Then the merge in the clone (ConflictMerge.start).
+//    text. Then the merge in the clone (ConflictMerge.start). One that git finished with
+//    merge=union goes on at step 8, with no session.
 // 5. The turn in the one request session of the PR (PRSessions.beginTurn). The turn first waits
 //    until no person can use the session. Only then does the round change the folders of the
 //    session (prepare): an own request file of the user goes first, and changes that no round
@@ -29,16 +32,19 @@
 // 7. The commit of the merge (ConflictMerge.commit): "Merge <base> into <branch>". A change of the
 //    worktree that no round made, before or after the commit, stops the round with Needs you, and
 //    the merge does not go.
-// 8. A fresh read again: a closed PR, a head that moved, and an automatic round whose gate is
-//    closed now end with no text.
+// 8. The merge gets its held ref, and the round takes the turn of the PR. A fresh read again: a
+//    closed PR, a head that moved, and an automatic round whose gate is closed now end with no
+//    text. Unless it may go by itself (whyItWaits), the merge is resolved here: the worktree goes
+//    back to the head, and the mark keeps the merge for Push merge (pushKept) or Discard.
 // 9. The posting phase with the merge, then the push (Pusher): the parents of the merge must be
 //    the head and the base, and a branch with new commits gets nothing (BranchMoved.stop).
 // 10. The end. A push that went: the worktree goes to the merge. A push that did not go: the
-//    worktree goes back to the head. A moved or a rewritten branch ends with no text.
+//    worktree goes back to the head, and the merge stays kept. A moved or a rewritten branch ends
+//    with no text.
 // From step 5 on, each failure resets the worktree to the head while nobody uses the session, and
 // only when the worktree has no change that no round made (RepoStore.resetIfKnown). A round whose
-// session ran when Bifrost started goes on at step 6 (resume), and a posting round pushes again
-// (resumePosting): the push checks the branch first.
+// session ran when Bifrost started goes on at step 6 (resume). A posting round never pushes again
+// by itself: a merge that isn't on the branch is kept for Push merge (resumePosting, pushKept).
 import BifrostFoundation
 import BifrostSessions
 import Foundation
@@ -46,6 +52,14 @@ import OSLog
 
 @MainActor
 final class ConflictRound {
+    // A good end of a round.
+    enum End: Sendable, Equatable {
+        // The merge is on GitHub.
+        case pushed(CommitID)
+        // It's ready and waits for the user. why: what stopped it from going by itself, or empty.
+        case resolved(KeptMerge, why: String)
+    }
+
     // How the steps of a round stop.
     enum Stop: Error {
         // The mark of the pair of the round gets the text of the failure. An empty text (a moved
@@ -77,6 +91,7 @@ final class ConflictRound {
         let setup: RepoSetup
         let sessions: PRSessions
         let own: OwnRequests
+        let turns: PRTurns
         let skills: URL
         // The home of the user in the user database, which holds the secret paths of the sandbox.
         let userHome: URL
@@ -96,12 +111,14 @@ final class ConflictRound {
     }
 
     // The turn of the round in the session: its input, the merge to resolve, the head, the base
-    // tip of the merge, the session and its start on the clock of the sessions.
+    // tip of the merge and the name of its branch (nil for a round of 1.7), the session and its
+    // start on the clock of the sessions.
     private struct Turn {
         var input: ConflictInput
         var start: MergeStart
         var head: CommitID
         var base: CommitID
+        var target: String?
         var session: String
         var startedAt: Duration
         // The row of the session when the turn began, or nil after a restart.
@@ -115,11 +132,13 @@ final class ConflictRound {
     let pr: PRKey
     // The pair of the attempt: the pair of the poll at first, then the pair of the fresh read.
     private(set) var pair: Pair?
+    // The finished merge, once it has its held ref.
+    private(set) var kept: KeptMerge?
 
     private let parts: Parts
     // The title of the PR in the poll, for the input file.
     private let title: String
-    // True for a round of a Resolve now click: the setting does not gate it.
+    // True for a round of a Resolve now or Push merge click: the setting does not gate it.
     private let clicked: Bool
     private let model: ModelChoice
     // The co-author that the merge commit names, from "Add an AI co-author line to commits" at
@@ -128,6 +147,8 @@ final class ConflictRound {
     // The gate of an automatic round now: the setting and its consent
     // (ReviewsState.allowsConflictFix).
     private let allowed: () -> Bool
+    // Whether Bifrost may push a merge by itself now (ReviewsState.allowsMergePush).
+    private let pushes: () -> Bool
     private let hooks: RoundHooks
     // A failure of the preparation of the turn that is a failure of the merge (the check of the
     // worktree, the input), which the turn gives as a failure of the session.
@@ -139,7 +160,8 @@ final class ConflictRound {
 
     init(
         pr: PRKey, parts: Parts, pair: Pair?, title: String, clicked: Bool, model: ModelChoice,
-        coAuthor: CoAuthor?, allowed: @escaping () -> Bool, hooks: RoundHooks
+        coAuthor: CoAuthor?, allowed: @escaping () -> Bool, pushes: @escaping () -> Bool,
+        hooks: RoundHooks
     ) {
         self.pr = pr
         self.parts = parts
@@ -149,6 +171,7 @@ final class ConflictRound {
         self.model = model
         self.coAuthor = coAuthor
         self.allowed = allowed
+        self.pushes = pushes
         self.hooks = hooks
     }
 
@@ -167,16 +190,15 @@ final class ConflictRound {
 
     // MARK: - The steps
 
-    // Steps 1 to 10 of a new round, whose state is preparing. The result is the merge on GitHub.
-    func start() async throws(Stop) -> CommitID {
+    // Steps 1 to 10 of a new round, whose state is preparing.
+    func start() async throws(Stop) -> End {
         guard let viewer = hooks.viewer() else {
             throw .failed(.session(.readFailed(.notLoggedIn)))
         }
         do throws(RepoError) {
             try await repos.ensureClone(pr.repo)
         } catch {
-            Self.logger.error("\(error.message, privacy: .private)")
-            throw .failed(.session(.prepareFailed))
+            throw .failed(.session(.prepareFailed(StepReason(error.message))))
         }
         try checkHalt()
         guard store.state.prs[pr]?.outbox == nil else { throw .quiet }
@@ -191,12 +213,16 @@ final class ConflictRound {
             throw .failed(.session(.notYours))
         }
         guard !read.isFork else { throw .failed(.session(.fork)) }
+        // A click gets an answer. An automatic round just waits for a later poll.
+        if clicked, read.mergeable != .conflicting, read.mergeable != .mergeable {
+            throw .failed(.notWorkedOut)
+        }
         guard read.mergeable == .conflicting, let readBase = read.base, gateOpen() else {
             throw .quiet
         }
         await markWorking(Pair(head: read.head, base: readBase))
         guard let branch = BranchName(read.baseRef) else {
-            throw .failed(.session(.prepareFailed))
+            throw .failed(.session(.badBase))
         }
         let fetched: FetchedPR
         do throws(RepoError) {
@@ -208,6 +234,7 @@ final class ConflictRound {
         try checkHalt()
         guard fetched.head == read.head else { throw .quiet }
         let start = try await merge(head: read.head, base: fetched.base)
+        if start.conflicted.isEmpty { return try await finishJoined(start, read, fetched) }
         let token = UUID().uuidString.lowercased()
         var written: ConflictInput?
         let begun = try await beginTurn(head: read.head) { () async throws(RoundFailure) in
@@ -216,7 +243,9 @@ final class ConflictRound {
             written = made.input
             return made.turn
         }
-        guard let input = written else { throw .failed(.session(.startFailed)) }
+        guard let input = written else {
+            throw .failed(.session(.startFailed(.unknown)))
+        }
         let row = begun.row
         let (pr, time) = (pr, parts.now())
         await store.update { state in
@@ -226,6 +255,7 @@ final class ConflictRound {
             round.headSHA = read.head
             // The base of a conflict round is the tip of the base branch that it merged.
             round.baseSHA = fetched.base
+            round.target = read.baseRef
             round.startSHA = start.auto
             round.shortID = row.shortId
             round.sessionID = SessionID(row.sessionId)
@@ -238,14 +268,14 @@ final class ConflictRound {
         hooks.changed()
         let turn = Turn(
             input: input, start: start, head: read.head, base: fetched.base,
-            session: row.sessionId, startedAt: begun.startedAt, begun: row)
+            target: read.baseRef, session: row.sessionId, startedAt: begun.startedAt, begun: row)
         return try await finish(turn, names: Names(base: read.baseRef, branch: read.headRef))
     }
 
     // A round whose session ran when Bifrost started: wait for its end, then go on from step 6
     // with the head, the base, the merge to resolve and the token that the state saved. The
     // conflicted paths come from the merge again; the worktree stays at the saved merge.
-    func resume(_ round: ActiveRound) async throws(Stop) -> CommitID {
+    func resume(_ round: ActiveRound) async throws(Stop) -> End {
         pair = savedPair() ?? pair
         // The user stopped it before the quit.
         guard !round.stoppedByUser else { throw .failed(.session(.stopped)) }
@@ -254,7 +284,7 @@ final class ConflictRound {
             let token = round.token, let id = round.sessionID?.text, let viewer = hooks.viewer()
         else { throw .failed(.session(.noResult)) }
         let again = try await merge(head: head, base: base)
-        let start = MergeStart(auto: auto, conflicted: again.conflicted)
+        let start = MergeStart(auto: auto, conflicted: again.conflicted, joined: again.joined)
         let mergeBase: CommitID
         do throws(RepoError) {
             mergeBase = try await repos.mergeBase(pr.repo, head, base)
@@ -277,34 +307,104 @@ final class ConflictRound {
             throw .failed(error)
         }
         let turn = Turn(
-            input: input, start: start, head: head, base: base, session: id,
+            input: input, start: start, head: head, base: base, target: round.target,
+            session: id,
             startedAt: shared.resumedStart(since: round.startedAt, now: parts.now()), begun: nil)
         return try await finish(turn, names: nil)
     }
 
-    // A round that was posting when Bifrost quit: push the merge again. The push checks the
-    // branch first, so a merge that reached GitHub goes no second time.
-    func resumePosting(_ round: ActiveRound) async throws(Stop) -> CommitID {
-        pair = savedPair() ?? pair
-        guard let head = round.headSHA, let base = round.baseSHA, let merge = round.fixSHA,
-            let viewer = hooks.viewer()
-        else { throw .failed(.session(.endFailed)) }
-        let read = try await readHead()
-        // A merge that reached GitHub before the quit is a good end, also when the gate is
-        // closed now: the coordinator records it as pushed.
-        if await isOnBranch(merge, read: read) {
-            await moveToMerge(merge)
-            return merge
+    // A round that was posting when Bifrost quit, by the same rule as a CI fix
+    // (CIRound.resumePosting). A merge on the branch is a good end, also when the gate is closed
+    // now. One that isn't there, or may be, never goes again by itself: it's kept for Push merge.
+    // It ends with no text when nobody needs it any more.
+    func resumePosting(_ round: ActiveRound) async throws(Stop) -> End {
+        guard let head = round.headSHA, let base = round.baseSHA, let commit = round.fixSHA else {
+            throw .failed(.session(.endFailed))
         }
-        guard read.state == .open, gateOpen() else {
+        pair = Pair(head: head, base: base)
+        let saved = store.state.prs[pr]?.conflict?.kept
+        let merge = saved.flatMap { $0.commit == commit ? $0 : nil } ?? KeptMerge(commit: commit)
+        let read: HeadRead
+        do throws(Stop) {
+            read = try await readHead()
+        } catch {
+            guard case .failed = error else { throw error }
+            throw await keep(merge, head: head, .maybePushed)
+        }
+        switch try await look(for: commit, head: head, read: read) {
+        case .yes:
+            await moveToMerge(commit, of: [head, base])
+            return .pushed(commit)
+        case .unknown: throw await keep(merge, head: head, .maybePushed)
+        case .no where read.state == .open && read.head == head && read.mergeable != .mergeable
+            && gateOpen():
+            guard let viewer = hooks.viewer(), read.author.lowercased() != viewer.lowercased()
+            else { throw await keep(merge, head: head, .notOnBranch) }
+            await resetWorktree(to: head)
+            throw .failed(.session(.notYours))
+        case .no, .branchGone:
             await resetWorktree(to: head)
             throw .quiet
         }
+    }
+
+    // Push merge on the merge that's kept for this head: look for it on the branch again, then push
+    // it with no new session. A click that can't look sends nothing, and the merge stays kept. nil
+    // when there's none to push: the branch moved, the PR goes into another branch, the conflicts
+    // are gone, or the clone lost it. The round then starts afresh, and what it makes waits again.
+    func pushKept() async throws(Stop) -> End? {
+        guard clicked, let mark = store.state.prs[pr]?.conflict, let kept = mark.kept,
+            let viewer = hooks.viewer(),
+            await !HeldChanges(git: repos.git).isGone(kept.commit, pr: pr)
+        else { return nil }
+        let (polled, merge) = (pair, kept.commit)
+        await parts.turns.take(pr)
+        defer { parts.turns.give(pr) }
+        try checkHalt()
+        pair = Pair(head: mark.head, base: mark.base)
+        let read = try await readHead()
+        switch try await look(for: merge, head: mark.head, read: read) {
+        case .yes:
+            await moveToMerge(merge, of: [mark.head, mark.base])
+            return .pushed(merge)
+        case .unknown: throw .failed(.maybePushed)
+        case .branchGone: throw .quiet
+        case .no: break
+        }
+        // UNKNOWN is GitHub still working it out, so the merge may well be needed, as at a start
+        // (resumePosting).
+        guard read.state == .open, read.head == mark.head, read.mergeable != .mergeable,
+            kept.target ?? read.baseRef == read.baseRef
+        else {
+            pair = polled
+            return nil
+        }
         guard read.author.lowercased() == viewer.lowercased() else {
-            await resetWorktree(to: head)
             throw .failed(.session(.notYours))
         }
-        return try await push(merge, head: head, base: base, read: read)
+        return .pushed(try await post(kept, head: mark.head, base: mark.base, read: read))
+    }
+
+    // The merge gets its held ref and the copy goes back to the head. The coordinator saves it in
+    // the mark (failConflict).
+    private func keep(_ merge: KeptMerge, head: CommitID, _ why: ConflictFailure) async -> Stop {
+        await holdRef(of: merge)
+        await resetWorktree(to: head)
+        return .failed(why)
+    }
+
+    private func holdRef(of merge: KeptMerge) async {
+        await HeldChanges(git: repos.git).keep(merge.commit, pr: pr)
+        kept = merge
+    }
+
+    private func look(for merge: CommitID, head: CommitID, read: HeadRead) async throws(Stop)
+        -> PushedLook
+    {
+        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
+        let found = await pusher.look(for: merge, on: head, read: read, pr: pr, signed: false)
+        if case .yes = found {} else { try checkHalt() }
+        return found
     }
 
     // Step 5: the turn in the one session of the PR. A failure after the preparation moved the
@@ -363,7 +463,7 @@ final class ConflictRound {
             try await ConflictMerge.checkWorktree(pr: pr, start: start, git: repos.git)
         } catch {
             refused = error
-            throw .prepareFailed
+            throw .prepareFailed(.unknown)
         }
         let input = try await writeInput(
             read: read, fetched: fetched, start: start, viewer: viewer, token: token)
@@ -405,14 +505,14 @@ final class ConflictRound {
                     theirsDiff: theirs != nil))
         } catch {
             refused = error
-            throw .inputFailed
+            throw .inputFailed(.unknown)
         }
         let (skills, modeFile) = (parts.skills, Self.modeFile)
         let mode = await BlockingExecutor.run {
             FileManager.default.contents(
                 atPath: skills.appending(path: modeFile).path(percentEncoded: false))
         }
-        guard let mode else { throw .inputFailed }
+        guard let mode else { throw .skillsMissing }
         let names = input.files
         var files: [(name: String, data: Data)] = [
             (names.mode.lastPathComponent, mode), (names.input.lastPathComponent, input.fileData),
@@ -426,15 +526,14 @@ final class ConflictRound {
         do throws(RepoError) {
             try await repos.writeInput(pr, files)
         } catch {
-            Self.logger.error("\(error.message, privacy: .private)")
-            throw .inputFailed
+            throw .inputFailed(StepReason(error.message))
         }
         return input
     }
 
     // Steps 6 to 10: the end of the turn, the result, the commit, a fresh read and the push.
     // names: the names of the branches, or nil after a restart (a fresh read gives them).
-    private func finish(_ turn: Turn, names: Names?) async throws(Stop) -> CommitID {
+    private func finish(_ turn: Turn, names: Names?) async throws(Stop) -> End {
         if case .needsYou(let reason) = try await result(of: turn) {
             await resetWorktree(to: turn.head)
             throw .failed(.claude(reason))
@@ -443,12 +542,96 @@ final class ConflictRound {
         if let names {
             branches = names
         } else {
-            let read = try await readAgain(turn)
+            let read = try await readAgain(head: turn.head)
+            // The PR goes into another branch since the quit, so this is the merge of the old one.
+            if let target = turn.target, target != read.baseRef {
+                await resetWorktree(to: turn.head)
+                throw .quiet
+            }
             branches = Names(base: read.baseRef, branch: read.headRef)
         }
         let merge = try await commit(turn, branches)
-        let read = try await readAgain(turn)
-        return try await post(merge, turn: turn, read: read)
+        try await checkOutgoing(merge, head: turn.head)
+        return try await settle(
+            KeptMerge(commit: merge, files: turn.start.files, target: turn.target),
+            head: turn.head, base: turn.base)
+    }
+
+    // A merge that git finished with merge=union. No session had a part in it, so it names no
+    // co-author.
+    private func finishJoined(
+        _ start: MergeStart, _ read: HeadRead, _ fetched: FetchedPR
+    ) async throws(Stop) -> End {
+        let merge: CommitID
+        do throws(ConflictFailure) {
+            merge = try await ConflictMerge.finish(
+                pr: pr, start: start, head: read.head, base: fetched.base,
+                message: ConflictRule.mergeMessage(base: read.baseRef, branch: read.headRef),
+                git: repos.git)
+        } catch {
+            try checkHalt()
+            throw .failed(error)
+        }
+        try await checkOutgoing(merge, head: read.head)
+        return try await settle(
+            KeptMerge(commit: merge, files: start.files, target: read.baseRef),
+            head: read.head, base: fetched.base)
+    }
+
+    // Step 8, and the push of a merge that may go by itself. When GitHub can't be read the merge
+    // waits as well, as the work on it is done.
+    private func settle(
+        _ merge: KeptMerge, head: CommitID, base: CommitID
+    ) async throws(Stop) -> End {
+        await holdRef(of: merge)
+        await parts.turns.take(pr)
+        defer { parts.turns.give(pr) }
+        try checkHalt()
+        var why = ""
+        do throws(Stop) {
+            let read = try await readAgain(head: head)
+            if pushes() {
+                if let wait = try await whyItWaits(merge, head: head, base: base) {
+                    why = wait.message
+                } else if pushes() {
+                    return .pushed(try await post(merge, head: head, base: base, read: read))
+                }
+            }
+        } catch {
+            guard case .failed(.session(.readFailed)) = error else { throw error }
+            if pushes() { why = MergeWait.notRead.message }
+        }
+        await resetWorktree(to: head)
+        return .resolved(merge, why: why)
+    }
+
+    // What stands against pushing the merge without a click, or nil. The user's draft comes last,
+    // as it can change during the reads.
+    private func whyItWaits(
+        _ merge: KeptMerge, head: CommitID, base: CommitID
+    ) async throws(Stop) -> MergeWait? {
+        // Nobody saved which branch it's the merge of.
+        guard let target = merge.target else { return .notRead }
+        let sides: [OneSided]
+        do throws(ConflictFailure) {
+            sides = try await ConflictMerge.oneSided(
+                merge, head: head, base: base, pr: pr, git: repos.git)
+        } catch {
+            try checkHalt()
+            return .notRead
+        }
+        if let side = sides.first { return .oneSided(side) }
+        let now: MergeNow
+        do throws(GitHubError) {
+            now = try await BranchQueries.merging(pr, on: parts.github)
+        } catch {
+            try checkHalt()
+            return .notRead
+        }
+        try checkHalt()
+        if let wait = MergeWait.of(now, head: head, target: target) { return wait }
+        if store.files.shut(pr) != nil { return .notRead }
+        return store.files[pr].submission?.isOpen == true ? .submission : nil
     }
 
     // Step 6: the end of the turn, and the answer of the result. With no good result, a read of
@@ -462,13 +645,14 @@ final class ConflictRound {
                 session: turn.session, startedAt: turn.startedAt, resultFile: input.files.result,
                 begun: turn.begun,
                 check: { try? ConflictResult.check($0, input: input).get() },
+                refusal: { ConflictResult.check($0, input: input).refusal }, listed: { _ in [] },
                 reset: { await resetWorktree(to: turn.head, stoppedIt: $0) })
         } catch .timeout {
             throw .failed(.session(.timeout))
         } catch .halted {
             throw .halted
         } catch {
-            throw .failed(.session(.stopped))
+            throw .failed(.session(.sessionEnded))
         }
         let (accepted, blocked, request) = (ended.accepted, ended.blocked, ended.ownRequest)
         try checkHalt()
@@ -482,15 +666,10 @@ final class ConflictRound {
         if blocked { throw .failed(.session(.blocked)) }
         let limit = ConflictResult.maxBytes
         let read = await repos.readResult(at: input.files.result, limit: limit)
-        throw .failed(
-            .session(
-                read.failure(limit: limit) { data in
-                    if case .failure(let refusal) = ConflictResult.check(data, input: input) {
-                        refusal
-                    } else {
-                        nil
-                    }
-                }))
+        let failure = read.failure(limit: limit) {
+            ConflictResult.check($0, input: input).refusal
+        }
+        throw .failed(.session(sessions.noResult(failure, of: turn.session)))
     }
 
     // An own request file of the turn, or one that came before the commit: the worktree holds the
@@ -523,6 +702,23 @@ final class ConflictRound {
         return merge
     }
 
+    // The outgoing check of the lines that neither side had. A merge with a hit isn't even kept, so
+    // no click can push it, and the worktree goes back to the head. A patch that git can't hand
+    // over stops it as well.
+    private func checkOutgoing(_ merge: CommitID, head: CommitID) async throws(Stop) {
+        let diff = await repos.git.run(.mergeDiff(merge), in: .clone(pr.repo))
+        try checkHalt()
+        let found: (hit: OutgoingCheck.Hit, path: String)?
+        if diff.end != .overflow && diff.succeeded {
+            found = shared.outgoing().hit(merge: diff.stdout)
+        } else {
+            found = (.unread, "")
+        }
+        guard let found else { return }
+        await resetWorktree(to: head)
+        throw .failed(.mayHold(found.hit, path: found.path))
+    }
+
     // An own request file, or a change of the worktree that no round made, stops the round with
     // Needs you, and the worktree stays as it is (RequestSessionTurn.personWork).
     private func checkNoPersonWork() async throws(Stop) {
@@ -548,45 +744,52 @@ final class ConflictRound {
 
     // Step 8, and the names of the branches after a restart: a fresh read of the head. A closed
     // PR, a head that moved and an automatic round whose gate is closed now end with no text.
-    private func readAgain(_ turn: Turn) async throws(Stop) -> HeadRead {
+    private func readAgain(head: CommitID) async throws(Stop) -> HeadRead {
         let read: HeadRead
         do throws(Stop) {
             read = try await readHead()
         } catch {
-            await resetWorktree(to: turn.head)
+            await resetWorktree(to: head)
             throw error
         }
-        guard read.state == .open, read.head == turn.head, gateOpen() else {
-            await resetWorktree(to: turn.head)
+        guard read.state == .open, read.head == head, gateOpen() else {
+            await resetWorktree(to: head)
             throw .quiet
         }
         guard let viewer = hooks.viewer(), read.author.lowercased() == viewer.lowercased() else {
-            await resetWorktree(to: turn.head)
+            await resetWorktree(to: head)
             throw .failed(.session(.notYours))
         }
         return read
     }
 
     // Step 9: the posting phase with the merge in one save, then the push. A failed save pushes
-    // nothing.
-    private func post(_ merge: CommitID, turn: Turn, read: HeadRead) async throws(Stop)
-        -> CommitID
+    // nothing. The mark keeps the merge until it's on the branch, so whatever stops the push, the
+    // next click still has it.
+    private func post(_ merge: KeptMerge, head: CommitID, base: CommitID, read: HeadRead)
+        async throws(Stop) -> CommitID
     {
-        let pr = pr
+        let (pr, time) = (pr, parts.now())
         let saved = await store.update { state in
             guard var prState = state.prs[pr], var round = prState.round, round.kind == .conflict
             else { return }
             round.phase = .posting
-            round.fixSHA = merge
+            round.headSHA = head
+            round.baseSHA = base
+            round.fixSHA = merge.commit
             prState.round = round
+            if prState.conflict?.kept != merge {
+                prState.conflict = ConflictMark(
+                    head: head, base: base, at: time, outcome: .resolved(""), kept: merge)
+            }
             state.prs[pr] = prState
         }
         hooks.changed()
         guard saved, store.state.prs[pr]?.round?.phase == .posting else {
-            await resetWorktree(to: turn.head)
+            await resetWorktree(to: head)
             throw .failed(.session(.notSaved))
         }
-        return try await push(merge, head: turn.head, base: turn.base, read: read)
+        return try await push(merge.commit, head: head, base: base, read: read)
     }
 
     // The push of the merge to the head branch of the fresh read, never signed. A cancel (a quit)
@@ -608,27 +811,24 @@ final class ConflictRound {
             await resetWorktree(to: head)
             throw .failed(.push(error))
         }
-        await moveToMerge(merge)
+        await moveToMerge(merge, of: [head, base])
         return merge
     }
 
-    // After a merge on GitHub: the worktree goes to the merge. When the reset does not run (a
-    // person uses the session, or the worktree holds a change that no round made), HEAD and the
-    // index still move to the merge, and the files stay. So the copy is not left on the commit
-    // with the markers, which GitHub does not have.
-    private func moveToMerge(_ merge: CommitID) async {
-        if await resetWorktree(to: merge) { return }
-        await repos.uncommit(pr, to: merge)
-    }
-
-    // True when the merge is on the head branch of the PR on GitHub (a fetch of the branch).
-    private func isOnBranch(_ merge: CommitID, read: HeadRead) async -> Bool {
-        guard let target = PushTarget(read) else { return false }
-        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
-        guard let remote = try? await pusher.fetchBranch(target.branch, pr: pr) else {
-            return false
+    // After a merge on GitHub: the worktree goes to the merge. The commit with the markers has the
+    // same parents, and the files are there already, so only HEAD and the index move, also when a
+    // person uses the session or the worktree holds a change that no round made. That way the copy
+    // isn't left on a commit that GitHub doesn't have. Anywhere else (a merge that waited, or that
+    // git finished) its files are of another commit, and only a real move brings the merge's.
+    private func moveToMerge(_ merge: CommitID, of parents: [CommitID]) async {
+        if let now = await repos.worktreeHead(pr) {
+            let read = await repos.git.run(.catFile(now.hex), in: .clone(pr.repo))
+            if read.succeeded, CommitObject(read.stdout)?.parents == parents {
+                await repos.uncommit(pr, to: merge)
+            }
         }
-        return (try? await pusher.isAncestor(merge, of: remote, pr: pr)) == true
+        await resetWorktree(to: merge)
+        await repos.markPushed(pr, merge)
     }
 
     // MARK: - The parts of the steps

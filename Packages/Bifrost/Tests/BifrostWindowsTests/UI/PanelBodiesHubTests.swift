@@ -7,7 +7,6 @@ import BifrostTestSupport
 import Testing
 
 @testable import BifrostLayout
-@testable import BifrostSettings
 @testable import BifrostWindows
 
 // The panel bodies of the canvas (PanelBodiesHub): each part gives its own panels
@@ -95,34 +94,6 @@ struct PanelBodiesHubTests {
         let later = PanelBodiesHub(parts: [], look: PanelLook(), rows: { [] })
         #expect(later.body(for: panel("settings")) is LaterPanelHost)
         #expect(later.add(SettingsPart()) == [panel("settings")])
-    }
-
-    // The Settings panel is a part of the hub. Before the settings store opens, its body is
-    // empty. The model fills the same body, and the release of the body ends the view of the
-    // panel: the search ends.
-    @Test func theSettingsPanelHasItsPlaceInTheHub() async throws {
-        UITestApp.prepare()
-        let folder = try TemporaryFolder()
-        defer { folder.remove() }
-        let settings = SettingsPanels()
-        let hub = PanelBodiesHub(parts: [settings], look: PanelLook(), rows: { [] })
-        let body = try #require(hub.body(for: panel("settings")) as? SettingsBody)
-        #expect(body.host == nil)
-        #expect(hub.body(for: panel("watchlist")) is LaterPanelHost)
-        let store = await SettingsStore.open(
-            file: folder.url.appending(path: "settings.json"), log: Recorder<StoreEvent>())
-        let layout = WindowLayoutModel(layout: WindowLayout(bounds: LayoutSize(w: 1200, h: 800)))
-        let model = SettingsModel(store: store, layout: layout)
-        settings.attach(model)
-        #expect(hub.body(for: panel("settings")) === body)
-        #expect(body.host != nil)
-        #expect(body.host?.identifier == FocusMark.control)
-        model.query = "flash"
-        hub.releaseBody(for: panel("settings"))
-        #expect(model.query.isEmpty)
-        let next = try #require(hub.body(for: panel("settings")) as? SettingsBody)
-        #expect(next !== body)
-        #expect(next.host != nil)
     }
 
     // The titles of panelTitle, with the rows of now: a chat title follows the name of its row.

@@ -47,6 +47,9 @@ in the style of these rules.
 - When the input supports no text for a heading, for example no next step for a heading such
   as "Next", write one short and plain line. Use the words that the examples use in this case,
   or "Nothing". Never invent a plan.
+- When a heading asks if the work helps to reach a goal, and the examples show no answer to it,
+  write "Yes" if an item changes something for the people who use the product. Write "Not directly"
+  if all the items are upkeep, and "Not much today" if little moved. Never invent a goal.
 - An area with no items still gets a draft. Below the heading for the work that moved, say in
   one short sentence that nothing moved since the last update. The user adds the rest.
 
@@ -60,10 +63,10 @@ review, and the PR "Add the refunds endpoint (PAY-101)" merged.
 
 ```text
 **Daily update**
-**Done since my last update**
+**What's moved**
 I merged the refunds endpoint, and refunds in checkout are now in review.
-**Next**
-The refunds change goes through review next.
-**Blocked or at risk**
+**What's blocked or at risk?**
 Nothing
+**Does what I'm working on move us closer to the outcome?**
+Yes
 ```

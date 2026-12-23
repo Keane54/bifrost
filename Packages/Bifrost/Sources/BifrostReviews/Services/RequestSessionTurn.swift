@@ -13,12 +13,13 @@ import OSLog
 @MainActor
 struct RequestSessionTurn {
     // How the wait for the end of a turn stopped before it gave an answer. The worktree is
-    // already reset when it is timeout or stopped.
+    // already reset when it is timeout or sessionEnded.
     enum Stopped: Error {
         // The time limit passed. The session is stopped.
         case timeout
-        // A cancel that is not a halt (Stop session, or a wait that failed).
-        case stopped
+        // The session went, or the wait for it failed. Nobody stopped it: Stop session cancels the
+        // task.
+        case sessionEnded
         // The task was cancelled (a halt or a quit). The worktree is not reset.
         case halted
     }
@@ -27,9 +28,9 @@ struct RequestSessionTurn {
     // default: a new kind must name its rule in each switch.
     enum Kind {
         case request
-        // The conflicted files of the merge: only these changes count as changes of the round.
+        // The conflicted files of the merge. They count as the round's however its turn ends, as
+        // the round made them on a merge of its own.
         case conflict(Set<String>)
-        // A CI round: each change counts as a change of the round, as for a request round.
         case ci
     }
 
@@ -74,6 +75,8 @@ struct RequestSessionTurn {
     let userHome: URL
     let model: ModelChoice
 
+    func outgoing() -> OutgoingCheck { sessions.outgoing(home: userHome) }
+
     // MARK: - Before the turn
 
     // The one check of the work of a person in the worktree of the PR: an own request file of
@@ -96,7 +99,7 @@ struct RequestSessionTurn {
         case .ownRequest:
             throw .ownRequestWaits
         case .unreadable:
-            throw .prepareFailed
+            throw .prepareFailed(StepReason("git didn't show the changes in Bifrost's copy."))
         case .changes(let unknown):
             onUnknown(unknown)
             Self.logger.notice(
@@ -111,7 +114,9 @@ struct RequestSessionTurn {
 
     // The sandbox of the turn. Claude Code compares real paths, so the rules name the real paths
     // of the folders and --add-dir gets the real path of the input folder. With no real path or
-    // no settings, a rule can miss its path, so the session does not start.
+    // no settings, a rule can miss its path, so the session does not start. A path that Claude
+    // Code would read as a pattern leaves the home open, so the round says that instead. The
+    // folders of the build tools come from the disk and the environment of the sessions of now.
     func sandboxTurn(
         worktree: WorktreePlace, resultFile: URL, prompt: String
     ) async throws(RoundFailure) -> MineTurn {
@@ -120,22 +125,42 @@ struct RequestSessionTurn {
             resultFile.deletingLastPathComponent().plainPath,
             repos.layout.folder.plainPath, userHome.plainPath
         )
-        let real = await BlockingExecutor.run {
-            (
-                RealPath.of(clonePath), RealPath.of(treePath), RealPath.of(folderPath),
-                RealPath.of(reviewsPath), RealPath.of(homePath)
-            )
+        let (environment, added) = (sessions.environment, sessions.addedFolders)
+        let found = await BlockingExecutor.run { () -> (SessionPaths, RoundAccess)? in
+            guard let clone = RealPath.of(clonePath), let tree = RealPath.of(treePath),
+                let folder = RealPath.of(folderPath), let reviews = RealPath.of(reviewsPath),
+                let home = RealPath.of(homePath)
+            else { return nil }
+            let paths = SessionPaths(
+                clone: clone, worktree: tree, inputFolder: folder, reviews: reviews, home: home)
+            let finder = RoundAccessFinder(home: home, environment: environment, added: added)
+            return (paths, finder.find())
         }
-        guard let clone = real.0, let tree = real.1, let folder = real.2, let reviews = real.3,
-            let home = real.4,
-            let settings = RequestSandbox.settings(
-                SessionPaths(
-                    clone: clone, worktree: tree, inputFolder: folder, reviews: reviews,
-                    home: home))
-        else { throw .startFailed }
-        return MineTurn(
-            pr: pr, model: model, inputFolder: URL(filePath: folder, directoryHint: .isDirectory),
+        guard let (paths, access) = found else {
+            throw .startFailed(StepReason("Bifrost couldn't find one of the session's folders."))
+        }
+        guard paths.canCloseHome else { throw .homeStaysOpen }
+        guard let settings = RequestSandbox.settings(paths, access: access) else {
+            throw .startFailed(StepReason("Bifrost couldn't write the settings of its sandbox."))
+        }
+        let turn = MineTurn(
+            pr: pr, model: model,
+            inputFolder: URL(filePath: paths.inputFolder, directoryHint: .isDirectory),
             skills: skills, settings: settings, prompt: prompt, worktree: worktree)
+        // The session reads what it can't use before it runs a check. With other settings a place
+        // that was refused may work, so the list starts again.
+        let round = Self.roundID(resultFile)
+        if sessions.hasOtherFlags(turn) { await sessions.forgetRefused(pr) }
+        let before = sessions.refusedBefore(pr)
+        guard let file = access.file(refusedBefore: before, home: paths.home) else {
+            throw .inputFailed(StepReason("Bifrost couldn't write what the session can reach."))
+        }
+        do throws(RepoError) {
+            try await repos.writeInput(pr, [("access-\(round).json", file)])
+        } catch {
+            throw .inputFailed(StepReason(error.message))
+        }
+        return turn
     }
 
     // The turn in the one session of the PR. A prepared turn that waits again checks the worktree
@@ -145,20 +170,30 @@ struct RequestSessionTurn {
         recheck: () async throws(RoundFailure) -> Void
     ) async throws(RoundFailure) -> BegunTurn {
         let worktree = repos.layout.worktree(pr.repo, number: pr.number)
-        return try await sessions.beginTurn(
-            pr, worktree: worktree, prepare: prepare, recheck: recheck)
+        do throws(RoundFailure) {
+            let begun = try await sessions.beginTurn(
+                pr, worktree: worktree, prepare: prepare, recheck: recheck)
+            own.turnBegan(pr)
+            return begun
+        } catch {
+            switch error {
+            // The round sent nothing, so what's in the copy or still runs is the user's.
+            case .ownRequestWaits, .changesNotOnGitHub, .sessionBusy: break
+            default: own.turnBegan(pr)
+            }
+            throw error
+        }
     }
 
-    // A step of the repo store in the preparation of the turn. A failure goes to the log, and the
-    // row gets a fixed text.
+    // A step of the repo store in the preparation of the turn. A failure keeps its reason for the
+    // row and the Event log.
     static func repoStep<Value>(_ step: () async throws(RepoError) -> Value)
         async throws(RoundFailure) -> Value
     {
         do throws(RepoError) {
             return try await step()
         } catch {
-            logger.error("\(error.message, privacy: .private)")
-            throw .prepareFailed
+            throw .prepareFailed(StepReason(error.message))
         }
     }
 
@@ -174,10 +209,14 @@ struct RequestSessionTurn {
     // the wait. The record runs in a task of its own, so git still runs, and the reset of the
     // stop can use it. A time out gets its record before the stop of the session, or after it
     // (a conflict round: Claude can still write until the stop). reset runs after a time out and
-    // after a cancel that is not a halt (stoppedIt: true after a time out).
+    // after a cancel that is not a halt (stoppedIt: true after a time out). listed: the files that
+    // a good answer says the turn changed. With no good answer none are, so what the turn left
+    // stays in the copy like the work of a person. refusal: why check refused a file, for the one
+    // correction of a turn that began in this run of Bifrost (PRSessions.waitForTurnEnd).
     func waitForEnd<Answer: Sendable>(
         session: String, startedAt: Duration, resultFile: URL, begun: SessionRow?,
         check: @escaping @Sendable (Data) -> Answer?,
+        refusal: @escaping @Sendable (Data) -> ResultRefusal?, listed: (Answer) -> Set<String>,
         reset: (_ stoppedIt: Bool) async -> Void
     ) async throws(Stopped) -> TurnEnded<Answer> {
         do throws(RoundFailure) {
@@ -185,47 +224,108 @@ struct RequestSessionTurn {
             do throws(RoundFailure) {
                 end = try await sessions.waitForTurnEnd(
                     id: session, startedAt: startedAt, resultFile: resultFile,
-                    limit: ReviewRounds.limit, begun: begun, check: check)
+                    limit: ReviewRounds.limit, begun: begun, check: check,
+                    refusal: begun == nil ? nil : refusal)
             } catch {
                 if !(recordsAfterStop && error == .timeout) {
-                    _ = await Task { await self.afterTurn() }.value
+                    _ = await Task { await self.afterTurn(listed: []) }.value
                 }
                 throw error
             }
-            let ownRequest = await afterTurn()
+            let good =
+                switch end {
+                case .ended(let answer), .blocked(let answer): answer
+                }
+            let ownRequest = await afterTurn(listed: good.map(listed) ?? [])
             switch end {
             case .ended(let answer):
+                if !ownRequest { own.isAtRest(pr) }
+                if answer != nil { await noteChecks(session: session, resultFile: resultFile) }
                 return TurnEnded(accepted: answer, blocked: false, ownRequest: ownRequest)
             case .blocked(let answer):
                 // A session of a round must never ask. Its result counts only when it is good.
                 await sessions.stop(id: session)
+                if answer != nil { await noteChecks(session: session, resultFile: resultFile) }
                 return TurnEnded(accepted: answer, blocked: true, ownRequest: ownRequest)
             }
         } catch .timeout {
             await sessions.stop(id: session)
-            if recordsAfterStop { _ = await afterTurn() }
+            if recordsAfterStop { _ = await afterTurn(listed: []) }
             await reset(true)
             throw .timeout
         } catch {
             if Task.isCancelled { throw .halted }
             await reset(false)
-            throw .stopped
+            throw .sessionEnded
         }
     }
 
-    // At the end of the turn, each change of the worktree (of the conflicted files only, for a
-    // conflict round) is a change of the round, so a reset can remove it
-    // (RepoStore.markLeftovers). An own request file shows that a request of the user ran in the
-    // turn. Then no change counts as a change of the round, no reset removes the changes of the
-    // user, and the result is true. A request round and a CI round also tell the own requests
-    // that the file came from a round: the file goes as an own request after the round (a CI
-    // round then does not commit its fix). A conflict round refuses the file itself.
-    func afterTurn() async -> Bool {
-        guard await own.waits(pr) else {
-            switch kind {
-            case .request, .ci: await repos.markLeftovers(pr)
-            case .conflict(let conflicted): await repos.markLeftovers(pr, only: conflicted)
+    // The most of Claude Code's record of a session that Bifrost reads for one turn, from its end.
+    private static let recordLimit = 16 * 1024 * 1024
+
+    // The ID of the round in the names of its files (RoundFiles).
+    private static func roundID(_ resultFile: URL) -> String {
+        String(resultFile.deletingPathExtension().lastPathComponent.dropFirst("result-".count))
+    }
+
+    // What the user should know about the checks of the turn (ChecksNote), from the result file and
+    // from Claude Code's own record of the session. It reads the result again only for this note,
+    // and nothing it finds changes what the round does with a fix.
+    private func noteChecks(session: String, resultFile: URL) async {
+        let limit = RequestResult.maxBytes
+        guard case .data(let data) = await repos.readResult(at: resultFile, limit: limit)
+        else { return }
+        let claim = ChecksClaim(data)
+        let text = await record(of: session)
+        let (environment, added) = (sessions.environment, sessions.addedFolders)
+        let (homePath, marker) = (userHome.plainPath, "input-\(Self.roundID(resultFile)).json")
+        let before = sessions.refusedBefore(pr)
+        let note = await BlockingExecutor.run { () -> ChecksNote? in
+            guard let home = RealPath.of(homePath) else { return nil }
+            let access = RoundAccessFinder(home: home, environment: environment, added: added)
+                .find()
+            let record = text.flatMap {
+                RoundRecord($0, marker: marker, access: access, home: home) {
+                    FileManager.default.fileExists(atPath: $0)
+                }
             }
+            return ChecksNote(
+                claim, record: record, access: access, home: home, before: before)
+        }
+        await sessions.keepNote(note, for: pr)
+    }
+
+    // The end of Claude Code's record of the session, or nil when Bifrost can't read it.
+    private func record(of session: String) async -> String? {
+        let projects = userHome.appending(path: ".claude/projects", directoryHint: .isDirectory)
+        guard let row = sessions.anyRow(id: session),
+            let file = await TranscriptReader.transcript(of: row, projects: projects),
+            let size = await TranscriptReader.size(of: file)
+        else {
+            Self.logger.notice("Bifrost couldn't find the record of a round's session.")
+            return nil
+        }
+        // The file can grow a little between the two reads.
+        let start = max(size - Self.recordLimit, 0)
+        return try? await TranscriptReader.tail(of: file, after: start, limit: Self.recordLimit * 2)
+            .text
+    }
+
+    // At the end of the turn, the files that the result lists (and the conflicted files, for a
+    // conflict round) are changes of the round, so a reset can remove them (RepoStore.markTurn). A
+    // reset never removes any other change, as a person may have saved it while the turn ran. An
+    // own request file shows that a request of the user ran in the turn. Then no change counts as a
+    // change of the round, no reset removes the changes of the user, and the result is true. A
+    // request round and a CI round leave the file for after the round, when its change waits for
+    // the user (a CI round then does not commit its fix). A conflict round refuses the file itself.
+    func afterTurn(listed: Set<String>) async -> Bool {
+        guard await own.waits(pr) else {
+            let files =
+                switch kind {
+                case .request, .ci: listed
+                case .conflict(let conflicted): conflicted
+                }
+            await repos.markTurn(pr, listed: files)
             return false
         }
         switch kind {
@@ -236,19 +336,16 @@ struct RequestSessionTurn {
                 request file, so Bifrost keeps the worktree.
                 """)
         case .request:
-            own.cameFromRound(pr)
             Self.logger.notice(
                 """
-                A request of the user ran in the turn of a round of \
-                \(self.pr.text, privacy: .private), so Bifrost keeps the worktree.
+                The turn of a round of \(self.pr.text, privacy: .private) left an own request \
+                file, so Bifrost keeps the worktree.
                 """)
         case .ci:
-            own.cameFromRound(pr)
             Self.logger.notice(
                 """
-                A request of the user ran in the turn of a CI round of \
-                \(self.pr.text, privacy: .private), so Bifrost keeps the worktree and doesn't \
-                push the fix.
+                The turn of a CI round of \(self.pr.text, privacy: .private) left an own request \
+                file, so Bifrost keeps the worktree and doesn't push the fix.
                 """)
         }
         return true
@@ -260,16 +357,17 @@ struct RequestSessionTurn {
     // turn: while its row works or shows a box (inUse), the reset does not run. The reset also
     // does not run while the worktree has a change that no round made (RepoStore.resetIfKnown).
     // stoppedIt: the round stopped the session (a time limit or a prompt), so no person uses it,
-    // also while a list still shows its row. The result is true when the reset ran.
+    // also while a list still shows its row. A session in a terminal didn't stop
+    // (PRSessions.stop). The result is true when the reset ran.
     @discardableResult
     func reset(to commit: CommitID? = nil, use: SessionUse, stoppedIt: Bool) async -> Bool {
-        let inUse =
+        let (inUse, inTerminal) =
             switch use {
-            case .session(let id): sessions.inUse(id: id)
-            case .request: sessions.requestInUse(pr)
+            case .session(let id): (sessions.inUse(id: id), sessions.isInTerminal(id: id))
+            case .request: (sessions.requestInUse(pr), sessions.isInTerminal(pr, .request))
             }
         return await Self.resetUnlessInUse(
-            pr, to: commit, repos: repos, inUse: inUse, stoppedIt: stoppedIt)
+            pr, to: commit, repos: repos, inUse: inUse, stoppedIt: stoppedIt && !inTerminal)
     }
 
     // The one reset rule of the rounds and of their writes (RoundWrites): while a person can use

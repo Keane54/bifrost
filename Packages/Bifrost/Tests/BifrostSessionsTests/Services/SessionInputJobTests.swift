@@ -71,6 +71,7 @@ private final class Rig {
     var base = 0
     private(set) var models: [FakeModel] = []
     let log = Recorder<SessionsLogEvent>()
+    let events = TestLog(wrong: .typingIntoSession)
     // The attach of the chat window, after openChat.
     private(set) var chat: PTYAttach?
 
@@ -80,7 +81,7 @@ private final class Rig {
             let model = FakeModel(size: size, replies: replies)
             models.append(model)
             return model
-        }, clock: clock, log: log)
+        }, clock: clock, log: RecordingSessionsLog(log, log: events.writer))
 
     init(replies: Bool = false) {
         self.replies = replies
@@ -194,6 +195,10 @@ struct SessionInputTextTests {
         #expect(
             InputRefusal.agentView.message
                 == "The chat window shows the agent view. Close the window and open it again.")
+        #expect(
+            InputRefusal.halfSent.message
+                == "Your text is typed in the chat but wasn't sent. Send or clear it there first, "
+                + "or it goes twice.")
         let texts: [InputRefusal] = [
             .agentView, .attachGone, .chatGone, .endedBeforeReady, .noSize, .notReady, .oldAttach,
         ]
@@ -302,6 +307,8 @@ struct SessionInputSendTests {
         let late = Rig()
         let second = late.send()
         let other = try await late.child(0)
+        // The one that opens closes a failure of an earlier send.
+        await waitUntil { late.events.problems.isEmpty }
         await late.output(other)
         await late.at(1500)
         #expect(await late.wrote(other, [pasted]))
@@ -309,7 +316,7 @@ struct SessionInputSendTests {
         await late.end(other)
         await late.at(1800)
         #expect(await late.ended(second))
-        #expect(second.refusal == .attachGone)
+        #expect(second.refusal == .halfSent)
         #expect(second.at == 1800)
         #expect(late.writes(other) == [pasted])
     }
@@ -322,6 +329,7 @@ struct SessionInputSendTests {
         #expect(await rig.ended(sent))
         #expect(sent.refusal == .endedBeforeReady)
         #expect(rig.log.values == [.hiddenAttachFailed(message: "The spawn failed.")])
+        #expect(!rig.events.problems.isEmpty)
         #expect(rig.ptys.list().isEmpty)
     }
 
@@ -456,10 +464,24 @@ struct SessionInputSendTests {
         rig.rows = [row(redPrompt)]
         await rig.at(300)
         #expect(await rig.ended(sent))
-        #expect(sent.refusal == redBox)
+        #expect(sent.refusal == .halfSent)
         #expect(sent.at == 300)
         #expect(rig.writes(chat) == [pasted])
         #expect(chat.signals.isEmpty)
+    }
+
+    // A session that ended after the paste has no prompt with the text any more, so the reason is
+    // the session.
+    @Test func aSessionThatEndsAfterThePasteIsTheReason() async throws {
+        let rig = Rig()
+        let chat = try await rig.quietChat()
+        let sent = rig.send()
+        #expect(await rig.wrote(chat, [pasted]))
+        await rig.at(100)
+        rig.rows = []
+        await rig.at(300)
+        #expect(await rig.ended(sent))
+        #expect(sent.refusal == .notOwned)
     }
 
     // A chat that shows the agent view refuses a send. Only a chat view of a session ID of a
@@ -524,7 +546,7 @@ struct SessionInputSendTests {
         writing.chat?.close()
         await writing.at(300)
         #expect(await writing.ended(second))
-        #expect(second.refusal == .chatGone)
+        #expect(second.refusal == .halfSent)
         #expect(writing.writes(chat) == [pasted])
     }
 

@@ -15,10 +15,10 @@ import Foundation
 // MARK: - What goes
 
 // The decision of a review. An approval has the comparison that was on the screen when it was
-// chosen, so there's none without one, and as that's never saved, none outlives a restart.
+// chosen, so one without it doesn't compile, and as that's never saved, none outlives a restart.
 package enum SubmissionDecision: Sendable, Equatable {
     case comment, requestChanges
-    case approve(FullBases)
+    case approve(ComparisonShown)
 
     package var event: ReviewEvent {
         switch self {
@@ -31,6 +31,11 @@ package enum SubmissionDecision: Sendable, Equatable {
 
 // Why a draft can't be submitted as it is. Nothing went.
 package enum SubmissionProblem: Error, Sendable, Equatable {
+    // The text of notLooked. You're looking at a comparison by then, so it doesn't say you haven't.
+    package static let otherChanges =
+        "The changes aren't the ones you chose to approve. Look through them and choose Approve "
+        + "again."
+
     case nothingToSend
     // It has comments or a summary, and nobody chose what they are.
     case noDecision
@@ -51,13 +56,48 @@ package enum SubmissionProblem: Error, Sendable, Equatable {
     // The draft has something only a later Bifrost can read. An approval leaves nothing unsaid
     // without your knowing it.
     case unread
+    // The fixes of the draft haven't been put together on the head that's on the screen.
+    case fixesNotReady
+    // What they add or say may be something that shouldn't get out, and you haven't said it's fine.
+    case mayHold(OutgoingCheck.Hit)
+    // A reply is about a fix that isn't in the draft, so it could say that something's fixed.
+    case fixNotIncluded(UUID)
+}
+
+// The fixes of a draft put together into one commit (FixWork.putTogether).
+package struct MadeFixes: Sendable, Equatable {
+    // As they were in the draft. With anything else in it by now, they're put together again.
+    package var draft: [DraftFix]
+    package var push: SentPush
+    // What the look for secrets found in it, and whether you've seen that and want it to go.
+    package var mayHold: OutgoingCheck.Hit?
+    package var isAccepted = false
+
+    package init(draft: [DraftFix], push: SentPush, mayHold: OutgoingCheck.Hit?) {
+        self.draft = draft
+        self.push = push
+        self.mayHold = mayHold
+    }
+}
+
+// Why the fixes of a draft don't go together into one commit. Nothing went. The text is the first
+// line of the fix's commit message.
+package enum FixProblem: Error, Sendable, Equatable {
+    // Bifrost doesn't have it any more, or its card waits for something else than a push.
+    case gone(NodeID)
+    // It was made again since you put it in, and it isn't the same change any more.
+    case changed(NodeID, String)
+    // It doesn't come out the same on the head with the fixes before it.
+    case doesNotFit(NodeID, String)
+    case notRead
+    case notNow(NotNowReason)
 }
 
 extension ReviewDraft {
     // How much of the draft goes with the next submission, and how much is still in an open box.
     // Everything that shows these numbers takes them from here.
     package var finishedCount: Int {
-        comments.count(where: \.finished) + replies.count(where: \.finished)
+        comments.count(where: \.finished) + replies.count(where: \.finished) + fixes.count
             + (summary.trimmed().isEmpty ? 0 : 1)
     }
     package var unfinishedCount: Int {
@@ -70,17 +110,21 @@ extension ReviewDraft {
 
 extension Submission {
     // The list of what's finished in the draft, for the pull request as it is on the screen.
-    // - base: the merge base the comparison on the screen starts from, or nil with none there.
-    // - push: the head before a push of fixes that goes first. now.head is the commit it makes.
+    // - mergeBases: the ones of the comparison on the screen, or none without one.
+    // - fixes: the draft's fixes as one commit on that head. All the rest is then about that
+    //   commit, so a comment has to be placed on it first.
+    // - request: the people to ask for another look, as the sheet shows them.
     // - known: your finished reviews that the sheet knew of, without the ones that only hold
     //   replies.
     // - shows: whether GitHub takes a comment on those lines.
     // A tick on a conversation with an unfinished reply stays behind with that reply.
     package static func list(
-        _ draft: ReviewDraft, _ decision: SubmissionDecision?, on now: PRNow, base: CommitID?,
-        account: String, isOwn: Bool, known: [String], push: CommitID? = nil,
-        request: [String] = [], at time: Date, shows: (DraftComment) -> Bool
+        _ draft: ReviewDraft, _ decision: SubmissionDecision?, on now: PRNow,
+        mergeBases: [CommitID], account: String, isOwn: Bool, known: [String],
+        fixes: MadeFixes? = nil, request: [AskedReviewer] = [], at time: Date,
+        shows: (DraftComment) -> Bool
     ) -> Result<Submission, SubmissionProblem> {
+        let base = mergeBases.first
         let notes = draft.comments.filter(\.finished)
         let replies = draft.replies.filter(\.finished)
         for (id, text) in notes.map({ ($0.id, $0.text) }) + replies.map({ ($0.id, $0.text) }) {
@@ -90,13 +134,28 @@ extension Submission {
         if isTooLong(draft.summary) { return .failure(.tooLong(nil)) }
 
         var contents: [Operation.Content] = []
-        if let push { contents.append(.push(from: push, to: now.head)) }
+        var now = now
+        if let alone = draft.repliesWithoutFix.first(where: \.finished) {
+            return .failure(.fixNotIncluded(alone.id))
+        }
+        if !draft.fixes.isEmpty {
+            guard let fixes, fixes.draft == draft.fixes, fixes.push.from == now.head else {
+                return .failure(.fixesNotReady)
+            }
+            if let hit = fixes.mayHold, !fixes.isAccepted { return .failure(.mayHold(hit)) }
+            contents.append(.push(fixes.push))
+            now = PRNow(key: now.key, head: fixes.push.to, target: now.target, tip: now.tip)
+        }
         let waiting = Set(
             draft.replies.filter { !$0.finished && !$0.text.trimmed().isEmpty }
                 .map(\.conversation))
+        // What a tick came with is only the draft's business.
+        let resolves = draft.resolves.map {
+            ResolveTick(conversation: $0.conversation, lastSeen: $0.lastSeen)
+        }
         // The first of two ticks saw less, so it's the safe one.
         let ticks = Dictionary(
-            draft.resolves.map { ($0.conversation, $0) }, uniquingKeysWith: { first, _ in first })
+            resolves.map { ($0.conversation, $0) }, uniquingKeysWith: { first, _ in first })
         var answered: Set<NodeID> = []
         for reply in replies {
             guard answered.insert(reply.conversation).inserted else {
@@ -111,7 +170,7 @@ extension Submission {
                 contents.append(.resolve(tick))
             }
         }
-        for tick in draft.resolves
+        for tick in resolves
         where !waiting.contains(tick.conversation) && answered.insert(tick.conversation).inserted {
             contents.append(.resolve(tick))
         }
@@ -131,8 +190,8 @@ extension Submission {
         if contents.isEmpty { return .failure(.nothingToSend) }
         return .success(
             Submission(
-                contents, account: account, commit: now.head, base: base, target: now.target,
-                known: known, at: time))
+                contents, account: account, commit: now.head, mergeBases: mergeBases,
+                target: now.target, known: known, at: time))
     }
 
     // The review of the list, or nil when there's nothing for one to say.
@@ -150,7 +209,8 @@ extension Submission {
         case .requestChanges:
             if isOwn { return .failure(.ownPR) }
             if summary.isEmpty { return .failure(.needsSummary) }
-        case .approve(let look):
+        case .approve(let shown):
+            let look = shown.bases
             if isOwn { return .failure(.ownPR) }
             guard look.head == now.head, look.base.branch == now.target, let base,
                 look.base.mergeBases.contains(base)
@@ -192,6 +252,14 @@ extension Submission {
         case unreadable
     }
 
+    // Whether it has fixes that still have to be pushed.
+    package var waitsForPush: Bool {
+        operations.contains {
+            guard case .push = $0.content else { return false }
+            return $0.state == .notSent
+        }
+    }
+
     package var next: Next {
         guard isList else { return .unreadable }
         guard let first = operations.first(where: { $0.state != .confirmed }) else { return .done }
@@ -200,6 +268,11 @@ extension Submission {
         case .differs: .differs(first)
         default: .inDoubt(first)
         }
+    }
+
+    // An approval is among what hasn't gone yet, so the next click needs a look.
+    package var waitsForApproval: Bool {
+        operations.contains { $0.state == .notSent && $0.review?.verdict == .approve }
     }
 
     // True when every part of it reads, it's in the order things go, and nothing after the first
@@ -216,7 +289,7 @@ extension Submission {
             else { return false }
             last = content.rank
             switch content {
-            case .push(_, let made): if made != commit { return false }
+            case .push(let push): if push.to != commit { return false }
             case .review(let review):
                 if review.run != nil || review.notes.count != review.comments.count {
                     return false
@@ -270,8 +343,11 @@ package struct SubmissionCount: Sendable, Equatable {
 package struct HeldBySubmission: Sendable, Equatable {
     // Comments and replies, by the ID they have in the draft.
     package var items: Set<UUID> = []
+    // The ones it has something left for, a fix that isn't surely on the branch included.
     package var conversations: Set<NodeID> = []
     package var summary = false
+    // The fixes of its push (DraftFix.id), until that's on the branch.
+    package var fixes: Set<NodeID> = []
 }
 
 // What became of one write.
@@ -319,7 +395,10 @@ extension SavedReview {
             case .review(let review) where operation.githubID == nil:
                 held.items.formUnion(review.notes)
                 held.summary = held.summary || !review.body.isEmpty
-            case .review, .push, .request, nil: break
+            case .push(let push):
+                held.fixes.formUnion(push.fixes.map(\.id))
+                held.conversations.formUnion(push.fixes.map(\.id))
+            case .review, .request, nil: break
             }
         }
         return held
@@ -330,9 +409,15 @@ extension SavedReview {
     // Each step is a change for ReviewFiles.save, and gives false when the list isn't where the
     // caller thinks it is. Then nothing changes and nothing may go.
 
-    // You clicked Submit. A second click finds the first one's list.
+    // You clicked Submit. A second click finds the first one's list. Something you took out of a
+    // list after a try counts as tried in this one too, so it's looked for before it goes.
     package mutating func start(_ list: Submission) -> Bool {
         guard submission?.isOpen != true, case .notSent = list.next else { return false }
+        var list = list
+        for index in list.operations.indices {
+            guard let key = list.operations[index].key(in: list) else { continue }
+            list.operations[index].before = tried[key]
+        }
         send(list)
         return true
     }
@@ -351,9 +436,22 @@ extension SavedReview {
         return true
     }
 
+    // Whoever doesn't need asking any more comes off the request. Nobody ever joins it.
+    package mutating func asksOnly(_ people: [AskedReviewer], _ id: String) -> Bool {
+        guard case .notSent(let next)? = submission?.next, next.id == id,
+            case .request(let confirmed)? = next.content, !people.isEmpty,
+            Set(people).isSubset(of: confirmed)
+        else { return false }
+        change(id) { $0.content = .request(people) }
+        return true
+    }
+
     // Something is known of the operation: from GitHub's answer, or from a read. No answer at all
-    // changes nothing, as sent is what it stays.
-    package mutating func settle(_ id: String, _ outcome: SubmissionOutcome) -> Bool {
+    // changes nothing, as sent is what it stays. at: GitHub's time of a review. Without it the next
+    // poll brings the review.
+    package mutating func settle(
+        _ id: String, _ outcome: SubmissionOutcome, at: Date? = nil
+    ) -> Bool {
         guard let submission,
             let index = submission.operations.firstIndex(where: { $0.id == id })
         else { return false }
@@ -361,10 +459,10 @@ extension SavedReview {
         switch (submission.next, outcome) {
         case (.inDoubt(operation), _): break
         // The look just before another try found that an earlier one got there after all. One
-        // that's never been tried can't be there, whatever looks like it. A resolve can, as
-        // somebody else may have done it.
+        // that's never been tried can't be there, whatever looks like it. A resolve and a request
+        // can, as somebody else may have done it.
         case (.notSent(operation), .there), (.notSent(operation), .hidden):
-            if operation.before == nil, operation.kind != "resolve" { return false }
+            if operation.before == nil, !operation.isAnyones { return false }
         // A later read found it after all.
         case (.differs(operation), .there) where operation.githubID == nil: break
         // The read back of a review that went, as long as nothing has gone after it.
@@ -377,9 +475,15 @@ extension SavedReview {
         switch outcome {
         case .there(let githubID):
             leaveDraft(operation, asEarlier: false)
+            if let at, operation.review != nil {
+                reviewed(submission.commit, submission.reviewedBase, at: at)
+            }
             change(id) {
                 $0.state = .confirmed
                 $0.githubID = githubID ?? $0.githubID
+            }
+            if operation.push != nil, let made = githubID.flatMap(CommitID.init) {
+                pushed(id, made)
             }
         case .hidden(let githubID):
             change(id) {
@@ -427,6 +531,9 @@ extension SavedReview {
             operation.state == .notSent, let content = operation.content
         else { return false }
         if case .push = content { return false }
+        if let key = operation.key(in: submission), let before = operation.before {
+            tried[key] = before
+        }
         var left = submission
         left.operations.removeAll { other in
             if other.id == id { return true }
@@ -436,6 +543,32 @@ extension SavedReview {
         }
         self.submission = left.operations.isEmpty ? nil : left
         return true
+    }
+
+    // Take everything that hasn't gone out of the list, so you can change the draft and submit it
+    // again. What went stays as a receipt.
+    package mutating func putBack() -> Bool {
+        guard let list = submission, case .notSent = list.next else { return false }
+        for operation in list.operations where operation.state == .notSent {
+            // One that went along with its reply isn't in the list any more.
+            _ = takeOut(operation.id)
+        }
+        // A push goes first, so if it hasn't gone, neither has anything else.
+        if let left = submission, left.operations.allSatisfy({ $0.state == .notSent }) {
+            submission = nil
+        }
+        return submission != list
+    }
+
+    // The push is on the branch as this commit. When GitHub signs it's another one than the one
+    // that was sent, and what's left of the list is about that one.
+    private mutating func pushed(_ id: String, _ made: CommitID) {
+        change(id) {
+            guard var push = $0.push else { return }
+            push.to = made
+            $0.content = .push(push)
+        }
+        submission?.commit = made
     }
 
     private mutating func notSent(_ id: String, _ reason: String?) {
@@ -459,6 +592,9 @@ extension SavedReview {
     // went, so it stays.
     private mutating func leaveDraft(_ operation: Submission.Operation, asEarlier: Bool) {
         func isWord(_ text: String) -> Bool { !text.trimmed().isEmpty }
+        if let submission, let key = operation.key(in: submission) {
+            tried[key] = nil
+        }
         switch operation.content {
         case .reply(let reply):
             draft.replies.removeAll { $0.id == reply.draft && $0.text == reply.text }
@@ -471,7 +607,41 @@ extension SavedReview {
             draft.comments.removeAll { sent[$0.id] == $0.text }
             if draft.summary == review.body { draft.summary = "" }
             if asEarlier { earlier += review.texts.filter(isWord) }
-        case .push, .request, nil: break
+        case .push(let push):
+            // A reply or a tick that's still to go has nothing to wait for any more.
+            for fix in push.fixes {
+                draft.leaveOut(fix.id)
+                for index in draft.resolves.indices where draft.resolves[index].fix == fix.id {
+                    draft.resolves[index].fix = nil
+                }
+                for index in draft.replies.indices where draft.replies[index].fix == fix.id {
+                    draft.replies[index].fix = nil
+                }
+            }
+        case .request, nil: break
+        }
+    }
+}
+
+extension Submission.Operation {
+    // Something that's just as done when somebody else did it.
+    var isAnyones: Bool {
+        switch content {
+        case .resolve, .request: true
+        case .push, .reply, .review, nil: false
+        }
+    }
+
+    // Its name in SavedReview.tried: a reply by the one of the draft it was, and a review by its
+    // commit, as a late one can only be on the same commit. The account is in it too. What was
+    // there of yours says nothing about somebody else who signs in, and an old review of theirs
+    // would be taken for this one. A resolve needs none, since doing it twice does no harm.
+    func key(in submission: Submission) -> String? {
+        let account = submission.account.lowercased()
+        return switch content {
+        case .reply(let reply): "\(account) reply \(reply.draft.uuidString.lowercased())"
+        case .review: "\(account) review \(submission.commit.hex)"
+        case .push, .resolve, .request, nil: nil
         }
     }
 }
@@ -479,6 +649,6 @@ extension SavedReview {
 extension SentReview {
     // The summary and each comment with its place above it, as in SavedReview.earlier.
     fileprivate var texts: [String] {
-        [body] + comments.map { "\($0.path) line \($0.line)\n\($0.body)" }
+        [body] + comments.map(\.placed)
     }
 }

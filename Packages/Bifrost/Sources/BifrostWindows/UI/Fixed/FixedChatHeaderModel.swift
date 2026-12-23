@@ -4,10 +4,11 @@ import BifrostLook
 import BifrostSessions
 import Observation
 
-// The state of the chat header in the Fixed layout's middle column: the picked session's dot,
-// name, project and model, its context use, Open in terminal and Hand over, the More actions menu
-// with the rest of its actions, and the toggle of the right column at the far right. With no pick,
-// or with a tab in front of the chat, only the toggle shows, so the column can always come back.
+// The state of the chat header in the Fixed layout's middle column: the picked session's dot, name,
+// project and model, its context use, Open in terminal and Hand over, the More actions menu with
+// the rest of its actions, and the toggle of the right column at the far right. With no pick, or
+// with a tab in front of the chat, only the toggle shows, so the column can always come back. The
+// toggle has the dot of the Usage HUD while the column, and so the HUD, is hidden.
 //
 // Each button runs through the runner on the row of now, so a header that shows an old row never
 // acts on it, and an action that's off for the row does nothing.
@@ -21,17 +22,21 @@ package final class FixedChatHeaderModel {
     @ObservationIgnored private let selection: SelectionModel
     @ObservationIgnored private let runner: @MainActor () -> ActionRunner?
     @ObservationIgnored private let menu: @MainActor () -> BifrostMenu?
+    @ObservationIgnored private let dotOfUsage: @MainActor () -> SideBarDot?
     @ObservationIgnored package let look: PanelLook
 
+    // usageDot gives the side bar's dot for the Usage HUD, as Fixed covers the side bar.
     package init(
         fixed: FixedLayoutModel, selection: SelectionModel,
         runner: @escaping @MainActor () -> ActionRunner?,
-        menu: @escaping @MainActor () -> BifrostMenu?, look: PanelLook
+        menu: @escaping @MainActor () -> BifrostMenu?,
+        usageDot: @escaping @MainActor () -> SideBarDot?, look: PanelLook
     ) {
         self.fixed = fixed
         self.selection = selection
         self.runner = runner
         self.menu = menu
+        dotOfUsage = usageDot
         self.look = look
     }
 
@@ -93,7 +98,13 @@ package final class FixedChatHeaderModel {
 
     package var rightShows: Bool { fixed.rightShows }
 
-    package var foldTip: String { rightShows ? FixedTexts.hideRight : FixedTexts.showRight }
+    package var foldLabel: String { rightShows ? FixedTexts.hideRight : FixedTexts.showRight }
+
+    // The dot of the Usage HUD while the column hides it, or nil.
+    package var usageDot: SideBarDot? { rightShows ? nil : dotOfUsage() }
+
+    // The dot's text takes the tooltip, as it does on a button of the side bar.
+    package var foldTip: String { usageDot?.text ?? foldLabel }
 
     package func toggleRight() {
         fixed.toggleRight()

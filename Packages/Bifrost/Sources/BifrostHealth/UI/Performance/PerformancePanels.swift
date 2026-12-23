@@ -1,6 +1,6 @@
 // The body of the Performance panel (docs/behaviour/health.md, "The panel"): the values that the
-// view shows (PerformancePanelModel), the host of the body that tells when the panel shows, and
-// the part that makes the body (PerformancePanels).
+// view shows (PerformancePanelModel) and the part that makes the body (PerformancePanels). Its host
+// tells when the panel shows (ShownHost).
 //
 // The panel reads the snapshot of the monitor through Observation, so each new snapshot shows at
 // once. The panel shows while its body is in a window that is on the screen, in a frame that is
@@ -92,88 +92,13 @@ package final class PerformancePanelModel {
     }
 }
 
-// The host of the body. It tells its owner each change that can change whether the body shows (a
-// move to a window or out of it, a hide or an unhide of the body or of a frame above it, and a
-// change of the occlusion of the window) and each change of the key state of the window.
-@MainActor
-final class PerformanceHost: PassiveHostingView<PerformancePanel> {
-    var onChange: (@MainActor () -> Void)?
-    // The task that follows the notifications of the window.
-    private var windowFollow: Task<Void, Never>?
-
-    // True while the body is in a window that is on the screen, with no hidden view above it. A
-    // back tab is in no window, and a minimised frame is hidden.
-    var shows: Bool {
-        guard let window, !isHiddenOrHasHiddenAncestor else { return false }
-        return window.isVisible && window.occlusionState.contains(.visible)
-    }
-
-    // True while the window of the body is the key window.
-    var focused: Bool { window?.isKeyWindow ?? false }
-
-    // A host that goes with no release leaves no follow of its window.
-    isolated deinit {
-        windowFollow?.cancel()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        followWindow()
-        onChange?()
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        onChange?()
-    }
-
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        onChange?()
-    }
-
-    // End the follow of the window. The owner calls it when it releases the body.
-    func stopFollowing() {
-        endFollow()
-        onChange = nil
-    }
-
-    // Follow the key state and the occlusion of the window of now, until the body moves to
-    // another window or the owner stops it. One task follows the three notifications: a child
-    // task of its group reads each of them.
-    private func followWindow() {
-        endFollow()
-        guard let window, onChange != nil else { return }
-        let center = NotificationCenter.default
-        let streams = [
-            NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-            NSWindow.didChangeOcclusionStateNotification,
-        ].map { center.notifications(named: $0, object: window) }
-        let report: @MainActor () -> Void = { [weak self] in self?.onChange?() }
-        windowFollow = Task {
-            await withDiscardingTaskGroup { group in
-                for stream in streams {
-                    group.addTask {
-                        for await _ in stream { await report() }
-                    }
-                }
-            }
-        }
-    }
-
-    private func endFollow() {
-        windowFollow?.cancel()
-        windowFollow = nil
-    }
-}
-
 // The body of the Performance panel: one host while the panel is in a frame.
 @MainActor
 package final class PerformancePanels: PanelBodiesPart {
     package let model: PerformancePanelModel
     private let monitor: PerformanceMonitor?
     private let counter: FrameRateCounter
-    private var host: PerformanceHost?
+    private var host: ShownHost<PerformancePanel>?
     // True while the body shows, and true while it shows in the key window.
     private(set) var shows = false
     private(set) var counting = false
@@ -199,7 +124,7 @@ package final class PerformancePanels: PanelBodiesPart {
     package func body(for panel: PanelID) -> NSView? {
         guard panel == .performance else { return nil }
         if let host { return host }
-        let host = PerformanceHost(rootView: PerformancePanel(model: model))
+        let host = ShownHost(rootView: PerformancePanel(model: model))
         host.sizingOptions = []
         host.onChange = { [weak self] in self?.viewChanged() }
         counter.attach(to: host)

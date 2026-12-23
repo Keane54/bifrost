@@ -1051,8 +1051,8 @@ struct SlackServiceTests {
         bed.web.answer(.conversationsHistory, SlackFixtures.failure(code))
         let outcome = await bed.call("slack.history", ["channel": .string(SlackFixtures.channel)])
         #expect(outcome == refusal.outcome)
-        let line = "Slack: conversations.history failed (\(code))."
-        #expect(bed.lines.values.contains(line))
+        let line = "Slack's answer was \(code)."
+        #expect(await waitUntil { bed.lines.values.contains(line) })
         #expect(bed.permissive.isEmpty)
         await bed.stop()
     }

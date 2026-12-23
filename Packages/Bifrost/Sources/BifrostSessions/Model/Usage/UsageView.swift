@@ -49,7 +49,10 @@ package enum UsageView {
                     UsageBar(label: fiveHourLabel, percent: nil, level: .normal, detail: noData),
                     UsageBar(label: sevenDayLabel, percent: nil, level: .normal, detail: noData),
                 ],
-                "No usage data yet."
+                account.map {
+                    let at = TimeText.clockOrDay($0.fetchedAt, now: now, zone: zone)
+                    return "No usage data since \(at)."
+                } ?? "No usage data yet."
             )
         }
     }

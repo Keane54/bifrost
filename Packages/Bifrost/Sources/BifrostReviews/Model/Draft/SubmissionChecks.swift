@@ -11,16 +11,42 @@ import Foundation
 package enum ConversationStanding: Sendable, Equatable {
     case open
     case resolved
-    // Somebody wrote there after the comment you'd seen, which each reply and tick has (lastSeen).
+    // Somebody wrote there, or changed what they'd written, after what you'd seen (lastSeen).
     case newComment
     case gone
     case notKnown
+
+    // By one complete read of the conversation. reply: the one this list has just made there, which
+    // is no news. shown: the comments you've been shown since, each with its time then, and
+    // isResolvedShown: you've been shown that it's resolved, and want to answer all the same.
+    // GitHub's times are whole seconds. With two comments from the second of lastSeen nobody can
+    // tell whether both were on the screen, so that holds until you've been shown them.
+    package init(
+        _ thread: PRThread, lastSeen: Date, reply: NodeID? = nil, shown: [NodeID: Date] = [:],
+        isResolvedShown: Bool = false
+    ) {
+        var known = shown
+        if let reply { known[reply] = .distantFuture }
+        switch MayGo.of(
+            thread, seen: lastSeen, known: known, isBroughtBack: isResolvedShown)
+        {
+        case .resolved: self = .resolved
+        case .newComment: self = .newComment
+        case .notKnown: self = .notKnown
+        case .yes:
+            let unclear = thread.comments.count {
+                $0.changedAt == lastSeen && known[$0.id, default: .distantPast] < $0.changedAt
+            }
+            self = unclear > 1 ? .newComment : .open
+        }
+    }
 }
 
 // What one complete read says just before a write.
 package struct SubmissionReading: Sendable, Equatable {
     package var fresh: FreshPR
-    // The target's newest commit, or nil when it isn't known.
+    // The target's newest commit when the read began, which is the one Git looked at, or nil when
+    // it isn't known. The fresh read comes last, so an approval needs its tip to be this one too.
     package var tip: CommitID?
     // The merge bases with that tip, by Git, and whether the tip in the look is still in the
     // target's history. nil: Git couldn't tell, or nobody asked it. An approval only needs these
@@ -49,12 +75,19 @@ package struct SubmissionReading: Sendable, Equatable {
 // Why the next write doesn't go. It stays not sent, and so does everything after it.
 package enum SubmissionHold: Error, Sendable, Equatable {
     case otherPR, otherAccount, closed, ownPR
+    // Only the author pushes to a pull request from here, or asks somebody to look again.
+    case notYours
     case pendingReview
     case newCommit(CommitID)
+    // This list has pushed its commit, and GitHub still gives the pull request the one before.
+    case notShown
     // The pull request is for another branch now.
     case targetChanged(String)
     // The target has the same name and another history.
     case targetRewritten
+    // The target got another commit while this was being checked, so what Git said is about the one
+    // before.
+    case targetMoved
     // The merge base is another one than the list was made with, so the changes aren't the ones you
     // saw then.
     case basesChanged
@@ -67,6 +100,8 @@ package enum SubmissionHold: Error, Sendable, Equatable {
     case conversation(NodeID, ConversationStanding)
     // The checks don't let the approval go, or it's there already.
     case approval(ApproveRefusal)
+    // Nobody you said yes to is asked for a review now, or still can be.
+    case nobodyToAsk
 }
 
 extension Submission {
@@ -96,8 +131,12 @@ extension Submission {
                 case .resolve(let tick)
                 where reading.conversations[tick.conversation] == .resolved: nil
                 case .resolve(let tick): conversationHold(tick.conversation, reading)
-                case .push, .review: commitHold(operation, reading, look: look)
-                case .request, nil: nil
+                case .push, .request:
+                    fresh.author.lowercased() == account.lowercased()
+                        ? operation.push == nil ? nil : commitHold(operation, reading, look: look)
+                        : .notYours
+                case .review: commitHold(operation, reading, look: look)
+                case nil: nil
                 }
             if let hold { return hold }
         }
@@ -118,12 +157,13 @@ extension Submission {
     ) -> SubmissionHold? {
         let fresh = reading.fresh
         // Until the push of this list has gone, the head is the commit it goes on.
-        let head =
-            operations.lazy.compactMap { operation -> CommitID? in
-                guard case .push(let from, _)? = operation.content else { return nil }
-                return operation.state == .confirmed ? nil : from
-            }.first ?? commit
-        if fresh.headSHA != head { return .newCommit(fresh.headSHA) }
+        let push = operations.first { $0.push != nil }
+        let isPushed = push?.state == .confirmed
+        let head = isPushed ? commit : push?.push?.from ?? commit
+        if fresh.headSHA != head {
+            return isPushed && fresh.headSHA == push?.push?.from
+                ? .notShown : .newCommit(fresh.headSHA)
+        }
         guard case .review(let review)? = operation.content else { return nil }
         guard let reviews = reading.reviews else { return .otherReview(nil) }
         if let other = reviews.first(where: { !known.contains($0) }) { return .otherReview(other) }
@@ -168,6 +208,8 @@ extension Submission {
             if !isOnTop { return .targetRewritten }
             if bases != look.base.mergeBases { return .basesChanged }
         }
+        guard let last = fresh.tip else { return .targetNotKnown }
+        if last != tip { return .targetMoved }
         if let refusal = ApproveGuard.checksRefusal(fresh) { return .approval(refusal) }
         return ToReviewRules.approvedOnHead(fresh.opinions, head: fresh.headSHA.hex)
             ? .approval(.alreadyApproved) : nil
@@ -251,6 +293,15 @@ package enum SubmissionSight: Sendable, Equatable {
     package static func resolve(_ now: ConversationNow?) -> SubmissionSight {
         guard let isResolved = now?.isResolved else { return .notKnown }
         return isResolved ? .there(nil) : .missing
+    }
+
+    // Somebody GitHub lists as asked has been, whoever did it. requested: the IDs of everybody it
+    // lists, or nil when they weren't all read.
+    package static func request(
+        _ people: [AskedReviewer], in requested: Set<NodeID>?
+    ) -> SubmissionSight {
+        guard let requested else { return .notKnown }
+        return people.allSatisfy { requested.contains($0.id) } ? .there(nil) : .missing
     }
 
     // A review, by the rules ReviewWrites has for one of a run. A review that only holds replies

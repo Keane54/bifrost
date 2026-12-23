@@ -2,6 +2,7 @@
 // store in a temporary folder and the fake GitHub, with outboxes of replies, resolves and review
 // requests. No test here makes a commit or a push.
 import BifrostFoundation
+import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -49,6 +50,47 @@ struct RoundWritesTests {
         let posted = f.store.state.posted
         #expect(posted.map(\.id) == [try ReviewData.node("PRRC_R1")])
         #expect(posted.first?.body == "Thanks @\u{200B}user-b, no change needed.")
+        await f.end()
+    }
+
+    // Your own submission still has a reply for thread 1, so the round leaves that one out and its
+    // item waits. The rest goes once the submission has given back the PR's turn.
+    @Test func aRoundLeavesOutWhatYourSubmissionHolds() async throws {
+        let f = try await WritesFixture {
+            WritesData.github(
+                head: $0, threads: [WritesData.thread("PRRT_1"), WritesData.thread("PRRT_2")])
+        }
+        let (first, second) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        var draft = ReviewDraft()
+        draft.replies = [
+            DraftReply(
+                conversation: first, lastSeen: Rows.at(-120), text: "Later.", finished: true)
+        ]
+        let list = try Submission.list(
+            draft, nil, on: PRNow(key: f.pr, head: f.head, target: "main", tip: f.head),
+            mergeBases: [], account: WritesData.viewer, isOwn: true, known: [], at: Rows.now,
+            shows: { _ in true }
+        ).get()
+        #expect(await f.store.files.save(f.pr) { _ = $0.start(list) })
+        await f.save(
+            f.outbox(
+                [
+                    try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1"),
+                    try Posts.reply("PRRT_2", "No change needed."), try Posts.resolve("PRRT_2"),
+                ], seen: [first: Rows.at(-120), second: Rows.at(-120)]))
+        let outbox = try #require(f.state?.outbox)
+
+        await f.turns.take(f.pr)
+        let run = Task { try await f.writes.run(outbox, for: f.pr) }
+        for _ in 1...20 { await Task.yield() }
+        #expect(f.github.calls.isEmpty)
+        f.turns.give(f.pr)
+        _ = try await run.value
+        #expect(
+            f.written == [
+                .replyToThread(thread: second, body: "No change needed."), .resolveThread(second),
+            ])
+        #expect(f.state?.outbox == nil && f.state?.held == [first])
         await f.end()
     }
 
@@ -350,9 +392,41 @@ struct RoundWritesTests {
         }
         #expect(g.written.count == 1)
         #expect(g.state?.outbox?.posts.map(\.state) == [.sending, .todo])
-        #expect(g.lines.values.contains { $0.contains("***") && !$0.contains("ghp_") })
+        // The Event log hides the token in it.
+        var log = EventLog()
+        let kept = log.record(try #require(g.records.values.first), at: 0).record
+        #expect(kept?.detail?.contains("***") == true && kept?.detail?.contains("ghp_") == false)
+        #expect(kept?.next == "Choose Try again." && g.records.values.count == 1)
         await f.end()
         await g.end()
+    }
+
+    // GitHub took a reply or a resolve, but its answer has no ID or says it's still open. The row
+    // says that GitHub stopped, so the Event log has it too.
+    @Test(arguments: [false, true])
+    func anAnswerThatIsNoUseLeavesOneRecord(_ isResolve: Bool) async throws {
+        let item = try ReviewData.node("PRRT_1")
+        let f = try await WritesFixture {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1")])
+        }
+        if isResolve {
+            f.github.answers["resolveReviewThread"] = .success(
+                WritesData.resolved("PRRT_1", isResolved: false))
+        } else {
+            f.github.answers["addPullRequestReviewThreadReply"] = .success(WritesData.replied(""))
+        }
+        await f.save(
+            f.outbox(
+                [try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1")],
+                seen: [item: Rows.at(-120)]))
+        await #expect(
+            throws: RoundFailure.writesStopped(done: isResolve ? 1 : 0, total: 2, .badAnswer)
+        ) {
+            try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        }
+        #expect(f.records.values.map(\.text) == ["GitHub stopped the updates of \(f.pr.text)."])
+        #expect(f.written.count == (isResolve ? 2 : 1))
+        await f.end()
     }
 
     // GitHub refuses a reply, and it would refuse it again in each run (a locked thread, for

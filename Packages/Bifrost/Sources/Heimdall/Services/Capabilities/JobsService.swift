@@ -38,7 +38,8 @@ package final class JobsService: JobsCalls {
                 return await running.follow(module: module) { started in
                     await JobsService.runJob(
                         request, module: module, model: model, claude: claude, root: root,
-                        limits: limits, secrets: links.secrets, started: started, log: log)
+                        limits: limits, secrets: links.secrets, started: started, log: log,
+                        records: links.records)
                 }
             })
     }
@@ -124,9 +125,12 @@ package final class JobsService: JobsCalls {
     private static func runJob(
         _ request: JobRequest, module: String, model: ModelChoice, claude: ClaudeRunner,
         root: URL, limits: CallLimits, secrets: @Sendable () -> [String],
-        started: @escaping @Sendable (pid_t) -> Void, log: @escaping @Sendable (String) -> Void
+        started: @escaping @Sendable (pid_t) -> Void, log: @escaping @Sendable (String) -> Void,
+        records: LogWriter
     ) async -> Result<WireValue, CallRefusal> {
-        let run = JobRun(claude: claude, root: root, limits: limits) { log("\(module): \($0)") }
+        let run = JobRun(
+            claude: claude, root: root, limits: limits, records: records
+        ) { log("\(module): \($0)") }
         return await run.run(
             request, module: module, model: model, secrets: secrets(), started: started)
     }

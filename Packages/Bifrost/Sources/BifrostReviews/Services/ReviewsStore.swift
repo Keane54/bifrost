@@ -57,6 +57,8 @@ package final class ReviewsStoreLog: StoreLog {
         let new = logged.withLock { logged in keys.filter { logged.insert($0).inserted } }
         if !new.isEmpty { base.record(.defaulted(file: file, keys: new)) }
     }
+
+    package func worked(_ work: StoreWork) { base.worked(work) }
 }
 
 // The store of ~/.bifrost/reviews/state.json (docs/behaviour/reviews.md, "The state").
@@ -134,6 +136,23 @@ package final class ReviewsStore {
             case .held: throw .otherCopy
             case .failed(let failure): throw .unreadable(failure)
             }
+        }
+    }
+
+    // What's saved of your review of the PR. Bifrost up to 1.7 kept the agent's result only in the
+    // mark of state.json, so that one is added to it, and it's in the file from your first change.
+    package func review(_ pr: PRKey) -> SavedReview {
+        var review = files[pr]
+        review.addResult(of: state.prs[pr]?.recommendation)
+        return review
+    }
+
+    // Change that, with its file within a second.
+    package func type(_ pr: PRKey, _ change: (inout SavedReview) -> Void) {
+        let mark = state.prs[pr]?.recommendation
+        files.type(pr) {
+            $0.addResult(of: mark)
+            change(&$0)
         }
     }
 

@@ -8,6 +8,8 @@ package struct ReviewsConfig: Sendable, Equatable {
     package var autoFix: Bool
     // "Resolve merge conflicts automatically".
     package var resolveConflicts: Bool
+    // "Push resolved merges automatically".
+    package var pushMerges: Bool
     // "Fix failing CI automatically".
     package var fixCI: Bool
     package var teamRequests: Bool
@@ -23,19 +25,23 @@ package struct ReviewsConfig: Sendable, Equatable {
     package var requestModel: ModelChoice
     package var reviewModel: ModelChoice
     package var ignore: [IgnoreEntry]
+    // "Folders that rounds may read", as the settings keep them ("~/.foo").
+    package var folders: [String]
 
     package init(
         watch: Bool = false, autoFix: Bool = true, resolveConflicts: Bool = false,
-        fixCI: Bool = false, teamRequests: Bool = true, signedCommits: Bool = false,
-        aiCoAuthor: Bool = false, rowFlash: Bool = true, notifications: Bool = true,
+        pushMerges: Bool = false, fixCI: Bool = false, teamRequests: Bool = true,
+        signedCommits: Bool = false, aiCoAuthor: Bool = false, rowFlash: Bool = true,
+        notifications: Bool = true,
         maxSessions: Int = 3, pause: Duration = .seconds(3600),
         pollInterval: Duration = .seconds(120),
         requestModel: ModelChoice = .standard, reviewModel: ModelChoice = .standard,
-        ignore: [IgnoreEntry] = []
+        ignore: [IgnoreEntry] = [], folders: [String] = []
     ) {
         self.watch = watch
         self.autoFix = autoFix
         self.resolveConflicts = resolveConflicts
+        self.pushMerges = pushMerges
         self.fixCI = fixCI
         self.teamRequests = teamRequests
         self.signedCommits = signedCommits
@@ -48,6 +54,7 @@ package struct ReviewsConfig: Sendable, Equatable {
         self.requestModel = requestModel
         self.reviewModel = reviewModel
         self.ignore = ignore
+        self.folders = folders
     }
 
     // The co-author of each commit of a round, which runs on the model for request sessions: the

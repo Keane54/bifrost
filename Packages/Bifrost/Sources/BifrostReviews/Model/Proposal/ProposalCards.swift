@@ -54,7 +54,7 @@ package enum CardPhase: Sendable, Equatable {
     // Like a done card, it stays until the panel closes.
     case gone
     // A held CI fix whose commit is gone from the clone. It stays the way a gone card does.
-    case lost
+    case lost(LostFix)
 
     // The line that stands for the card's state, or nil while it's ready.
     package var text: String? {
@@ -66,7 +66,15 @@ package enum CardPhase: Sendable, Equatable {
         case .working: ProposalTexts.working
         case .noWorkflowScope: ProposalTexts.noWorkflowScope
         case .gone: ProposalTexts.notNow(.changed)
-        case .lost: ProposalTexts.ciFixLost
+        case .lost(let lost): ProposalTexts.ciFixLost(lost)
+        }
+    }
+
+    // True once the card's proposal has left the state with no Apply.
+    package var isGone: Bool {
+        switch self {
+        case .gone, .lost: true
+        default: false
         }
     }
 
@@ -83,6 +91,8 @@ package enum CardPhase: Sendable, Equatable {
 // A button of a card that does something now.
 package enum CardAction: Sendable, Equatable {
     case apply, askForChanges, redo, pick, somethingElse, send, handleMyself
+    // Only on the CI card, in place of an answer (CIQuestion.step).
+    case tryAgain
     // Only on a quiet card: use the proposal although its conversation is resolved, or drop it.
     case bringBack, clear
 }
@@ -120,6 +130,10 @@ package struct ProposalCard: Identifiable, Equatable {
     // What's ready or suggested, and why, or why a question card needs you. The CI card has its
     // failed jobs here.
     package var line: String?
+    // How the agent's own checks went, only for a change.
+    package var agentChecks: RowLabel?
+    // Why Apply all leaves the card out, or nil.
+    package var leftOut: String?
     // What Apply or a pick does. A question card has none.
     package var after: String?
     // What the card applies or answers. nil for the CI card.
@@ -130,6 +144,8 @@ package struct ProposalCard: Identifiable, Equatable {
     // True when Ask for changes goes back to the session. A ticket edit that can't be applied
     // from here only offers I'll handle it.
     package var canAskForChanges: Bool
+    // True on a ticket edit whose read failed and can be tried again.
+    package var canReadAgain = false
     // False while the rounds can't take an answer for the card (ProposalRules.takesAnswer),
     // because an Apply or the running round holds it. Only Apply stays, since that's how a kept
     // Apply of the card goes on. The flow sets it.
@@ -149,6 +165,9 @@ package struct ProposalCard: Identifiable, Equatable {
     package var isQuiet = false
     // What happened to the conversation on GitHub since the round, or nil.
     package var note: String?
+    // What can help after a failure that takes no answer (CIQuestion.step), or nil. Only the CI
+    // card has one.
+    package var step: NextStep?
     // When the comment's question was asked, which orders the cards. nil for the CI card.
     package var at: Date?
 
@@ -167,15 +186,26 @@ package struct ProposalCard: Identifiable, Equatable {
         case .ready, .noWorkflowScope, .blocked:
             switch tag {
             case .choice: all = [.pick, .somethingElse, .handleMyself]
-            case .question, .ci: all = [.send, .handleMyself]
+            case .question, .ci:
+                switch step {
+                case nil: all = [.send, .handleMyself]
+                case .again?, .later?, .afterChange?: all = [.tryAgain, .handleMyself]
+                case .onGitHub?, .byHand?: all = [.handleMyself]
+                }
             case .workflow, .code, .ticket, .reply:
                 all =
                     (canApply ? [.apply] : []) + (canAskForChanges ? [.askForChanges] : [])
-                    + [.handleMyself]
+                    + (canReadAgain ? [.redo] : []) + [.handleMyself]
             }
         }
         let open = resolved ? all.filter { $0 == .apply || $0 == .handleMyself } : all
         return takesAnswer ? open : open.filter { $0 == .apply }
+    }
+
+    // True for a ticket edit that may have been written already, so Apply only sends the reply.
+    package var onlyReplies: Bool {
+        guard case .ticket(let edit)? = ask else { return false }
+        return edit.doubtful
     }
 
     // Without Apply a brought back card would have nothing to do, since no round takes it.
@@ -248,6 +278,7 @@ package enum ProposalCards {
             quote: author == nil ? nil : question.body, summary: question.text, line: nil,
             after: nil, ask: question.ask, phase: .ready, canApply: false,
             canAskForChanges: false, at: question.at)
+        card.leftOut = question.mayHold.map { ProposalTexts.leftOut($0, line: question.line) }
         card.isQuiet = question.isQuiet
         card.note = note(question)
         switch question.ask {
@@ -265,6 +296,7 @@ package enum ProposalCards {
             let ci = id == CIHold.item
             card.tag = held.touchesWorkflow ? .workflow : .code
             card.line = ProposalTexts.changesReady(held.stat, question.line)
+            card.agentChecks = ProposalTexts.agentChecks(question.checks)
             card.after = ci ? ProposalTexts.afterCIFix : ProposalTexts.afterChange
             card.canAskForChanges = true
             if question.outOfDate {
@@ -307,7 +339,7 @@ package enum ProposalCards {
         case .resolved?:
             if let answer = question.answer {
                 answer == ProposalRules.redoAnswer ? nil : ProposalTexts.askedBefore(answer)
-            } else if case .ticket = question.ask {
+            } else if case .ticket(let edit) = question.ask, !edit.doubtful {
                 ProposalTexts.ticketNotEdited
             } else {
                 nil
@@ -316,9 +348,10 @@ package enum ProposalCards {
     }
 
     // A ticket edit goes from here only while the board can edit its field, its read didn't fail
-    // and the card has both texts to show. Without the board or the field it points at Settings,
-    // and after a failed read it's the user's, so either way it only offers I'll handle it. While
-    // the board can't read any ticket, a card with no texts yet says why.
+    // and the card has both texts to show. Without the board or the field it points at Settings and
+    // only offers Discard, and after a failed read it offers Try again as well, unless the
+    // text is too long. While the board can't read any ticket, a card with no texts yet says why.
+    // One that may have been written already needs no board, since only its reply is left to send.
     private static func ticket(
         _ card: inout ProposalCard, _ edit: TicketEdit, _ question: Question, author: String?,
         board: BoardFacts
@@ -327,6 +360,12 @@ package enum ProposalCards {
         let place = ProposalTexts.ticketPlace(key: edit.key, field: edit.field)
         card.place = author.map { ProposalTexts.place(place, author: $0) } ?? place
         card.line = question.line.map(ProposalTexts.suggestion)
+        if edit.doubtful {
+            card.phase = .blocked(ProposalTexts.doubtful(edit.key))
+            card.canApply = true
+            card.canAskForChanges = true
+            return
+        }
         let editable = board.name.map { _ in board.canEdit(edit.field) } ?? false
         if let name = board.name, editable {
             // Until the board answers with the field's texts, the card says it's reading them
@@ -341,7 +380,11 @@ package enum ProposalCards {
             card.phase = .outOfDate(ProposalTexts.ticketOutOfDate(edit.key))
         } else if let name = board.name, editable {
             if edit.prepareFailed {
-                card.phase = .blocked(ProposalTexts.couldntRead(key: edit.key, board: name))
+                card.phase = .blocked(
+                    edit.tooLong
+                        ? ProposalTexts.tooLong(edit.key)
+                        : ProposalTexts.couldntRead(key: edit.key, board: name))
+                card.canReadAgain = !edit.tooLong
             } else if edit.texts == nil, let wait = board.wait {
                 card.phase = .blocked(ProposalTexts.waiting(wait, key: edit.key))
             } else {
@@ -354,11 +397,13 @@ package enum ProposalCards {
 
     // The card of the question about failed CI, which keeps its own question text.
     package static func card(ci: OpenCIQuestion) -> ProposalCard {
-        ProposalCard(
+        var card = ProposalCard(
             id: .ci, tag: .ci, place: ProposalTexts.ciPlace(ci.question.head), url: nil,
             author: nil, quote: nil, summary: ci.question.text,
             line: ProposalTexts.ciFailed(ci.failedJobs), after: nil, ask: nil, phase: .ready,
             canApply: false, canAskForChanges: false)
+        card.step = ci.question.step
+        return card
     }
 
     // A change card with its patch as the flow read it, or nil while it loads. Apply only goes
@@ -408,13 +453,11 @@ package enum ProposalCards {
     // comment card it's nil, so a panel with only CI cards keeps the CI intro.
     package static func intro(_ cards: [ProposalCard]) -> String? {
         let open = cards.filter { card in
-            if card.id == .ci || card.phase == .gone || card.phase == .lost || card.isUnusedFix
-                || card.isQuiet
-            {
-                return false
+            if card.id == .ci || card.isUnusedFix || card.isQuiet { return false }
+            switch card.phase {
+            case .done, .gone, .lost: return false
+            default: return true
             }
-            if case .done = card.phase { return false }
-            return true
         }
         let fixes = open.count(where: \.isCI)
         let comments = open.count - fixes

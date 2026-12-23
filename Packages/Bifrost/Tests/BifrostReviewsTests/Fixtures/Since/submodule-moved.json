@@ -1,0 +1,39 @@
+{
+  "name": "submodule-moved",
+  "what": "The author moved a submodule after the review. It has to be listed.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 6,
+  "compare": "replay",
+  "shown": [
+    "vendor/lib"
+  ],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [
+    "a.txt"
+  ],
+  "words": "Since last review, without changes from `main`",
+  "firstDesign": {
+    "shown": [],
+    "wrong": "--ignore-submodules=all leaves it out"
+  },
+  "commits": {
+    "head": "5062972fbe3566f83a48ebdf40a44d323f8378dd",
+    "main": "fed255794bb1d648d5022702c04849557ddf721e",
+    "reviewed": "9ec03ff318d6874be0ff476fcc950dcc88153a7a",
+    "start": "7ff621bfd4aeeb4107ed79731ca66bb4b79c1186"
+  }
+}

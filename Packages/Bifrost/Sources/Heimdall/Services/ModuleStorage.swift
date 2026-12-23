@@ -68,7 +68,11 @@ extension StorageFile {
 // The read runs on the actor, so no call can slip in between it and the call that needed it,
 // and each write, which waits for a full sync, runs on the blocking executor, one at a time.
 package actor ModuleStorage {
-    private static let what = "a module's storage"
+    // The name of a module's storage in the log. It has the module's ID, or one that saves would
+    // hide that another one can't.
+    private static func what(_ folder: URL) -> String {
+        "the storage of \(folder.lastPathComponent)"
+    }
 
     private let folder: URL
     private let limits: CallLimits
@@ -84,6 +88,8 @@ package actor ModuleStorage {
     private var unknown = UnknownFields()
     // nil when the file couldn't be read, so a set is refused rather than lost.
     private var saver: FileSaver?
+    // True once a save has worked, until one fails.
+    private var savesWell = false
     // True while the values hold a change the file doesn't.
     private var changed = false
     private var closed = false
@@ -211,7 +217,8 @@ package actor ModuleStorage {
         do {
             try FileManager.default.removeItem(at: folder)
         } catch {
-            log.record(.saveFailed(what: what, error: FileError(error, call: .remove, path: path)))
+            let failure = FileError(error, call: .remove, path: path)
+            log.record(.saveFailed(what: what(folder), error: failure))
         }
     }
 
@@ -224,7 +231,8 @@ package actor ModuleStorage {
         let file = Self.file(in: folder)
         Self.removeLeftovers(of: file)
         let opened = ModuleStoreFiles.open(
-            file, default: StorageFile(), what: Self.what, form: .compact, log: log, steps: steps)
+            file, default: StorageFile(), what: Self.what(folder), form: .compact, log: log,
+            steps: steps)
         values = opened.value.values
         unknown = opened.value.unknown
         saver = opened.saver
@@ -287,6 +295,8 @@ package actor ModuleStorage {
 
     private func write(_ stored: StorageFile, _ saver: FileSaver) async {
         let saved = await Self.save(stored, saver: saver, folder: folder, log: log)
+        if saved, !savesWell { log.worked(.saved(what: Self.what(folder))) }
+        savesWell = saved
         // A failed write leaves the change waiting, so the next set or a flush tries again.
         if !saved, !closed { changed = true }
         writer = nil
@@ -301,7 +311,7 @@ package actor ModuleStorage {
             do throws(FileError) {
                 try ModuleStoreFiles.makePrivate(folder)
             } catch {
-                log.record(.saveFailed(what: what, error: error))
+                log.record(.saveFailed(what: what(folder), error: error))
                 return false
             }
             switch saver.write(stored) {
@@ -310,7 +320,7 @@ package actor ModuleStorage {
             case .skipped:
                 return false
             case .failed(let failure):
-                log.record(.saveFailed(what: what, error: failure))
+                log.record(.saveFailed(what: what(folder), error: failure))
                 return false
             }
         }

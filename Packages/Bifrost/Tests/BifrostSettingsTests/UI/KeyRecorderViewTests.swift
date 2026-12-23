@@ -1,4 +1,4 @@
-// The key recorder of Settings > Keys (docs/behaviour/keys.md, "Changing a key"), in a plain
+// The key recorder of Settings > Keyboard (docs/behaviour/keys.md, "Changing a key"), in a plain
 // window that is never ordered front. The window key filter of the app is in the tests of
 // BifrostWindows.
 import AppKit

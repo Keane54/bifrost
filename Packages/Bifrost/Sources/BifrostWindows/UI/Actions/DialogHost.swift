@@ -367,6 +367,13 @@ package final class DialogLayerView: NSHostingView<DialogLayer> {
         return holds(view)
     }
 
+    // Who gets the focus while a dialog shows, for a responder that something asked for. Its window
+    // asks at each change of the focus (BifrostWindow.makeFirstResponder has the reasons).
+    package func focus(_ responder: NSResponder?, from before: NSResponder?) -> NSResponder? {
+        if keeps(responder) { return responder }
+        return before === self ? self : focusHolder
+    }
+
     private func holds(_ view: NSView) -> Bool {
         if view === self || view.isDescendant(of: self) { return true }
         let field = (view as? NSText)?.delegate as? NSView
@@ -501,6 +508,17 @@ struct DialogFieldStyle: ViewModifier {
                         focused ? style.focusEdge : style.edge, lineWidth: style.points(1))
                     .accessibilityHidden(true)
             }
+    }
+}
+
+extension View {
+    // Asks for the focus of a dialog's field once the dialog shows. The request waits for the next
+    // turn of the main actor: when an AppKit layout draws the dialog, SwiftUI drops a request made
+    // during that layout for good, so the field would never have the focus. A .task starts in that
+    // same layout, so it's no help. The Layouts popover and the name field of an Overview tab keep
+    // their focus in the same case, so they don't need this.
+    func focusOnAppear(_ ask: @escaping @MainActor () -> Void) -> some View {
+        onAppear { Task { ask() } }
     }
 }
 

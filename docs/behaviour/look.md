@@ -30,6 +30,41 @@ background of a chat terminal is fully transparent, so the colour of the frame a
 through, and the terminal's scroll slider is white at 40 % at rest, 60 % under the pointer and
 80 % while it's dragged. Other tokens arrive with the panels that use them.
 
+## The rebuilt windows and panels
+
+The windows and panels rebuilt for 2.0 share one look: square, dark, Geist Mono for names, values
+and controls, and the system font for sentences (user decision, 2026-12-23). `Look` holds its
+colours and sizes by what each is for, and `Fonts.look` gives the font of a role. The panels that
+aren't rebuilt keep the tokens above.
+
+| Role | Value | For |
+| --- | --- | --- |
+| `page`, `sideBar`, `band`, `raised`, `field` | `#0a0a0a`, `#121212`, `#161616`, `#1f1f1f`, `#050505` | The page, a list or sheet beside it, a group's heading, a title strip or a button, where you type |
+| `hairline`, `rowLine`, `controlEdge` | White at 10, 6 and 17 % | Between surfaces, between rows, round a control |
+| `strong`, `text`, `second`, `faint` | White, `#d8d8d8`, `#9a9a9a`, `#848484` | Headings, text, the second line, line numbers and an empty field |
+| `accent`, `accentQuiet` | `#8fdcec`, and at 45 % | The stripe and the top line, with the keyboard and without |
+| `selected`, `selectedQuiet`, `hover` | Accent at 15 %, white at 7 and 5 % | A selected row with the keyboard and without, the pointer |
+| `passed`, `failed`, `needsYou`, `asked`, `new`, `agent` | `#74c88e`, `#f5766d`, `#e2b93b`, `#5e9bec`, the accent, `#b5a3ee` | The states, what somebody asked of you, and what the agent wrote |
+| `added`, `removed` and their lines | Green and red, tints at 10 % | The size of a change, the lines of the code |
+
+| Type | Font, size and line |
+| --- | --- |
+| `title`, `heading` | Geist Mono semibold, 19 on 28 and 14 on 20 |
+| `name`, `second` | Geist Mono, 12 on 18 and 11 on 15 |
+| `prose`, `note` | The system font, 13 on 20 and 12 on 16 |
+| `code` | Geist Mono, 12 on 20 |
+
+Names and headings are set about 1 % tighter, and the title a little more (`Look.Role.tracking`).
+Code and prose aren't.
+
+Text has a contrast of at least 4.5 to 1 on whatever is behind it, and a mark at least 3 to 1. The
+colour never says something alone, there's always a word or a sign with it.
+
+A button (`LookButton`, or `LookButtonStyle` in SwiftUI) is square and 26 high, or 24 in a row, with
+an edge and the fill of `raised`, which is a little lighter under the pointer (`raisedMore`). The
+one to press has an edge and a tint in the accent, and there's at most one in a view. In a
+panel a `LookButton` gets the panel's metrics, so it follows the Interface scale.
+
 ## The animated background
 
 Behind the canvas, soft fields of colour drift slowly over a dark gradient, using the colours of

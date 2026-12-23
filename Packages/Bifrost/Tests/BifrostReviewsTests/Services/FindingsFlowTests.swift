@@ -217,6 +217,40 @@ struct FindingsFlowTests {
         await f.end()
     }
 
+    // The review window can add a finding to your draft while the panel still reads the PR. Then
+    // nothing goes, or it would be there twice. Without that the same click sends it all.
+    @Test(arguments: verdicts, [true, false])
+    func aFindingAddedMeanwhileStopsTheSend(_ verdict: ReviewEvent, _ added: Bool) async throws {
+        let (f, flow) = try await opened()
+        flow.summary = "Two points."
+        let write = try f.write(of: flow, verdict)
+        try f.answerReview(write)
+        let finding = try #require(flow.run?.findings.first)
+        let place = try #require(finding.finding.place)
+        let base = try ReviewData.commit(ReviewData.baseHex)
+        let note = DraftNote(
+            anchor: Anchor(commit: f.head, base: base, place: place, text: "let a = 1"),
+            text: finding.finding.body, finished: true, finding: finding.id)
+        f.github.onRead = { _ in
+            f.github.onRead = nil
+            if added { f.store.files.type(f.pr) { $0.changeDraft { $0.comments.append(note) } } }
+        }
+        let refusal = await click(flow, verdict)
+        guard added else {
+            #expect(refusal == nil && f.written == [write])
+            return await f.end()
+        }
+        #expect(refusal == (verdict == .approve ? .approveRefused(.changed) : .changed))
+        #expect(f.written.isEmpty && f.store.files[f.pr].submission == nil && flow.canEdit)
+        #expect(f.store.files[f.pr].draft.comments == [note] && !flow.ticked.contains(0))
+        // The next click sends the rest of it.
+        let rest = try f.write(of: flow, verdict)
+        try f.answerReview(rest)
+        #expect(await click(flow, verdict) == nil)
+        #expect(f.written == [rest] && rest != write)
+        await f.end()
+    }
+
     // A sign-in that may not read the rules of the branch can't approve, but its Comment and its
     // Request changes go, as they don't ask for them.
     @Test(arguments: [ReviewEvent.comment, .requestChanges, .approve])

@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostSessions
 import OSLog
 
 // An event of the plugin commands, the Live details control and the skills control for the log.
@@ -23,6 +24,74 @@ package enum LiveLogEvent: Sendable, Equatable {
 // test records the events.
 package protocol LiveLog: Sendable {
     func record(_ event: LiveLogEvent)
+    func worked(_ task: LogTask)
+}
+
+extension LiveLog {
+    // Something that can fail went well. The system log says nothing about it.
+    package func worked(_ task: LogTask) {}
+}
+
+extension LogTask {
+    static let checkingLive = LogTask(.sessions, "Checking Live details")
+    static let updatingLive = LogTask(.sessions, "Updating Live details")
+    static let updatingSkills = LogTask(.sessions, "Updating Bifrost's skills")
+}
+
+// The Event log's records of what the start rules couldn't do. The commands of Turn on and Turn off
+// aren't here, as Settings shows how those went.
+package struct RecordingLiveLog: LiveLog {
+    private let base: any LiveLog
+    private let log: LogWriter
+
+    package static let live = LogTask(.sessions, "Starting Live details")
+
+    package init(_ base: any LiveLog = SystemLiveLog(), log: LogWriter) {
+        self.base = base
+        self.log = log
+    }
+
+    package func record(_ event: LiveLogEvent) {
+        base.record(event)
+        if let record = Self.of(event) { log.later(record) }
+    }
+
+    package func worked(_ task: LogTask) {
+        base.worked(task)
+        log.laterWorked(task)
+    }
+
+    static func of(_ event: LiveLogEvent) -> LogRecord? {
+        switch event {
+        case .pluginListUnreadable(let failure):
+            LogRecord(
+                .checkingLive, .warning, fault: .outside,
+                "Bifrost couldn't check whether Live details is on.",
+                why: "Claude Code didn't give its list of plugins.",
+                next: "Turn Live details off and on in Settings if nothing shows here.",
+                setting: "Live details", said: failure.message)
+        case .modCopyFailed(let failure):
+            LogRecord(
+                .updatingLive, .warning, fault: .outside,
+                "Bifrost couldn't update Live details, so it goes on with the older version.",
+                next: "Turn Live details off and on in Settings.", setting: "Live details",
+                detail: failure.message)
+        case .skillsStartFailed(let failure):
+            LogRecord(
+                .updatingSkills, .warning, fault: .outside,
+                "Bifrost couldn't check or update its skills.",
+                next: "Turn them off and on in Settings.", said: failure.message)
+        case .writeTimedOut, .writeHung, .writeEndedLate: nil
+        }
+    }
+
+    // Live details that didn't start to listen.
+    package static func notStarted(_ reason: String) -> LogRecord {
+        LogRecord(
+            live, fault: .outside, "Live details didn't start.",
+            next: "Turn Live details off and on in Settings.", setting: "Live details",
+            detail: reason)
+    }
 }
 
 // The log of Live details in the unified log of macOS.

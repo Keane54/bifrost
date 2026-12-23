@@ -44,7 +44,7 @@ extension ReviewRounds {
             return !IgnoreRule.matches(config.ignore, pr.key.repo) && prState.round == nil
                 && prState.outbox == nil && queue.runningJob(of: pr.key) == nil
                 && !state.queue.contains { $0.pr == pr.key && $0.kind.isMine }
-                && !waitsAfterReadFailure(pr.key, prState)
+                && !waitsAfterEarlyFailure(pr.key, prState)
                 && WorkRule.startsRound(
                     pr, prState, fixFrom: fixFrom, viewer: poll.viewer, baseline: baseline,
                     posted: posted)
@@ -63,13 +63,14 @@ extension ReviewRounds {
         }
     }
 
-    // True while the last round of the PR failed at its full read less than WorkRule.readRetry
-    // ago, and its error stays. A read that keeps failing then costs one read in each wait, not
-    // one at each poll, and a short error still gives a round after the wait. A good round clears
-    // the error, and a click never waits.
-    func waitsAfterReadFailure(_ pr: PRKey, _ prState: PRState) -> Bool {
-        guard prState.lastError != nil, let failed = readFailures[pr] else { return false }
-        return timeline.now() - failed < WorkRule.readRetry
+    // True while the last round of the PR failed before it chose its items and its error stays: for
+    // WorkRule.readRetry after a failure that the same again can get past, and until a click after
+    // one that it can't. A clone or a read that keeps failing then costs one try in each wait, not
+    // one at each poll. A good round clears the error, a click never waits, and a new start of
+    // Bifrost tries once.
+    func waitsAfterEarlyFailure(_ pr: PRKey, _ prState: PRState) -> Bool {
+        guard prState.lastError != nil, let failed = earlyFailures[pr] else { return false }
+        return !prState.next.offersTryAgain || timeline.now() - failed < WorkRule.readRetry
     }
 
     // MARK: - The own requests
@@ -104,6 +105,7 @@ extension ReviewRounds {
             await own.run(pr)
             if let head = CommitID(polled.headSHA) { await own.endWaiting(pr, head: head) }
             ownRuns[pr] = nil
+            if store.state.prs[pr]?.outbox != nil { queue.forgetClick(of: pr) }
             queue.wake()
         }
     }
@@ -141,27 +143,28 @@ extension ReviewRounds {
 
     // MARK: - Discard these changes
 
-    // The check of Discard these changes when the user picks it: the changed files of the
-    // worktree of the PR, sorted, for the confirm. A copy with no change now gives nothing, and
-    // the reason of the row clears (there is nothing to discard). notNow while the discard can't
-    // run (canDiscard), failed when git fails.
+    // The check of Discard these changes when the user picks it: the changed files of the worktree
+    // of the PR, sorted, for the confirm. discardNow takes only these, as they are now. A copy with
+    // no change now gives nothing, and the reason of the row clears (there is nothing to discard).
+    // notNow while the discard can't run (canDiscard), failed when git fails.
     package func changesToDiscard(_ pr: PRKey) async -> DiscardOutcome {
         guard canDiscard(pr) else { return .notNow }
-        guard let paths = await repos.changedPaths(pr) else { return .failed }
+        guard let files = await repos.stamps(pr) else { return .failed }
         guard canDiscard(pr) else { return .notNow }
-        guard !paths.isEmpty else {
+        guard !files.isEmpty else {
             await clearWaiting(pr)
             return .nothing
         }
-        return .files(paths.sorted())
+        discardAsked[pr] = files
+        return .files(files.keys.sorted())
     }
 
     // Discard these changes, after the confirm of the user (docs/behaviour/reviews.md, "Your own
     // requests"), in a task of ReviewRounds (discards): no round, own request or second discard
-    // of the PR starts while it runs, and waitForEnd() waits for it. The worktree goes back to
-    // the commit that it is at (RepoStore.discard, which also removes the files that git does
-    // not track and records what stays), an own request file goes, and the reason of the row
-    // clears, so Handle now can start the round. Only a reset that git did clears the reason.
+    // of the PR starts while it runs, and waitForEnd() waits for it. The files that the
+    // confirm named go back to the commit that the worktree is at (RepoStore.discard), an own
+    // request file goes, and the reason of the row clears, so Handle now can start the round. A
+    // file that changed or came after the question stays, and so does the reason.
     package func discardChanges(_ pr: PRKey, click: UserClick) async -> DiscardOutcome {
         guard canDiscard(pr) else { return .notNow }
         let task = Task { await discardNow(pr) }
@@ -175,6 +178,8 @@ extension ReviewRounds {
     // A worktree at the merge with the markers of a conflict round goes back to the head of the
     // PR, so a later own request works on the head.
     private func discardNow(_ pr: PRKey) async -> DiscardOutcome {
+        // Nothing was asked, so there's nothing the user agreed to.
+        guard let asked = discardAsked.removeValue(forKey: pr) else { return .notNow }
         guard let at = await repos.worktreeCommit(pr), let paths = await repos.changedPaths(pr)
         else {
             eventLine("Reviews: Bifrost couldn't read its copy of \(pr.text), so it kept it.")
@@ -185,15 +190,15 @@ extension ReviewRounds {
             await clearWaiting(pr)
             return .nothing
         }
-        await repos.removeOwnRequest(pr)
-        own.forgetRoundMark(pr)
-        guard await repos.discard(pr, to: at.conflictHead ?? at.commit) else {
+        await own.clear(pr)
+        guard await repos.discard(pr, asked, to: at.conflictHead ?? at.commit) else {
             eventLine(
                 "Reviews: Bifrost couldn't discard the changes in its copy of \(pr.text). git "
                     + "didn't reset it.")
             return .failed
         }
-        await clearWaiting(pr)
+        // git can list a file right after it wrote it, one with old line endings for example.
+        if await repos.unknownChanges(pr) == [] { await clearWaiting(pr) }
         eventLine("Reviews: Bifrost discarded the changes in its copy of \(pr.text).")
         return .discarded
     }
@@ -312,7 +317,7 @@ extension ReviewRounds {
         }
         let time = now()
         let queued = store.state.queue.contains { $0.pr == pr && $0.kind == .request }
-        let applying = applyItems[pr] ?? []
+        let applying = taken(pr)
         let writing = isWriting(pr)
         var (dropped, refused): (Set<CommitID>, Bool) = ([], false)
         await store.update { state in
@@ -375,7 +380,9 @@ extension ReviewRounds {
         changed()
         if !texts.isEmpty {
             setup.allowOneStart(pr.repo)
-            queue.add(QueuedJob(pr: pr, kind: .request, since: time, trigger: .answer))
+            queue.add(
+                QueuedJob(
+                    pr: pr, kind: .request, since: time, trigger: .answer, rank: .asked))
         }
         // Only the refs of these commits go, so a round of the PR that holds new changes right
         // now keeps them.
@@ -425,7 +432,7 @@ extension ReviewRounds {
             guard question.outOfDate else { return false }
             answer = ProposalRules.redoAnswer
         }
-        let (time, applying) = (now(), applyItems[pr] ?? [])
+        let (time, applying) = (now(), taken(pr))
         var asked = false
         await store.update { state in
             guard var prState = state.prs[pr],
@@ -456,7 +463,7 @@ extension ReviewRounds {
         guard asked else { return false }
         changed()
         setup.allowOneStart(pr.repo)
-        queue.add(QueuedJob(pr: pr, kind: .request, since: time, trigger: .rework))
+        queue.add(QueuedJob(pr: pr, kind: .request, since: time, trigger: .rework, rank: .asked))
         queue.retrigger(pr, kind: .request, to: .rework) { trigger in
             trigger == .newWork || trigger == .answer
         }
@@ -466,13 +473,13 @@ extension ReviewRounds {
     // True when the item's card can go back to the session now, with the items of the PR's
     // running Apply.
     private func takesAnswer(_ item: NodeID, _ prState: PRState, _ pr: PRKey) -> Bool {
-        ProposalRules.takesAnswer(item, in: prState, applying: applyItems[pr] ?? [])
+        ProposalRules.takesAnswer(item, in: prState, applying: taken(pr))
     }
 
     // The same for Clear, which also waits for whatever could be sending a kept Apply.
     private func canClear(_ item: NodeID, _ prState: PRState, _ pr: PRKey) -> Bool {
         if ProposalRules.isKept(item, in: prState), isWriting(pr) { return false }
-        return ProposalRules.canClear(item, in: prState, applying: applyItems[pr] ?? [])
+        return ProposalRules.canClear(item, in: prState, applying: taken(pr))
     }
 
     private func isWriting(_ pr: PRKey) -> Bool {
@@ -529,7 +536,9 @@ extension ReviewRounds {
         }
         changed()
         queue.add(
-            QueuedJob(pr: pr, kind: .request, since: time, trigger: trigger, isClick: true))
+            QueuedJob(
+                pr: pr, kind: .request, since: time, trigger: trigger,
+                isClick: trigger != .copilot, rank: .asked))
     }
 
     // MARK: - The jobs
@@ -548,6 +557,7 @@ extension ReviewRounds {
                 }
             case .posting:
                 await writes.resume(pr)
+                earlyFailures[pr] = nil
                 changed()
                 ended()
             case .preparing:
@@ -599,19 +609,24 @@ extension ReviewRounds {
     ) async {
         let pr = job.pr
         do throws(RequestRound.Stop) {
-            switch try await steps() {
+            let end = try await steps()
+            earlyFailures[pr] = nil
+            switch end {
             case .accepted(_, let added):
                 if added > 0 { notify(.needsYou(pr, questions: added)) }
+                log.worked(.round(.request, pr))
                 ended()
                 prepareTickets(pr)
-            case .nothing, .closed:
-                break
+            case .nothing: log.worked(.round(.request, pr))
+            case .closed: break
             }
         } catch {
             let stop: RequestRound.Stop = Task.isCancelled ? .halted : error
             switch stop {
             case .failed(let failure):
-                await failRequest(pr, failure, hold: round.chosen, files: round.unsavedFiles)
+                await failRequest(
+                    pr, failure, hold: round.chosen, files: round.unsavedFiles,
+                    early: round.chosen.isEmpty)
             case .wrote(let failure):
                 await failRequest(pr, failure, hold: [], files: round.unsavedFiles)
                 ended()
@@ -663,13 +678,13 @@ extension ReviewRounds {
     // Each job asks the board for the field's text now and after the change, and the answer is
     // saved only while the question still holds the same key, field and change, so a round that
     // changed it in the meantime keeps its new form. A job that failed marks the edit
-    // (prepareFailed), so it isn't tried again by itself, and the board wrote why to the Event
-    // log. A field switched off while its job waited for a turn isn't a failure either: its card
-    // points at Settings, and a later read takes it once it's set up again. Nor is a board that
-    // can't run its jobs for now (TicketRead.later): the read ends with nothing saved, and the
-    // next poll tries again. Nor is a stop: the edit waits for the next start. The new text loses
-    // any AI credit the job added, while a line the field already held stays, so the card shows
-    // what the apply job writes.
+    // (prepareFailed), so only a click tries it again (redoTicket), and the board wrote why to the
+    // Event log. A field switched off while its job waited for a turn isn't a failure either: its
+    // card points at Settings, and a later read takes it once it's set up again. Nor is a board
+    // that can't run its jobs for now (TicketRead.later): the read ends with nothing saved, and
+    // the next poll tries again. Nor is a stop: the edit waits for the next start. The new text
+    // loses any AI credit the job added, while a line the field already held stays, so the card
+    // shows what the apply job writes.
     private func prepareTicketsNow(_ pr: PRKey) async {
         guard let board else { return }
         let chosen = Self.ticketsToPrepare(store.state.prs[pr], board: board)
@@ -679,12 +694,13 @@ extension ReviewRounds {
             guard case .ticket(let now)? = store.state.prs[pr]?.questions[id]?.ask, now == edit,
                 board.canEdit(edit.field)
             else { continue }
-            let read = await board.prepare(key: edit.key, field: edit.field, change: edit.change)
+            let read = await board.prepare(
+                pr, key: edit.key, field: edit.field, change: edit.change)
             if Task.isCancelled { return }
             let texts: TicketTexts?
             switch read {
             case .texts(let found): texts = found.withoutCredit
-            case .failed: texts = nil
+            case .failed, .tooLong: texts = nil
             // The rest of the PR's edits would get the same answer.
             case .later: return
             }
@@ -694,6 +710,7 @@ extension ReviewRounds {
                     saved.key == edit.key, saved.field == edit.field, saved.change == edit.change
                 else { return }
                 if let texts { saved.texts = texts } else { saved.prepareFailed = true }
+                saved.tooLong = read == .tooLong
                 state.prs[pr]?.questions[id]?.ask = .ticket(saved)
             }
             changed()
@@ -725,9 +742,11 @@ extension ReviewRounds {
     // its reason instead, and Handle now starts the round again.
     // files: the changes that the safety net found (WaitsForYou.files).
     func failRequest(
-        _ pr: PRKey, _ failure: RoundFailure, hold items: [NodeID], files: [String] = []
+        _ pr: PRKey, _ failure: RoundFailure, hold items: [NodeID], files: [String] = [],
+        early: Bool = false
     ) async {
-        if case .readFailed = failure { readFailures[pr] = timeline.now() }
+        earlyFailures[pr] = early ? timeline.now() : nil
+        logFailure(failure.record(for: pr, kind: .request))
         await store.update { state in
             guard var prState = state.prs[pr] else { return }
             // A round that's posting saved its outcome already, so an answered item now is a
@@ -740,11 +759,11 @@ extension ReviewRounds {
                 prState.keepWaiting(
                     WaitsForYou(
                         reason: failure.message(for: .request), files: files,
-                        kind: failure == .fixHadEdits ? .other : .unpushedRequest),
+                        kind: failure == .changesNotOnGitHub ? .unpushedRequest : .other),
                     adoptsKind: false)
                 prState.lastError = nil
             } else {
-                prState.lastError = failure.message(for: .request)
+                prState.fail(failure, .request)
             }
             prState.handleOlder = false
             prState.handleCopilot = false
@@ -771,19 +790,19 @@ extension ReviewRounds {
         changed()
     }
 
-    // The request session, worktree, input folder and queue entries (request, conflict and CI) of a
-    // PR of the user go with its clicks. Its cards stay (PRState.hasCards), and their held refs
-    // stay with them, as those live in the clone. keptSince gets the time that the PR went away.
+    // The copy and the request session of a PR of the user went (endCopy). Its queue entries
+    // (request, conflict and CI) and its clicks go too. Its cards stay (PRState.hasCards), and
+    // their held refs stay with them, as those live in the clone. keptSince gets the time that the
+    // PR went away.
     func dropCopy(_ pr: PRKey) async {
-        readFailures[pr] = nil
-        own.forgetRoundMark(pr)
-        await sessions.remove(pr, .request)
-        await repos.removePR(pr)
+        earlyFailures[pr] = nil
         await store.update { state in
             state.queue.removeAll { $0.pr == pr && $0.kind.isMine }
             guard var prState = state.prs[pr] else { return }
             prState.keptSince = prState.hasCards ? prState.leftOutSince ?? prState.keptSince : nil
             prState.clearCopy()
+            // The copy has none of the user's change any more, so its own request can't go.
+            if prState.outbox?.own == true { prState.outbox = nil }
             state.prs[pr] = prState
         }
         changed()

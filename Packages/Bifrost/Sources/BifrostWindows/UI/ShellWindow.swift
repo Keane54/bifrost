@@ -161,7 +161,7 @@ public final class ShellWindow: NSObject, NSWindowDelegate, DisplayModeWindow {
             height: Double(rect.height))
     }
 
-    private static func presentWindow(_ window: NSWindow, _ show: WindowShow.Show) {
+    package static func presentWindow(_ window: NSWindow, _ show: WindowShow.Show) {
         switch show {
         case .normal:
             NSApplication.shared.activate()

@@ -11,9 +11,8 @@ package struct RepoGit: Sendable {
     // link of a PR becomes a plain file that holds the link text, so a session that reads its
     // worktree cannot follow a link out of it. git does not go into submodules. The items apply
     // to each command, so they also apply to a clone that an earlier version made.
-    package static let config = [
-        "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c",
-        "core.quotePath=false", "-c", "credential.helper=", "-c",
+    package static let config = SafeGit.config + [
+        "-c", "core.quotePath=false", "-c", "credential.helper=", "-c",
         "credential.helper=!gh auth git-credential", "-c", "advice.detachedHead=false", "-c",
         "core.symlinks=false", "-c", "submodule.recurse=false",
     ]
@@ -27,21 +26,20 @@ package struct RepoGit: Sendable {
         "-c", "core.askPass=", "-c", "protocol.ssh.allow=never", "-c", "protocol.allow=never",
         "-c", "protocol.https.allow=always",
     ]
-    package static let timeout = Duration.seconds(120), cloneTimeout = Duration.seconds(900)
+    package static let timeout = Duration.seconds(120), checkoutTimeout = Duration.seconds(900)
+    // A big repository on a slow line can take most of an hour, and it shows how far it is and
+    // can be cancelled. One that has stalled ends long before (GitCommand.clone).
+    package static let cloneTimeout = Duration.seconds(3600)
     // The time from the SIGTERM of a stop to the SIGKILL of a git that still runs. It is shorter
     // than the wait of the quit (QuitWait.limit, 2 s), so a quit ends each git of Reviews.
     package static let stopGrace = Duration.seconds(1)
     // The limit of stdout and of stderr. The status of a worktree with many new files can be long.
     package static let outputLimit = 16 * 1_048_576
     // The limit of the two listings of the submodule check (the whole index and the whole tree of
-    // HEAD). Their size grows with the number of files, and a listing that passes the limit
-    // would make each commit of a large repository refused as unchecked.
+    // HEAD) and of the review window's list of files. Their size grows with the number of files. A
+    // listing that passes the limit would make each commit of a large repository refused as
+    // unchecked, and a very large pull request unreadable.
     package static let listingLimit = 256 * 1_048_576
-
-    // The GIT_ variables that stay in the env. A test home sets them, so that git reads no config
-    // of the user. Each other GIT_ variable goes, because it can point git at another repository,
-    // index or object folder, add config, change the programs of git, or write a trace.
-    private static let keptVariables: Set = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]
 
     // The folders of Reviews: each git folder and work tree comes from them.
     package let layout: ReviewsLayout
@@ -69,6 +67,13 @@ package struct RepoGit: Sendable {
     // so no Release build can reach a local remote.
     package static let localRemotesConfig = ["-c", "protocol.file.allow=always"]
 
+    // What a git runner of a Debug test home puts before each command.
+    package static func testHomeConfig(
+        _ identity: CommitIdentity?, localRemotes: Bool
+    ) -> [String] {
+        (identity?.configItems ?? []) + (localRemotes ? localRemotesConfig : [])
+    }
+
     // A git runner of a Debug test home whose source repositories are local folders.
     package init(
         path: String, environment: [String: String], layout: ReviewsLayout,
@@ -76,8 +81,7 @@ package struct RepoGit: Sendable {
     ) {
         self.init(
             path: path, environment: environment, layout: layout,
-            testHomeConfig: (identity?.configItems ?? [])
-                + (localRemotesForTestHome ? Self.localRemotesConfig : []),
+            testHomeConfig: Self.testHomeConfig(identity, localRemotes: localRemotesForTestHome),
             runner: runner)
     }
     #endif
@@ -87,11 +91,8 @@ package struct RepoGit: Sendable {
         testHomeConfig: [String], runner: any CommandRunner
     ) {
         self.path = path
-        self.environment = environment.filter { name, _ in
-            !name.hasPrefix("GIT_") || Self.keptVariables.contains(name)
-        }.merging(
-            ["GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1", "GCM_INTERACTIVE": "never"]
-        ) { _, fixed in fixed }
+        self.environment = SafeGit.environment(
+            from: environment, adding: ["GIT_LFS_SKIP_SMUDGE": "1", "GCM_INTERACTIVE": "never"])
         self.layout = layout
         self.testHomeConfig = testHomeConfig
         self.runner = runner
@@ -108,18 +109,19 @@ package struct RepoGit: Sendable {
     // place does not allow, a command in a worktree that does not belong to its clone, and an add
     // (a held one too) or a commit in a worktree with a submodule (holdsSubmodule) start no git. A
     // CommitProof stands in for the listings of that check (see CommitProof). The clone and the
-    // checkout of a worktree download files, so they get the long limit. git gets SIGTERM at a
+    // checkout of a worktree download files, so they get a longer limit. git gets SIGTERM at a
     // limit or a cancel, so that it removes its lock files, and SIGKILL when it still runs at the
     // end of stopGrace. After a cancel, the run ends only when git ended, so no git outlives its
     // caller, and the caller can remove the folder of a stopped clone.
     @concurrent package func run(
-        _ command: GitCommand, in place: GitPlace, proof: CommitProof? = nil
+        _ command: GitCommand, in place: GitPlace, proof: CommitProof? = nil,
+        onStderr: (@Sendable (Data) -> Void)? = nil
     ) async -> ExecResult {
         guard !command.isRefused else { return Self.notRun("Bifrost won't run this git command.") }
         guard place.allows(command) else {
             return Self.notRun("Bifrost won't run this git command in this folder.")
         }
-        if case .worktree(let pr) = place, !belongsToClone(pr) {
+        if let pair = Self.pair(place, layout), !Self.names(pair.record, pair.copy) {
             return Self.notRun("Bifrost won't run git in a worktree that isn't part of its clone.")
         }
         switch (command, place) {
@@ -146,21 +148,27 @@ package struct RepoGit: Sendable {
         }
         let limit: Duration
         switch command {
-        case .clone, .worktreeAdd: limit = Self.cloneTimeout
+        case .clone: limit = Self.cloneTimeout
+        case .worktreeAdd, .refill: limit = Self.checkoutTimeout
         default: limit = Self.timeout
         }
-        let keepsBytes = if case .blob = command { true } else { false }
+        let keepsBytes =
+            switch command {
+            case .blob, .find: true
+            default: false
+            }
         let output =
             switch command {
-            case .headTree, .lsFilesStage([]): Self.listingLimit
+            case .headTree, .lsFilesStage([]), .marks, .fileList: Self.listingLimit
             default: Self.outputLimit
             }
-        return await runner.run(
-            Command(
-                path, arguments(for: command, in: place), directory: place.folder(layout),
-                environment: environment, timeout: limit, killSignal: .terminate,
-                terminateGrace: Self.stopGrace, outputLimit: output, waitsForEnd: true,
-                keepsStdoutBytes: keepsBytes))
+        let run = Command(
+            path, arguments(for: command, in: place), directory: place.folder(layout),
+            environment: environment, timeout: limit, killSignal: .terminate,
+            terminateGrace: Self.stopGrace, outputLimit: output, waitsForEnd: true,
+            keepsStdoutBytes: keepsBytes)
+        if let onStderr { return await runner.run(run, onStderr: onStderr) }
+        return await runner.run(run)
     }
 
     // True when the index or the head of the worktree holds a submodule (a gitlink, mode
@@ -210,7 +218,22 @@ package struct RepoGit: Sendable {
     // gitdir file holds the path of <worktree>/.git (absolute, or relative to the admin folder).
     // The admin folder is in the git folder of the clone, which a session cannot write.
     func belongsToClone(_ pr: PRKey) -> Bool {
-        let admin = GitPlace.adminFolder(pr, layout)
+        Self.names(GitPlace.adminFolder(pr, layout), GitPlace.worktree(pr, layout))
+    }
+
+    // The admin folder and the worktree of a place that has them.
+    private static func pair(_ place: GitPlace, _ layout: ReviewsLayout)
+        -> (record: String, copy: String)?
+    {
+        switch place {
+        case .newClone, .clone: nil
+        case .worktree(let pr): (GitPlace.adminFolder(pr, layout), GitPlace.worktree(pr, layout))
+        case .saved(let pr, let id):
+            (CopyFiles.record(pr, id, layout), CopyFiles.copy(pr, id, layout))
+        }
+    }
+
+    private static func names(_ admin: String, _ worktree: String) -> Bool {
         let file = admin + "/gitdir"
         var info = stat()
         guard lstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size < 4096,
@@ -223,7 +246,7 @@ package struct RepoGit: Sendable {
         ).standardizedFileURL
         guard named.lastPathComponent == ".git",
             let named = RealPath.of(named.deletingLastPathComponent().path(percentEncoded: false)),
-            let expected = RealPath.of(GitPlace.worktree(pr, layout))
+            let expected = RealPath.of(worktree)
         else { return false }
         return named == expected
     }

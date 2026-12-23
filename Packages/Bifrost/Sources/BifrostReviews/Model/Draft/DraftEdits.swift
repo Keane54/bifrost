@@ -145,30 +145,35 @@ package enum DraftRefusal: Error, Sendable, Equatable {
     package var message: String {
         switch self {
         case .notOffered:
-            "You can't change this draft right now. The row in the Reviews panel shows why."
-        case .busy: "Bifrost is still working on this draft. Wait for it to finish, then try again."
+            "You can't change this pending review right now. The row in the Reviews panel shows "
+                + "why."
+        case .busy:
+            "Bifrost is still working on this pending review. Wait for it to finish, then try "
+                + "again."
         case .otherAccount: ApproveRefusal.otherAccount.message
         case .closed:
-            "This pull request is closed or merged, so Bifrost didn't change the draft."
-        case .ownPR: "This is your own pull request, so Bifrost didn't change the draft."
+            "This pull request is closed or merged, so Bifrost didn't change the pending review."
+        case .ownPR: "This is your own pull request, so Bifrost didn't change the pending review."
         case .gone:
             "Bifrost couldn't find this pending review on GitHub, so it didn't change anything. It "
                 + "may have been submitted or deleted."
         case .otherCommit:
             "This pending review is on another commit than Bifrost expected. Check it on GitHub."
         case .tooMany:
-            "This draft has more comments than Bifrost can show. Please finish it on GitHub."
+            "This pending review has more comments than Bifrost can show. Finish it on GitHub."
         case .edited:
-            "The draft changed on GitHub after you opened it, so Bifrost didn't delete it. Load "
-                + "the new draft to check it first."
+            "The pending review changed on GitHub after you opened it, so Bifrost didn't delete "
+                + "it. Load the new version to check it first."
         case .guardRefused:
             "Bifrost stopped this because the pending review didn't match. Nothing was deleted."
         case .readFailed(let error):
-            "Bifrost couldn't load this draft from GitHub, so it stopped there. \(error.message)"
-        case .discardFailed: "GitHub didn't delete the draft. The Event log has the details."
+            "Bifrost couldn't load this pending review from GitHub, so it stopped there. "
+                + "\(error.message)"
+        case .discardFailed:
+            "GitHub didn't delete the pending review. The Event log has the details."
         case .discardUnknown:
-            "Bifrost couldn't tell if GitHub deleted the draft. Click Refresh to check."
-        case .notChanged(let error): "Bifrost couldn't change the draft. \(error.message)"
+            "Bifrost couldn't tell if GitHub deleted the pending review. Click Refresh to check."
+        case .notChanged(let error): "Bifrost couldn't change the pending review. \(error.message)"
         }
     }
 }

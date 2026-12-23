@@ -4,11 +4,18 @@
 // which the user then changes, so each area in the settings file has a name. Each change saves
 // through the section (DailyUpdateSection.commit), so a refusal shows on the row: an empty name,
 // a text over its limit, an eleventh area, or a second area that takes all other work. Remove
-// asks first when the panel has the confirm dialog.
+// takes the area away at once, and Undo puts it back as it was.
 import BifrostDailyUpdate
 import BifrostLook
 import Foundation
 import SwiftUI
+
+// A removed work area and the place it had. The edit that takes it out fills it in, so it's the
+// area as it was in the settings by then.
+package final class RemovedArea {
+    var area: WorkArea?
+    var index = 0
+}
 
 extension DailyUpdateSection {
     // Add a new area at the end. At most DailySettings.maxAreas.
@@ -19,19 +26,39 @@ extension DailyUpdateSection {
         }
     }
 
-    // Remove the area. With the confirm dialog of the window, the user confirms first. The
-    // task gives true when the area went.
+    // Remove the area. The edit of an open field ends first, so what was being typed in it is in
+    // the area that Undo puts back. nil: refused.
     @discardableResult
-    package func removeArea(_ id: String) -> Task<Bool, Never> {
-        let confirm = model.links.confirm
-        let area = daily.areas.first { $0.id == id }
+    package func removeArea(_ id: String) -> Task<Bool, Never>? {
+        model.endEditing()
+        let removed = RemovedArea()
+        let saving = commit(.areas) { settings in
+            guard let index = settings.areas.firstIndex(where: { $0.id == id }) else { return }
+            removed.index = index
+            removed.area = settings.areas.remove(at: index)
+        }
+        guard let saving else { return nil }
         return Task {
-            guard let area else { return false }
-            if let confirm, !(await confirm(DailyUpdateRows.removeText(area))) { return false }
-            guard let saving = commit(.areas, { $0.areas.removeAll { $0.id == id } }) else {
-                return false
-            }
-            return await saving.value
+            guard await saving.value, removed.area != nil else { return false }
+            model.removedArea = removed
+            return true
+        }
+    }
+
+    // Put the removed area back in its place. When that's refused, for example since another area
+    // takes all other work by now, the row says why and Undo stays.
+    @discardableResult
+    package func undoRemoval() -> Task<Bool, Never>? {
+        guard let removed = model.removedArea, let area = removed.area else { return nil }
+        let saving = commit(.areas) { settings in
+            guard !settings.areas.contains(where: { $0.id == area.id }) else { return }
+            settings.areas.insert(area, at: min(removed.index, settings.areas.count))
+        }
+        guard let saving else { return nil }
+        return Task {
+            let ok = await saving.value
+            if ok, model.removedArea === removed { model.removedArea = nil }
+            return ok
         }
     }
 
@@ -84,16 +111,24 @@ struct WorkAreaEditor: View {
         let row = section.id(.areas)
         SettingRow(model: model, row: row, label: DailyUpdateRow.areas.rawValue) {
             Button(DailyUpdateRows.addAreaButton) { section.addArea() }
-                .buttonStyle(DialogButtonStyle(style: style))
+                .buttonStyle(SettingsLook.button(style))
                 .disabled(!section.canAddArea)
         } detail: {
             VStack(alignment: .leading, spacing: style.points(8)) {
                 ForEach(areas) { area in
                     AreaBox(section: section, area: area, style: style)
                 }
+                if let area = model.removedArea?.area {
+                    HStack(spacing: style.points(8)) {
+                        Text("Removed \(area.name).").foregroundStyle(SettingsLook.second)
+                        Button("Undo") { section.undoRemoval() }
+                            .buttonStyle(SettingsLook.button(style))
+                            .accessibilityLabel("Undo the removal of \(area.name)")
+                    }
+                }
             }
-            .padding(.horizontal, style.points(12))
-            .padding(.bottom, areas.isEmpty ? 0 : style.points(8))
+            .pageSides(style)
+            .padding(.bottom, areas.isEmpty && model.removedArea == nil ? 0 : style.points(8))
         }
     }
 }
@@ -122,20 +157,20 @@ private struct AreaBox: View {
                 caption(DailyUpdateRows.nameLabel) {
                     DraftField(
                         model: model, row: row, label: DailyUpdateRows.nameLabel, saved: area.name,
-                        width: 150, keepOnRefusal: true
+                        width: 150, key: id
                     ) { section.saveArea(id, \.name, $0) }
                 }
                 caption(DailyUpdateRows.channelLabel) {
                     DraftField(
                         model: model, row: row, label: DailyUpdateRows.channelLabel,
-                        saved: area.channel, width: 150, keepOnRefusal: true
+                        saved: area.channel, width: 150, key: id
                     ) { section.saveArea(id, \.channel, $0) }
                 }
                 Spacer(minLength: 0)
                 Button(DailyUpdateRows.removeButton) { section.removeArea(id) }
-                    .buttonStyle(DialogButtonStyle(style: style))
+                    .buttonStyle(SettingsLook.button(style))
             }
-            Text(DailyUpdateRows.descriptionLabel).foregroundStyle(style.dim)
+            Text(DailyUpdateRows.descriptionLabel).foregroundStyle(SettingsLook.second)
             DraftArea(model: model, row: row, saved: area.description, lines: 2) {
                 section.saveArea(id, \.description, $0)
             }
@@ -149,7 +184,7 @@ private struct AreaBox: View {
         }
         .padding(style.points(8))
         .overlay {
-            Rectangle().strokeBorder(style.edge, lineWidth: style.points(1))
+            Rectangle().strokeBorder(Look.hairline.color, lineWidth: style.points(1))
                 .accessibilityHidden(true)
         }
     }
@@ -159,7 +194,7 @@ private struct AreaBox: View {
         _ text: String, @ViewBuilder _ content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: style.points(2)) {
-            Text(text).foregroundStyle(style.dim)
+            Text(text).foregroundStyle(SettingsLook.second)
             content()
         }
     }

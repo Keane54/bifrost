@@ -119,6 +119,15 @@ package final class FakeActionDeps {
         await waitUntil { lists.activeCalls > before }
     }
 
+    // From now on, claude stop takes every session off the active list, as the real list does once
+    // the process has gone.
+    package func stopEmptiesTheList() {
+        calls.answerClaude { [lists] arguments in
+            if arguments.first == "stop" { lists.active = [] }
+            return ExecResult(.exited(0))
+        }
+    }
+
     // Give the registry this active list, and wait until the rows meet the condition. With no
     // condition, the wait ends when the read started: a job that waits for a row then gives the
     // end.
@@ -128,6 +137,22 @@ package final class FakeActionDeps {
         lists.active = active
         await poll()
         await waitUntil { condition(registry.rows) }
+    }
+
+    // A terminal opens the session with claude attach (in tmux, so with no terminal app), or nil:
+    // it closes it. The rows show it at the end.
+    package func openInTerminal(_ session: ShortID?) async {
+        let argument = session.flatMap { AttachArgument($0.text) }
+        lists.attached = argument.map {
+            [
+                AttachClient(
+                    pid: 9000, started: ProcessStart(seconds: 1, microseconds: 0), argument: $0,
+                    app: nil)
+            ]
+        } ?? []
+        // A poll during the read of the clients starts no other read, so poll until it shows.
+        let isOpen = session != nil
+        repeat { await poll() } while registry.rows.contains(where: \.inTerminal) != isOpen
     }
 }
 
@@ -156,6 +181,8 @@ package final class FakeSessionLists: RegistryServiceDeps {
         var holdActive = false
         var heldReads: [CheckedContinuation<Void, Never>] = []
         var activeCalls = 0
+        var attached: [AttachClient] = []
+        var attachGate: TestGate?
         var saves: [RegistryStore] = []
     }
 
@@ -173,6 +200,17 @@ package final class FakeSessionLists: RegistryServiceDeps {
     package var all: [AgentEntry] {
         get { state.withLock { $0.all } }
         set { state.withLock { $0.all = newValue } }
+    }
+
+    // The "claude attach" clients in terminals. Each poll of the active list reads them.
+    package var attached: [AttachClient] {
+        get { state.withLock { $0.attached } }
+        set { state.withLock { $0.attached = newValue } }
+    }
+
+    // Each later read of the attach clients waits at the gate.
+    package func holdAttached(_ gate: TestGate) {
+        state.withLock { $0.attachGate = gate }
     }
 
     // The reason of each later failed read of the active list, or nil for a list.
@@ -227,7 +265,10 @@ package final class FakeSessionLists: RegistryServiceDeps {
     package func listAll() async throws -> AgentList { AgentList(entries: all) }
     package func readBranch(_ cwd: String) async throws -> String? { nil }
     package func readTerminalApps(_ pids: [pid_t]) async -> TerminalApps { TerminalApps() }
-    package func readAttachClients() async -> [AttachClient] { [] }
+    package func readAttachClients() async -> [AttachClient] {
+        await state.withLock { $0.attachGate }?.pass()
+        return attached
+    }
 
     package func saveStore(_ store: RegistryStore) async throws {
         state.withLock { $0.saves.append(store) }

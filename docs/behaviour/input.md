@@ -126,6 +126,7 @@ friendly sentence that the user can read.
 | The chat window shows the agent view | `The chat window shows the agent view. Close the window and open it again.` |
 | The chat window's attach ended during the job | `The chat window closed during the send.` |
 | A hidden attach ended during the writes | `The connection to the session ended during the send.` |
+| The text went, but its Enter didn't, for one of the reasons above, and the session still runs | `Your text is typed in the chat but wasn't sent. Send or clear it there first, or it goes twice.` |
 | The row's short ID no longer matches the attach | `The chat window shows an old connection to the session. Close the window and open it again.` |
 | Interrupt cancelled the send before its first write | `Interrupt stopped the send before it went.` |
 

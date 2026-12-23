@@ -1,4 +1,4 @@
-// The rules of the To review tab (docs/behaviour/reviews.md, "The rows"): the state of each row,
+// The rules of the For review tab (docs/behaviour/reviews.md, "The rows"): the state of each row,
 // its texts and the order of the tab. The row gets the CI state of its PR, and ReviewRow.flash
 // gives the flash from the state and the CI. The marks that each poll leaves in the state (the
 // first sight of each request, the pauses and the removed rows) are in ReviewsState.recordPoll.
@@ -39,7 +39,7 @@ enum ToReviewRules {
             return (pr, rowState)
         }
         return shown.sorted(by: inOrder).map { pr, rowState in
-            row(pr, rowState, state, now: now)
+            row(pr, rowState, state, heldUp: clones.heldUp.contains(pr.key), now: now)
         }
     }
 
@@ -171,29 +171,33 @@ enum ToReviewRules {
     }
 
     private static func row(
-        _ pr: PullRequest, _ rowState: ToReviewState, _ state: ReviewsState, now: Date
+        _ pr: PullRequest, _ rowState: ToReviewState, _ state: ReviewsState, heldUp: Bool,
+        now: Date
     ) -> ReviewRow {
         let mark = shownMark(pr, rowState, state.prs[pr.key])
         let result = result(rowState, mark)
         var notes = [
             pr.author, RowText.size(additions: pr.additions, deletions: pr.deletions),
             RowText.age(RowText.span(since: pr.requestedAt, now: now)),
-        ]
+        ].filter { !$0.isEmpty }
         if let result { notes = [line(result, mark, state.drafts, approvals: pr.approvals)] }
         let pending = pr.viewerPendingReviewID != nil
         if pending { notes.append(pendingNote) }
         let approve = approveOffer(pr, rowState, mark)
         let local = localMark(state.prs[pr.key])
         let findings = findingsPanel(rowState, local)
+        let note = RowText.oldTarget(pr.checks, base: pr.baseRef)
+        var status = Self.status(pr, rowState, mark, result, heldUp: heldUp, now: now)
+        status.tip = RowText.joined(status.tip, note)
         return ReviewRow(
             id: pr.key, state: .toReview(rowState), repo: pr.key.repo.name, title: pr.title,
             dot: result?.dot, tag: pr.isDirectRequest ? nil : RowText.team, review: nil,
-            reviewers: [], notes: notes, status: status(pr, rowState, mark, result, now: now),
+            reviewers: [], notes: notes, status: status,
             reviewable: reviewable(rowState, pr.ci), approve: approve,
             draft: draftOffer(rowState, pendingMark(pr, state.prs[pr.key]) ?? local),
             approveCheck: approve == nil ? nil : approveCheck(mark), pendingOnGitHub: pending,
             findingsPanel: findings, nits: findings ? local?.findings.count(.nit) ?? 0 : 0,
-            ci: pr.ci)
+            ci: pr.ci, checksNote: note, next: state.prs[pr.key]?.next ?? .again)
     }
 
     // The note of a row whose user has a pending review on GitHub, whoever made it.
@@ -247,7 +251,8 @@ enum ToReviewRules {
     // latest opinion of the user is not an approval of that commit. A result on this Mac has none
     // while the user has a pending review on GitHub, which would stop it. Failing CI gives no
     // button, and only a pass gives one that acts: while CI runs, with no checks, or with a result
-    // Bifrost can't read, it's off and says why. The click reads CI again.
+    // Bifrost can't read, it's off and says why. ApproveGuard.refusal(of:) decides, as it does at
+    // the click, which reads CI again.
     static func approveOffer(
         _ pr: PullRequest, _ rowState: ToReviewState, _ mark: RecommendationMark?
     ) -> ApproveOffer? {
@@ -256,12 +261,13 @@ enum ToReviewRules {
             mark.headSHA.hex == pr.headSHA,
             !approvedOnHead(pr.viewerReviews, head: pr.headSHA), pr.ci != .failing
         else { return nil }
-        return switch pr.checks.verdict {
-        case .passed: .ready
-        case .running: .waitsForCI
-        case .failing: nil
-        case .noChecks: .noChecks
-        case .unread: pr.ci == .running ? .waitsForCI : .checksUnread
+        return switch ApproveGuard.refusal(of: pr.checks) {
+        case nil: .ready
+        case .ciRunning?: .waitsForCI
+        case .ciFailing?: nil
+        case .mergeUnsettled?: .waitsForMerge
+        case .noChecks?: .noChecks
+        default: pr.ci == .running ? .waitsForCI : .checksUnread
         }
     }
 
@@ -297,10 +303,10 @@ enum ToReviewRules {
     // a state that waits for the user, and the result of Claude replaces the text of its state.
     private static func status(
         _ pr: PullRequest, _ rowState: ToReviewState, _ mark: RecommendationMark?,
-        _ result: ClaudeResult?, now: Date
+        _ result: ClaudeResult?, heldUp: Bool, now: Date
     ) -> RowLabel {
         // The tip of the state. With CI, a failed row keeps the reason of its failure as the tip.
-        let stateTip = RowText.tip(rowState)
+        let stateTip = RowText.tip(rowState, heldUp: heldUp)
         if showsCI(rowState) {
             switch pr.ci {
             case .failing?:

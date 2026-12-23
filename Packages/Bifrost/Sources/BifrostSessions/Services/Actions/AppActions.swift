@@ -50,6 +50,8 @@ package protocol AppOpener: AnyObject {
 @MainActor
 package protocol Clipboard: AnyObject {
     func write(_ text: String)
+    // The same words twice, and the app they're pasted in takes the version it can use.
+    func write(_ text: String, html: String)
 }
 
 @MainActor

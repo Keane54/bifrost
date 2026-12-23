@@ -227,7 +227,8 @@ Once it has a plan, it opens the chat, the panel or the dialog, or runs the call
 - Resume restarts the chat, so an open window attaches again, and then opens the chat the way Open
   or a double-click does. It only does that once the resumed row runs, which is when the resume
   itself ends well, so if the row doesn't run again within the usual wait, Resume fails with its
-  normal error and nothing opens. Resume all opens nothing, however many sessions it brings back.
+  normal error and nothing opens. If a session that Resume all brings
+  back has its chat open, that chat attaches again too, but Resume all opens no other chat.
 - Hand over shows "Writing the hand-over note..." in the notice line while it waits for the note,
   and the session counts as running the whole time. After a good hand-over, the old session's
   chat window, if it's open, shows the new session instead, the new row is selected, and the old
@@ -249,8 +250,8 @@ Once it has a plan, it opens the chat, the panel or the dialog, or runs the call
 - New session hands the start back to its dialog as soon as `claude --bg` begins, so the dialog
   can close, and carries on with the rest of the start in a task of its own. Until the new row is
   in the session list, the Overviews show the start as a Starting… row. A start that works then
-  selects the new row and opens its chat, and one that fails says why in the error line ("New
-  session" below has the details).
+  selects the new row and opens its chat, one that Claude Code refuses for trust asks you first, and
+  one that fails says why in the error line ("New session" below has the details).
 
 Once a command has started, nothing in the window stops it, so a start you've asked for always
 gets to finish. Only quitting Bifrost stops a command that's running, as "The session commands"
@@ -385,6 +386,8 @@ the strong text colour.
 - Only one dialog shows at a time. A confirmation that's asked for while another dialog is open
   doesn't show, so its action doesn't run, and the notice line says "Another dialog is open.
   Finish that one first.". Rename and New session give the same notice.
+- Rename opens with the focus in the name field, New session in the folder field and the install
+  dialog in the repository field, so you can type straight away.
 - While a dialog is open, the keyboard focus is inside it, and the window treats every key as
   happening in a dialog, so none of Bifrost's own keys act. The focus stays in the dialog while a
   save or the checks of a start run, even though its fields are off then, and after a Rename save
@@ -558,9 +561,38 @@ has the real row (Bifrost reads the list the moment `claude --bg` ends), that ro
 The start is done once Claude Code gives the session a process ID, a few seconds later: Bifrost
 then remembers the folder, the model and the permission mode for next time, selects the new
 session and opens its chat. If the start fails after the dialog has closed, the Starting… row
-goes, and the error line says "<name> didn't start." followed by the reason. Only one start runs at
-a time, so a New session dialog that you open while one is starting refuses its own start with "A
-new session is already starting. Please wait."
+goes, and the error line says "<name> didn't start." followed by the reason. When neither an
+Overview nor the Selected Item panel is in view to show that line, the Selected Item panel opens.
+Only one start runs at a time, so a New session dialog that you open while one is starting refuses
+its own start with "A new session is already starting. Please wait."
+
+### A folder Claude Code doesn't trust
+
+`claude --bg` refuses to start in a folder you haven't trusted. Bifrost doesn't check for that
+beforehand; it waits for the refusal, and then asks you:
+
+1. The row stays and says "Trust needed" instead of "Starting…". In Fixed it moves to Needs you.
+2. The trust panel opens with `claude` running in that folder, so Claude Code's own question is
+   there and you answer it yourself. Bifrost never types into it and never writes `~/.claude.json`.
+3. When you've accepted, the panel closes and the same start runs once more, with the same values
+   and prompt. The session then opens like any other.
+4. If you close the panel, or its `claude` ends, the start also runs once more, because only
+   `claude` really knows whether the folder is trusted now. Without the trust it refuses again: the
+   row goes, the error line gives the reason and the prompt is back in the next New session dialog.
+   A second refusal never opens the panel again.
+
+Bifrost closes the panel when `~/.claude.json` has an entry for the folder, or for one above it,
+that wasn't there when the panel opened. An older entry doesn't count, as Claude Code can refuse a
+repository inside a folder it trusts. For a git worktree outside its repository the entry is
+somewhere else, so there you close the panel yourself, and the session starts.
+
+Claude Code never trusts your home folder for longer than one session, so for that one no panel
+opens and the reason says to choose a project folder. There's only one trust panel. If Reviews is
+using it, the start fails and says to answer that first, and while a New session is waiting in it, a
+second New session is refused in its dialog with the same text. All of this works with Watch GitHub
+off. Hand over, Resume and the sessions that modules start don't open the panel: they show the
+trust message. `StartTrust` runs `claude` in the folder and reads the trust, `TrustPanels` shows the
+panel, and `NewSessionTrustTests` covers the whole path.
 
 The worktree option is only available once the folder check says the folder exists and is in a
 git repository. Until then it's off with one of these reasons, and a folder that doesn't start
@@ -666,8 +698,9 @@ folder.
 The arguments are fixed:
 
 - A new session gets `--bg`, then `--settings` with a statusline command that prints nothing, as
-  one argument (`{"statusLine":{"type":"command","command":"true"}}`), so the chat window doesn't
-  show your statusline. Then `--worktree <name>` when you asked for a worktree, `--model` unless
+  one argument (`{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}`), so
+  your own statusline never runs in a session that Bifrost starts (see "Your statusline" below).
+  Then `--worktree <name>` when you asked for a worktree, `--model` unless
   the model is Default, `--permission-mode` when you picked one, `--name <name>`, and the prompt
   last, because `--worktree` takes an optional value.
 - A resume of an owned session is just `--bg --resume <resume id>`. A background session keeps
@@ -675,6 +708,26 @@ The arguments are fixed:
 - A parked external session, which only happens after a failed Take control, gets the Take control
   arguments: `--bg`, the same `--settings` argument and `--resume <current id>`. It ran in the
   foreground, so it has no saved options and the resume keeps its session ID.
+
+### Your statusline
+
+Your statusline is yours: it can call programs, read files and take its time, and a session that
+Bifrost started would run it all day with no window open. So no session that Bifrost starts runs
+it, and Bifrost never changes your settings to get there. Sessions you start yourself keep it,
+also when Bifrost shows or resumes them, apart from Take control.
+
+- New session, Hand over, Take control and the trust terminal get a statusline of their own that
+  prints nothing. Claude Code merges that setting with yours field by field, so it needs a
+  `refreshInterval` as well: without one, Claude Code would run the empty command on your timer.
+  The interval is a day.
+- A PR session gets `disableAllHooks`, which turns the statusline off with the hooks. A New session
+  doesn't, because it would lose your hooks and Live details too.
+- The runs that print an answer and end (the daily update and its check of the ticket tools, the
+  ticket jobs, module jobs and Explain) draw no statusline at all.
+- A session that Bifrost started before 2.0 keeps the settings of its start. New ones on a resume
+  would make a copy of it.
+
+`StatuslineTests` holds the list of every start and fails when a new one isn't on it.
 
 Each command ends with a notice in the unified log, in the `sessions` category, so Console shows
 it without extra settings: that it ended, or why it didn't. A failure names its reason in one fixed
@@ -1009,7 +1062,8 @@ a combining mark next to a character doesn't change a match.
 - `claude --bg` prints `backgrounded · <short id>`, with a middle dot (U+00B7). The short ID is
   the first one of 8 lower-case hex digits that isn't followed by a letter, a digit or `_`.
   Without one, the start counts as failed.
-- "Workspace not trusted" anywhere in the output means Claude Code doesn't trust the folder yet.
+- "Workspace not trusted" anywhere in the output means Claude Code doesn't trust the folder yet,
+  and "The home directory is trusted one session at a time" next to it means it's the home folder.
 - When `claude rm` keeps a worktree because it has commits that exist on no remote, its output
   has exactly one line starting with `kept `, in the form
   `kept <short id> — its worktree is still at “<path>”` (an em dash, U+2014, and curly quotes,
@@ -1259,6 +1313,8 @@ covers the New session values, the process checks and the output of `claude`.
 | The system refused the SIGTERM | `Bifrost couldn't stop the terminal session. Try again.` |
 | An owned row with no resume ID yet | `Bifrost doesn't know which ID resumes this session yet. Try again in 30 seconds.` |
 | Claude Code doesn't trust the folder | `Claude Code doesn't trust this folder yet. Run claude in <folder> once, accept the trust prompt, then try again.` |
+| The folder is your home folder, which Claude Code never trusts for good | `Claude Code only trusts your home folder for one session at a time. Choose a project folder instead.` |
+| A New session needs the trust panel while it asks about another folder | `Bifrost is already asking if you trust a folder. Answer that first, then try again.` |
 | `claude` exited with an error and wrote a text | `Claude Code reported a problem: <text>` |
 | `claude` exited with an error and wrote nothing | `Claude Code stopped before it finished (code <n>). Try again in a moment.` |
 | The command hit its time limit, was stopped or didn't start | `A Claude Code command failed. Try again in a moment.` |

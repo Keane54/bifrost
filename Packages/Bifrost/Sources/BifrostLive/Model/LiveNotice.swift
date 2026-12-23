@@ -1,7 +1,7 @@
 import BifrostSessions
 
-// The texts and the rules of Settings > Live details, of the warning dot of the side bar and of
-// the Setup dialog (docs/behaviour/live.md, "Settings > Live details"). The rules are pure, so
+// The texts and the rules of Live details in Settings, of the warning dot of the side bar and of
+// the Setup dialog (docs/behaviour/live.md, "Live details in Settings"). The rules are pure, so
 // the tests can check each one.
 
 // The state of Live details for the user. A status that Bifrost has not read yet is loading.
@@ -64,7 +64,7 @@ package enum LiveTexts {
     package static let withoutLive =
         "Without Live details, Bifrost still lists your sessions and shows their boxes from the "
         + "session list, a little later, but with no model, context % or cost. You can turn it on "
-        + "later in Settings > Live details."
+        + "later in Settings > Sessions."
     package static let removeConfirm = ConfirmText(
         title: "Remove Live details",
         body: "Bifrost turns off Live details, removes the plugin and the folder ~/.bifrost/mod, "
@@ -154,7 +154,7 @@ package enum LiveRules {
                 ? ActionRefusal.claudeNotFound.message : LiveTexts.versionNotRead
         }
         return "Claude Code \(found) is older than \(version.minimum), which Bifrost needs. "
-            + "Please update Claude Code."
+            + "Update Claude Code."
     }
 
     // The general notice about the version, also for a failed check. Settings > General shows

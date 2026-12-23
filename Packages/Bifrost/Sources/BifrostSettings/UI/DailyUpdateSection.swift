@@ -1,7 +1,7 @@
-// Settings > Daily update (docs/behaviour/daily-update.md, "Settings > Daily update"): the ticket
-// source and its tools, you on the board, the merged PRs, the times, the days, the model, the
-// format with its examples, the work areas and the open of the panel. The rows come from
-// DailyUpdateRow, so the search finds each row by its label.
+// Settings > Daily update (docs/behaviour/daily-update.md, "Settings > Daily update"): the days and
+// the times, the examples with the format and the model, the repositories (RepositoryRows), the
+// merged PRs, the ticket source with its tools, the work areas and the open of the panel. The rows
+// come from DailyUpdateRow, and the groups they show in from SettingsTable.
 //
 // Each change checks the whole Daily update block first (DailyUpdateRows.reason), so a refused
 // change shows its own reason on its row and saves nothing. A change that passes saves through
@@ -10,10 +10,10 @@
 // The ticket source picker lists the servers of the last read (Find servers). The read starts a
 // short claude run, so only the button starts it. A new server saves with no tools: its
 // proposed read tools wait in the tools list until the user uses them (ToolProposalDraft). The
-// write tools of Ticket edits (Settings > Reviews) belong to the old board too, so they go.
+// write tools of Ticket edits (Settings > Pull requests) belong to the old board too, so they go.
 //
-// When the Daily update does not run (another copy of Bifrost holds it, or the app found no
-// claude), the line at the top of the section says why.
+// When the Daily update doesn't run (another copy of Bifrost holds it, or the app found no agent),
+// the line under the panel's row says why.
 import BifrostDailyUpdate
 import BifrostFoundation
 import BifrostLook
@@ -40,13 +40,21 @@ package struct DailyUpdateLinks {
     package var unavailable: @MainActor () -> String?
     // Open the Daily update panel.
     package var openPanel: @MainActor () -> Void
+    // Let the user pick the folder of a repository, and check that it's one.
+    package var pickRepository: @MainActor () async -> RepositoryPick
+    // What the agent makes of the user's examples. It saves nothing.
+    package var suggestStyle: @MainActor () async -> StyleSuggestion
 
     @MainActor
     package init(
         readInventory: @escaping @MainActor () async -> InventoryRead = { .noClaude },
         unavailable: @escaping @MainActor () -> String? = { nil },
-        openPanel: @escaping @MainActor () -> Void = {}
+        openPanel: @escaping @MainActor () -> Void = {},
+        pickRepository: @escaping @MainActor () async -> RepositoryPick = { .cancelled },
+        suggestStyle: @escaping @MainActor () async -> StyleSuggestion = { .failed("") }
     ) {
+        self.pickRepository = pickRepository
+        self.suggestStyle = suggestStyle
         self.readInventory = readInventory
         self.unavailable = unavailable
         self.openPanel = openPanel
@@ -73,6 +81,14 @@ package final class DailyUpdateSectionState {
     // The examples that the last add or remove of the section gives, while its save runs, or nil.
     // The boxes show this list, so the IDs and the examples always fit.
     package var pendingExamples: [String]?
+    // True while the folder picker is open, and while the agent reads the examples.
+    package var picking = false
+    package var suggesting = false
+    // What the agent suggested for "How you write", which isn't saved, and why it couldn't.
+    package var suggestion: String?
+    package var styleError: String?
+    // What else a new ticket source changed.
+    package var sourceNote: String?
 
     package init() {}
 
@@ -96,20 +112,17 @@ package struct DailyUpdateSection: View {
         self.model = model
     }
 
-    // The rows, in their order.
-    package static let rows = DailyUpdateRow.allCases
-
-    private var state: DailyUpdateSectionState { model.dailyUpdate }
-    private var links: DailyUpdateLinks { model.links.dailyUpdate }
+    var state: DailyUpdateSectionState { model.dailyUpdate }
+    var links: DailyUpdateLinks { model.links.dailyUpdate }
 
     // The Daily update block of now. No block gives the defaults.
     package var daily: DailySettings { model.store.settings.dailyUpdate ?? .defaults }
 
     // MARK: - What the section shows
 
-    // The line at the top: why the Daily update does not run, or nil. nil during a search.
+    // The line under the panel's row: why the Daily update doesn't run, or nil.
     package var notice: String? {
-        model.hits == nil ? links.unavailable() : nil
+        links.unavailable()
     }
 
     // The choices of the ticket source: no source, the saved server when the last read does not
@@ -136,13 +149,13 @@ package struct DailyUpdateSection: View {
     }
 
     package var canAddExample: Bool {
-        daily.format.examples.count < DailySettings.maxExamples
+        daily.allExamples.count < DailySettings.maxAllExamples
     }
 
     // The example boxes: the list that an add or a remove saves now, else the stored list.
     package var exampleItems: [ExampleItem] {
         DailyUpdateRows.exampleItems(
-            state.pendingExamples ?? daily.format.examples, ids: state.exampleIDs)
+            state.pendingExamples ?? daily.allExamples, ids: state.exampleIDs)
     }
 
     package var canAddArea: Bool { daily.areas.count < DailySettings.maxAreas }
@@ -171,7 +184,7 @@ package struct DailyUpdateSection: View {
         guard let name, !name.isEmpty else {
             state.proposal = nil
             guard daily.source.server != nil else { return nil }
-            return commit(.source) { Self.setSource(&$0, DailySource()) }
+            return setSource(DailySource())
         }
         guard name != daily.source.server else { return nil }
         if let server = state.inventory?.server(named: name) {
@@ -184,13 +197,23 @@ package struct DailyUpdateSection: View {
         } else {
             state.proposal = nil
         }
-        return commit(.source) { Self.setSource(&$0, DailySource(server: name)) }
+        return setSource(DailySource(server: name))
     }
 
-    // A new board, with none of the old board's write tools.
-    private static func setSource(_ settings: inout DailySettings, _ source: DailySource) {
-        settings.source = source
-        settings.ticketEdits.tools = [:]
+    // A new board, with none of the old board's write tools. The row says so when there were any.
+    private func setSource(_ source: DailySource) -> Task<Bool, Never>? {
+        let hadTools = !daily.ticketEdits.tools.isEmpty
+        let saving = commit(.source) { settings in
+            settings.source = source
+            settings.ticketEdits.tools = [:]
+        }
+        guard let saving else { return nil }
+        let state = state
+        return Task {
+            let ok = await saving.value
+            if ok { state.sourceNote = hadTools ? DailyUpdateRows.editToolsGone : nil }
+            return ok
+        }
     }
 
     // Tick or untick a tool. While a proposal waits, the tick changes the proposal only. A tool
@@ -237,12 +260,12 @@ package struct DailyUpdateSection: View {
         commit(.model) { $0.model = choice }
     }
 
-    // Add an empty example, with a new box. At most three.
+    // Add an empty example, with a new box. At most 20.
     @discardableResult
     package func addExample() -> Task<Bool, Never>? {
-        state.syncExamples(daily.format.examples)
-        let list = state.pendingExamples ?? daily.format.examples
-        guard let saving = commit(.examples, { $0.format.examples.append("") }) else {
+        state.syncExamples(daily.allExamples)
+        let list = state.pendingExamples ?? daily.allExamples
+        guard let saving = commit(.examples, { $0.allExamples.append("") }) else {
             return nil
         }
         return track(saving, ids: state.exampleIDs + [UUID()], examples: list + [""])
@@ -253,14 +276,14 @@ package struct DailyUpdateSection: View {
     @discardableResult
     package func removeExample(at index: Int) -> Task<Bool, Never>? {
         model.endEditing()
-        state.syncExamples(daily.format.examples)
-        var list = state.pendingExamples ?? daily.format.examples
+        state.syncExamples(daily.allExamples)
+        var list = state.pendingExamples ?? daily.allExamples
         guard list.indices.contains(index), state.exampleIDs.indices.contains(index) else {
             return nil
         }
         let removal = commit(.examples) { settings in
-            if settings.format.examples.indices.contains(index) {
-                settings.format.examples.remove(at: index)
+            if settings.allExamples.indices.contains(index) {
+                settings.allExamples.remove(at: index)
             }
         }
         guard let removal else { return nil }
@@ -300,12 +323,12 @@ package struct DailyUpdateSection: View {
     }
 
     package func saveExample(_ text: String, at index: Int) -> TextSave {
-        guard daily.format.examples.indices.contains(index) else {
+        guard daily.allExamples.indices.contains(index) else {
             return .refused(DailyUpdateRows.examplesReason)
         }
         return textSave { settings in
-            if settings.format.examples.indices.contains(index) {
-                settings.format.examples[index] = text
+            if settings.allExamples.indices.contains(index) {
+                settings.allExamples[index] = text
             }
         }
     }
@@ -316,7 +339,7 @@ package struct DailyUpdateSection: View {
 
     // The ID of a row: the search finds it by its label.
     package func id(_ row: DailyUpdateRow) -> SettingsRowID {
-        SettingsRowID(.dailyUpdate, .found(row.rawValue))
+        SettingsRowID(.dailyUpdate, row.rawValue)
     }
 
     // Check the change on the block of now, then save it on the newest settings. A refused
@@ -355,42 +378,14 @@ package struct DailyUpdateSection: View {
     package var body: some View {
         let style = PanelStyle(model)
         VStack(alignment: .leading, spacing: 0) {
-            if let notice {
-                Text(notice)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, style.points(12))
-                    .padding(.vertical, style.points(6))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(style.edge).frame(height: style.points(1))
-                    }
+            SettingRow(model: model, row: id(.days), label: DailyUpdateRow.days.rawValue) {
+                DayButtons(section: self, style: style)
             }
-            sourceRow(style)
-            toolsRow(style)
-            SettingRow(
-                model: model, row: id(.you), label: DailyUpdateRow.you.rawValue,
-                hint: DailyUpdateRows.youHint
-            ) {
-                DraftField(
-                    model: model, row: id(.you), label: DailyUpdateRow.you.rawValue,
-                    saved: daily.you, width: 220, keepOnRefusal: true, save: saveYou)
-            }
-            CheckRow(
-                model: model, row: id(.mergedPrs), label: DailyUpdateRow.mergedPrs.rawValue,
-                isOn: daily.mergedPrs,
-                set: { settings, on in Self.change(&settings) { $0.mergedPrs = on } })
             timeRow(.draftTime, value: daily.draftTime, hint: nil, deadline: false)
             timeRow(
                 .deadline, value: daily.deadline, hint: DailyUpdateRows.deadlineHint,
                 deadline: true)
-            SettingRow(model: model, row: id(.days), label: DailyUpdateRow.days.rawValue) {
-                DayButtons(section: self, style: style)
-            }
-            SelectRow(
-                model: model, row: id(.model), label: DailyUpdateRow.model.rawValue,
-                value: daily.model,
-                choices: NewSessionRules.modelOptions().map { RowChoice($0.value, $0.label) },
-                choose: { choose(model: $0) })
+            examplesRow(style)
             SettingRow(
                 model: model, row: id(.format), label: DailyUpdateRow.format.rawValue,
                 hint: DailyUpdateRows.formatHint
@@ -399,16 +394,51 @@ package struct DailyUpdateSection: View {
             } detail: {
                 DraftArea(
                     model: model, row: id(.format), saved: daily.format.template, lines: 5,
-                    save: saveTemplate
+                    role: .code, save: saveTemplate
                 )
-                .padding(.horizontal, style.points(12))
+                .pageSides(style)
                 .padding(.bottom, style.points(8))
             }
-            examplesRow(style)
+            SelectRow(
+                model: model, row: id(.model), label: DailyUpdateRow.model.rawValue,
+                value: daily.model,
+                choices: NewSessionRules.modelOptions().map { RowChoice($0.value, $0.label) },
+                choose: { choose(model: $0) })
+            RepositoryRows(section: self, style: style)
+            CheckRow(
+                model: model, row: id(.mergedPrs), label: DailyUpdateRow.mergedPrs.rawValue,
+                isOn: daily.mergedPrs,
+                set: { settings, on in Self.change(&settings) { $0.mergedPrs = on } })
+            sourceRow(style)
+            toolsRow(style)
+            SettingRow(
+                model: model, row: id(.you), label: DailyUpdateRow.you.rawValue,
+                hint: DailyUpdateRows.youHint
+            ) {
+                DraftField(
+                    model: model, row: id(.you), label: DailyUpdateRow.you.rawValue,
+                    saved: daily.you, width: 220, save: saveYou)
+            }
+            SettingRow(
+                model: model, row: id(.doneStates), label: DailyUpdateRow.doneStates.rawValue,
+                hint: DailyUpdateRows.doneStatesHint
+            ) {
+                DraftField(
+                    model: model, row: id(.doneStates), label: DailyUpdateRow.doneStates.rawValue,
+                    saved: daily.doneStates.joined(separator: ", "), width: 220,
+                    save: saveDoneStates)
+            }
             WorkAreaEditor(section: self, style: style)
             SettingRow(model: model, row: id(.panel), label: DailyUpdateRow.panel.rawValue) {
                 Button(DailyUpdateRows.panelButton) { openPanel() }
-                    .buttonStyle(DialogButtonStyle(style: style))
+                    .buttonStyle(SettingsLook.button(style))
+            } detail: {
+                if let notice {
+                    Text(notice).noteText(style, Look.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .pageSides(style)
+                        .padding(.bottom, style.points(8))
+                }
             }
         }
     }
@@ -419,28 +449,25 @@ package struct DailyUpdateSection: View {
         return SettingRow(
             model: model, row: id(.source), label: label, hint: DailyUpdateRows.sourceHint
         ) {
-            Picker(
-                label,
-                selection: Binding(
-                    get: { daily.source.server ?? "" }, set: { choose(server: $0) })
-            ) {
-                ForEach(choices, id: \.name) { choice in
-                    Text(choice.label).tag(choice.name).selectionDisabled(!choice.enabled)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .controlSize(.small)
-            .fixedSize()
+            SettingsMenu(
+                style: style, label: label, value: daily.source.server ?? "",
+                choices: choices.map { RowChoice($0.name, $0.label) },
+                isOff: { name in choices.contains { $0.name == name && !$0.enabled } },
+                choose: { choose(server: $0) }
+            )
             .disabled(state.reading)
             Button(DailyUpdateRows.findServersButton) { Task { await findServers() } }
-                .buttonStyle(DialogButtonStyle(style: style))
+                .buttonStyle(SettingsLook.button(style))
                 .disabled(state.reading)
         } detail: {
             if state.reading {
-                Text(DailyUpdateRows.readingLine)
-                    .foregroundStyle(style.dim)
-                    .padding(.horizontal, style.points(12))
+                Text(DailyUpdateRows.readingLine).noteText(style)
+                    .pageSides(style)
+                    .padding(.bottom, style.points(4))
+            }
+            if let note = state.sourceNote {
+                Text(note).noteText(style, Look.text)
+                    .pageSides(style)
                     .padding(.bottom, style.points(4))
             }
             ErrorLine(model: model, message: state.readError) { state.readError = nil }
@@ -464,7 +491,7 @@ package struct DailyUpdateSection: View {
         ) {
             if proposal != nil {
                 Button(DailyUpdateRows.useToolsButton) { useProposedTools() }
-                    .buttonStyle(DialogButtonStyle(style: style, strong: true))
+                    .buttonStyle(SettingsLook.button(style, main: true))
             }
         } detail: {
             VStack(alignment: .leading, spacing: style.points(4)) {
@@ -478,12 +505,12 @@ package struct DailyUpdateSection: View {
                         .toggleStyle(BifrostCheckboxStyle(metrics: style.metrics))
                         .disabled(tool.write)
                         if let note = tool.note {
-                            Text(note).foregroundStyle(style.dim).lineLimit(1).fixedSize()
+                            Text(note).noteText(style).lineLimit(1).fixedSize()
                         }
                     }
                 }
             }
-            .padding(.horizontal, style.points(12))
+            .pageSides(style)
             .padding(.bottom, toolRows.isEmpty ? 0 : style.points(8))
         }
     }
@@ -493,8 +520,7 @@ package struct DailyUpdateSection: View {
     ) -> some View {
         SettingRow(model: model, row: id(row), label: row.rawValue, hint: hint) {
             DraftField(
-                model: model, row: id(row), label: row.rawValue, saved: value.text, width: 64,
-                keepOnRefusal: true
+                model: model, row: id(row), label: row.rawValue, saved: value.text, width: 64
             ) { text in saveTime(text, deadline: deadline) }
         }
     }
@@ -503,10 +529,10 @@ package struct DailyUpdateSection: View {
         let items = exampleItems
         return SettingRow(
             model: model, row: id(.examples), label: DailyUpdateRow.examples.rawValue,
-            hint: DailyUpdateRows.examplesHint
+            hint: DailyUpdateRows.examplesHint(hasRepos: showsStyle)
         ) {
             Button(DailyUpdateRows.addExampleButton) { addExample() }
-                .buttonStyle(DialogButtonStyle(style: style))
+                .buttonStyle(SettingsLook.button(style))
                 .disabled(!canAddExample)
         } detail: {
             VStack(alignment: .leading, spacing: style.points(6)) {
@@ -517,34 +543,30 @@ package struct DailyUpdateSection: View {
                             saveExample($0, at: item.index)
                         }
                         Button(DailyUpdateRows.removeButton) { removeExample(at: item.index) }
-                            .buttonStyle(DialogButtonStyle(style: style))
+                            .buttonStyle(SettingsLook.button(style))
                     }
                 }
+                if showsStyle { StyleBox(section: self, style: style) }
             }
-            .padding(.horizontal, style.points(12))
-            .padding(.bottom, items.isEmpty ? 0 : style.points(8))
-            .onChange(of: daily.format.examples, initial: true) { _, stored in
+            .pageSides(style)
+            .padding(.bottom, items.isEmpty && !showsStyle ? 0 : style.points(8))
+            .onChange(of: daily.allExamples, initial: true) { _, stored in
                 state.syncExamples(stored)
             }
         }
     }
 }
 
-// The days as buttons from Monday to Sunday. A day that is on has the strong text and the panel
-// colour.
+// The days side by side from Monday to Sunday, with the accent under each day that's on.
 private struct DayButtons: View {
     let section: DailyUpdateSection
     let style: PanelStyle
 
     var body: some View {
         let days = section.daily.days
-        HStack(spacing: style.points(4)) {
-            ForEach(DailyUpdateRows.dayChoices, id: \.day) { choice in
-                let on = days.contains(choice.day)
-                Button(choice.label) { section.toggle(day: choice.day) }
-                    .buttonStyle(DialogButtonStyle(style: style, strong: on))
-                    .background(on ? style.hover : .clear)
-            }
-        }
+        SettingsSegments(
+            style: style,
+            choices: DailyUpdateRows.dayChoices.map { RowChoice($0.day, $0.label) },
+            isOn: days.contains, press: { section.toggle(day: $0) })
     }
 }

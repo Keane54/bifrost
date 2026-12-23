@@ -277,6 +277,12 @@ struct FindingsPlanTests {
                 "Bifrost couldn't load this pull request from GitHub, so the review wasn't sent. "
                     + GitHubError.timedOut.message
             ),
+            (
+                .changed,
+                "This review changed while Bifrost was getting ready to send it, so nothing was "
+                    + "sent. Check it, then send it again."
+            ),
+            (.approveRefused(.changed), FindingsRefusal.changed.message),
             (.refusedByGitHub, "GitHub rejected the review, check the Event log for details."),
             (
                 .unknown,

@@ -1,0 +1,33 @@
+{
+  "name": "rebase-only",
+  "what": "Rebased onto a newer main that changed the same file, and nothing else.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 6,
+  "compare": "replay",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [
+    "a.txt"
+  ],
+  "words": "Since last review, without changes from `main`",
+  "commits": {
+    "head": "a528233897341263c35c07db052ddd8f7af4e029",
+    "main": "2919b0b5b54c9679693332d60ea7f8efd3f597c1",
+    "reviewed": "3a7c5f3e106b557f8e1254fd234df85a3360c79a",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

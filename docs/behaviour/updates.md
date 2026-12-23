@@ -79,9 +79,9 @@ setup is done and no other dialog is showing.
 | Older than the running version | Either | An update: show the releases after the stored version, up to this one. |
 | The running version, or a newer one | Either | Nothing happens, and nothing is stored. |
 
-## Settings > Updates
+## Updates in Settings
 
-The section has five rows, and the search finds each one by its label:
+The updates are a group of five rows in Settings > General, and the search finds each one:
 
 | Row | What it does |
 | --- | --- |

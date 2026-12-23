@@ -31,6 +31,11 @@ private func expectedText(_ refusal: ActionRefusal) -> String {
     case .trust(let dir):
         "Claude Code doesn't trust this folder yet. Run claude in \(dir) once, accept the trust "
             + "prompt, then try again."
+    case .homeFolder:
+        "Claude Code only trusts your home folder for one session at a time. Choose a project "
+            + "folder instead."
+    case .trustOpen:
+        "Bifrost is already asking if you trust a folder. Answer that first, then try again."
     case .claudeReported(let text): "Claude Code reported a problem: \(text)"
     case .claudeExited(let code):
         "Claude Code stopped before it finished (code \(code)). Try again in a moment."
@@ -121,6 +126,7 @@ private let samples: [ActionRefusal] = [
     .noFolder, .noName, .nameTooLong, .nameLines, .nameHidden, .nameFlag, .promptTooLong,
     .promptFlag, .promptIsCommand, .dirMissing, .noGit, .badSessionId, .badPid,
     .notClaudeProcess(pid: 4242), .signalFailed, .noResumeId, .trust(dir: "/p"),
+    .homeFolder, .trustOpen,
     .claudeReported("bad"), .claudeExited(code: 2), .claudeFailed, .claudeNotFound,
     .startGaveNoId, .notStarted(shortId: "abcd1234"), .notResumed, .notEnded,
     .resumeFailed(shortId: nil), .resumeFailed(shortId: "abcd1234"), .unknownSession, .locked,
@@ -139,7 +145,8 @@ private let samples: [ActionRefusal] = [
 // Each case of InputRefusal.
 private let inputRefusals: [InputRefusal] = [
     .empty, .tooLong, .slashLines, .noName, .nameTooLong, .prompt, .notOwned, .noPid, .noSize,
-    .notReady, .endedBeforeReady, .agentView, .chatGone, .attachGone, .oldAttach, .cancelled,
+    .notReady, .endedBeforeReady, .agentView, .chatGone, .attachGone, .oldAttach, .halfSent,
+    .cancelled,
 ]
 
 @Suite("the refusals of the session actions")

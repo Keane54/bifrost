@@ -89,8 +89,8 @@ struct FixedLayoutRulesTests {
 
     @Test func theBoxesStackReviewsUsageAndStatus() {
         let boxes = FixedLayoutRules.boxes(in: rect(1132, 8, 300, 884))
-        #expect(boxes.reviews == rect(1132, 8, 300, 552))
-        #expect(boxes.usage == rect(1132, 568, 300, 158))
+        #expect(boxes.reviews == rect(1132, 8, 300, 482))
+        #expect(boxes.usage == rect(1132, 498, 300, 228))
         #expect(boxes.status == rect(1132, 734, 300, 158))
     }
 
@@ -104,6 +104,11 @@ struct FixedLayoutRulesTests {
         #expect(boxes.usage.y == 8 + 88 + 8)
         #expect(boxes.status.y == boxes.usage.y + boxes.usage.h + 8)
         #expect(boxes.status.y + boxes.status.h <= right.y + right.h)
+        // In the lowest window the status box keeps its full height, and usage takes the rest.
+        let low = FixedLayoutRules.boxes(in: rect(1132, 8, 300, 484))
+        #expect(low.reviews == rect(1132, 8, 300, 88))
+        #expect(low.usage == rect(1132, 104, 300, 222))
+        #expect(low.status == rect(1132, 334, 300, 158))
         // Even a column with no room keeps each box's title bar.
         let tiny = FixedLayoutRules.boxes(in: rect(0, 0, 300, 50))
         #expect(tiny.usage.h == Geometry.titleHeight)

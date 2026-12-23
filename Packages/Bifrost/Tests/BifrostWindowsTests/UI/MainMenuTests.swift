@@ -58,7 +58,9 @@ private func expectedSelector(_ action: MenuItemModel.Action) -> String {
     case .selectAll: "selectAll:"
     case .minimize: "performMiniaturize:"
     case .zoomWindow: "performZoom:"
-    case .checkForUpdates, .mode, .toggleFullScreen, .zoom, .closePanel: "runMenuItem:"
+    case .checkForUpdates, .settings, .mode, .toggleFullScreen, .zoom, .closePanel, .review,
+        .openReviewWindow, .help:
+        "runMenuItem:"
     }
 }
 
@@ -228,7 +230,7 @@ struct MainMenuTests {
                 }
             }
         }
-        #expect(custom.count == 8)
+        #expect(custom.count == 15)
         // Each Bifrost item gives its action to the target.
         for (item, _) in custom {
             let run = #selector((any MainMenuTarget).runMenuItem(_:))
@@ -289,9 +291,9 @@ struct MainMenuTests {
 
     // AppKit gives a key equivalent to the main menu before the key filter. So no item of the
     // main menu may use the key of a Bifrost binding, except the two menu slots (Close Panel and
-    // Fullscreen), which have the key of their own slot (the section "How state flows" of the
-    // architecture design). The test reads NSApp.mainMenu after one run-loop turn, with the items
-    // that AppKit adds.
+    // Fullscreen) and Settings, which have the key of their own slot (the section "How state
+    // flows" of the architecture design). The test reads NSApp.mainMenu after one run-loop turn,
+    // with the items that AppKit adds.
     @Test func noMenuItemUsesTheKeyOfABindingExceptTheTwoMenuSlots() throws {
         var random = SeededGenerator(state: 0x0006_5EED)
         var maps = [KeyMap.defaults]
@@ -320,6 +322,8 @@ struct MainMenuTests {
                 case .toggleFullScreen?:
                     slotKeys += 1
                     #expect(text == keys[.toggleFullscreen].chord?.description)
+                case .settings?:
+                    #expect(text == keys[.settings].chord?.description)
                 default:
                     #expect(!active.contains(text), "\(item.title) has \(text)")
                 }

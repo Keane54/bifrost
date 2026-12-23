@@ -54,7 +54,7 @@ package enum MergedPRsError: Error, Sendable, Equatable {
 
     package var message: String {
         switch self {
-        case .notStarted: "GitHub CLI (gh) isn't installed, or Bifrost couldn't start it."
+        case .notStarted: "Bifrost can't find GitHub CLI (gh), or couldn't start it."
         case .timedOut: "GitHub CLI (gh) took too long to answer."
         case .failed(let line?): "GitHub CLI (gh) said: \(line)"
         case .failed(nil): "GitHub CLI (gh) stopped with an error."

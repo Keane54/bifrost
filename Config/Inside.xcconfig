@@ -1,0 +1,14 @@
+// Bifrost Inside: the Debug app under another name, to try on your real pull requests next to the
+// Bifrost you use (scripts/inside.sh). xcodebuild gives these to every target, the packages too, so
+// only settings that mean the same in all of them belong here.
+BIFROST_DEV_NAME = Inside
+// This is what makes the app read-only and gives it a folder of its own (AppIdentity.isInside).
+BIFROST_DEV_ID = inside.native-dev
+BIFROST_DEV_SCHEME = bifrost-inside
+BIFROST_APP_ICON = AppIconInside
+EXCLUDED_SOURCE_FILE_NAMES = AppIcon.icns AppIconDev.icns AppIconTrial.icns
+// Without this a long diff would feel slower than it is in the released app.
+SWIFT_OPTIMIZATION_LEVEL = -O
+// Xcode drops the hardened runtime from an ad hoc Debug build by itself, but not from an optimised
+// one, and with it macOS won't let the app load Sparkle, as neither has a team ID.
+ENABLE_HARDENED_RUNTIME = NO

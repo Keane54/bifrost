@@ -1,9 +1,11 @@
 // The check of a trust run (docs/behaviour/pty.md, "The trust run"). A trust run is the second
-// checked form of a PTY spawn, as CheckedAttach is the first: it runs claude with no arguments in
+// checked form of a PTY spawn, as CheckedAttach is the first: it runs claude with no prompt in
 // one folder, so that the user can answer the workspace trust prompt of Claude Code there. Only
 // the check makes a CheckedTrustRun, and PTYManager.openTrust takes only this value, so each trust
-// run goes through the check. The forbidden rule trust-run lets only BifrostReviews and the tests
-// call the check, so no other part of the app can start claude in a folder of its choice.
+// run goes through a check. There are two: a folder below the review clones, for Reviews, and the
+// folder of a New session that claude --bg just refused. The forbidden rule trust-run lets only
+// BifrostReviews and the tests call the first, and only StartTrust.swift the second, so no other
+// part of the app can start claude in a folder of its choice.
 import BifrostFoundation
 import Darwin
 import Foundation
@@ -32,6 +34,16 @@ package enum TrustRuns {
             let prefix = realRoot.hasSuffix("/") ? realRoot : realRoot + "/"
             guard realFolder.hasPrefix(prefix), realFolder.count > prefix.count else { return nil }
             return CheckedTrustRun(folder: realFolder)
+        }
+    }
+
+    // A run for exactly the folder of a New session that claude --bg refused for trust. Only
+    // SessionActions makes a RefusedFolder, so no caller can choose the folder. The run gets the
+    // real path, and a folder that's gone since the refusal gives nil.
+    @concurrent package static func check(refused: RefusedFolder) async -> CheckedTrustRun? {
+        await BlockingExecutor.run { () -> CheckedTrustRun? in
+            guard let real = RealPath.of(refused.path), isFolder(real) else { return nil }
+            return CheckedTrustRun(folder: real)
         }
     }
 

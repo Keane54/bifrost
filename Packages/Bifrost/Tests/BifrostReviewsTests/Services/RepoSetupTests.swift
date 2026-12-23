@@ -85,20 +85,44 @@ private func repo(_ text: String) throws -> RepoName { try #require(RepoName(tex
 @MainActor
 @Suite("the set-up of the review clones", .serialized, .testTimeLimit, .tags(.realProcess))
 struct RepoSetupTests {
-    // The first turn-on clones each repository of the open PRs and requests that is not
-    // ignored, one at a time, then lists the ones that need trust with the count of their PRs.
-    // It sends no notification, and it records the end of the set-up.
+    // Reading what's in a poll makes no clone, and neither does one of your PRs while no round can
+    // start by itself. A clone that somebody's click made still has its trust read. The set-up is
+    // still to come, so turning the automatic rounds on later sends no pile of notifications.
+    @Test func nothingIsClonedForARepositoryNobodyOpened() async throws {
+        let f = try await SetupFixture()
+        let (a, b) = (try repo("owner-a/repo-a"), try repo("owner-b/repo-b"))
+        for name in [a, b] { try await f.repos.source(name) }
+        let answer = R.answer(
+            toReview: [try R.pull("owner-a/repo-a#1")], mine: [try R.pull("owner-b/repo-b#2")])
+        await f.setup.run(for: answer, ignoring: [], startsAlone: false)
+        #expect(f.counter.clones == 0 && f.setup.needsTrust.isEmpty)
+        try await f.repos.store.ensureClone(a)
+        await f.setup.run(for: answer, ignoring: [], startsAlone: false)
+        #expect(f.counter.clones == 1 && f.setup.needsTrust == [a: 1])
+        #expect(f.notices.values.isEmpty && f.store.state.setUpAt == nil)
+        await f.setup.run(for: answer, ignoring: [], startsAlone: true)
+        #expect(f.counter.clones == 2 && f.setup.needsTrust == [a: 1, b: 1])
+        #expect(f.notices.values.isEmpty && f.store.state.setUpAt == SetupFixture.time)
+        await f.end()
+    }
+
+    // The set-up clones each repository of your open PRs that is not ignored, one at a time, then
+    // lists the ones that need trust with the count of their PRs. It sends no notification, and
+    // it records its end.
     @Test func theFirstTurnOnClonesOneAtATimeAndSendsNoNotification() async throws {
         let f = try await SetupFixture()
         let (a, b) = (try repo("owner-a/repo-a"), try repo("owner-b/repo-b"))
         let c = try repo("owner-c/repo-c")
         for name in [a, b, c] { try await f.repos.source(name) }
         let answer = R.answer(
-            toReview: [try R.pull("owner-a/repo-a#1"), try R.pull("owner-c/repo-c#3")],
-            mine: [try R.pull("owner-b/repo-b#2"), try R.pull("owner-a/repo-a#4")])
+            toReview: [try R.pull("owner-a/repo-a#1")],
+            mine: [
+                try R.pull("owner-b/repo-b#2"), try R.pull("owner-a/repo-a#4"),
+                try R.pull("owner-c/repo-c#3"),
+            ])
         let ignored = try #require(IgnoreEntry("owner-c/*"))
         #expect(f.store.state.setUpAt == nil)
-        await f.setup.run(for: answer, ignoring: [ignored])
+        await f.setup.run(for: answer, ignoring: [ignored], startsAlone: true)
         #expect(await f.repos.store.hasClone(a))
         #expect(await f.repos.store.hasClone(b))
         #expect(!(await f.repos.store.hasClone(c)))
@@ -111,7 +135,7 @@ struct RepoSetupTests {
         #expect(f.store.state.setUpAt == SetupFixture.time)
         #expect(f.store.state.repos.isEmpty)
         // A second poll clones nothing more and sends no notification.
-        await f.setup.run(for: answer, ignoring: [ignored])
+        await f.setup.run(for: answer, ignoring: [ignored], startsAlone: true)
         #expect(f.counter.clones == 2)
         #expect(f.notices.values.isEmpty)
         await f.end()
@@ -124,16 +148,16 @@ struct RepoSetupTests {
         let f = try await SetupFixture()
         let (a, b) = (try repo("owner-a/repo-a"), try repo("owner-b/repo-b"))
         for name in [a, b] { try await f.repos.source(name) }
-        let first = R.answer(toReview: [try R.pull("owner-a/repo-a#1")])
-        await f.setup.run(for: first, ignoring: [])
+        let first = R.answer(mine: [try R.pull("owner-a/repo-a#1")])
+        await f.setup.run(for: first, ignoring: [], startsAlone: true)
         #expect(f.notices.values.isEmpty)
         let later = R.answer(
-            toReview: [try R.pull("owner-a/repo-a#1")], mine: [try R.pull("owner-b/repo-b#2")])
-        await f.setup.run(for: later, ignoring: [])
+            mine: [try R.pull("owner-a/repo-a#1"), try R.pull("owner-b/repo-b#2")])
+        await f.setup.run(for: later, ignoring: [], startsAlone: true)
         #expect(f.notices.values == [.trustNeeded(b)])
         #expect(f.store.state.repos[b]?.trustNotifiedAt == SetupFixture.time)
         #expect(f.store.state.repos[a] == nil)
-        await f.setup.run(for: later, ignoring: [])
+        await f.setup.run(for: later, ignoring: [], startsAlone: true)
         #expect(f.notices.values == [.trustNeeded(b)])
         #expect(f.setup.needsTrust == [a: 1, b: 1])
         // The user trusts the clone: the list drops it, and the waiting work may start.
@@ -144,13 +168,13 @@ struct RepoSetupTests {
         f.setup.trusted(b)
         #expect(f.setup.needsTrust == [a: 1])
         #expect(started.values == [b])
-        await f.setup.run(for: later, ignoring: [])
+        await f.setup.run(for: later, ignoring: [], startsAlone: true)
         #expect(f.setup.needsTrust == [a: 1])
         #expect(f.notices.values == [.trustNeeded(b)])
         #expect(started.values == [b])
         // A trust that the next poll finds (no trust step of the panel) starts the work too.
         try f.trust([a, b])
-        await f.setup.run(for: later, ignoring: [])
+        await f.setup.run(for: later, ignoring: [], startsAlone: true)
         #expect(f.setup.needsTrust.isEmpty)
         #expect(started.values == [b, a])
         await f.end()
@@ -165,12 +189,13 @@ struct RepoSetupTests {
         try await f.repos.source(b)
         await ended(f.store.close())
         let answer = R.answer(mine: [try R.pull("owner-b/repo-b#2")])
-        await f.setup.run(for: answer, ignoring: [])
+        await f.setup.run(for: answer, ignoring: [], startsAlone: true)
         #expect(f.setup.needsTrust == [b: 1])
         #expect(f.notices.values.isEmpty)
         f.setup.stop()
         let clones = f.counter.clones
-        await f.setup.run(for: R.answer(mine: [try R.pull("owner-c/repo-c#3")]), ignoring: [])
+        let next = R.answer(mine: [try R.pull("owner-c/repo-c#3")])
+        await f.setup.run(for: next, ignoring: [], startsAlone: true)
         #expect(f.counter.clones == clones)
         #expect(f.notices.values.isEmpty)
         f.repos.folder.remove()
@@ -189,7 +214,7 @@ struct RepoSetupTests {
             try R.pull("owner-a/repo-a#1"), try R.pull("owner-b/repo-b#2"),
             try R.pull("owner-c/repo-c#3"),
         ])
-        await f.setup.run(for: answer, ignoring: [])
+        await f.setup.run(for: answer, ignoring: [], startsAlone: true)
         #expect(f.repos.store.failedRecently(a))
         #expect(!(await f.repos.store.hasClone(a)))
         #expect(await f.repos.store.hasClone(b))
@@ -212,7 +237,7 @@ struct RepoSetupTests {
         #expect(claude[a] == .queued)
         // The next poll in the hour does not try the failed clone again.
         let clones = f.counter.clones
-        await f.setup.run(for: answer, ignoring: [])
+        await f.setup.run(for: answer, ignoring: [], startsAlone: true)
         #expect(f.counter.clones == clones)
         await f.end()
     }

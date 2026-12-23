@@ -1,6 +1,7 @@
 import BifrostFoundation
 import BifrostLayout
 import BifrostModuleHostCore
+import BifrostSessions
 import Foundation
 import Observation
 
@@ -1134,10 +1135,16 @@ package final class ModuleHub {
         updateWatch()
     }
 
+    private func note(_ incompatibility: Incompatibility) {
+        core?.links.records.record(incompatibility.record(.fitting(incompatibility.id)))
+    }
+
     // Writes the Event log's line for a module this build can't run, which the refusal's own text
     // leaves out, and gives the refusal back.
     func logged(_ refusal: LoadRefusal) -> LoadRefusal {
-        if case .needsNewerBifrost(let incompatibility) = refusal { log(incompatibility.logLine) }
+        if case .needsNewerBifrost(let incompatibility) = refusal {
+            note(incompatibility)
+        }
         return refusal
     }
 
@@ -1164,7 +1171,7 @@ package final class ModuleHub {
         self.store = store
         storeOpen = true
         for case .incompatible(let incompatibility) in store.held.map(\.why) {
-            log(incompatibility.logLine)
+            note(incompatibility)
         }
         refreshList()
         for session in sessions.values.sorted(by: { $0.id < $1.id }) { startIfIdle(session) }

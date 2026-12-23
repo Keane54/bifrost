@@ -84,8 +84,9 @@ export type BifrostDataCalls = {
   /** Your plan usage, or null until Bifrost has read any. */
   readonly usage: () => Promise<Usage | null>
   /**
-   * A row for each service Bifrost checks, with its incidents, as the Service status panel last saw
-   * them.
+   * A row for each service Bifrost checks, with its incidents, from a check of the last minute,
+   * which the call waits for when there isn't one. A service that didn't answer has the level
+   * unknown.
    */
   readonly serviceStatus: () => Promise<ServiceStatus[]>
 }

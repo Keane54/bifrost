@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 
 // Reads Slack for the modules that ask, within Slack's limits, and holds what it read in memory
@@ -127,10 +128,6 @@ package actor SlackReader {
     static let failedLineEvery = Duration.seconds(60)
     static let listWait = Duration.seconds(30)
 
-    static func failedLine(_ method: SlackMethod, _ problem: SlackProblem) -> String {
-        "Slack: \(method.rawValue) failed (\(problem.code))."
-    }
-
     static func waitingLine(_ method: SlackMethod, _ wait: Duration) -> String {
         let (seconds, rest) = wait.components
         let whole = seconds + (rest > 0 ? 1 : 0)
@@ -232,6 +229,7 @@ package actor SlackReader {
     private let web: any SlackWeb
     private let now: @Sendable () -> Date
     private let log: @Sendable (String) -> Void
+    private let records: LogWriter
     // How far the clock has come since the reader was made, and a sleep until the clock gets
     // that far. Every wait is to a time worked out once, so a clock that moves on between working
     // it out and starting the sleep can't push it later.
@@ -288,12 +286,14 @@ package actor SlackReader {
     package init(
         tokens: any SlackTokenSource, web: any SlackWeb, clock: any Clock<Duration>,
         now: @escaping @Sendable () -> Date, log: @escaping @Sendable (String) -> Void,
-        threadsKept: Int = SlackReader.threadsKept, usersKept: Int = SlackReader.usersKept
+        records: LogWriter = .none, threadsKept: Int = SlackReader.threadsKept,
+        usersKept: Int = SlackReader.usersKept
     ) {
         self.tokens = tokens
         self.web = web
         self.now = now
         self.log = log
+        self.records = records
         self.threadsKept = threadsKept
         self.usersKept = usersKept
         let timing = Self.timing(clock)
@@ -814,6 +814,7 @@ package actor SlackReader {
                 failed(fetch, problem)
             }
         case .success(let data):
+            records.laterWorked(.slack(fetch.method))
             took(fetch, data)
         }
     }
@@ -1192,7 +1193,10 @@ package actor SlackReader {
         let at = elapsed()
         if let last = lastFailed[key], at - last < Self.failedLineEvery { return }
         lastFailed[key] = at
-        log(Self.failedLine(method, problem))
+        records.later(
+            problem.record(
+                .slack(method), "Bifrost couldn't read Slack.",
+                next: "Bifrost tries again when a module asks."))
     }
 
     // How long to wait before trying a fetch again, for an answer that said to slow down, from 1 s

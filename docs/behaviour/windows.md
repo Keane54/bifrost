@@ -23,7 +23,7 @@ that a panel opens again where the user left it.
 - All sizes are in layout units, and every result is a whole number. One unit is
   `interfaceScale / 100` points, so the Interface scale setting zooms the whole canvas. A value
   rounds with `rounded()`, so a half goes away from zero (row W17).
-- There are 18 kinds of panel, each with a default size, for example 720 x 480 for a chat, 760 x
+- There are 17 kinds of panel, each with a default size, for example 720 x 480 for a chat, 760 x
   360 for the Overview and 720 x 540 for Settings. A panel ID is the name of its kind, or for some
   kinds the name with a part after it: `overview:<1 to 99>`, `overview-settings:<1 to 99>`,
   `chat:<session ID>`, `show-info:<session ID>` or `module:<module ID>:<panel ID>`. The case of the
@@ -188,11 +188,11 @@ that no part does.
 
 ## The fixed layout
 
-The window has a second view mode beside Panels. Fixed arranges everything in three set columns,
-for people who find a canvas of free frames too much at once. You pick it in Settings > General >
-Layout, and the choice is saved in ui-state.json, so Bifrost starts straight into it with no
-flash of the panels first. The columns use the same square look as the panels, with the same
-borders, title bars, fonts and transparency.
+The window has a second view mode beside Panels. Fixed arranges everything in three set columns, for
+people who find a canvas of free frames too much at once. You pick it in Settings > Appearance >
+Layout, and the choice is saved in ui-state.json, so Bifrost starts straight into it with no flash
+of the panels first. The columns use the same square look as the panels, with the same borders,
+title bars, fonts and transparency.
 
 - The left column lists the sessions. New session sits at the top and a Settings button at the
   bottom, with the same warning dot as the side bar's. The sessions come in groups, so the ones
@@ -204,16 +204,17 @@ borders, title bars, fonts and transparency.
   doesn't flash up at the start. A problem with the list, or a missing claude, shows the same
   line the Overview does.
 - The middle column shows the chat of the picked session. Its header has the context bar and
-  percent, Open in terminal, Hand over, a ••• menu with the other row actions, and the toggle
-  for the right column. The header always shows, with only the toggle when nothing's picked or a
-  tab is in front, so the right column can always come back. A parked or external session shows
-  its note in place of a terminal, as it does in a panel. With nothing picked it says "Pick a
-  session to see its chat." Only the picked chat is attached at a time, so picking a session,
-  even the one already picked, moves the keyboard focus to it. In the ••• menu the picked chat
-  counts as the open one. Anything that closes the picked chat, such as Close window, Stop or a
-  failed Take control, clears the pick, so the middle goes back to "Pick a session to see its
-  chat."
-- Settings, Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance,
+  percent, Open in terminal, Hand over, a ••• menu with the other row actions, and the toggle for
+  the right column. The header always shows, with only the toggle when nothing's picked or a tab is
+  in front, so the right column can always come back. While the column is hidden and extra credits
+  were used recently, the toggle has the amber dot and the tooltip that the Usage HUD's button has
+  in the side bar. A parked or external session shows its note in place of a terminal, as it does in
+  a panel. With nothing picked it says "Pick a session to see its chat." Only the picked chat is
+  attached at a time, so picking a session, even the one already picked, moves the keyboard focus to
+  it. In the ••• menu the picked chat counts as the open one. Anything that closes the picked chat,
+  such as Close window, Stop or a failed Take control, clears the pick, so the middle goes back to
+  "Pick a session to see its chat."
+- Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance,
   Heimdall's approval panel and every module panel open as tabs in the middle, after the Chat tab.
   Esc and the Settings key open Settings there and Esc closes it again, and Close Panel (Cmd+W)
   closes the front tab. The Overview, its settings and the Watchlist don't open in Fixed, and Send
@@ -229,7 +230,7 @@ borders, title bars, fonts and transparency.
   tab would otherwise have nowhere to show (user decision, 2026-12-07). They never move into a
   menu, as Fixed has no Panel menu, so on a narrow middle the tabs shrink first. A press runs the
   action of the module drawn there, and nothing when another tab has come to the front since. With
-  Settings or the Chat tab in front the end of the strip is empty. A module tab behind another
+  another panel or the Chat tab in front the end of the strip is empty. A module tab behind another
   leaves the window, so its module stops sending its screen, and it draws again from Heimdall's
   copy of its tree when its tab comes back. When the hub closes a module's panel, after Developer
   mode goes off, a Remove or a manifest that drops the panel, its tab closes too.
@@ -243,15 +244,15 @@ header brings it back, with the chat narrowing to make room, until you next togg
 column never folds. A fold you make yourself is saved and holds at any width, so a hidden column
 stays hidden when you widen the window. The window's minimum stays 800 x 500.
 
-Switching leaves the panel layout as it was. Panel positions, saved layouts and modules stay as
-they were, and Panels brings everything back, with the open chats attached again. A few session
-actions in Fixed still reach the hidden panels, as they would in Panels: Stop and Delete close a
-chat's frame, and Hand over moves the frame to the new session. Leaving Fixed brings each tab in
-the middle back as a panel, with whatever it held, such as a review draft that isn't sent yet or
-a module that's running, and the tab that was in front ends up on top, so switching from Settings
-keeps Settings open. Settings on top of the panels likewise opens in the middle when you switch to
-Fixed. The Overview, the Selected Item and the panel keys for rows, stacks and the Overview do
-nothing in Fixed.
+Switching leaves the panel layout as it was. Panel positions, saved layouts and modules stay as they
+were, and Panels brings everything back, with the open chats attached again. A few session actions
+in Fixed still reach the hidden panels, as they would in Panels: Stop and Delete close a chat's
+frame, and Hand over moves the frame to the new session. Leaving Fixed brings each tab in the middle
+back as a panel, with whatever it held, such as a review draft that isn't sent yet or a module
+that's running, and the tab that was in front ends up on top. Settings has a window of its own, so
+it stays as it is in both directions. The Overview, the Selected Item and the panel keys for stacks
+and the Overview do nothing in Fixed. Of the row keys, only Select row 1 to 9 work there: they pick
+a session of the sessions column, counted from the top.
 
 ## The Overviews and the dialog history in the UI state
 

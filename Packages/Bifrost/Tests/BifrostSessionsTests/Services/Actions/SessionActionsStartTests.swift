@@ -25,7 +25,12 @@ private let startedOutput = ExecResult(
     stderr: "Starting background service\u{2026}")
 private let trustText =
     "Workspace not trusted. Run `claude` in /p once and accept the trust prompt, then retry."
-private let settings = #"{"statusLine":{"type":"command","command":"true"}}"#
+// What claude --bg 2.1.356 says about the home folder.
+private let homeTrustText =
+    "Workspace not trusted. The home directory is trusted one session at a time \u{2014} start "
+    + "this from an interactive terminal there, or from a project directory."
+private let settings =
+    #"{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}"#
 
 private func short(_ id: String) -> ShortID? { ShortID(id.prefix(8)) }
 
@@ -226,6 +231,24 @@ struct SessionActionsStartTests {
         #expect(await c.run(.create(spec())) == .failure(.trust(dir: "/p")))
         #expect(c.deps.clock.sleeperCount == 4)
         #expect(await c.started() == [])
+    }
+
+    // The caller of New session gets the folder that claude refused, so it can ask for its trust.
+    // The home folder gives no folder and its own text, because no trust helps there.
+    @Test func aTrustRefusalGivesItsFolderButNotForTheHomeFolder() async {
+        let c = await CommandHarness()
+        let refused = RefusedFolder(path: "/p")
+        for (text, refusal, step) in [
+            (trustText, ActionRefusal.trust(dir: "/p"), [StartStep.refused(refused)]),
+            (homeTrustText, .homeFolder, []),
+        ] {
+            c.calls.answerClaude { _ in ExecResult(.exited(1), stderr: text) }
+            let steps = Recorder<StartStep>()
+            await #expect(throws: refusal) {
+                try await c.actions.newSession(spec()) { steps.record($0) }
+            }
+            #expect(steps.values == [.accepted] + step)
+        }
     }
 
     @Test func aMissingFolderOrAWorktreeOutsideGitIsRefusedBeforeClaude() async {
@@ -529,7 +552,7 @@ struct SessionActionsStartTests {
         let job = c.start(.resumeAll)
         await c.waitForSleepers(1)
         await c.deps.poll()
-        #expect(await c.result(of: job) == .success(.resumedAll(ResumeAllResult(resumed: 1))))
+        #expect(await c.result(of: job) == .success(.resumedAll(ResumeAllResult(resumed: [s3]))))
         #expect(c.calls.claudeRuns == [["--bg", "--resume", s1]])
     }
 
@@ -586,7 +609,8 @@ struct SessionActionsStartTests {
         await c.waitForSleepers(2)
         await c.deps.show(
             [running(s3, name: "c"), running(s1), running(s4, cwd: "/q")], until: runs(s1))
-        #expect(await c.result(of: job) == .success(.resumedAll(ResumeAllResult(resumed: 2))))
+        let all = ResumeAllResult(resumed: [s4, s1])
+        #expect(await c.result(of: job) == .success(.resumedAll(all)))
         #expect(
             c.calls.all == [
                 .folderRead("/q"), claude(["--bg", "--resume", s4], in: "/q"),
@@ -607,7 +631,8 @@ struct SessionActionsStartTests {
         #expect(await c.started() == [s4])
         #expect(!c.anyEnded)
         await c.deps.show([running(s3), running(s4)], until: runs(s3))
-        #expect(await c.result(of: job) == .success(.resumedAll(ResumeAllResult(resumed: 2))))
+        let all = ResumeAllResult(resumed: [s3, s4])
+        #expect(await c.result(of: job) == .success(.resumedAll(all)))
         #expect(await c.started() == [s3, s4])
     }
 
@@ -637,7 +662,7 @@ struct SessionActionsStartTests {
         ]
         #expect(
             await c.result(of: job)
-                == .success(.resumedAll(ResumeAllResult(resumed: 1, failed: failed))))
+                == .success(.resumedAll(ResumeAllResult(resumed: [s4], failed: failed))))
         #expect(
             c.deps.log.values
                 == failed.map { .sessionCommandFailed(.resumeAll, session: $0.sessionId, $0.error) }
@@ -662,7 +687,7 @@ struct SessionActionsStartTests {
         let failed = [ResumeFailure(sessionId: s1, name: "a1", error: .notParked)]
         #expect(
             await c.result(of: job)
-                == .success(.resumedAll(ResumeAllResult(resumed: 1, failed: failed))))
+                == .success(.resumedAll(ResumeAllResult(resumed: [s2], failed: failed))))
         #expect(c.calls.claudeRuns.count == 1)
     }
 
@@ -693,7 +718,8 @@ struct SessionActionsStartTests {
         gate.openAll()
         await c.waitForSleepers(2)
         await c.deps.show([running(s1), running(s2)]) { runs(s1)($0) && runs(s2)($0) }
-        #expect(await c.result(of: job) == .success(.resumedAll(ResumeAllResult(resumed: 2))))
+        let all = ResumeAllResult(resumed: [s2, s1])
+        #expect(await c.result(of: job) == .success(.resumedAll(all)))
         #expect(!c.actions.resumeAllRunning)
         #expect(!c.actions.isRunning(s1) && !c.actions.isRunning(s2))
         #expect(await c.runStop(s1) == .success(.done))
@@ -716,7 +742,7 @@ struct SessionActionsStartTests {
         let failed = [ResumeFailure(sessionId: s1, name: "a1", error: .locked)]
         #expect(
             await c.result(of: all)
-                == .success(.resumedAll(ResumeAllResult(resumed: 1, failed: failed))))
+                == .success(.resumedAll(ResumeAllResult(resumed: [s2], failed: failed))))
         #expect(c.calls.claudeRuns == [["--bg", "--resume", s1], ["--bg", "--resume", s2]])
     }
 
@@ -788,7 +814,7 @@ struct SessionActionsStartTests {
         #expect(await c.result(of: stop) == .success(.done))
         c.deps.lists.active = [running(s1), running(s2), running(newId)]
         await c.deps.poll()
-        #expect(await c.result(of: resume) == .success(.resumedAll(ResumeAllResult(resumed: 1))))
+        #expect(await c.result(of: resume) == .success(.resumedAll(ResumeAllResult(resumed: [s2]))))
         #expect(await c.result(of: create) == .success(.created(sessionId: newId)))
         #expect(!c.actions.isCreating)
     }
@@ -1017,7 +1043,7 @@ struct SessionActionsStartTests {
         #expect(c.deps.lists.activeCalls == reads + 1)
         #expect(c.calls.all == [.folderRead("/p"), claude(["--bg", "--resume", s1])])
         await c.deps.show([running(s1, pid: 5151)], until: runs(s1))
-        #expect(await c.result(of: job) == .success(.resumedAll(ResumeAllResult(resumed: 1))))
+        #expect(await c.result(of: job) == .success(.resumedAll(ResumeAllResult(resumed: [s1]))))
     }
 
     // The check lists the row: the session starts, with no pid and no status yet, so its row stays

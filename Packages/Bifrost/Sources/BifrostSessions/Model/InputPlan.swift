@@ -36,6 +36,8 @@ public enum InputRefusal: Error, Sendable, Equatable {
     case notOwned, noPid
     // The attach of the job.
     case noSize, notReady, endedBeforeReady, agentView, chatGone, attachGone, oldAttach
+    // The text is in the prompt of the session, but its CR didn't go.
+    case halfSent
     // An Interrupt cancelled the send before its first write.
     case cancelled
 
@@ -61,6 +63,9 @@ public enum InputRefusal: Error, Sendable, Equatable {
         case .oldAttach:
             "The chat window shows an old connection to the session. Close the window and open "
                 + "it again."
+        case .halfSent:
+            "Your text is typed in the chat but wasn't sent. Send or clear it there first, or it "
+                + "goes twice."
         case .cancelled: "Interrupt stopped the send before it went."
         }
     }

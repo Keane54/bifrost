@@ -9,12 +9,13 @@ import Testing
 private typealias R = Rows
 
 private let ciFailingTip =
-    "CI is failing on this pull request, so Bifrost won't review or approve it. It can be "
-    + "reviewed again when CI passes."
+    "Checks failed on this pull request, so Bifrost won't review or approve it. It can be reviewed "
+    + "again when they pass."
 private let ciRunningTip =
-    "CI is still running. Claude can review now, but you can approve only when it has passed."
+    "The checks are still running. The agent can review now, but you can approve only when they've "
+        + "passed."
 
-// The one To review row of the PR, with a state that saw its request after the turn-on.
+// The one For review row of the PR, with a state that saw its request after the turn-on.
 private func row(
     _ pr: PullRequest, _ change: (inout ReviewsState) throws -> Void = { _ in }
 ) throws -> ReviewRow {
@@ -60,7 +61,28 @@ struct RowTextTests {
         #expect(RowText.age(.seconds(3600)) == "1h ago")
         #expect(RowText.age(.seconds(86_399)) == "23h ago")
         #expect(RowText.age(.seconds(86_400 * 3 + 5)) == "3d ago")
+        // A row keeps room for the longest age.
+        #expect(RowText.longestAge(in: "3d ago") == "just now")
+        #expect(RowText.longestAge(in: "reviewed 59m ago") == "reviewed just now")
+        #expect(RowText.longestAge(in: "+12 \u{2212}3") == "+12 \u{2212}3")
         #expect(RowText.size(additions: 12, deletions: 3) == "+12 \u{2212}3")
+        #expect(RowText.size(additions: 12, deletions: 0) == "+12")
+        #expect(RowText.size(additions: 0, deletions: 3) == "\u{2212}3")
+        #expect(RowText.size(additions: 0, deletions: 0).isEmpty)
+    }
+
+    // Only a size gets colours, and never an author or an age.
+    @Test func aSizeHasTwoParts() throws {
+        func parts(_ note: String) throws -> [String?] {
+            let parts = try #require(RowText.sizeParts(note))
+            return [parts.added.map(String.init), parts.removed.map(String.init)]
+        }
+        #expect(try parts("+12 \u{2212}3") == ["+12", "\u{2212}3"])
+        #expect(try parts("+12") == ["+12", nil])
+        #expect(try parts("\u{2212}3") == [nil, "\u{2212}3"])
+        for other in ["", "user-a", "2h ago", "+12 files", "12"] {
+            #expect(RowText.sizeParts(other) == nil)
+        }
     }
 
     @Test func theTextOfEachToReviewState() {
@@ -72,9 +94,9 @@ struct RowTextTests {
         #expect(text(.waitingForYou) == "Waiting for you")
         #expect(text(.reviewing) == "Reviewing")
         #expect(text(.queued) == "Queued")
-        #expect(text(.paused(until: R.at(41.5))) == "Paused 42m")
-        #expect(text(.paused(until: R.at(0.1))) == "Paused 1m")
-        #expect(text(.paused(until: R.at(-3))) == "Paused 1m")
+        #expect(text(.paused(until: R.at(41.5))) == "Snoozed 42m")
+        #expect(text(.paused(until: R.at(0.1))) == "Snoozed 1m")
+        #expect(text(.paused(until: R.at(-3))) == "Snoozed 1m")
         #expect(text(.youApproved) == "You approved")
         #expect(text(.youRequestedChanges) == "You requested changes")
         #expect(text(.youCommented) == "You commented")
@@ -82,8 +104,8 @@ struct RowTextTests {
         #expect(text(.teamRequest) == "Team request")
     }
 
-    // A kept reviewed PR says when you reviewed it with the age of To review and shows your
-    // verdict as To review does, and a Closed row's label is Merged in the accent or Closed in
+    // A kept reviewed PR says when you reviewed it with the age of For review and shows your
+    // verdict as For review does, and a Closed row's label is Merged in the accent or Closed in
     // dim, with no tip. A count of zero makes no commits note, the same as none.
     @Test func theTextsOfTheReviewedAndClosedRows() {
         #expect(RowText.reviewedAge(R.at(-60 * 48), now: R.now) == "reviewed 2d ago")
@@ -130,8 +152,8 @@ struct RowTextTests {
             looksGood.status
                 == RowLabel(
                     text: "Approval recommended", tone: .green,
-                    tip: "Claude suggests: Approve - Small and safe."))
-        #expect(looksGood.notes == ["Claude found nothing to change."])
+                    tip: "The agent suggests: Approve - Small and safe."))
+        #expect(looksGood.notes == ["The agent found nothing to change."])
 
         let comment = try row(R.pull(key.text, pending: "PRR_d1")) {
             $0.prs[key, default: PRState()].recommendation = try mark(.comment, review: "PRR_d1")
@@ -145,36 +167,37 @@ struct RowTextTests {
             comment.status
                 == RowLabel(
                     text: "Draft ready", tone: .amber,
-                    tip: "Claude suggests: Comment. Click Comment to check the draft and send it."))
-        #expect(comment.notes == ["Claude drafted a summary and 2 comments.", onGitHub])
+                    tip: "The agent suggests: Comment. Click Comment to check the draft and send "
+                        + "it."))
+        #expect(comment.notes == ["The agent drafted a summary and 2 comments.", onGitHub])
 
         let changes = try row(R.pull(key.text, pending: "PRR_d2")) {
             $0.prs[key, default: PRState()].recommendation = try mark(
                 .requestChanges, why: "It drops data.", review: "PRR_d2")
             $0.drafts = [try draft("PRR_d2", path: "src/a.swift")]
         }
-        #expect(changes.dot == .red && changes.notes == ["Claude drafted 1 comment.", onGitHub])
+        #expect(changes.dot == .red && changes.notes == ["The agent drafted 1 comment.", onGitHub])
         #expect(
             changes.status
                 == RowLabel(
                     text: "Changes required", tone: .red,
-                    tip: "Claude suggests: Request changes - It drops data. Click Request "
+                    tip: "The agent suggests: Request changes - It drops data. Click Request "
                         + "changes to check the draft and send it."))
 
         let approve = try row(R.pull(key.text, pending: "PRR_d3")) {
             $0.prs[key, default: PRState()].recommendation = try mark(.approve, review: "PRR_d3")
             $0.drafts = [try draft("PRR_d3", path: "")]
         }
-        #expect(approve.notes == ["Claude drafted a summary.", onGitHub])
+        #expect(approve.notes == ["The agent drafted a summary.", onGitHub])
         #expect(
             approve.status.tip
-                == "Claude suggests: Approve. Click Approve to check Claude's draft.")
+                == "The agent suggests: Approve. Click Approve to check the agent's draft.")
 
         // Bifrost kept no draft comment of the review.
         let unknown = try row(R.pull(key.text, pending: "PRR_d4")) {
             $0.prs[key, default: PRState()].recommendation = try mark(.comment, review: "PRR_d4")
         }
-        #expect(unknown.notes == ["Claude drafted a review.", onGitHub])
+        #expect(unknown.notes == ["The agent drafted a review.", onGitHub])
 
         // A pending review of the user has no mark of Claude.
         let own = try row(R.pull(key.text, pending: "PRR_u1")) {
@@ -191,8 +214,9 @@ struct RowTextTests {
             deleted.status
                 == RowLabel(
                     text: "Draft deleted", tone: .dim,
-                    tip: "You deleted Claude's draft. Click Approve to approve this pull request."))
-        #expect(deleted.notes == ["You deleted Claude's draft. Approve when you're ready."])
+                    tip: "You deleted the agent's draft. Click Approve to approve this pull "
+                        + "request."))
+        #expect(deleted.notes == ["You deleted the agent's draft. Approve when you're ready."])
     }
 
     // Claude's review on an older commit than the head: New commits, with its tip and no verdict,
@@ -200,7 +224,7 @@ struct RowTextTests {
     // fails on the new head still shows CI failing.
     @Test func aReviewOnAnOlderCommitShowsNewCommits() throws {
         let key = try R.key("owner-a/repo-a#1")
-        let tip = "Claude reviewed an older commit. Review again to check the new changes."
+        let tip = "The agent reviewed an older commit. Review again to check the new changes."
         func old(_ review: String?) throws -> RecommendationMark {
             RecommendationMark(
                 value: .approve, why: "", headSHA: try R.commit("c"),
@@ -208,7 +232,8 @@ struct RowTextTests {
         }
         for review in [nil, "PRR_d1"] {
             let pr = try R.pull(
-                key.text, pending: review, checks: HeadChecks(rollup: .passed, onHead: true))
+                key.text, pending: review,
+                checks: HeadChecks(rollup: .passed, onHead: true, testMerge: .none))
             let stale = try row(pr) {
                 $0.prs[key, default: PRState()].recommendation = try old(review)
             }
@@ -223,10 +248,43 @@ struct RowTextTests {
             let failing = try row(try R.pull(key.text, ci: .failing, pending: review)) {
                 $0.prs[key, default: PRState()].recommendation = try old(review)
             }
-            #expect(failing.status.text == "CI failing" && failing.approve == nil)
+            #expect(failing.status.text == "Checks failed" && failing.approve == nil)
             #expect(!failing.reviewable)
         }
         #expect(RowText.toReview(.newCommits, now: R.now) == "New commits")
+    }
+
+    // The note counts the checks that began before the target changed, and only a run of GitHub
+    // Actions brings up a re-run. A check from later, one with no time and a target that never
+    // changed give none.
+    @Test func theNoteOfAnOlderTargetCountsItsChecks() throws {
+        let source = CheckSource.actions(
+            job: try #require(JobID(1)), run: try #require(RunID(1)))
+        func check(_ began: Date?, _ source: CheckSource = .status) -> HeadCheck {
+            HeadCheck(name: "test", outcome: .passed, source: source, began: began)
+        }
+        func note(_ checks: [HeadCheck], cut: Bool = false, base: String = "main") -> String? {
+            RowText.oldTarget(
+                HeadChecks(
+                    rollup: .passed, checks: checks, cut: cut, onHead: true,
+                    targetChanged: R.at(-5)),
+                base: base)
+        }
+        let (old, new) = (R.at(-9), R.at(-1))
+        #expect(
+            note([check(old, source), check(old), check(new), check(nil), check(new)])
+                == "2 of 5 checks started before the target changed to main. They may not have "
+                + "tested these changes against it. Re-running them tests the old target again.")
+        #expect(
+            note([check(old), check(new)])
+                == "1 of 2 checks started before the target changed to main. It may not have "
+                + "tested these changes against it.")
+        #expect(note([check(old), check(old)])?.hasPrefix("All 2 checks started") == true)
+        #expect(note([check(old)], cut: true)?.hasPrefix("At least 1 check started") == true)
+        #expect(note([check(old)], base: "ma\u{200B}in")?.contains("to main.") == true)
+        #expect(note([check(new), check(nil)]) == nil && note([]) == nil)
+        #expect(
+            RowText.oldTarget(HeadChecks(checks: [check(old)], onHead: true), base: "main") == nil)
     }
 
     @Test func approvedByOthersSaysHowManyApproved() throws {
@@ -245,18 +303,18 @@ struct RowTextTests {
         let key = try R.key("owner-a/repo-a#1")
         #expect(
             try row(R.pull(key.text, ci: .running)).status
-                == RowLabel(text: "CI running", tone: .dim, tip: ciRunningTip))
+                == RowLabel(text: "Checks running", tone: .dim, tip: ciRunningTip))
         #expect(
             try row(R.pull(key.text, ci: .failing)).status
-                == RowLabel(text: "CI failing", tone: .red, tip: ciFailingTip))
+                == RowLabel(text: "Checks failed", tone: .red, tip: ciFailingTip))
         #expect(try row(R.pull(key.text, ci: .passed)).status.text == "")
 
         // A row of Claude's result keeps its line and its dot.
         let reviewed = try row(R.pull(key.text, ci: .running)) {
             $0.prs[key, default: PRState()].recommendation = try mark(.approve)
         }
-        #expect(reviewed.status.text == "CI running" && reviewed.dot == .green)
-        #expect(reviewed.notes == ["Claude found nothing to change."])
+        #expect(reviewed.status.text == "Checks running" && reviewed.dot == .green)
+        #expect(reviewed.notes == ["The agent found nothing to change."])
 
         // A session, a state of the user and approved by others keep their own text.
         let reviewing = try row(R.pull(key.text, ci: .failing)) {
@@ -277,7 +335,7 @@ struct RowTextTests {
             $0.prs[key, default: PRState()].round = ActiveRound(
                 phase: .running, startedAt: R.at(-1), at: R.at(-2), kind: .review)
         }
-        #expect(reviewing.status.tip == "Claude is reviewing this pull request.")
+        #expect(reviewing.status.tip == "The agent is reviewing this pull request.")
         let opinion = ViewerOpinion(state: .approved, commit: R.head, submittedAt: R.at(-1))
         let approved = try row(R.pull(key.text, viewerReviews: [opinion])) {
             $0.requests[key]?.baseline = true
@@ -310,7 +368,7 @@ struct RowTextTests {
         let waiting = try row(R.pull(key.text)) { $0.requests[key]?.baseline = true }
         #expect(waiting.status == RowLabel(text: "Waiting for you", tone: .plain, tip: nil))
         let paused = try row(R.pull(key.text)) { $0.pauses[key] = R.at(30) }
-        #expect(paused.status == RowLabel(text: "Paused 30m", tone: .plain, tip: nil))
+        #expect(paused.status == RowLabel(text: "Snoozed 30m", tone: .plain, tip: nil))
     }
 
     // The progress of a review write: the text colour while it runs, then the colour of the
@@ -334,20 +392,20 @@ struct RowTextTests {
         func found(_ kinds: [FindingKind]) -> String {
             RowText.found(kinds.map { Finding(kind: $0, place: nil, body: "A.", onDiff: false) })
         }
-        #expect(found([]) == "Claude found nothing to change.")
-        #expect(found([.nit]) == "Claude found only 1 nit.")
-        #expect(found([.nit, .nit, .nit]) == "Claude found only 3 nits.")
-        #expect(found([.bug]) == "Claude found 1 bug.")
-        #expect(found([.bug, .bug]) == "Claude found 2 bugs.")
-        #expect(found([.minor]) == "Claude found 1 minor point.")
-        #expect(found([.minor, .minor]) == "Claude found 2 minor points.")
-        #expect(found([.bug, .minor]) == "Claude found 1 bug and 1 minor point.")
-        #expect(found([.minor, .nit, .minor]) == "Claude found 2 minor points and 1 nit.")
-        #expect(found([.nit, .bug, .nit]) == "Claude found 1 bug and 2 nits.")
+        #expect(found([]) == "The agent found nothing to change.")
+        #expect(found([.nit]) == "The agent found only 1 nit.")
+        #expect(found([.nit, .nit, .nit]) == "The agent found only 3 nits.")
+        #expect(found([.bug]) == "The agent found 1 bug.")
+        #expect(found([.bug, .bug]) == "The agent found 2 bugs.")
+        #expect(found([.minor]) == "The agent found 1 minor point.")
+        #expect(found([.minor, .minor]) == "The agent found 2 minor points.")
+        #expect(found([.bug, .minor]) == "The agent found 1 bug and 1 minor point.")
+        #expect(found([.minor, .nit, .minor]) == "The agent found 2 minor points and 1 nit.")
+        #expect(found([.nit, .bug, .nit]) == "The agent found 1 bug and 2 nits.")
         #expect(
             found([.minor, .bug, .nit, .bug, .minor])
-                == "Claude found 2 bugs, 2 minor points and 1 nit.")
-        #expect(found([.nit, .minor, .bug]) == "Claude found 1 bug, 1 minor point and 1 nit.")
+                == "The agent found 2 bugs, 2 minor points and 1 nit.")
+        #expect(found([.nit, .minor, .bug]) == "The agent found 1 bug, 1 minor point and 1 nit.")
     }
 
     // The tip of an approval says what Approve does: nothing found, only nits, a finding above a
@@ -367,35 +425,36 @@ struct RowTextTests {
                     findings: findings)
             }.status.tip
         }
-        #expect(try tip([]) == "Claude suggests: Approve - the retry change is correct.")
+        #expect(try tip([]) == "The agent suggests: Approve - the retry change is correct.")
         #expect(
             try tip([.nit, .nit])
-                == "Claude suggests: Approve - the retry change is correct, so approving won't "
-                + "post nits. To read them, check Claude's review from the menu.")
+                == "The agent suggests: Approve - the retry change is correct, so approving won't "
+                + "post nits. To read them, check the agent's review from the menu.")
         #expect(
             try tip([.minor, .nit])
-                == "Claude suggests: Approve - the retry change is correct. Click Approve to "
-                + "check Claude's findings.")
+                == "The agent suggests: Approve - the retry change is correct. Click Approve to "
+                + "check the agent's findings.")
         #expect(
             try tip([], draft: true)
-                == "Claude suggests: Approve - the retry change is correct. Click Approve to "
-                + "check Claude's draft.")
+                == "The agent suggests: Approve - the retry change is correct. Click Approve to "
+                + "check the agent's draft.")
         // The punctuation of an old why, and of no why.
-        #expect(try tip([], why: "Small and safe.") == "Claude suggests: Approve - Small and safe.")
+        #expect(try tip([], why: "Small and safe.") == "The agent suggests: Approve - Small and "
+            + "safe.")
         #expect(
             try tip([.bug], why: "Small and safe.")
-                == "Claude suggests: Approve - Small and safe. Click Approve to check Claude's "
-                + "findings.")
+                == "The agent suggests: Approve - Small and safe. Click Approve to check the "
+                + "agent's findings.")
         #expect(
             try tip([.nit], why: "Small and safe.")
-                == "Claude suggests: Approve - Small and safe, so approving won't post nits. To "
-                + "read them, check Claude's review from the menu.")
-        #expect(try tip([], why: "Is it safe?") == "Claude suggests: Approve - Is it safe?")
-        #expect(try tip([], why: "") == "Claude suggests: Approve.")
+                == "The agent suggests: Approve - Small and safe, so approving won't post nits. To "
+                + "read them, check the agent's review from the menu.")
+        #expect(try tip([], why: "Is it safe?") == "The agent suggests: Approve - Is it safe?")
+        #expect(try tip([], why: "") == "The agent suggests: Approve.")
         #expect(
             try tip([.nit], why: "")
-                == "Claude suggests: Approve, so approving won't post nits. To read them, check "
-                + "Claude's review from the menu.")
+                == "The agent suggests: Approve, so approving won't post nits. To read them, check "
+                + "the agent's review from the menu.")
     }
 
     @Test func theTextsAndTipsOfTheMyPRsTab() throws {
@@ -414,8 +473,8 @@ struct RowTextTests {
         let trust =
             "Bifrost needs you to trust this repository first. Click Trust at the top of the panel."
         let fork =
-            "This pull request comes from a fork. Bifrost can't push there, so Claude leaves its "
-            + "comments to you."
+            "This pull request comes from a fork. Bifrost can't push there, so the agent leaves "
+            + "its comments to you."
         let expected: [(ClaudeState, RowLabel)] = [
             (.proposals(proposals: 1, questions: 0), label("1 proposal pending", .amber)),
             (
@@ -423,8 +482,8 @@ struct RowTextTests {
                 label("1 proposal pending", .amber, "The push stopped.")
             ),
             (.proposals(proposals: 0, questions: 2), label("2 questions pending", .amber)),
-            (.fixing(1), label("Fixing 1", .plain, "Claude is working on 1 comment.")),
-            (.fixing(3), label("Fixing 3", .plain, "Claude is working on 3 comments.")),
+            (.fixing(1), label("Fixing 1", .plain, "The agent is working on 1 comment.")),
+            (.fixing(3), label("Fixing 3", .plain, "The agent is working on 3 comments.")),
             (.queued, label("Queued", .dim, "Waiting for a free session slot.")),
             (.trustNeeded, label("Trust needed", .dim, trust)),
             (.cloning, label("Cloning", .dim, "Bifrost is copying this repository.")),
@@ -436,22 +495,22 @@ struct RowTextTests {
                 label(
                     "Unpushed changes", .amber,
                     "Bifrost won't merge the base branch over changes that aren't on GitHub. Ask "
-                        + "Claude to commit them, or discard them.")
+                        + "the agent to commit them, or discard them.")
             ),
             (
                 .unpushedComments,
                 label(
                     "Unpushed changes", .amber,
-                    "Bifrost won't handle new comments over changes that aren't on GitHub. Ask "
-                        + "Claude to commit them, or discard them.")
+                    "Bifrost won't handle new comments over changes that aren't on GitHub. Ask the "
+                        + "agent to commit them, or discard them.")
             ),
             (
                 .askAgain,
                 label(
                     "Ask again", .amber,
-                    "Bifrost didn't apply your change, because Claude was busy resolving "
-                        + "conflicts. Discard the edits Claude made for your request so the merge "
-                        + "can be resolved first, then ask again.")
+                    "Bifrost didn't apply your change, because the agent was busy resolving "
+                        + "conflicts. Discard the edits the agent made for your request so the "
+                        + "merge can be resolved first, then ask again.")
             ),
             (
                 .waitsForYou("Your change is still here."),
@@ -464,6 +523,10 @@ struct RowTextTests {
         // The Merge button shows in the place of the text, so a row that can merge has none.
         let offer = MergeOffer(
             head: try R.commit("a"), base: "main", method: .squash, methods: [.squash])
+        // A queued round names what holds its PR up, when it isn't a free slot.
+        let other = "Waiting until Bifrost has finished something else on this pull request."
+        #expect(RowText.claude(.queued, heldUp: true) == label("Queued", .dim, other))
+        #expect(RowText.tip(.queued, heldUp: true) == other)
         #expect(RowText.claude(.readyToMerge(offer)) == label("", .plain))
 
         let member = R.person("user-e")
@@ -507,14 +570,14 @@ struct RowTextTests {
         let running = CIState.running
         #expect(
             try tag(0, running)
-                == RowLabel(text: "", tone: .amber, tip: "CI is running.", loader: true))
+                == RowLabel(text: "", tone: .amber, tip: "The checks are running.", loader: true))
         // A count beside a running rollup is an older or cancelled run, so the loader still shows.
         #expect(
             try tag(2, running)
-                == RowLabel(text: "", tone: .amber, tip: "CI is running.", loader: true))
+                == RowLabel(text: "", tone: .amber, tip: "The checks are running.", loader: true))
         #expect(
             try tag(2, .failing) == RowLabel(text: "\u{2715}", tone: .red, tip: "2 checks failed"))
-        let tick = RowLabel(text: "\u{2713}", tone: .green, tip: "CI passed.")
+        let tick = RowLabel(text: "\u{2713}", tone: .green, tip: "The checks passed.")
         #expect(try tag(0, .passed) == tick)
         #expect(try tag(2, .passed) == tick)
         #expect(try tag(0, nil) == nil)
@@ -527,8 +590,8 @@ struct RowTextTests {
             RowText.claude(.unpushedCI)
                 == label(
                     "Unpushed changes", .amber,
-                    "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask Claude "
-                        + "to commit them, or discard them."))
+                    "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask the "
+                        + "agent to commit them, or discard them."))
         #expect(ClaudeState.unpushedCI.needsTheUser && ClaudeState.unpushedCI.waitsForUser)
     }
 
@@ -536,24 +599,24 @@ struct RowTextTests {
     // have the texts, the colours and the tips of the plan. Only the question needs the user.
     @Test func theNewStatesHaveTheirTexts() {
         let failure =
-            "Claude left conflict markers in a file, so Bifrost didn't push the merge. Choose "
+            "The agent left conflict markers in a file, so Bifrost didn't push the merge. Choose "
             + "Resolve now to try again."
         let expected: [(ClaudeState, RowLabel)] = [
             (
                 .resolvingConflicts,
                 label(
                     "Resolving conflicts", .plain,
-                    "Claude is resolving the merge conflicts with the base branch.")
+                    "The agent is resolving the merge conflicts with the base branch.")
             ),
             (
                 .conflicts(nil),
                 label(
                     "Has conflicts", .amber,
-                    "This branch has conflicts with its base branch. Choose Resolve now to let "
-                        + "Claude resolve them.")
+                    "This branch has conflicts with its base branch. Choose Resolve now to let the "
+                        + "agent resolve them.")
             ),
             (.conflicts(failure), label("Has conflicts", .red, failure)),
-            (.fixingCI, label("Fixing CI", .plain, "Claude is looking at the failed checks.")),
+            (.fixingCI, label("Fixing CI", .plain, "The agent is looking at the failed checks.")),
             (
                 .retryingCI,
                 label(
@@ -589,7 +652,7 @@ struct RowTextTests {
     // The mark after the title of a My PRs row: running wins, then passed shows the tick, and a
     // failed count beside either is stale. Failed checks show the cross, no CI shows nothing.
     @Test func theChecksMarkFollowsTheStateOfCI() {
-        let tick = label("\u{2713}", .green, "CI passed.")
+        let tick = label("\u{2713}", .green, "The checks passed.")
         #expect(RowText.checksMark(failed: 0, ci: .passed) == tick)
         #expect(RowText.checksMark(failed: 2, ci: .passed) == tick)
         #expect(RowText.checksMark(failed: 0, ci: .running) == RowText.ciRunningMark)

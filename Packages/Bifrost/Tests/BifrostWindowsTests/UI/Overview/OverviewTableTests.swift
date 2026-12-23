@@ -489,6 +489,12 @@ struct OverviewTableTests {
         let p = try await OverviewParts(rows: [])
         #expect(!p.rows.emptyText.isHidden)
         #expect(p.rows.emptyText.stringValue == "No sessions.")
+        // A list that hasn't loaded, as while a slow login shell answers, doesn't say that there
+        // are none.
+        p.sessions.read(from: FakeRowSource())
+        await p.settle()
+        #expect(p.rows.emptyText.stringValue == "Looking for your sessions…")
+        p.sessions.read(from: p.source)
         // The All tab does not show a parked row.
         p.source.apply(rows: [overviewRow(1, state: .parked)], error: nil)
         await p.settle()

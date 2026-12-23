@@ -17,7 +17,8 @@ package enum ThreadNeed: Sendable, Equatable {
 
     // posted: the comments Bifrost posted itself, which are never the user's word. since: only a
     // comment of the user after it counts, for a write that was made ready then. A thread with
-    // comments the read left out is never answered, as a reviewer's may be among them.
+    // comments the read left out isn't answered, as a reviewer's may be among them, unless they're
+    // the first ones, since those came before the last word.
     package static func of(
         _ thread: PRThread?, viewer: String, posted: Set<NodeID>, since: Date? = nil
     ) -> ThreadNeed {
@@ -28,9 +29,9 @@ package enum ThreadNeed: Sendable, Equatable {
         let said = thread.comments.filter {
             $0.author.login.lowercased() == viewer.lowercased() && !posted.contains($0.id)
         }.map(\.createdAt).max()
-        guard !thread.commentsCut, let asked, let said, said > max(asked, since ?? asked) else {
-            return .open
-        }
+        guard !thread.commentsCut || thread.lacksFirst, let asked, let said,
+            said > max(asked, since ?? asked)
+        else { return .open }
         return .answered
     }
 }

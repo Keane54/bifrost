@@ -33,6 +33,52 @@ package final class Recorder<Value: Sendable>: Sendable {
     package func stop() { follow.withLock { $0?.cancel() } }
 }
 
+extension LogWriter {
+    // The Event log of a test that only looks at what went wrong: each record as one line, with
+    // its reason and its detail.
+    package static func lines(_ recorder: Recorder<String>) -> LogWriter {
+        LogWriter(
+            record: { record in
+                recorder.record(
+                    [record.text, record.why, record.detail].compactMap { $0 }
+                        .joined(separator: " "))
+            }, worked: { _ in })
+    }
+
+    // The same with only what a record says about the reason: why, else its detail, else its text.
+    package static func reasons(_ recorder: Recorder<String>) -> LogWriter {
+        LogWriter(
+            record: { recorder.record($0.why ?? $0.detail ?? $0.text) }, worked: { _ in })
+    }
+}
+
+// An Event log for the test of a part that writes to it, without the panel's model.
+@MainActor
+package final class TestLog {
+    package private(set) var log = EventLog()
+
+    package init() {}
+
+    // What a part writes down, and in the order of the log: the records, and the ones that are
+    // still wrong.
+    package var records: [LogRecord] { log.entries.compactMap(\.record) }
+    package var problems: [LogRecord] {
+        log.entries.filter { $0.run?.worked == nil }.compactMap(\.record)
+    }
+
+    // A log that has a failure of each task from before, for a test of what closes it.
+    package convenience init(wrong tasks: LogTask...) {
+        self.init()
+        for task in tasks { writer.record(LogRecord(task, fault: nil, "It failed before.")) }
+    }
+
+    package var writer: LogWriter {
+        LogWriter(
+            record: { [self] in _ = log.record($0, at: 1) },
+            worked: { [self] in _ = log.worked($0, at: 2) })
+    }
+}
+
 // The log of a store in a test.
 extension Recorder: StoreLog where Value == StoreEvent {}
 

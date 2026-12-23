@@ -44,7 +44,7 @@ private func areaViews(in view: NSView) -> [AreaTextView] {
 }
 
 // The texts of the example boxes under the view, in sorted order: each many-line field but the
-// format, which has the default template.
+// format, which has the default template. "How you write" isn't there without a repository.
 @MainActor
 private func exampleTexts(in view: NSView) -> [String] {
     areaViews(in: view).map(\.string).filter { $0 != DailySettings.defaultTemplate }.sorted()
@@ -78,14 +78,9 @@ private func links(_ calls: Calls, read: InventoryRead = .found(inventory)) -> S
 struct DailyUpdateSectionTests {
     @Test func theRowsAreInOrder() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.dailyUpdate)
-        #expect(SettingsModel.built.contains(.dailyUpdate))
         #expect(
             await shownLabels(DailyUpdateSection(model: p.model))
                 == DailyUpdateRow.allCases.map(\.rawValue))
-        // The search finds a row by its label.
-        p.model.query = "deadline"
-        #expect(await shownLabels(DailyUpdateSection(model: p.model)) == ["Deadline"])
     }
 
     // Every server is offered, also a Slack server (user decision, 2026-11-18). A server that
@@ -94,7 +89,6 @@ struct DailyUpdateSectionTests {
         let calls = Calls()
         let p = try await SettingsParts()
         p.model.links = links(calls)
-        p.model.showTab(.dailyUpdate)
         let section = DailyUpdateSection(model: p.model)
         #expect(section.sourceChoices.map(\.name) == [""])
         await section.findServers()
@@ -143,8 +137,8 @@ struct DailyUpdateSectionTests {
         #expect(section.set(tool: update, on: true) == nil)
     }
 
-    // The write tools of Ticket edits (Settings > Reviews) belong to the board, so a new ticket
-    // source, or none, takes them away. The ticked fields stay.
+    // The write tools of Ticket edits (Settings > Pull requests) belong to the board, so a new
+    // ticket source, or none, takes them away. The ticked fields stay.
     @Test func aNewSourceClearsTheWriteTools() async throws {
         let calls = Calls()
         let p = try await SettingsParts()
@@ -183,7 +177,6 @@ struct DailyUpdateSectionTests {
 
     @Test func aSecondAreaThatTakesAllIsRefused() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.dailyUpdate)
         let section = DailyUpdateSection(model: p.model)
         #expect(await section.addArea(id: "a1")?.value == true)
         #expect(await section.addArea(id: "a2")?.value == true)
@@ -198,18 +191,19 @@ struct DailyUpdateSectionTests {
         #expect(p.store.settings.dailyUpdate?.areas.map(\.takesRest) == [false, true])
     }
 
-    @Test func atMostThreeExamples() async throws {
+    @Test func atMostTwentyExamples() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.dailyUpdate)
         let section = DailyUpdateSection(model: p.model)
-        for _ in 0..<3 { #expect(await section.addExample()?.value == true) }
+        for _ in 0..<20 { #expect(await section.addExample()?.value == true) }
+        // An older Bifrost still finds its three.
         #expect(p.store.settings.dailyUpdate?.format.examples.count == 3)
-        let ids = p.model.dailyUpdate.exampleIDs
-        #expect(Set(ids).count == 3)
+        #expect(p.store.settings.dailyUpdate?.moreExamples.count == 17)
+        var ids = p.model.dailyUpdate.exampleIDs
+        #expect(Set(ids).count == 20)
         #expect(!section.canAddExample)
         #expect(section.addExample() == nil)
         #expect(p.model.error(of: section.id(.examples)) == DailyUpdateRows.examplesReason)
-        #expect(p.store.settings.dailyUpdate?.format.examples.count == 3)
+        #expect(p.store.settings.dailyUpdate?.allExamples.count == 20)
         // The edit of an open field ends before the remove.
         let ended = Ends()
         p.model.endEditing = { ended.reverts += 1 }
@@ -217,22 +211,101 @@ struct DailyUpdateSectionTests {
         #expect(ended.reverts == 1)
         #expect(section.canAddExample)
         // The other boxes keep their identity.
-        #expect(p.model.dailyUpdate.exampleIDs == [ids[0], ids[2]])
-        #expect(section.exampleItems.map(\.id) == [ids[0].uuidString, ids[2].uuidString])
+        ids.remove(at: 1)
+        #expect(p.model.dailyUpdate.exampleIDs == ids)
+        #expect(section.exampleItems.map(\.id) == ids.map(\.uuidString))
         #expect(p.model.dailyUpdate.pendingExamples == nil)
+    }
+
+    // MARK: - The repositories and how the user writes
+
+    @Test func aRepositoryIsPickedAndRemoved() async throws {
+        let p = try await SettingsParts()
+        @MainActor func answer(_ pick: RepositoryPick) {
+            p.model.links = SettingsLinks(dailyUpdate: DailyUpdateLinks(pickRepository: { pick }))
+        }
+        answer(.found("/work/shop"))
+        let section = DailyUpdateSection(model: p.model)
+        await section.addRepo()
+        #expect(p.store.settings.dailyUpdate?.repos == [DailyRepo(path: "/work/shop")])
+        // Twice the same, a folder with no repository and a cancel change nothing.
+        await section.addRepo()
+        #expect(p.model.error(of: section.id(.repos)) == DailyUpdateRows.repoThere)
+        answer(.notARepository("Pictures"))
+        await section.addRepo()
+        #expect(p.model.error(of: section.id(.repos)) == "Pictures isn't in a Git repository.")
+        answer(.cancelled)
+        await section.addRepo()
+        #expect(p.store.settings.dailyUpdate?.repos.count == 1)
+        #expect(await section.set(repo: "/work/shop", area: "a1")?.value == true)
+        #expect(p.store.settings.dailyUpdate?.repos.first?.area == "a1")
+        #expect(await section.removeRepo("/work/shop")?.value == true)
+        #expect(p.store.settings.dailyUpdate?.repos == [])
+    }
+
+    // The run without a repository sends neither the style nor the examples after the third.
+    @Test func theStyleIsThereWithARepositoryOnly() async throws {
+        let p = try await SettingsParts()
+        let section = DailyUpdateSection(model: p.model)
+        #expect(!section.showsStyle)
+        #expect(DailyUpdateRows.examplesHint(hasRepos: false).contains("only the first three"))
+        try await p.store.edit {
+            $0.dailyUpdate = .defaults
+            $0.dailyUpdate?.repos = [DailyRepo(path: "/work/shop")]
+        }
+        #expect(section.showsStyle)
+        #expect(!DailyUpdateRows.examplesHint(hasRepos: true).contains("three"))
+    }
+
+    // A suggestion is only shown. Keep saves it as it was changed, and Discard leaves what was
+    // there.
+    @Test func nothingIsKeptWithoutAClick() async throws {
+        let p = try await SettingsParts()
+        p.model.links = SettingsLinks(
+            dailyUpdate: DailyUpdateLinks(suggestStyle: { .made("Short and friendly.") }))
+        let section = DailyUpdateSection(model: p.model)
+        #expect(!section.canSuggestStyle)
+        try await p.store.edit {
+            $0.dailyUpdate = .defaults
+            $0.dailyUpdate?.style = "My own."
+            $0.dailyUpdate?.allExamples = ["Morning all!"]
+        }
+        await section.suggestStyle()
+        #expect(p.model.dailyUpdate.suggestion == "Short and friendly.")
+        #expect(p.store.settings.dailyUpdate?.style == "My own.")
+        section.discardSuggestion()
+        #expect(p.store.settings.dailyUpdate?.style == "My own.")
+        await section.suggestStyle()
+        p.model.dailyUpdate.suggestion? += " Never excited."
+        #expect(await section.keepSuggestion()?.value == true)
+        #expect(p.store.settings.dailyUpdate?.style == "Short and friendly. Never excited.")
+        #expect(p.model.dailyUpdate.suggestion == nil)
+    }
+
+    // The tools for ticket edits go with the old board, and the row says so.
+    @Test func aNewSourceSaysWhatElseItChanged() async throws {
+        let p = try await SettingsParts()
+        let section = DailyUpdateSection(model: p.model)
+        #expect(await section.choose(server: "board")?.value == true)
+        #expect(p.model.dailyUpdate.sourceNote == nil)
+        try await p.store.edit {
+            $0.dailyUpdate?.ticketEdits.tools = [.title: "mcp__board__update_item"]
+        }
+        #expect(await section.choose(server: "other")?.value == true)
+        #expect(p.model.dailyUpdate.sourceNote == DailyUpdateRows.editToolsGone)
+        #expect(p.store.settings.dailyUpdate?.ticketEdits.tools == [:])
     }
 
     // A remove takes its box with the text that the box kept. Box 2 of 3 holds a refused text;
     // after the remove of example 2, the box of the 3rd example shows its own text, and the end
     // of an edit there saves nothing over it.
     @Test func aRemoveTakesTheBoxAndItsRefusedText() async throws {
-        let shown = try await ShownSettings()
+        let shown = try await ShownSettings(.dailyUpdate)
         defer { shown.close() }
         var daily = DailySettings.defaults
         daily.format.examples = ["one", "two", "three"]
         try await shown.store.edit { $0.dailyUpdate = daily }
         shown.model.dailyUpdate.syncExamples(daily.format.examples)
-        shown.model.showTab(.dailyUpdate)
         var found: AreaTextView?
         await render(shown.host) {
             found = areaViews(in: shown.host).first { $0.string == "two" }
@@ -258,7 +331,6 @@ struct DailyUpdateSectionTests {
 
     @Test func theTextRowsCheckTheirValues() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.dailyUpdate)
         let section = DailyUpdateSection(model: p.model)
         guard case .refused(let reason) = section.saveTime("9.30", deadline: false) else {
             Issue.record("A bad time saved.")
@@ -284,19 +356,37 @@ struct DailyUpdateSectionTests {
         #expect(p.model.error(of: section.id(.days)) == DailyUpdateRows.daysReason)
     }
 
-    @Test func removeAsksFirst() async throws {
-        let calls = Calls()
+    // Remove takes the area away without a question, and Undo puts it back whole and in its place.
+    @Test func aRemovedAreaComesBackWithUndo() async throws {
         let p = try await SettingsParts()
-        p.model.links = links(calls)
+        let section = DailyUpdateSection(model: p.model)
+        for id in ["a1", "a2", "a3"] { #expect(await section.addArea(id: id)?.value == true) }
+        try await p.store.edit { settings in
+            settings.dailyUpdate?.areas[1].description = "The payments work."
+            settings.dailyUpdate?.areas[1].takesRest = true
+        }
+        let before = p.store.settings.dailyUpdate?.areas
+        #expect(await section.removeArea("a2")?.value == true)
+        #expect(p.store.settings.dailyUpdate?.areas.map(\.id) == ["a1", "a3"])
+        // Another area takes all other work by now, so Undo says why it can't, and waits.
+        #expect(await section.set(area: "a1", takesRest: true)?.value == true)
+        #expect(section.undoRemoval() == nil)
+        #expect(p.model.error(of: section.id(.areas)) == DailyUpdateRows.restReason)
+        #expect(await section.set(area: "a1", takesRest: false)?.value == true)
+        #expect(await section.undoRemoval()?.value == true)
+        #expect(p.store.settings.dailyUpdate?.areas == before)
+        #expect(p.model.removedArea == nil)
+    }
+
+    // Closing Settings ends the chance of an Undo.
+    @Test func closingForgetsTheRemovedArea() async throws {
+        let p = try await SettingsParts()
         let section = DailyUpdateSection(model: p.model)
         #expect(await section.addArea(id: "a1")?.value == true)
-        calls.answer = false
-        #expect(await section.removeArea("a1").value == false)
-        #expect(calls.asked.map(\.title) == ["Remove Work area 1?"])
-        #expect(p.store.settings.dailyUpdate?.areas.count == 1)
-        calls.answer = true
-        #expect(await section.removeArea("a1").value == true)
-        #expect(p.store.settings.dailyUpdate?.areas.isEmpty == true)
+        #expect(await section.removeArea("a1")?.value == true)
+        #expect(p.model.removedArea != nil)
+        p.model.windowClosed()
+        #expect(section.undoRemoval() == nil)
     }
 
     // The format, an example and the description of an area each refuse a text over their
@@ -337,9 +427,8 @@ struct DailyUpdateSectionTests {
     // A refused text stays in the field after the next update of the view, here a new Interface
     // scale, so the user can correct it.
     @Test func aRefusedFormatStaysInTheField() async throws {
-        let shown = try await ShownSettings()
+        let shown = try await ShownSettings(.dailyUpdate)
         defer { shown.close() }
-        shown.model.showTab(.dailyUpdate)
         let template = DailySettings.defaultTemplate
         var found: AreaTextView?
         await render(shown.host) {
@@ -352,7 +441,7 @@ struct DailyUpdateSectionTests {
         view.selectAll(nil)
         view.insertText(long, replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(shown.window.makeFirstResponder(shown.other))
-        let row = SettingsRowID(.dailyUpdate, .found(DailyUpdateRow.format.rawValue))
+        let row = SettingsRowID(.dailyUpdate, DailyUpdateRow.format.rawValue)
         #expect(shown.model.error(of: row) == DailyUpdateRows.formatReason)
         let size = view.font?.pointSize
         try await shown.store.edit { $0.interfaceScale = 120 }
@@ -408,8 +497,5 @@ struct DailyUpdateSectionTests {
         #expect(section.notice == "Daily update is running in another copy of Bifrost.")
         section.openPanel()
         #expect(calls.panels == 1)
-        // A search hides the notice.
-        p.model.query = "deadline"
-        #expect(section.notice == nil)
     }
 }

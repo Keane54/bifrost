@@ -312,7 +312,7 @@ package final class PTYAttach {
 
 // MARK: - The trust run
 
-// The PTY of a trust run: claude with no arguments in a review clone, so that the user can answer
+// The PTY of a trust run: claude with no prompt in a review clone, so that the user can answer
 // the trust prompt of Claude Code (PTYManager.openTrust). It has no session and no view, so the
 // list of the attaches, the attach of a view and the session input never see it. The caller of
 // the open owns it, as the owner of an attach does: it reads the output and the exit, writes the
@@ -357,7 +357,7 @@ package final class PTYRun {
 // a PTY without the check. Each PTY gets the child env of the claude runner, with TERM and
 // COLORTERM. An open gives a PTYAttach, and the caller of the open owns it.
 //
-// The second checked form is the trust run (openTrust): claude with no arguments in a folder that
+// The second checked form is the trust run (openTrust): claude with no prompt in a folder that
 // TrustRuns.check allowed, through the same spawner and env. The manager keeps at most one trust
 // run, apart from the attaches: list(), attach(_:) and the session input never see it, and
 // closeAll() closes it too.
@@ -410,7 +410,13 @@ public final class PTYManager {
         return attach.isOpen ? attach : nil
     }
 
-    // Open the trust run of the check: claude with no arguments in its folder. A new trust run
+    // The arguments of each trust run. Once the user accepts, claude goes on as a whole session
+    // until Bifrost closes it, so it gets the statusline of the other sessions too: none.
+    nonisolated package static let trustArguments = [
+        "--settings", SessionCommandArgs.noStatusLineSettings,
+    ]
+
+    // Open the trust run of the check: claude with no prompt in its folder. A new trust run
     // closes the old one first, before the spawn. nil: the open was cancelled (a cancel of the
     // task, a closeAll or a newer trust run during the spawn), and the manager closed the new
     // child. A spawn error throws.
@@ -421,7 +427,8 @@ public final class PTYManager {
         guard !Task.isCancelled else { return nil }
         let run = PTYRun { [weak self] in self?.removeTrust($0) }
         trust = run
-        try await start(run.channel, arguments: [], directory: checked.folder, size: size)
+        try await start(
+            run.channel, arguments: Self.trustArguments, directory: checked.folder, size: size)
         return run.isOpen ? run : nil
     }
 

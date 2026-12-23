@@ -3,21 +3,25 @@
 // label, and the search finds a row by it. The rules are pure: the check of a change with its
 // reason, the choices of the ticket source, the rows of the tools, the days and the work areas.
 import BifrostDailyUpdate
+import BifrostFoundation
 import BifrostSessions
 import Foundation
 
 // The rows of the section, in order. The raw value is the label of the row.
 package enum DailyUpdateRow: String, Sendable, CaseIterable {
+    case days = "Days"
+    case draftTime = "Draft and first reminder"
+    case deadline = "Deadline"
+    case examples = "Examples of your updates"
+    case format = "Format"
+    case model = "Model"
+    case repos = "Repositories"
+    case emails = "Other email addresses"
+    case mergedPrs = "Use merged PRs"
     case source = "Ticket source"
     case tools = "Tools the run can use"
     case you = "You on the board"
-    case mergedPrs = "Use merged PRs"
-    case draftTime = "Draft and first reminder"
-    case deadline = "Deadline"
-    case days = "Days"
-    case model = "Model"
-    case format = "Format"
-    case examples = "Examples of your updates"
+    case doneStates = "States that mean finished"
     case areas = "Work areas"
     case panel = "Daily update panel"
 }
@@ -74,12 +78,40 @@ package struct ToolProposalDraft: Sendable, Equatable {
 package enum DailyUpdateRows {
     // MARK: - The texts
 
+    package static let reposHint =
+        "Where your work is. With one here, the update comes from your commits and pull requests. "
+        + "No other repository is read."
+    package static let sentHint =
+        "The agent gets the titles of your commits, pull requests and tickets, and a short part of "
+        + "their descriptions. Bifrost takes out the links, file names and secrets it recognises. "
+        + "Your files and changes are never sent."
+    package static let addRepoButton = "Add repository…"
+    package static let repoAreaLabel = "Work area"
+    package static let anyArea = "Any work area"
+    package static let repoNotReady = "Bifrost is still starting. Try again in a moment."
+    package static let repoThere = "That repository is already in the list."
+    package static let emailsHint =
+        "If you commit with more than one address. Put a comma between them."
+    package static let doneStatesHint =
+        "On your board, for example Done. Put a comma between them."
+    package static let styleLabel = "How you write"
+    package static let styleHint =
+        "Up to 600 characters. Sent with each draft, and your examples only go when it's empty."
+    package static let suggestButton = "Suggest from my examples"
+    package static let suggesting = "Reading your examples…"
+    package static let newExampleHint = "A new example only counts once you press this again."
+    package static let keepButton = "Keep"
+    package static let discardButton = "Discard"
+    package static let notSaved = "Not saved yet."
+    package static let editToolsGone =
+        "The tools for ticket edits belonged to the old source, so pick them again in Settings > "
+        + "Pull requests."
     package static let sourceHint = "An MCP server from your Claude Code setup."
     package static let noSource = "No ticket source"
     package static let findServersButton = "Find servers"
     package static let readingLine = "Looking for your MCP servers…"
     package static let noClaude = "Bifrost couldn't find Claude Code."
-    package static let readFailed = "Bifrost couldn't read your MCP servers. Please try again."
+    package static let readFailed = "Bifrost couldn't read your MCP servers. Try again."
     package static let toolsHint =
         "Bifrost ticks the tools that only read. The run can't use any other tool."
     package static let proposalHint =
@@ -93,7 +125,11 @@ package enum DailyUpdateRows {
         "Your name, email or ID. Leave it empty to use the account that the server signs in with."
     package static let deadlineHint = "The second reminder comes 10 minutes before."
     package static let formatHint = "Your headings. Bold is **text**."
-    package static let examplesHint = "Up to 3. Claude copies their voice."
+    // The run without a repository only knows the first three.
+    package static func examplesHint(hasRepos: Bool) -> String {
+        "Up to 20. They show the agent how you write."
+            + (hasRepos ? "" : " Without a repository, only the first three are used.")
+    }
     package static let addExampleButton = "Add example"
     package static let addAreaButton = "Add work area"
     package static let removeButton = "Remove"
@@ -109,7 +145,15 @@ package enum DailyUpdateRows {
     package static let daysReason = "Pick at least one day."
     package static let formatReason = "The format needs 1 to 2,000 characters."
     package static let examplesReason =
-        "You can add up to 3 examples, each up to 4,000 characters."
+        "You can add up to 20 examples, each up to 4,000 characters."
+    package static let styleReason = "\"How you write\" can have up to 600 characters."
+    package static let reposReason = "You can add up to \(DailySettings.maxRepos) repositories."
+    package static let emailsReason =
+        "You can add up to \(DailySettings.maxEmails) addresses, each up to "
+        + "\(DailySettings.maxYou) characters."
+    package static let doneStatesReason =
+        "You can add up to \(DailySettings.maxDoneStates) states, each up to "
+        + "\(DailySettings.maxName) characters."
     package static let areasReason = "You can have up to \(DailySettings.maxAreas) work areas."
     package static let noNameReason = "Each work area needs a name."
     package static let nameReason = "A name can have up to \(DailySettings.maxName) characters."
@@ -123,16 +167,23 @@ package enum DailyUpdateRows {
     package static let toolsReason = "Choose up to 500 tools, all from the ticket source."
     package static let settingsReason = "Bifrost couldn't save these settings."
 
+    package static func notARepository(_ name: String) -> String {
+        "\(name) isn't in a Git repository."
+    }
+
+    // The parts of "Done, Released", each once.
+    package static func list(_ text: String) -> [String] {
+        var parts: [String] = []
+        for part in text.split(whereSeparator: { ",;\n".contains($0) }) {
+            let part = String(part).trimmed()
+            if !part.isEmpty, !parts.contains(part) { parts.append(part) }
+        }
+        return parts
+    }
+
     // The text of a server that the user cannot choose.
     package static func notConnected(_ server: MCPServer) -> String {
         "\(server.name) \(statusWords(server.status)). Connect it in Claude Code with /mcp first."
-    }
-
-    // The confirm before Remove of a work area.
-    package static func removeText(_ area: WorkArea) -> ConfirmText {
-        ConfirmText(
-            title: "Remove \(area.name)?",
-            body: "Bifrost forgets its name, channel and description.", confirm: "Remove")
     }
 
     // MARK: - The check
@@ -148,11 +199,23 @@ package enum DailyUpdateRows {
         if !(1...DailySettings.maxTemplate).contains(settings.format.template.count) {
             return formatReason
         }
-        let examples = settings.format.examples
-        if examples.count > DailySettings.maxExamples
+        let examples = settings.allExamples
+        if examples.count > DailySettings.maxAllExamples
             || examples.contains(where: { $0.count > DailySettings.maxExample })
         {
             return examplesReason
+        }
+        if settings.style.count > DailySettings.maxStyle { return styleReason }
+        if settings.repos.count > DailySettings.maxRepos { return reposReason }
+        if settings.emails.count > DailySettings.maxEmails
+            || settings.emails.contains(where: { $0.count > DailySettings.maxYou })
+        {
+            return emailsReason
+        }
+        if settings.doneStates.count > DailySettings.maxDoneStates
+            || settings.doneStates.contains(where: { $0.count > DailySettings.maxName })
+        {
+            return doneStatesReason
         }
         if settings.areas.count > DailySettings.maxAreas { return areasReason }
         for area in settings.areas {

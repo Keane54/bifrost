@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostReviews
 import Foundation
 
 // How the app finds claude and the env of each claude run.
@@ -25,6 +26,12 @@ public struct StartPlan: Sendable, Equatable {
     private static let dotFolderNames = [".bifrost-native-dev", ".bifrost"]
 
     package let claude: ClaudeLookup
+    // True for Bifrost Inside: only Reviews starts, every command goes through ReadOnlyRunner, and
+    // all that a test home keeps quiet stays quiet here too. The trial build is one as well.
+    package let readsOnly: Bool
+    // The one pull request the filter lets the trial build write to. nil in every other build, and
+    // in a trial build made without one, which then only reads.
+    package let trial: PRKey?
     // True when Live details listens at the start with no check of the plugin: only the
     // development app with a test home, and only when the env has BIFROST_LIVE_LISTEN=1, for a
     // test by hand. The smoke test installs Live details through the test port instead. Each
@@ -106,34 +113,40 @@ public struct StartPlan: Sendable, Equatable {
 
     // The env key of the forced listen of Live details.
     package static let forceListenKey = "BIFROST_LIVE_LISTEN"
+    // Where Config/Debug-Info.plist has the pull request of the trial build.
+    public static let trialKey = "BifrostTrialPR"
 
     // home is the resolved home (HomeLocator.choose). realHome is the home folder of the user,
     // from the launch code. testHome is true when the home is a test home (HomeLocator.choose).
     // A release identity ignores testHome: the release app never has a test home. folders are
     // the folders that the caller made. The plan uses the folders of the identity, and gives no
     // test port when the folders of the caller are other folders. environment is the env of the
-    // app. With no env, nothing forces a listen.
+    // app. With no env, nothing forces a listen. trial: the pull request in the Info.plist of the
+    // app (trialKey), which only counts in the trial build.
     public init(
         identity: AppIdentity, home: URL, realHome: URL, testHome: Bool, folders: DataFolders,
-        environment: [String: String] = [:]
+        environment: [String: String] = [:], trial: String? = nil
     ) {
         let own = DataFolders(identity: identity, home: home)
         let testHome = testHome && identity.variant == .development
+        readsOnly = identity.isInside
+        self.trial = identity.isTrial ? trial.flatMap { PRKey(text: $0) } : nil
+        let quiet = testHome || identity.isInside
         claude = testHome ? .environmentPath : .loginShell
         forceListen = testHome && environment[Self.forceListenKey] == "1"
-        pluginHome = testHome ? home : nil
+        pluginHome = quiet ? home : nil
         let realHomeIsHome = home.standardizedFileURL.path == realHome.standardizedFileURL.path
         testPort =
             testHome && folders == own && !realHomeIsHome
             ? own.dot.appendingPathComponent("test.sock").path : nil
-        fakeSpeech = testHome
-        recordsNotifications = testHome
-        pollsAccount = !testHome
-        checksServiceStatus = !testHome
-        releasesFile = testHome ? home.appendingPathComponent("github-releases.json") : nil
+        fakeSpeech = quiet
+        recordsNotifications = quiet
+        pollsAccount = !quiet
+        checksServiceStatus = !quiet
+        releasesFile = quiet ? home.appendingPathComponent("github-releases.json") : nil
         releaseNotesFile = own.support.appendingPathComponent("release-notes.json")
         opensWhatsNew = identity.variant == .release
-        measuresNetwork = !testHome
+        measuresNetwork = !quiet
         healthLogFolder = own.logs
         self.realHome = realHome
         var roots: [String] = []

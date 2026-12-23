@@ -13,6 +13,8 @@
 	<string>$(SRCROOT)/scripts/fake-claude/claude</string>
 	<key>BifrostModuleHost</key>
 	<string>$(SRCROOT)/.build/module-host/bifrost-module-host</string>
+	<key>BifrostTrialPR</key>
+	<string>$(BIFROST_TRIAL_PR)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -20,7 +22,7 @@
 			<string>$(PRODUCT_BUNDLE_IDENTIFIER).slack-auth</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>bifrost-dev</string>
+				<string>$(BIFROST_DEV_SCHEME)</string>
 			</array>
 		</dict>
 	</array>

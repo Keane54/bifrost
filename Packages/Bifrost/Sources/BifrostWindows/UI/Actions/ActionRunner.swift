@@ -25,6 +25,9 @@
 //   has the row of the start, the Overview shows the start as a Starting row (starting). At the
 //   end, a good start selects the new row and opens its chat, and a failed start shows its
 //   reason in the error line.
+// - A New session in a folder that Claude Code doesn't trust keeps its Starting row while the
+//   trust window asks (askTrust). When the window is done, the same start runs once more and claude
+//   judges again. Hand over, a module's start and a resume never open the window.
 // - The runner owns each task of its runs. A task leaves the list at its end, and stop() at the
 //   quit cancels the tasks that did not end.
 import BifrostChat
@@ -109,6 +112,10 @@ package final class ActionRunner {
     // The steps of the Take control loader of each chat. With the chats, the init gives each
     // step to them, and the chat body shows the loader. A test can record the steps here.
     @ObservationIgnored package var loader: (String, LoaderStep) -> Void = { _, _ in }
+    // Ask the user in the trust window if they trust the folder, and wait until that's done, with a
+    // trust or without one. false: the window already asks about another folder. The shell sets it
+    // (TrustPanels.ask). With none, a refused start just fails.
+    @ObservationIgnored package var askTrust: ((RefusedFolder) async -> Bool)?
     // The tasks of the runs that did not end, by number.
     @ObservationIgnored private var tasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var taskCount = 0
@@ -403,9 +410,7 @@ package final class ActionRunner {
                 launched(shortId.text)
             }
         } catch {
-            if launch.done || error == .startGaveNoId {
-                showError(Self.startFailedText(name: spec.name, error))
-            }
+            if launch.done || error == .startGaveNoId { startFailed(spec.name, error) }
             throw error
         }
         selectAndOpen(sessionId)
@@ -415,7 +420,13 @@ package final class ActionRunner {
     // Start a new session for the New session dialog. The call ends when the start is accepted
     // (StartStep.accepted), or with the refusal before that step, so the dialog can close at
     // once. The rest of the start runs in a task of the runner (runStart).
+    // A start that waits for the user's trust counts as running, so its prompt stays the only one
+    // on its way, and the trust window comes to the front.
     package func beginSession(_ spec: NewSessionSpec) async throws(ActionRefusal) {
+        if starting.contains(where: { $0.refused != nil }) {
+            layout.apply(.open(.trust))
+            throw .trustOpen
+        }
         startCount += 1
         let number = startCount
         let result = await withCheckedContinuation { continuation in
@@ -433,44 +444,85 @@ package final class ActionRunner {
     // gets its end. claude --bg then gives the short ID of the start, and the Overview shows the
     // real row in place of the Starting row as soon as the session list has it. At the end, the
     // start leaves starting. A refusal before the acceptance goes to the dialog. A failure after
-    // it goes to the error line.
+    // it goes to the error line. A refusal for trust asks the user and runs the start once more,
+    // whatever Bifrost's own read of the trust says, because claude is the judge of it. A second
+    // refusal is the failure.
     private func runStart(_ spec: NewSessionSpec, number: Int, _ acceptance: StartAcceptance)
         async
     {
-        let sessionId: String
-        do throws(ActionRefusal) {
-            sessionId = try await actions.newSession(spec) { [weak self] step in
-                switch step {
-                case .accepted:
-                    self?.starting.append(
-                        StartingSession(id: number, name: spec.name, cwd: spec.cwd))
-                    self?.unsent.startAccepted(spec.prompt)
-                    acceptance.end(.success(()))
-                case .launched(let shortId):
-                    // The session has the prompt now, so it never starts a second time.
-                    self?.unsent.startEnded(worked: true)
-                    self?.launched(number, shortId)
-                }
-            }
-        } catch {
-            starting.removeAll { $0.id == number }
-            if acceptance.isWaiting {
-                acceptance.end(.failure(error))
+        var result = await launch(spec, number: number, acceptance)
+        if case .failure(.trust) = result, let askTrust,
+            let refused = starting.first(where: { $0.id == number })?.refused
+        {
+            if await askTrust(refused) {
+                result = await launch(spec, number: number, acceptance)
             } else {
-                // After the launch there's no prompt left to bring back.
-                unsent.startEnded(worked: false)
-                showError(Self.startFailedText(name: spec.name, error))
+                result = .failure(.trustOpen)
             }
-            return
         }
         starting.removeAll { $0.id == number }
-        sessionStarted(spec, sessionId: sessionId)
+        switch result {
+        case .success(let sessionId):
+            sessionStarted(spec, sessionId: sessionId)
+        case .failure(let error) where acceptance.isWaiting:
+            acceptance.end(.failure(error))
+        case .failure(let error):
+            // After the launch there's no prompt left to bring back.
+            unsent.startEnded(worked: false)
+            startFailed(spec.name, error)
+        }
     }
 
-    // claude --bg gave the short ID of the start with the number.
-    private func launched(_ number: Int, _ shortId: ShortID) {
+    // One run of the start with its steps.
+    private func launch(_ spec: NewSessionSpec, number: Int, _ acceptance: StartAcceptance)
+        async -> Result<String, ActionRefusal>
+    {
+        do throws(ActionRefusal) {
+            return .success(
+                try await actions.newSession(spec) { [weak self] step in
+                    switch step {
+                    case .accepted:
+                        self?.accepted(spec, number: number)
+                        acceptance.end(.success(()))
+                    case .launched(let shortId):
+                        // The session has the prompt now, so it never starts a second time.
+                        self?.unsent.startEnded(worked: true)
+                        self?.changeStart(number) { $0.shortId = shortId }
+                    case .refused(let folder):
+                        self?.changeStart(number) { $0.refused = folder }
+                    }
+                })
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    // claude --bg starts now. The second run of a start that waited for trust keeps its row, and
+    // its prompt is already on its way.
+    private func accepted(_ spec: NewSessionSpec, number: Int) {
+        guard !starting.contains(where: { $0.id == number }) else {
+            changeStart(number) { $0.refused = nil }
+            return
+        }
+        starting.append(StartingSession(id: number, name: spec.name, cwd: spec.cwd))
+        unsent.startAccepted(spec.prompt)
+    }
+
+    private func changeStart(_ number: Int, _ change: (inout StartingSession) -> Void) {
         guard let index = starting.firstIndex(where: { $0.id == number }) else { return }
-        starting[index].shortId = shortId
+        change(&starting[index])
+    }
+
+    // Show why a start failed. Its dialog is long gone, so when no Overview and no Selected Item
+    // panel is in view to show the error line, the Selected Item panel opens. Fixed (the router)
+    // always has the line in its sessions column. A start that the quit stopped opens nothing.
+    private func startFailed(_ name: String, _ error: ActionRefusal) {
+        showError(Self.startFailedText(name: name, error))
+        let inView = layout.layout.frames.contains {
+            !$0.minimised && ($0.active == .selectedItem || $0.active.kind == .overview)
+        }
+        guard layout.router == nil, !inView, error != .cancelled else { return }
+        layout.apply(.open(.selectedItem))
     }
 
     // The text of the error line when a start fails after its dialog closed.
@@ -694,11 +746,13 @@ package final class ActionRunner {
     private func resumeAll() async {
         do throws(ActionRefusal) {
             guard case .resumedAll(let result) = try await actions.run(.resumeAll) else { return }
+            // A chat that's open attaches again. A closed one stays closed.
+            for id in result.resumed { chats?.terminal(id)?.restart() }
             // With no resumed session, the failures alone say why: no "Resumed 0 sessions.".
-            if result.resumed > 0 || result.failed.isEmpty {
+            if !result.resumed.isEmpty || result.failed.isEmpty {
                 notify(
-                    result.resumed == 1
-                        ? "Resumed 1 session." : "Resumed \(result.resumed) sessions.")
+                    result.resumed.count == 1
+                        ? "Resumed 1 session." : "Resumed \(result.resumed.count) sessions.")
             }
             if !result.failed.isEmpty {
                 let lines = result.failed.map {

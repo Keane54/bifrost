@@ -2,8 +2,8 @@
 // the views get each key event.
 //
 // The order of one key event:
-// 0. The recorder zone: while the key recorder of Settings > Keys records, it takes each key event
-//    and each key equivalent (keyEquivalent(_:)). No Bifrost key acts, the key layer keeps no
+// 0. The recorder zone: while the key recorder of Settings > Keyboard records, it takes each key
+//    event and each key equivalent (keyEquivalent(_:)). No Bifrost key acts, the key layer keeps no
 //    state of the key, and no other view and no menu item gets it. A Bifrost menu that opens ends
 //    the recording (BifrostWindow.openMenu).
 // 1. The key layer (KeyLayer of BifrostKeyboard): the Bifrost keys for the focus zone. A key that

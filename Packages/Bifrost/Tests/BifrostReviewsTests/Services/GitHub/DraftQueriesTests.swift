@@ -24,6 +24,10 @@ struct DraftQueriesTests {
         #expect(github.calls == [.read(DraftQueries.freshName)])
         // It asks for the list too, as GitHub can give a pass while a check still runs.
         #expect(DraftQueries.freshText.contains("contexts(first: 100)"))
+        // Only an approval asks for the target's newest commit, and the branch itself has it.
+        #expect(DraftQueries.approvalText.contains("baseRef { target { oid } }"))
+        #expect(!DraftQueries.approvalText.contains("baseRefOid") && fresh.tip == nil)
+        #expect(!DraftQueries.freshText.contains("baseRef {"))
         for text in [
             DraftQueries.freshText, DraftQueries.approvalText, DraftQueries.draftText,
         ] {

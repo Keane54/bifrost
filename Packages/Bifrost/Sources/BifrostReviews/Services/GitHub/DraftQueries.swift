@@ -18,10 +18,11 @@ package enum DraftQueries {
 
     // The account gh is signed in to, the PR, the checks of its head, the pending reviews (only the
     // viewer sees a pending review), and the newest opinions of the viewer. An approval also asks
-    // what may still be to come (PendingChecks). The other actions don't need that, so a sign-in
-    // that may not read it can still use them.
+    // what may still be to come (PendingChecks) and for the target's newest commit, from the branch
+    // itself, as baseRefOid can be an older one (SubmissionQueries.tipText). The other actions
+    // don't need that, so a sign-in that may not read it can still use them.
     static let freshText = context()
-    static let approvalText = context(PendingChecks.fields)
+    static let approvalText = context(PendingChecks.fields + "\nbaseRef { target { oid } }")
 
     private static func context(_ more: String = "") -> String {
         """

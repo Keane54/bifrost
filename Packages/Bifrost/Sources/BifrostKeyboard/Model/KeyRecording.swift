@@ -1,4 +1,4 @@
-// The key recording of Settings > Keys (docs/behaviour/keys.md, "Changing a key"): the state of
+// The key recording of Settings > Keyboard (docs/behaviour/keys.md, "Changing a key"): the state of
 // the key recorder, and what the recorder does with each key down while it records. The key
 // recorder view (BifrostSettings) keeps the state.
 

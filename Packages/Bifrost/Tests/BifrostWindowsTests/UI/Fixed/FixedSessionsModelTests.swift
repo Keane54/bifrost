@@ -147,8 +147,8 @@ struct FixedSessionsModelTests {
         let h = try await ActionsHarness(active: [Entry.running(s1), Entry.running(s2)])
         let c = Column(h)
         h.layout.router = c.fixed
-        h.layout.apply(.open(.settings))
-        #expect(c.fixed.front == .panel(.settings))
+        h.layout.apply(.open(.dailyUpdate))
+        #expect(c.fixed.front == .panel(.dailyUpdate))
         #expect(c.model.selectedId == nil)
         c.model.click(s2)
         #expect(h.selection.selectedId == s2)
@@ -159,7 +159,34 @@ struct FixedSessionsModelTests {
         #expect(!c.model.isPicked(c.model.line(.row(other))))
         #expect(c.fixed.chatSession == SessionID(s2))
         #expect(c.fixed.front == .chat)
-        #expect(c.fixed.opened == [.settings])
+        #expect(c.fixed.opened == [.dailyUpdate])
+    }
+
+    // The keys that pick a row count the sessions from the top of the column, through its groups,
+    // and bring the chat to the front as a click does. A number with no session does nothing.
+    @Test func theRowKeysPickTheSessionsInTheOrderOfTheColumn() async throws {
+        let rows = [
+            Entry.running(s1, status: .busy),
+            Entry.running(s2, status: .waiting, waitingFor: "permission"),
+        ]
+        let h = try await ActionsHarness(active: rows, all: [Entry.stopped(s3)])
+        let c = Column(h)
+        let commands = KeyCommands(
+            layout: h.layout, sideBar: SideBarModel(layout: h.layout, store: h.store),
+            selection: h.selection,
+            overviews: .test(
+                store: h.store, sessions: h.list, selection: h.selection, layout: h.layout),
+            openChat: { _ in }, menu: { _ in })
+        commands.fixedSessions = c.model
+        h.layout.router = c.fixed
+        for (key, session) in [("1", s2), ("2", s1), ("3", s3), ("4", s3)] {
+            commands.run(keySlot("select-row.\(key):mod"))
+            #expect(h.selection.selectedId == session, "\(key)")
+        }
+        // The session that's picked already comes back over a tab too.
+        h.layout.apply(.open(.settings))
+        commands.run(keySlot("select-row.3:mod"))
+        #expect(c.fixed.front == .chat)
     }
 
     // While the dialog shows, New session is off and a second click does nothing, not even the

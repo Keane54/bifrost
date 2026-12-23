@@ -22,13 +22,15 @@ package enum OverviewFormat {
     }
 
     // The cost from Claude Code is a simulated cost: the token counts times the public API
-    // prices. So the text starts with the mark "≈", as the status line of the user does (user
-    // decision, 2026-11-10). A cost above 0 and below one cent gives "<$0.01" with no mark: the
-    // "<" already shows that the value is not exact. A value that is not finite gives no text.
-    package static func cost(_ usd: Double?) -> String {
+    // prices, which it gives in US dollars. So the text starts with the mark "≈", as the status
+    // line of the user does (user decision, 2026-11-10). A cost above 0 and below one cent gives
+    // "<$0.01" with no mark: the "<" already shows that the value is not exact. A value that is
+    // not finite gives no text.
+    package static func cost(_ usd: Double?, locale: Locale = .autoupdatingCurrent) -> String {
         guard let usd, usd.isFinite else { return "" }
-        if usd > 0, usd < 0.01 { return "<$0.01" }
-        return "≈$" + twoDecimals(usd)
+        let below = usd > 0 && usd < 0.01
+        let amount = below ? Decimal(1) / 100 : Decimal(usd)
+        return (below ? "<" : "≈") + MoneyText.text(amount, currency: "USD", locale: locale)
     }
 
     // The percent as a whole number. A half rounds up.
@@ -96,22 +98,5 @@ package enum OverviewFormat {
     private static func roundHalfUp(_ value: Double) -> Double {
         let down = value.rounded(.down)
         return value - down >= 0.5 ? down + 1 : down
-    }
-
-    // The number with two decimals: the nearest text, and the larger magnitude when the number
-    // is exactly halfway between two texts. Only a number m / 8 with an odd m can be exactly
-    // halfway, and printf gives the even last digit for it, so that case counts the cents
-    // itself. The count is exact for a number below 2^40.
-    private static func twoDecimals(_ value: Double) -> String {
-        let sign = value < 0 ? "-" : ""
-        let size = value.magnitude
-        let eighths = size * 8
-        let halfway =
-            size < 0x1p40 && eighths == eighths.rounded(.down)
-            && eighths.truncatingRemainder(dividingBy: 2) == 1
-        guard halfway else { return sign + String(format: "%.2f", size) }
-        let cents = Int((size * 100).rounded(.up))
-        let fraction = cents % 100
-        return sign + "\(cents / 100)." + (fraction < 10 ? "0" : "") + "\(fraction)"
     }
 }

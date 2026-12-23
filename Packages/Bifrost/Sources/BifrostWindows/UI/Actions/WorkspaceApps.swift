@@ -173,11 +173,17 @@ package final class WorkspaceOpener: AppOpener {
 // The clipboard of the system.
 @MainActor
 package final class WorkspaceClipboard: Clipboard {
-    package init() {}
+    private let board: NSPasteboard
+
+    package init(_ board: NSPasteboard = .general) { self.board = board }
 
     package func write(_ text: String) {
-        let board = NSPasteboard.general
         board.clearContents()
         board.setString(text, forType: .string)
+    }
+
+    package func write(_ text: String, html: String) {
+        write(text)
+        board.setString(html, forType: .html)
     }
 }

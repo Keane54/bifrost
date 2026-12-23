@@ -8,7 +8,7 @@ import Foundation
 // uses its own file.
 //
 // SECURITY: the file holds account data. The read never writes the file and never logs. A read
-// problem gives the flag off and goes nowhere, because an error text can hold a part of the file.
+// problem gives no flag and goes nowhere, because an error text can hold a part of the file.
 package enum ClaudeJSON {
     // The read skips a file above this size.
     package static let maxBytes = 20 * 1024 * 1024
@@ -18,14 +18,16 @@ package enum ClaudeJSON {
         home.appending(path: ".claude.json", directoryHint: .notDirectory)
     }
 
-    // True only when the file has the value true at oauthAccount.hasExtraUsageEnabled. A missing
-    // file, an item that is not a regular file, a file above maxBytes and a file that is not JSON
-    // give false. The read runs on the blocking executor, because a slow disk can hold it.
-    @concurrent package static func extraUsageFlag(home: URL) async -> Bool {
+    // True when the file has the value true at oauthAccount.hasExtraUsageEnabled, else nil. It
+    // never says off: nobody can tell how old a false in the file is, and an old one would promise
+    // that Claude Code stops. A missing file, an item that is not a regular file, a file above
+    // maxBytes and a file that is not JSON give nil too. The read runs on the blocking executor,
+    // because a slow disk can hold it.
+    @concurrent package static func extraUsageFlag(home: URL) async -> Bool? {
         await BlockingExecutor.run {
             guard let data = cappedRead(file(home: home)),
                 let flag = try? JSONDecoder().decode(FlagPath.self, from: data)
-            else { return false }
+            else { return nil }
             return flag.isOn
         }
     }
@@ -60,6 +62,6 @@ private struct FlagPath: Decodable {
 
     var oauthAccount: Account?
 
-    // True only for the value true at oauthAccount.hasExtraUsageEnabled.
-    var isOn: Bool { oauthAccount?.hasExtraUsageEnabled == .bool(true) }
+    // nil for anything but true.
+    var isOn: Bool? { oauthAccount?.hasExtraUsageEnabled == .bool(true) ? true : nil }
 }

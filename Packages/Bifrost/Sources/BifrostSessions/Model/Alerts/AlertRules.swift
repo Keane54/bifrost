@@ -92,8 +92,7 @@ package enum AlertRules {
             defer { tracks[row.sessionId] = track }
             guard row.alert != .none else { continue }
             let isRed = if case .red = row.alert { true } else { false }
-            let escalated = if case .red(.escalated, _) = row.alert { true } else { false }
-            let ownCause = isRed && !escalated
+            let ownCause = hasOwnCause(row.alert)
             if previous == nil {
                 track.needsYou = true
                 track.soundSpent = track.soundSpent || isRed
@@ -122,6 +121,14 @@ package enum AlertRules {
             }
         }
         return (tracks, added, soundDue)
+    }
+
+    // True for the red box of a prompt or an error. An escalated box comes from a yellow one.
+    static func hasOwnCause(_ alert: SessionAlert) -> Bool {
+        switch alert {
+        case .none, .yellow, .red(.escalated, _): false
+        case .red: true
+        }
     }
 
     // True when a yellow or escalated box that starts a requirement gives an alert. The person

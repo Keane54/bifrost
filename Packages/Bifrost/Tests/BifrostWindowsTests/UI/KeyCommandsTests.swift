@@ -1,6 +1,7 @@
 import AppKit
 import BifrostFoundation
 import BifrostSessions
+import BifrostSettings
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -8,7 +9,6 @@ import Testing
 @testable import BifrostDictation
 @testable import BifrostKeyboard
 @testable import BifrostLayout
-@testable import BifrostSettings
 @testable import BifrostWindows
 
 // The key commands of the window and of the rows. They change the layout and the selection, so
@@ -541,64 +541,6 @@ struct KeyCommandsTests {
         #expect(p.top?.active == panel("settings"))
         #expect(p.top?.minimised == false)
         #expect(p.selection.selectedId == Self.s2)
-    }
-
-    // Cmd+F in a real window with Settings on top: with no key slot on Cmd+F, the Settings host
-    // takes the key equivalent and moves the focus to the search field. With a slot on Cmd+F,
-    // the host gives the key on, and the window key filter runs that slot.
-    @Test func cmdFGoesToTheSearchOrToABifrostKeyOnCmdF() async throws {
-        for slotOnCmdF in [false, true] {
-            let p = try await Parts()
-            let folder = try TemporaryFolder()
-            defer { folder.remove() }
-            let store = await SettingsStore.open(
-                file: folder.url.appending(path: "settings.json"), log: Recorder<StoreEvent>())
-            if slotOnCmdF {
-                try await store.edit {
-                    $0.keys = .object(["focus-overview:mod": .string("Mod+F")])
-                }
-            }
-            let model = SettingsModel(store: store, layout: p.model)
-            let panels = SettingsPanels()
-            panels.attach(model)
-            UITestApp.prepare()
-            let window = BifrostWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled],
-                backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.actsAsKey = true
-            defer { window.close() }
-            let content = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-            window.contentView = content
-            let body = try #require(panels.body(for: panel("settings")))
-            body.frame = content.bounds
-            content.addSubview(body)
-            body.layoutSubtreeIfNeeded()
-            let filter = WindowKeyFilter(
-                window: window, commands: p.commands, selection: p.selection,
-                keys: KeyMap(stored: store.settings.keys))
-            model.open()
-            #expect(p.commands.settingsOnTop)
-            // The app offers a key with Cmd to the key equivalents first, then to the window.
-            for down in [true, false] {
-                guard
-                    let event = USKeyboard.keyEvent(
-                        down: down, id: "f", mods: [.meta], isRepeat: false, window: window)
-                else { continue }
-                if down && window.performKeyEquivalent(with: event) { continue }
-                window.sendEvent(event)
-            }
-            let search = (body as? SettingsBody)?.host?.searchFieldView
-            let editing = (window.firstResponder as? NSTextView)?.delegate as? NSTextField
-            if slotOnCmdF {
-                #expect(editing == nil)
-                #expect(p.top?.active == panel("overview:1"))
-            } else {
-                #expect(editing != nil && editing === search)
-                #expect(p.commands.settingsOnTop)
-            }
-            #expect(filter.isHolding == false)
-        }
     }
 
     // Esc opens Settings and brings it to the front, and Esc on top of it closes it, through the

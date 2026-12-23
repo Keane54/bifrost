@@ -83,4 +83,14 @@ struct RoundEndTests {
             check(nil, now: limit + .seconds(30), ready: true, rowsSince: limit - .seconds(30))
                 == .ended)
     }
+
+    // Bifrost was closed during the turn, or the Mac restarted, and it's past the limit when it
+    // looks again. A session that isn't there any more went, and didn't take too long.
+    @Test func pastTheLimitAMissingRowWithNoResultIsGone() {
+        let opened = limit + .seconds(600)
+        #expect(
+            check(nil, now: opened, rowsSince: opened) == .wait(next: opened + .seconds(60)))
+        #expect(check(nil, now: opened + .seconds(60), rowsSince: opened) == .gone)
+        #expect(check(.idle, idle: opened, now: opened, rowsSince: opened) == .timeout)
+    }
 }

@@ -1,19 +1,26 @@
 // The trust panel (docs/behaviour/reviews.md, "Clones and trust"; PanelID.trust): a Bifrost panel
-// with a chat terminal (TrustTerminal) that runs claude in the clone of one repository, so the
-// real trust prompt of Claude Code shows to the user, who answers it. Bifrost never types into
-// the terminal and never writes ~/.claude.json.
+// with a chat terminal (TrustTerminal) that runs claude in one folder, so the real trust prompt of
+// Claude Code shows to the user, who answers it. Bifrost never types into the terminal and never
+// writes ~/.claude.json. The folder is the clone of a repository, for Reviews, or the folder of a
+// New session that claude --bg refused, which works with Reviews off too.
 //
 // - The Trust button of the Reviews panel opens the panel for its repository. A new repository
 //   closes the terminal of the old one first.
+// - A New session asks through ask(_:), which waits until the panel is done with its folder: a
+//   trust, the end of its claude or a close. The panel then closes and claude --bg judges again
+//   (ActionRunner.runStart).
+// - There's one trust panel. While a repository has it, a New session doesn't get it, and while a
+//   New session has it, a Trust button only brings it to the front.
 // - The terminal reads the trust when its output settles, when its claude ends and at each change
 //   of ~/.claude.json. A trusted clone closes the terminal and the panel, ends its claude and
 //   tells Reviews, which starts the work that waited.
-// - A claude that ends before the trust leaves its last screen and offers Try again.
+// - A claude that ends before the trust leaves its last screen and offers Try again, for a
+//   repository.
 // - A close of the panel closes the terminal: its claude gets SIGHUP. Then the trust is read one
 //   last time, so a trust that the user gave just before the close starts the waiting work. With
 //   no trust that the read sees, the trust step still ended: Reviews gives the repository one
 //   start, which claude judges (a trust that the read cannot see, for example).
-// - A stop of Reviews (Watch GitHub off) closes the terminal and the panel.
+// - A stop of Reviews (Watch GitHub off) closes the terminal and the panel of a repository.
 import AppKit
 import BifrostChat
 import BifrostFoundation
@@ -28,25 +35,44 @@ import SwiftUI
 @Observable
 package final class TrustPanels: PanelBodiesPart {
     nonisolated package static let introText =
-        "Claude Code asks if you trust this folder. Accept it below. Bifrost then closes this "
-        + "window and starts any review that's waiting."
-    nonisolated package static let pickText =
-        "Pick a repository with the Trust button in the Reviews panel."
+        "Files in this folder can run commands on your Mac. If you trust them, accept below and "
+        + "any review that's waiting starts. If you don't, close this window."
+    nonisolated package static let newSessionText =
+        "Files in this folder can run commands on your Mac. If you trust them, accept below and "
+        + "your session starts. If you don't, close this window and Bifrost keeps your prompt."
+    nonisolated package static let pickText = "No folder is waiting for your trust."
     nonisolated package static let endedText = "Claude Code closed before the folder was trusted."
     nonisolated package static let tryAgainText = "Try again"
 
     nonisolated package static func openFailedText(_ repo: RepoName) -> String {
         "Bifrost couldn't open Claude Code in its copy of \(repo)."
     }
+    nonisolated package static let newSessionFailedText =
+        "Bifrost couldn't open Claude Code in this folder."
 
-    // The repository of the panel, or nil before the first Trust click and after the end.
-    package private(set) var repo: RepoName?
+    // What the panel asks about.
+    private enum Target: Equatable {
+        case repository(RepoName)
+        case newSession(RefusedFolder)
+    }
+
+    // The folder of the panel, or nil before the first one and after the end.
+    private var target: Target?
+    // The repository of the panel, or nil while it has none.
+    package var repo: RepoName? {
+        if case .repository(let repo) = target { return repo }
+        return nil
+    }
     // The terminal of the repository while it shows.
     package private(set) var terminal: TrustTerminal?
     // Why the terminal did not open, or nil.
     package private(set) var problem: String?
 
     @ObservationIgnored package let links: ReviewsPanelLinks
+    // The trust step of a New session. The shell sets it once it has the PTYs.
+    @ObservationIgnored package var newSession: StartTrust?
+    // The end of the wait of ask(_:), while a New session has the panel.
+    @ObservationIgnored private var endAsk: AsyncStream<Void>.Continuation?
     @ObservationIgnored private let look: PanelLook
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var host: TrustBody?
@@ -72,25 +98,51 @@ package final class TrustPanels: PanelBodiesPart {
 
     // The Trust button of the repository: show the panel and open its terminal.
     package func open(_ repo: RepoName) {
-        closeTerminal()
-        self.repo = repo
-        problem = nil
-        links.openPanel(.trust)
-        opening = Task { [weak self] in await self?.start(repo) }
+        if case .newSession = target { return links.openPanel(.trust) }
+        begin(.repository(repo))
+    }
+
+    // Ask about the folder of a New session, and wait until the panel is done with it or the task
+    // is cancelled. false: the panel already asks about a folder, so it only comes to the front.
+    package func ask(_ refused: RefusedFolder) async -> Bool {
+        if target != nil {
+            links.openPanel(.trust)
+            return false
+        }
+        // A saved layout can hold the panel with nothing in it. It goes first, so that a close of
+        // the panel in Fixed always lets go of its body.
+        links.closePanel(.trust)
+        let (done, end) = AsyncStream.makeStream(of: Void.self)
+        endAsk = end
+        begin(.newSession(refused))
+        for await _ in done {}
+        return true
     }
 
     // Try again after claude ended or the open failed.
     package func tryAgain() {
-        guard let repo else { return }
-        open(repo)
+        if let target { begin(target) }
     }
 
-    // Reviews stopped: the terminal closes (its claude gets SIGHUP), and the panel closes.
+    // True while the panel asks about a folder.
+    package var isAsking: Bool { target != nil }
+
+    // Reviews stopped: the terminal of a repository closes (its claude gets SIGHUP), and the panel
+    // closes. The folder of a New session stays.
     package func reviewsStopped() {
+        if case .newSession = target { return }
         closeTerminal()
-        repo = nil
+        target = nil
         problem = nil
         if host != nil { links.closePanel(.trust) }
+    }
+
+    private func begin(_ target: Target) {
+        closeTerminal()
+        self.target = target
+        problem = nil
+        links.openPanel(.trust)
+        opening = Task { [weak self] in await self?.start(target) }
     }
 
     // MARK: - PanelBodiesPart
@@ -106,14 +158,15 @@ package final class TrustPanels: PanelBodiesPart {
     }
 
     // The panel closed: its terminal closes, and claude gets SIGHUP. Then the trust of its
-    // repository is read one last time.
+    // repository is read one last time, or the New session goes on.
     package func releaseBody(for panel: PanelID) {
         guard panel == .trust else { return }
         let closed = repo
         closeTerminal()
-        repo = nil
+        target = nil
         problem = nil
         host = nil
+        finishAsk()
         guard let closed else { return }
         let links = links
         lastRead = Task {
@@ -127,33 +180,60 @@ package final class TrustPanels: PanelBodiesPart {
 
     // MARK: - The terminal
 
-    private func start(_ repo: RepoName) async {
-        let run = await links.openTrustRun(repo)
-        guard self.repo == repo, !Task.isCancelled else {
+    private func start(_ target: Target) async {
+        let (links, newSession) = (links, newSession)
+        let run: PTYRun?
+        let check: @MainActor () async -> Bool
+        switch target {
+        case .repository(let repo):
+            run = await links.openTrustRun(repo)
+            check = { await links.isTrusted(repo) }
+        case .newSession(let refused):
+            // claude just refused the folder, so an entry that was there then doesn't count. A
+            // file that can't be read gives no answer, and the panel stays until the user closes
+            // it.
+            let before = await newSession?.entries(refused)
+            run = await newSession?.open(refused)
+            check = {
+                guard let before, let now = await newSession?.entries(refused) else {
+                    return false
+                }
+                return !now.isSubset(of: before)
+            }
+        }
+        guard self.target == target, !Task.isCancelled else {
             run?.close()
             return
         }
         guard let run else {
-            problem = Self.openFailedText(repo)
+            problem = repo.map(Self.openFailedText) ?? Self.newSessionFailedText
             return
         }
-        let links = links
+        let triggers = repo == nil ? newSession?.changes() : links.trustChanges()
         let terminal = TrustTerminal(
-            run: run, check: { await links.isTrusted(repo) }, triggers: links.trustChanges(),
-            onTrusted: { [weak self] in self?.finished(repo) }, font: links.terminalFont(),
-            clock: clock)
+            run: run, check: check, triggers: triggers ?? AsyncStream { $0.finish() },
+            onTrusted: { [weak self] in self?.finished(target) },
+            onEnded: { [weak self] in
+                if case .newSession = target { self?.finished(target) }
+            }, font: links.terminalFont(), clock: clock)
         self.terminal = terminal
         host?.show(terminal.view)
     }
 
-    // The trust step of the repository ended: Reviews starts the work that waited, and the
-    // panel closes.
-    private func finished(_ repo: RepoName) {
+    // The trust step ended: Reviews starts the work that waited, or the New session goes on, and
+    // the panel closes.
+    private func finished(_ target: Target) {
         terminal = nil
-        self.repo = nil
+        self.target = nil
         host?.show(nil)
-        links.trusted(repo)
+        if case .repository(let repo) = target { links.trusted(repo) }
         links.closePanel(.trust)
+        finishAsk()
+    }
+
+    private func finishAsk() {
+        endAsk?.finish()
+        endAsk = nil
     }
 
     private func closeTerminal() {
@@ -231,9 +311,9 @@ private struct TrustHeader: View {
 
     private var text: String {
         if let problem = panels.problem { return problem }
-        if panels.repo == nil { return TrustPanels.pickText }
+        if !panels.isAsking { return TrustPanels.pickText }
         if panels.terminal?.state == .ended { return TrustPanels.endedText }
-        return TrustPanels.introText
+        return panels.repo == nil ? TrustPanels.newSessionText : TrustPanels.introText
     }
 
     private var offersTryAgain: Bool {

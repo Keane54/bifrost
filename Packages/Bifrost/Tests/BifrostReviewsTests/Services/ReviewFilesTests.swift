@@ -369,6 +369,18 @@ struct ReviewFilesTests {
         #expect(!sent.isSpent)
     }
 
+    // A finding you edited and then added to your draft is a text of the draft from then on.
+    @Test func aTextInYourDraftIsNoUnsentTextOfTheRun() throws {
+        var run = try run(nil)
+        run.findings[0].edited = "Mine."
+        #expect(run.typedTexts.count == 1 && run.hasMoreToSend && !run.isSpent)
+        run.findings[0].state = .drafted
+        #expect(run.typedTexts.isEmpty && !run.hasMoreToSend && run.isSpent)
+        // Your words are there again when you delete the comment.
+        run.deleteTyped()
+        #expect(run.findings[0].edited == "Mine.")
+    }
+
     // What's saved of a PR goes 30 days after it left every list, but never a text you typed or a
     // review that may be on its way. A poll that didn't get every list doesn't count, and a PR that
     // comes back starts again.

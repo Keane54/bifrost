@@ -331,6 +331,16 @@ struct CIRuleTests {
         #expect(CIRule.step(fresh, answered: false) == .round(allowed: [.fix, .retry]))
     }
 
+    // Only a head that Bifrost already made another commit for counts as taken off: not the newest
+    // commit of the chain, and not one the chain doesn't know.
+    @Test func aHeadBelowOneOfBifrostsCommitsIsTakenOff() throws {
+        let (head, fix, other) = (try R.commit("a"), try R.commit("b"), try R.commit("c"))
+        let mark = CIMark(chain: [head, fix], fixes: 1)
+        #expect(CIRule.takenOff(mark, head: head))
+        #expect(!CIRule.takenOff(mark, head: fix) && !CIRule.takenOff(mark, head: other))
+        #expect(!CIRule.takenOff(CIMark(chain: [head]), head: head))
+    }
+
     // An answer of the user allows one more fix at the limit. It never allows a second re-run.
     @Test func anAnswerAllowsOneMoreFix() throws {
         let spent = CIMark(chain: [try R.commit("a")], fixes: 2, retries: 1)

@@ -199,7 +199,7 @@ struct InstallModuleDialogView: View {
         // elements of their own rather than all taking the title.
         .accessibilityElement(children: .contain)
         .accessibilityLabel(InstallModuleTexts.title)
-        .onAppear { focused = true }
+        .focusOnAppear { focused = true }
         // While a fetch runs the field is off and the layer holds the focus, and after a refusal
         // the field takes it again (focusReturns).
         .onChange(of: model.fetching) { _, fetching in if fetching { focused = false } }

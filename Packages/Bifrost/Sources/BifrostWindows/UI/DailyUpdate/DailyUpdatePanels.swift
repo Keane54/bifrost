@@ -31,6 +31,8 @@ package struct DailyPanelLinks {
     package var clipboard: (any Clipboard)?
     // The Interface scale and the Panel transparency.
     package var look: PanelLook
+    // Keep the text of a sent update as an example of how the user writes. It gives why it can't.
+    package var keepExample: @MainActor (String) async -> String? = { _ in nil }
 
     package init(
         confirm: @escaping @MainActor (ConfirmText) async -> Bool = { _ in false },
@@ -101,6 +103,16 @@ package final class DailyUpdatePanelModel {
     package private(set) var copied: String?
     // Why the last open of a link failed, or nil.
     package private(set) var error: String?
+    // The sentence that the user is in, with its area.
+    private var placed: (area: String, place: DraftPlace)?
+    // What the user typed in "Add something Bifrost missed" and hasn't added yet, by area. Only an
+    // add clears it, so a run, another tab or a close of the panel doesn't lose half a line. It's
+    // in no draft and no file.
+    private var missed: [String: String] = [:]
+    // True while the evidence column shows the text that was sent.
+    package private(set) var showsSent = false
+    // The area whose update was kept as an example since it was sent.
+    package private(set) var kept: String?
 
     @ObservationIgnored private let service: @MainActor () -> DailyUpdateService?
     @ObservationIgnored private let unavailable: @MainActor () -> String?
@@ -189,15 +201,23 @@ package final class DailyUpdatePanelModel {
         return "Refreshed \(when(at))"
     }
 
-    // Refresh is off while a run goes.
-    package var canRefresh: Bool { snapshot.map { !$0.isRunning } ?? false }
+    // Refresh is off while a run goes, and once every area is sent, as it leaves a sent area alone.
+    package var canRefresh: Bool {
+        snapshot.map { !$0.isRunning && $0.status != .allSent } ?? false
+    }
+
+    // Redo is off while a run goes. It writes a sent area again.
+    package var canRedo: Bool { snapshot.map { !$0.isRunning } ?? false }
+
+    // What the draft lacks, because the run couldn't read it.
+    package var noticeTexts: [String] { snapshot?.notices.map(\.text) ?? [] }
 
     // The buttons of the tab. Redo is off while a run goes, and Copy with no draft. Mark as sent
     // stays on, also after a failed run, so the user can post a draft of their own. Send stays
     // off until the Slack app: Bifrost posts nothing.
     package func buttons(_ tab: DailySnapshot.Tab) -> TabButtons {
         TabButtons(
-            redo: canRefresh, copy: tab.hasDraft, copyLabel: copied == tab.id ? "Copied" : "Copy",
+            redo: canRedo, copy: tab.hasDraft, copyLabel: copied == tab.id ? "Copied" : "Copy",
             sent: sentText(tab), markSent: snapshot != nil, send: false,
             sendLabel: Self.sendLabel(tab), sendTip: Self.sendTip)
     }
@@ -296,6 +316,88 @@ package final class DailyUpdatePanelModel {
         }
     }
 
+    // MARK: - The evidence
+
+    // The sentence that the user is in, or nil.
+    package func place(in tab: DailySnapshot.Tab) -> DraftPlace? {
+        guard let placed, placed.area == tab.id else { return nil }
+        return placed.place
+    }
+
+    // The caret moved. offset counts the characters of the text that the editor shows.
+    package func caret(at offset: Int, in plain: String, of area: String) {
+        guard let snapshot, let work = snapshot.tabs.first(where: { $0.id == area })?.work else {
+            return
+        }
+        let place = DraftPlace.at(offset, in: plain, work, headings: snapshot.template.headings)
+        guard placed?.area != area || placed?.place != place else { return }
+        placed = place.map { (area, $0) }
+    }
+
+    // Show the evidence of the sentence that a note is about, as a click in the sentence does.
+    package func inspect(_ note: DraftNote, of area: String) {
+        placed = (area, DraftPlace(heading: note.sentence.heading, sentences: [note.sentence]))
+    }
+
+    package func closeNote(_ note: DraftNote, of area: String) {
+        service()?.closeNote(note.id, in: area)
+    }
+
+    package func toggleSent() { showsSent.toggle() }
+
+    package func leaveOut(_ piece: String, of area: String) {
+        placed = nil
+        service()?.leaveOut(piece, of: area)
+    }
+
+    package func add(_ piece: String, to area: String) { service()?.add(piece, to: area) }
+
+    package func missedText(_ area: String) -> String { missed[area] ?? "" }
+
+    package func typeMissed(_ text: String, in area: String) { missed[area] = text }
+
+    package func canAddMissed(_ tab: DailySnapshot.Tab) -> Bool {
+        canChange(tab) && !missedText(tab.id).allSatisfy(\.isWhitespace)
+    }
+
+    package func addMissed(to tab: DailySnapshot.Tab) {
+        guard canAddMissed(tab), let service = service() else { return }
+        service.note(missedText(tab.id), in: tab.id)
+        missed[tab.id] = nil
+    }
+
+    package func useNewer(_ id: String, in area: String) { service()?.useNewer(id, in: area) }
+
+    package func keepOwn(_ id: String, in area: String) { service()?.keepOwn(id, in: area) }
+
+    package func undoChange(_ area: String) { service()?.undoChange(area) }
+
+    package func redoPart(_ heading: Int, of area: String) {
+        placed = nil
+        service()?.redoPart(heading, of: area)
+    }
+
+    package func setLonger(_ isLonger: Bool, of area: String) {
+        service()?.setLonger(isLonger, showing: area)
+    }
+
+    // Keep the update that was just sent as an example. Only this click adds one.
+    package func keepExample(_ area: String) async {
+        guard let text = service()?.copyText(area), !text.isEmpty else { return }
+        error = nil
+        error = await links.keepExample(text)
+        if error == nil { kept = area }
+    }
+
+    @discardableResult
+    package func open(_ link: PieceLink) -> Task<Void, Never>? {
+        open(DailyItem(kind: .pr, id: link.label, title: link.label, url: link.url))
+    }
+
+    package func time(_ date: Date) -> String { when(date) }
+
+    // MARK: - The draft
+
     // Redo the draft of the area. A changed draft asks first, because the new draft replaces it.
     package func redo(_ area: String) async {
         guard let tab = snapshot?.tabs.first(where: { $0.id == area }) else { return }
@@ -303,12 +405,14 @@ package final class DailyUpdatePanelModel {
         service()?.redo(area)
     }
 
-    // Copy the draft as standard Markdown. The button shows "Copied" for a short time.
+    // Copy the draft as standard Markdown and as HTML, for an app such as Slack that takes bold and
+    // lists from HTML. The button shows "Copied" for a short time.
     package func copy(_ area: String) {
         guard let service = service(), let clipboard = links.clipboard,
             snapshot?.tabs.first(where: { $0.id == area })?.hasDraft == true
         else { return }
-        clipboard.write(service.copyText(area))
+        let text = service.copyText(area)
+        clipboard.write(text, html: DailyMarkup.html(text))
         copied = area
         copiedTimer.start(after: Self.copiedTime) { [weak self] in self?.copied = nil }
     }
@@ -319,7 +423,10 @@ package final class DailyUpdatePanelModel {
         service()?.markSent(area)
     }
 
-    package func undoSent(_ area: String) { service()?.undoSent(area) }
+    package func undoSent(_ area: String) {
+        kept = nil
+        service()?.undoSent(area)
+    }
 
     package func edit(_ area: String, _ text: String) { service()?.edit(area, text) }
 
@@ -333,6 +440,9 @@ package final class DailyUpdatePanelModel {
         copied = nil
         error = nil
         showsUnplaced = false
+        showsSent = false
+        placed = nil
+        kept = nil
     }
 }
 

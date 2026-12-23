@@ -9,8 +9,9 @@ import Testing
 
 @Suite("the Reviews config", .testTimeLimit)
 struct ReviewsConfigTests {
-    // The defaults of Settings > Reviews: watch off, automatic fixes on, the conflict and CI work
-    // off, team requests on, three PR sessions, a pause of one hour and a poll each two minutes.
+    // The defaults of Settings > Pull requests: watch off, automatic fixes on, the conflict and CI
+    // work off, team requests on, three PR sessions, a pause of one hour and a poll each two
+    // minutes.
     @Test func theDefaultsAreTheDefaultsOfTheSettings() {
         let config = ReviewsConfig()
         #expect(!config.watch && config.autoFix && config.teamRequests && !config.signedCommits)

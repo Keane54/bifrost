@@ -30,6 +30,8 @@ private final class RoundFixture {
     let answer: PollAnswer
     let notices = Recorder<ReviewsNotice>()
     let polls = Recorder<Bool>()
+    // The lines of the Event log.
+    let events = Recorder<String>()
     let pr: PRKey
     let head: CommitID
 
@@ -99,7 +101,7 @@ private final class RoundFixture {
             notify: { notices.record($0) }, now: { Rows.now })
         rounds = Self.rounds(
             store: store, deps: deps, github: github, repos: repos, setup: setup, skills: skills,
-            config: config, answer: answer, notices: notices, polls: polls)
+            config: config, answer: answer, notices: notices, polls: polls, events: events)
         deps.calls.answerClaude { args in
             args.first == "--bg"
                 ? ExecResult(.exited(0), stdout: "backgrounded \u{B7} abcdef12 \u{B7} name\n")
@@ -115,7 +117,7 @@ private final class RoundFixture {
     private static func rounds(
         store: ReviewsStore, deps: FakeActionDeps, github: FakeGitHub, repos: RepoFixture,
         setup: RepoSetup, skills: URL, config: ReviewsConfig, answer: PollAnswer,
-        notices: Recorder<ReviewsNotice>, polls: Recorder<Bool>
+        notices: Recorder<ReviewsNotice>, polls: Recorder<Bool>, events: Recorder<String>
     ) -> ReviewRounds {
         let sessions = PRSessions(
             store: store, registry: deps.registry, actions: deps.makeActions(),
@@ -128,6 +130,8 @@ private final class RoundFixture {
         rounds.answer = { answer }
         rounds.notify = { notices.record($0) }
         rounds.ended = { polls.record(true) }
+        rounds.eventLine = { events.record($0) }
+        rounds.log = .joining(events)
         return rounds
     }
 
@@ -138,7 +142,7 @@ private final class RoundFixture {
         await rounds.waitForEnd()
         rounds = Self.rounds(
             store: store, deps: deps, github: github, repos: repos, setup: setup, skills: skills,
-            config: config, answer: answer, notices: notices, polls: polls)
+            config: config, answer: answer, notices: notices, polls: polls, events: events)
         rounds.start()
     }
 
@@ -150,7 +154,7 @@ private final class RoundFixture {
     }
 
     // The answer of the context read: the PR at the head, with its pending reviews.
-    static func context(head: CommitID, pending: JSONValue) -> Data {
+    static func context(head: CommitID, pending: JSONValue, reviews: JSONValue = []) -> Data {
         ReviewData.json([
             "data": [
                 "repository": [
@@ -161,7 +165,8 @@ private final class RoundFixture {
                         "headRefName": "feat", "headRefOid": .string(head.hex),
                         "pending": ["nodes": pending],
                         "reviews": [
-                            "nodes": [], "pageInfo": ["hasNextPage": false, "endCursor": .null],
+                            "nodes": reviews,
+                            "pageInfo": ["hasNextPage": false, "endCursor": .null],
                         ],
                     ]
                 ]
@@ -171,6 +176,11 @@ private final class RoundFixture {
 
     var input: String { repos.layout.inputFolder(pr.repo, number: 7).plainPath }
     var worktree: String { GitPlace.worktree(pr, repos.layout) }
+    // The saved copies, once each finished copy is settled.
+    func saved() async -> [SavedCopy] {
+        await repos.store.saved.idle()
+        return await repos.store.saved.list()
+    }
 
     // The token of the round comes from its input.json, as the session reads it.
     private var token: String? {
@@ -333,6 +343,118 @@ extension ReviewRoundTests.Rounds {
         await f.end()
     }
 
+    // After a review of yours, the session gets what the review window would show since then.
+    @Test func aRoundAfterAReviewGetsWhatChanged() async throws {
+        let f = try await RoundFixture()
+        let source = f.repos.root + "/sources/" + f.pr.repo.key + ".git"
+        let read = await ProcessRunner().run(
+            Command(
+                testGit, ["-C", source, "rev-parse", "HEAD"], environment: f.repos.env,
+                timeout: .seconds(30)))
+        let start = try #require(CommitID(read.stdout.trimmed()))
+        let saved = await f.store.files.save(f.pr) {
+            $0.lastReview = ReviewedVersion(
+                commit: start, base: ReviewedBase(branch: "main", mergeBases: [start]),
+                at: Rows.now)
+        }
+        #expect(saved)
+        let round = try await f.review()
+        await f.sessionWorks()
+        let input = try JSONDecoder().decode(
+            JSONValue.self, from: Data(contentsOf: URL(filePath: f.input + "/input.json")))
+        #expect(input.object?["review"]?.object?["kind"] == "re-review")
+        #expect(input.object?["review"]?.object?["since"] == .string(start.hex))
+        let since = try String(contentsOfFile: f.input + "/since.diff", encoding: .utf8)
+        #expect(since.contains("+line eleven"))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        await f.end()
+    }
+
+    // You reviewed a timeout of 10 in Bifrost and one of 30 on GitHub, and now it's 10 again. The
+    // agent gets the full diff and hears that it can't be compared, also when no poll has told of
+    // the review on GitHub yet. An older review would hide that the change was taken back.
+    @Test(arguments: [true, false])
+    func aRoundNeverUsesAnOlderReview(_ isSaved: Bool) async throws {
+        let f = try await RoundFixture()
+        let work = f.repos.root + "/work/" + f.pr.repo.key
+        func commit(_ name: String) async throws -> CommitID {
+            let read = await ProcessRunner().run(
+                Command(
+                    testGit, ["-C", work, "rev-parse", name], environment: f.repos.env,
+                    timeout: .seconds(30)))
+            return try #require(CommitID(read.stdout.trimmed()))
+        }
+        func push(_ timeout: Int, _ other: String) async throws -> CommitID {
+            for (name, text) in [("timeout.txt", "timeout = \(timeout)"), ("other.txt", other)] {
+                try (text + "\n").write(
+                    toFile: work + "/" + name, atomically: false, encoding: .utf8)
+            }
+            try await f.repos.setup(["add", "-A"], in: work)
+            try await f.repos.setup(["commit", "-q", "-m", "next"], in: work)
+            return try await commit("HEAD")
+        }
+        let start = try await commit("HEAD~1")
+        let first = try await push(10, "a")
+        let second = try await push(30, "a")
+        let third = try await push(10, "b")
+        try await f.repos.setup(
+            [
+                "push", "-q", "-f", f.repos.root + "/sources/" + f.pr.repo.key + ".git",
+                "HEAD:refs/pull/7/head",
+            ],
+            in: work)
+        let base = ReviewedBase(branch: "main", mergeBases: [start])
+        var run = ReviewRun.of(
+            RecommendationMark(
+                value: .comment, why: "Why.", headSHA: first, reviewID: nil,
+                at: Rows.at(-200), note: ""), base: base)
+        run.submitted([])
+        let sent = run
+        let saved = await f.store.files.save(f.pr) {
+            $0.keep(sent)
+            if isSaved {
+                $0.lastReview = ReviewedVersion(commit: second, base: nil, at: Rows.at(-100))
+            }
+        }
+        #expect(saved)
+        f.github.answers[ReviewQueries.contextName] = .success(
+            RoundFixture.context(
+                head: third, pending: [],
+                reviews: [
+                    [
+                        "state": "COMMENTED", "body": "Fine.", "url": "https://github.com/x",
+                        "submittedAt": .time(Rows.at(-100)), "commit": ["oid": .string(second.hex)],
+                        "comments": ["nodes": []],
+                    ]
+                ]))
+        // With a review of yours there, the round reads your threads as well.
+        f.github.answers[ReviewQueries.threadsName] = .success(
+            ReviewData.json([
+                "data": [
+                    "repository": [
+                        "pullRequest": [
+                            "reviewThreads": [
+                                "nodes": [],
+                                "pageInfo": ["hasNextPage": false, "endCursor": .null],
+                            ]
+                        ]
+                    ]
+                ]
+            ]))
+        _ = try await f.review()
+        await f.sessionWorks()
+        let input = try JSONDecoder().decode(
+            JSONValue.self, from: Data(contentsOf: URL(filePath: f.input + "/input.json")))
+        let review = input.object?["review"]?.object
+        #expect(review?["kind"] == "first" && review?["note"] == "not-compared")
+        #expect(review?["since"] == .null)
+        #expect(!FileManager.default.fileExists(atPath: f.input + "/since.diff"))
+        let full = try String(contentsOfFile: f.input + "/full.diff", encoding: .utf8)
+        #expect(full.contains("+timeout = 10"))
+        await f.end()
+    }
+
     // The round follows the row and the result file, with no poll: a good result written while
     // the session works does not end the round, and the only timer is the time limit. The idle
     // row then ends the turn at once, with no settle time.
@@ -403,16 +525,23 @@ extension ReviewRoundTests.Rounds {
     // and stays.
     @Test func aStoppedSessionFailsTheRoundAndPostsNothing() async throws {
         let f = try await RoundFixture()
+        let events = Recorder<String>()
+        f.rounds.eventLine = { events.record($0) }
+        f.rounds.log = .joining(events)
         let round = try await f.review()
         await f.sessionWorks()
         let stop = Task { await f.rounds.stopSession(f.pr) }
         await ended(round)
         await waitUntil { f.deps.calls.claudeRuns.contains { $0 == ["stop", "abcdef12"] } }
-        // The stop waits for the row to park; its time limit ends the wait.
+        // The stop waits for the row to park, and its time limit ends the wait once that has
+        // started.
+        let limit = f.deps.clock.now.offset + SessionActions.parkWait
+        await waitUntil { f.deps.clock.nextDeadline?.offset == limit }
         f.deps.clock.advance(by: SessionActions.parkWait)
         await ended(stop)
         #expect(f.writes.isEmpty)
         #expect(f.store.state.prs[f.pr]?.lastError == RoundFailure.stopped.message)
+        #expect(events.values.isEmpty)
         #expect(f.store.state.prs[f.pr]?.round == nil)
         #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
         #expect(f.notices.values.isEmpty)
@@ -437,6 +566,64 @@ extension ReviewRoundTests.Rounds {
         #expect(rows.first?.status.text == "Review failed")
         #expect(rows.first?.status.tip == reason)
         #expect(rows.first?.reviewable == true)
+        await f.end()
+    }
+
+    // A session that Claude Code didn't start says why on the row and in the Event log, with no
+    // token in either.
+    @Test func aStartThatFailedSaysWhy() async throws {
+        let f = try await RoundFixture()
+        let events = Recorder<String>()
+        f.rounds.eventLine = { events.record($0) }
+        f.rounds.log = .joining(events)
+        let token = "ghp_" + String(repeating: "A", count: 24)
+        f.deps.calls.answerClaude { _ in
+            ExecResult(.exited(1), stderr: "No such model \(token)")
+        }
+        await ended(try await f.review())
+        let why = "Claude Code reported a problem: No such model ***"
+        #expect(
+            f.store.state.prs[f.pr]?.lastError
+                == "Bifrost couldn't start the review session. \(why). Nothing was posted. "
+                + "Choose Try again.")
+        #expect(events.values == ["The review of \(f.pr.text) failed. \(why)"])
+        await f.end()
+    }
+
+    // git's line goes to the Event log when the repository can't be fetched, and the row keeps
+    // its own sentence.
+    @Test func aFailedFetchKeepsGitsLineInTheEventLog() async throws {
+        let f = try await RoundFixture()
+        let events = Recorder<String>()
+        f.rounds.eventLine = { events.record($0) }
+        f.rounds.log = .joining(events)
+        let source = f.repos.root + "/sources/" + f.pr.repo.key + ".git"
+        try FileManager.default.moveItem(atPath: source, toPath: source + ".away")
+        await ended(try await f.review())
+        #expect(
+            f.store.state.prs[f.pr]?.lastError == RoundFailure.prepareFailed(.unknown).message)
+        let start = "The review of \(f.pr.text) failed. "
+        let line = try #require(events.values.first)
+        #expect(events.values.count == 1 && line.hasPrefix(start) && line.contains("git"))
+        await f.end()
+    }
+
+    // The session goes away in the middle of its turn, with nobody at Stop session: the row and
+    // the Event log say so, and not that the user stopped it.
+    @Test func aSessionThatWentAwayIsNotAStop() async throws {
+        let f = try await RoundFixture()
+        let events = Recorder<String>()
+        f.rounds.eventLine = { events.record($0) }
+        f.rounds.log = .joining(events)
+        let round = try await f.review()
+        await f.sessionWorks()
+        await f.deps.sessionGoes(RoundFixture.id)
+        await ended(round)
+        #expect(f.store.state.prs[f.pr]?.lastError == RoundFailure.sessionEnded.message)
+        #expect(
+            events.values == [
+                "The review of \(f.pr.text) failed. The session went away before it finished."
+            ])
         await f.end()
     }
 
@@ -511,6 +698,57 @@ extension ReviewRoundTests.Rounds {
 }
 
 extension ReviewRoundTests.Results {
+    // A review session that's open in a terminal stays when the request goes, and goes at a later
+    // poll once the terminal is closed.
+    @Test func aReviewInATerminalOutlivesItsRequest() async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        await f.deps.openInTerminal(RoundFixture.shortID)
+        let other = Rows.answer(toReview: [try Rows.pull("Owner-A/Repo-A#8")])
+        f.rounds.afterPoll(other)
+        await waitUntil { f.rounds.drops[f.pr] == nil }
+        #expect(!f.deps.calls.claudeRuns.contains { ["stop", "rm"].contains($0.first) })
+        #expect(f.store.state.prs[f.pr]?.reviewSession != nil)
+        #expect(FileManager.default.fileExists(atPath: f.worktree))
+        #expect(
+            f.events.values == [
+                "Reviews: \(f.pr.text) isn't waiting for your review any more. Bifrost kept its "
+                    + "copy where it is, because you have a session in it."
+            ])
+        await f.deps.openInTerminal(nil)
+        // The wait for the next look is over.
+        f.rounds.leftOutReads[f.pr] = nil
+        f.rounds.afterPoll(other)
+        await waitUntil { f.rounds.drops[f.pr] == nil }
+        #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]))
+        #expect(f.store.state.prs[f.pr]?.reviewSession == nil)
+        await f.end()
+    }
+
+    // A new review leaves the earlier session alone while a terminal has it open. It only starts
+    // while nobody works in it.
+    @Test func aNewReviewLeavesASessionInATerminalAlone() async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        await f.deps.openInTerminal(RoundFixture.shortID)
+        await f.show(.busy)
+        await ended(try await f.review())
+        #expect(f.store.state.prs[f.pr]?.lastError == RoundFailure.sessionBusy.message)
+        await f.show(.idle)
+        let again = try await f.review()
+        await waitUntil { f.deps.calls.claudeRuns.filter { $0.first == "--bg" }.count == 2 }
+        #expect(!f.deps.calls.claudeRuns.contains { ["stop", "rm"].contains($0.first) })
+        f.rounds.stop()
+        await ended(again)
+        await f.end()
+    }
+
     // Remove all clones: the review session of the PR goes (claude rm), and the review that waits
     // in the queue (here an entry of an earlier run that waits for the trust step of the user,
     // which claude refused) goes with its entry.
@@ -590,15 +828,20 @@ extension ReviewRoundTests.Results {
     }
 
     // The round uses the result that ended the turn. A session that writes another text into
-    // result.json after the end (here at the reset of the worktree) changes nothing.
+    // result.json after the end (here while git gives the diff for the lines) changes nothing.
     @Test func aResultWrittenAfterTheTurnEndChangesNothing() async throws {
-        let runner = RewritingRunner()
+        let runner = StepRunner()
         let f = try await RoundFixture(runner: runner)
         let round = try await f.review()
         await f.sessionWorks()
-        runner.arm(file: f.input + "/result.json", text: "{ not json")
+        let (file, late) = (f.input + "/result.json", Recorder<Bool>())
+        runner.onCommand { arguments, ended in
+            guard arguments.contains("diff"), !ended else { return }
+            late.record((try? Data("{ not json".utf8).write(to: URL(filePath: file))) != nil)
+        }
         try await f.endTurn(result: f.result())
         await ended(round)
+        #expect(late.values.first == true)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.round == nil && state.lastError == nil)
         #expect(f.store.files[f.pr].runs.map(\.summary) == ["One bug blocks this."])
@@ -703,6 +946,10 @@ extension ReviewRoundTests.Results {
         }
         #expect(f.store.state.prs[other]?.round == nil)
         #expect(f.store.state.prs[other]?.lastError == RoundFailure.closedWhilePosting.message)
+        // It's in the Event log too, and what the user stopped isn't.
+        let cutOff = try #require(
+            RoundFailure.closedWhilePosting.record(for: other, kind: .review))
+        #expect(f.events.values == [cutOff.line])
         #expect(f.store.state.prs[stopped]?.lastError == RoundFailure.stopped.message)
         // A running round that the user stopped before the quit never waits again.
         #expect(f.store.state.prs[stoppedRunning]?.round == nil)
@@ -773,6 +1020,8 @@ extension ReviewRoundTests.Results {
     // the note and each finding with onDiff, for the Review panel.
     @Test func anApproveRoundPostsNothingAndKeepsTheFindings() async throws {
         let f = try await RoundFixture()
+        let worked = Recorder<LogTask>()
+        f.rounds.log = .joining(f.events, worked: worked)
         let round = try await f.review()
         await f.sessionWorks()
         let result = f.resultV2 {
@@ -791,6 +1040,7 @@ extension ReviewRoundTests.Results {
         #expect(state.lastReviewedCommit == f.head)
         let mark = try #require(state.recommendation)
         #expect(mark.value == .approve && mark.reviewID == nil && !mark.deleted)
+        #expect(worked.values == [.round(.review, f.pr)] && f.events.values.isEmpty)
         #expect(mark.note == ReviewData.note)
         #expect(
             mark.findings == [
@@ -899,21 +1149,87 @@ extension ReviewRoundTests.Results {
         await f.end()
     }
 
-    // The session can write any file of its worktree: after the round, the worktree is back at
-    // the head, and the log counts the change.
-    @Test func theWorktreeIsResetAfterTheRound() async throws {
+    // A file that is in the copy after a review can be one that you saved there, so nothing resets
+    // it. The next review of the same commit moves that copy to the saved ones, whole, and
+    // gets a new one.
+    @Test func theNextReviewKeepsWhatIsInTheCopy() async throws {
         let f = try await RoundFixture()
         let round = try await f.review()
         await f.sessionWorks()
         try "stray\n".write(toFile: f.worktree + "/stray.txt", atomically: false, encoding: .utf8)
-        try "changed\n".write(
-            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         try await f.endTurn(result: f.result())
         await ended(round)
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/stray.txt"))
+        let copy = try await f.repos.store.reviewWorktree(f.pr, head: f.head).plainPath
+        #expect(copy == f.worktree)
         #expect(!FileManager.default.fileExists(atPath: f.worktree + "/stray.txt"))
-        let file = try String(contentsOfFile: f.worktree + "/src/a.swift", encoding: .utf8)
-        #expect(file.contains("line eleven"))
-        #expect(f.repos.log.values.contains(.worktreeReset(f.pr, changes: 2)))
+        let kept = try #require(await f.saved().first?.folder?.plainPath)
+        #expect(FileManager.default.fileExists(atPath: kept + "/stray.txt"))
+        #expect(f.repos.events.values.isEmpty && f.events.values.count == 1)
+        await f.end()
+    }
+
+    // A copy with no work in it at the commit of the review is used as it is: the same folder, with
+    // the files that git ignores. At another commit there's a new one, and nothing to save.
+    @Test func aCleanCopyIsUsedAgainAtTheSameCommitOnly() async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        let inode = f.repos.inode(f.worktree)
+        _ = try await f.repos.store.reviewWorktree(f.pr, head: f.head)
+        #expect(f.repos.inode(f.worktree) == inode)
+        let base = await f.repos.gitOutput(["rev-parse", "HEAD~1"], in: f.worktree)
+        _ = try await f.repos.store.reviewWorktree(f.pr, head: try #require(CommitID(base)))
+        #expect(f.repos.inode(f.worktree) != inode)
+        #expect(await f.saved().isEmpty)
+        await f.end()
+    }
+
+    // The review request went while the session was still writing. The session stops first, and
+    // then the clean copy goes.
+    @Test func aRequestThatGoesDuringARoundStopsTheSessionFirst() async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        f.deps.stopEmptiesTheList()
+        f.rounds.afterPoll(Rows.answer(toReview: [try Rows.pull("Owner-A/Repo-A#8")]))
+        await ended(round)
+        await waitUntil { f.rounds.drops[f.pr] == nil }
+        #expect(f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]))
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.round == nil && state.reviewSession == nil)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        #expect(await f.saved().isEmpty)
+        #expect(f.writes.isEmpty && f.events.values.isEmpty)
+        await f.end()
+    }
+
+    // The review request went. A clean copy goes with its session. One with a file in it is saved,
+    // and one whose session you're using stays.
+    @Test(arguments: ["clean", "file", "busy"])
+    func aRequestThatWentKeepsWork(_ kind: String) async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        if kind == "file" {
+            try "mine\n".write(
+                toFile: f.worktree + "/mine.txt", atomically: false, encoding: .utf8)
+        }
+        if kind == "busy" { await f.show(.busy) }
+        for _ in 0..<2 {
+            f.rounds.afterPoll(Rows.answer(toReview: [try Rows.pull("Owner-A/Repo-A#8")]))
+            await waitUntil { f.rounds.drops[f.pr] == nil }
+        }
+        let goes = kind != "busy"
+        #expect(FileManager.default.fileExists(atPath: f.worktree) == !goes)
+        #expect((f.store.state.prs[f.pr]?.reviewSession == nil) == goes)
+        #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]) == goes)
+        #expect(await f.saved().count == (kind == "file" ? 1 : 0))
+        #expect(f.events.values.count == (kind == "file" ? 1 : 0))
         await f.end()
     }
 }

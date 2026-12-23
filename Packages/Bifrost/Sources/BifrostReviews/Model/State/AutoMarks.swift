@@ -11,48 +11,85 @@ import Foundation
 package enum ConflictOutcome: Sendable, Equatable {
     // The attempt runs, or a restart goes on with it.
     case working
+    // The merge is ready on this Mac (ConflictMark.kept) and waits for your click. The text is why
+    // Bifrost didn't push it by itself, and empty when it wasn't meant to.
+    case resolved(String)
     // Bifrost pushed this merge commit.
     case pushed(CommitID)
     // The attempt failed, with the text that the row shows (ConflictFailure.message).
     case failed(String)
+    // You discarded the merge.
+    case discarded
+}
+
+// A finished merge that isn't on the branch, as far as Bifrost knows. Only your click pushes it,
+// and only onto the head it was made on.
+package struct KeptMerge: Sendable, Equatable {
+    package var commit: CommitID
+    // The files that had conflicts. Empty for one that an earlier version kept.
+    package var files: [String]
+    // The branch it merges into yours. nil for one that an earlier version kept.
+    package var target: String?
+
+    package init(commit: CommitID, files: [String] = [], target: String? = nil) {
+        self.commit = commit
+        self.files = files
+        self.target = target
+    }
 }
 
 // The conflict attempt of a PR. Bifrost tries one time for each pair of a head commit and a base
-// commit. File: conflict, with head, base, at, outcome (working, pushed or failed), merge (only
-// when pushed) and reason (only when failed).
+// commit. File: conflict, with head, base, at, outcome (working, resolved, pushed, failed or
+// discarded), merge (only when pushed), reason (only when failed, or resolved with a reason), and
+// kept, files and target (only while a finished merge waits for a click). 1.7.0 doesn't know
+// resolved and discarded, reads both as a failure and starts nothing on that pair again.
 package struct ConflictMark: StoredValue, Sendable, Equatable {
     package var head: CommitID
     package var base: CommitID
     package var at: Date
     package var outcome: ConflictOutcome
+    // The finished merge that waits for a click.
+    package var kept: KeptMerge?
 
-    package init(head: CommitID, base: CommitID, at: Date, outcome: ConflictOutcome) {
+    package init(
+        head: CommitID, base: CommitID, at: Date, outcome: ConflictOutcome, kept: KeptMerge? = nil
+    ) {
         self.head = head
         self.base = base
         self.at = at
         self.outcome = outcome
+        self.kept = kept
     }
 
     // A mark keeps the pair that it tried, so no automatic round tries that pair again. A bad
     // time reads as the distant past. An unknown outcome, a pushed outcome with no merge commit
     // and a failed outcome with no reason read as a failure with no reason, and the row then
-    // shows the tip of Resolve now. Only a mark with no head or no base goes.
+    // shows the tip of Resolve now. So does a resolved one whose merge can't be read. Only a mark
+    // with no head or no base goes.
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let object = StoredObject(value, place: "prs.conflict"),
             let head = object["head"]?.commitID, let base = object["base"]?.commitID
         else { return nil }
         let at = object["at"]?.time
         if at == nil { dropped.add(object.name("at")) }
+        let kept = object.read("kept", &dropped, \.commitID).map {
+            KeptMerge(
+                commit: $0, files: object.list("files", &dropped, \.string),
+                target: object.read("target", &dropped, \.string))
+        }
         let outcome: ConflictOutcome? =
             switch object["outcome"]?.string {
             case "working"?: .working
+            case "resolved"?: kept.map { _ in .resolved(object["reason"]?.string ?? "") }
+            case "discarded"?: .discarded
             case "pushed"?: object["merge"]?.commitID.map { .pushed($0) }
             case "failed"?: object["reason"]?.string.map { .failed($0) }
             default: nil
             }
         if outcome == nil { dropped.add(object.name("outcome")) }
         self.init(
-            head: head, base: base, at: at ?? .distantPast, outcome: outcome ?? .failed(""))
+            head: head, base: base, at: at ?? .distantPast, outcome: outcome ?? .failed(""),
+            kept: kept)
     }
 
     package var stored: JSONValue {
@@ -62,12 +99,22 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
         switch outcome {
         case .working:
             fields["outcome"] = "working"
+        case .resolved(let reason):
+            fields["outcome"] = "resolved"
+            if !reason.isEmpty { fields["reason"] = .string(reason) }
         case .pushed(let merge):
             fields["outcome"] = "pushed"
             fields["merge"] = .string(merge.hex)
         case .failed(let reason):
             fields["outcome"] = "failed"
             fields["reason"] = .string(reason)
+        case .discarded:
+            fields["outcome"] = "discarded"
+        }
+        if let kept {
+            fields["kept"] = .string(kept.commit.hex)
+            if !kept.files.isEmpty { fields["files"] = .array(kept.files.map(JSONValue.string)) }
+            if let target = kept.target { fields["target"] = .string(target) }
         }
         return .object(fields)
     }
@@ -76,13 +123,47 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
     package func matches(_ pr: PullRequest) -> Bool {
         head.hex == pr.headSHA && base.hex == pr.baseSHA
     }
+
+    // The finished merge that still fits the PR: it's on this head, and the PR still goes into the
+    // branch that was merged.
+    package func merge(for pr: PullRequest) -> KeptMerge? {
+        guard let kept, head.hex == pr.headSHA, kept.target ?? pr.baseRef == pr.baseRef else {
+            return nil
+        }
+        return kept
+    }
+
+    // True when the mark stops an automatic round on the PR and gives its row the reason: it's for
+    // this pair, or Bifrost already made a merge for this head. Whatever the base branch does, a
+    // kept one waits for a click, a pushed one that isn't on the branch now may have been taken
+    // off on purpose, and one you discarded isn't made again until the branch has a new commit.
+    package func holds(_ pr: PullRequest) -> Bool {
+        if matches(pr) || merge(for: pr) != nil { return true }
+        return switch outcome {
+        case .pushed, .discarded: head.hex == pr.headSHA
+        case .working, .resolved, .failed: false
+        }
+    }
 }
 
 // The question of the CI rounds for the Proposals panel: the text, the head commit and the names of
 // the failed jobs that it is about. Claude asks it, or Bifrost asks it when the limits are
 // reached or a CI round fails. File: question of the CI mark, with text, head, jobs, at, byClaude
-// (only when true) and answer (only when the user answered).
+// (only when true), answer (only when the user answered) and fix (only while git can't read it).
 package struct CIQuestion: StoredValue, Sendable, Equatable {
+    // A question that the user answered, and the answer.
+    package struct Answered: Sendable, Equatable {
+        package var text: String
+        package var byClaude: Bool
+        package var answer: String
+
+        package init(text: String, byClaude: Bool, answer: String) {
+            self.text = text
+            self.byClaude = byClaude
+            self.answer = answer
+        }
+    }
+
     // The most names of failed jobs that a question keeps. The first stay.
     package static let maxJobs = 5
 
@@ -102,10 +183,23 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
     package var answer: String? {
         didSet { answer = answer?.cut(utf16: Question.maxAnswer) }
     }
+    // The finished fix that git couldn't read when Bifrost started, so no card could hold it. Each
+    // poll tries again while the question has no answer.
+    package var fix: CommitID?
+    // What can help after a failure that no hint for the agent changes (CIStop.step), so the card
+    // has Try again or nothing in place of the text box. nil for a question. File: step, only when
+    // there's one. An older Bifrost skips it and shows the box.
+    package var step: NextStep?
+    // The question that the failed or stopped round took with its answer, so what the user typed
+    // isn't lost: with step, Try again hands it to the agent (triedAgain), else the box starts with
+    // it (ProposalsFlow.drafts). File: answered, only when there's one. An older
+    // Bifrost skips it.
+    package var answered: Answered?
 
     package init(
         text: String, head: CommitID, jobs: [String], at: Date, byClaude: Bool,
-        answer: String? = nil
+        answer: String? = nil, fix: CommitID? = nil, step: NextStep? = nil,
+        answered: Answered? = nil
     ) {
         self.text = text.cut(utf16: Question.maxText)
         self.head = head
@@ -113,6 +207,25 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
         self.at = at
         self.byClaude = byClaude
         self.answer = answer?.cut(utf16: Question.maxAnswer)
+        self.fix = fix
+        self.step = step
+        self.answered = answered
+    }
+
+    // What a round on the head took from the question, or nil with no answer.
+    package func taken(on head: CommitID) -> Answered? {
+        guard self.head == head, let answer else { return nil }
+        return Answered(text: text, byClaude: byClaude, answer: answer)
+    }
+
+    // What Try again puts in place of the question: the one that the failed round took, with its
+    // answer, or nothing.
+    package var triedAgain: CIQuestion? {
+        answered.map {
+            CIQuestion(
+                text: $0.text, head: head, jobs: jobs, at: at, byClaude: $0.byClaude,
+                answer: $0.answer)
+        }
     }
 
     // A text over its limit, or an answer of the wrong form, refuses the question, as for the
@@ -128,7 +241,18 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
         }
         self.init(
             text: text, head: head, jobs: object.list("jobs", &dropped, \.string), at: at,
-            byClaude: object.flag("byClaude", &dropped), answer: answer?.string)
+            byClaude: object.flag("byClaude", &dropped), answer: answer?.string,
+            fix: object.read("fix", &dropped, \.commitID),
+            step: object["step"]?.string.flatMap(NextStep.init(rawValue:)),
+            answered: Self.answered(object["answered"]))
+    }
+
+    private static func answered(_ value: JSONValue?) -> Answered? {
+        guard let fields = value?.object, let text = fields["text"]?.string,
+            let answer = fields["answer"]?.string, text.utf16.count <= Question.maxText,
+            answer.utf16.count <= Question.maxAnswer
+        else { return nil }
+        return Answered(text: text, byClaude: fields["byClaude"] == true, answer: answer)
     }
 
     package var stored: JSONValue {
@@ -138,6 +262,15 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
         if !jobs.isEmpty { fields["jobs"] = .array(jobs.map(JSONValue.string)) }
         if byClaude { fields["byClaude"] = true }
         if let answer { fields["answer"] = .string(answer) }
+        if let fix { fields["fix"] = .string(fix.hex) }
+        if let step { fields["step"] = .string(step.rawValue) }
+        if let answered {
+            var kept: [String: JSONValue] = [
+                "text": .string(answered.text), "answer": .string(answered.answer),
+            ]
+            if answered.byClaude { kept["byClaude"] = true }
+            fields["answered"] = .object(kept)
+        }
         return .object(fields)
     }
 }
@@ -166,6 +299,21 @@ package struct CIMark: StoredValue, Sendable, Equatable {
     package var question: CIQuestion?
     // The head whose CI the user fixes: no CI round starts on it.
     package var userHandles: CommitID?
+
+    // A commit that Bifrost made for the chain, which is or may have been on the branch.
+    package mutating func join(_ commit: CommitID?) {
+        guard let commit, !chain.contains(commit) else { return }
+        chain.append(commit)
+    }
+
+    // A fix for the head is on GitHub, so a question about that head that has no answer goes, as it
+    // would hold back the notes for a later fix (CIRounds.reworkCI). One that keeps a finished fix
+    // stays.
+    package mutating func dropAsked(about head: CommitID) {
+        guard let asked = question, asked.head == head, asked.answer == nil, asked.fix == nil
+        else { return }
+        question = nil
+    }
 
     package init(
         chain: [CommitID], fixes: Int = 0, retries: Int = 0, handledHead: CommitID? = nil,

@@ -12,8 +12,12 @@
 # The calls of Reviews send a JSON body on stdin ("--input -"), as GHRunner does:
 # - "api graphql --input -" with a read is a GraphQL query. The fake reads the name of the query
 #   at the start of the body. The query Poll prints fake-reviews-poll.json and the query
-#   ReviewContext prints fake-reviews-context.json, from the test home. A missing file, or another
-#   query, gives an error and exit 1.
+#   ReviewContext prints fake-reviews-context.json, from the test home. The four queries the review
+#   window makes for an open pull request (OpenPR, RequestContext, RequestThreads and
+#   RequestComments) all print fake-reviews-open.json, which has the fields of each, whatever pull
+#   request they ask for. The query TrialTarget, which
+#   the trial build makes before each write, prints fake-trial-target.json. A missing file, or
+#   another query, gives an error and exit 1.
 # - "api graphql --input -" with a mutation, and "api --method POST <path> --input -", are writes.
 #   Each write adds one line to gh-writes.jsonl in the test home: {"args":[...],"input":<body>},
 #   with the arguments and the body as the fake got them. Then the fake prints
@@ -109,6 +113,11 @@ case "$#:$*" in
         case "$body" in
             '{"query":"query Poll('*) answer fake-reviews-poll.json ;;
             '{"query":"query ReviewContext('*) answer fake-reviews-context.json ;;
+            '{"query":"query OpenPR('* | '{"query":"query RequestContext('* | \
+                '{"query":"query RequestThreads('* | '{"query":"query RequestComments('*)
+                answer fake-reviews-open.json
+                ;;
+            '{"query":"query TrialTarget('*) answer fake-trial-target.json ;;
             '{"query":"mutation '*) write "$@" ;;
         esac
         echo 'fake gh: unknown query' >&2

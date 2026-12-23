@@ -23,6 +23,11 @@ private final class ConflictHookRunner: CommandRunner {
     private let real = ProcessRunner()
     private let afterStatus = Mutex<(@Sendable () -> Void)?>(nil)
     private let beforeAdd = Mutex<(@Sendable () -> Void)?>(nil)
+    private let broken = Mutex<String?>(nil)
+
+    // From now on, each git command with this word fails as a git that can't read or reach a
+    // repository does. nil: git works again.
+    func fail(_ word: String?) { broken.withLock { $0 = word } }
 
     func afterFirstStatus(_ action: @escaping @Sendable () -> Void) {
         afterStatus.withLock { $0 = action }
@@ -33,6 +38,9 @@ private final class ConflictHookRunner: CommandRunner {
     }
 
     func run(_ command: Command) async -> ExecResult {
+        if let word = broken.withLock({ $0 }), command.arguments.contains(word) {
+            return ExecResult(.exited(128), stderr: "fatal: unable to access the repository")
+        }
         if command.arguments.contains("add"), let action = beforeAdd.withLock({ $0.take() }) {
             action()
         }
@@ -70,19 +78,26 @@ private final class ConflictFixture {
     // The last good poll of the rounds.
     var poll: PollAnswer
 
-    // conflict: main and feat change the same line, else other lines. consent: the user confirmed
-    // the automatic conflict rounds. saved: the state before the start of the rounds.
+    // Bifrost resolves the conflicts by itself and leaves the merge to the user.
+    static let waits = ReviewsConfig(resolveConflicts: true)
+
+    // conflict: main and feat change the same line, else other lines. union: .gitattributes gives
+    // src/a.swift merge=union. consent: the user confirmed the automatic conflict rounds and the
+    // push of what they make. saved: the state before the start of the rounds.
     init(
-        config: ReviewsConfig = ReviewsConfig(resolveConflicts: true), conflict: Bool = true,
-        consent: Bool = true, fork: Bool = false, runner: any CommandRunner = ProcessRunner(),
+        config: ReviewsConfig = ReviewsConfig(resolveConflicts: true, pushMerges: true),
+        conflict: Bool = true, union: Bool = false, consent: Bool = true, fork: Bool = false,
+        runner: any CommandRunner = ProcessRunner(),
         saved: (inout ReviewsState) -> Void = { _ in }
     ) async throws {
         self.config = config
         repos = try RepoFixture(runner: runner)
         let repo = try #require(RepoName("Owner-A/Repo-A"))
         pr = try #require(PRKey(repo: repo, number: 7))
-        let made = try await repos.shared("conflict \(conflict)") { repos in
-            try await repos.source(repo, files: ["src/a.swift": Self.lines()])
+        let made = try await repos.shared("conflict \(conflict) \(union)") { repos in
+            var files = ["src/a.swift": Self.lines()]
+            if union { files[".gitattributes"] = "*.swift merge=union\n" }
+            try await repos.source(repo, files: files)
             let work = repos.root + "/work/" + repo.key
             try await repos.setup(["checkout", "-q", "-b", "feat"], in: work)
             let head = try await Self.commit(
@@ -108,7 +123,8 @@ private final class ConflictFixture {
         try "The conflict mode.\n".write(toFile: file, atomically: false, encoding: .utf8)
         home = URL(filePath: repos.root, directoryHint: .isDirectory)
         github = FakeGitHub(answers: [
-            HeadQueries.name: .success(Self.headRead(head: head, base: base, fork: fork))
+            HeadQueries.name: .success(Self.headRead(head: head, base: base, fork: fork)),
+            BranchQueries.mergingName: .success(try Self.branchRead(head: head)),
         ])
         poll = try Self.answer(head: head, base: base, fork: fork)
         setup = RepoSetup(
@@ -130,7 +146,10 @@ private final class ConflictFixture {
         await store.update { state in
             state.turnedOnAt = Rows.at(-2 * 24 * 60)
             state.fixFrom = Rows.at(-24 * 60)
-            if consent { state.consentToConflictFix() }
+            if consent {
+                state.consentToConflictFix()
+                state.consentToMergePush()
+            }
             saved(&state)
         }
         await deps.start()
@@ -141,6 +160,7 @@ private final class ConflictFixture {
         rounds.answer = { [weak self] in self?.poll }
         rounds.ended = { [polls] in polls.record(true) }
         rounds.eventLine = { [events] in events.record($0) }
+        rounds.log = .joining(events)
     }
 
     // A quit and a new start of Bifrost on the same state.
@@ -191,7 +211,7 @@ private final class ConflictFixture {
     // The fresh read of the head of PR 7 as GitHub gives it.
     static func headRead(
         head: CommitID, base: CommitID, state: String = "OPEN", mergeable: String = "CONFLICTING",
-        fork: Bool = false
+        fork: Bool = false, target: String = "main"
     ) -> Data {
         ReviewData.json([
             "data": [
@@ -201,12 +221,23 @@ private final class ConflictFixture {
                         "repository": ["defaultBranchRef": ["name": "main"]],
                         "mergeable": .string(mergeable), "baseRefOid": .string(base.hex),
                         "headRefName": "feat", "headRefOid": .string(head.hex),
-                        "baseRefName": "main", "isCrossRepository": .bool(fork),
+                        "baseRefName": .string(target), "isCrossRepository": .bool(fork),
                         "commits": ["nodes": []],
                     ]
                 ]
             ]
         ])
+    }
+
+    // What GitHub says about the branch right before a merge goes by itself: nothing against it.
+    static func branchRead(
+        head: CommitID, approvers: [String] = [], _ fields: [String: Any] = [:]
+    ) throws -> Data {
+        let usual: [String: Any] = [
+            "headRefOid": head.hex, "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY",
+            "headRef": ["refUpdateRule": NSNull()],
+        ]
+        return try FakeBranch(fields: usual.merging(fields) { $1 }, approvers: approvers).answer()
     }
 
     // The poll with PR 7 of the user at the head and the base.
@@ -223,6 +254,7 @@ private final class ConflictFixture {
     func github(head: CommitID, base: CommitID) throws {
         poll = try Self.answer(head: head, base: base)
         github.answers[HeadQueries.name] = .success(Self.headRead(head: head, base: base))
+        github.answers[BranchQueries.mergingName] = .success(try Self.branchRead(head: head))
     }
 
     // MARK: - The git of the source
@@ -377,12 +409,34 @@ private final class ConflictFixture {
         await waitUntil { self.rounds.ownRuns[self.pr] == nil }
     }
 
+    // A round whose merge waits for the user. The result is the merge.
+    func waitingRound() async throws -> CommitID {
+        let round = try pollNow()
+        await sessionWorks()
+        try resolve()
+        try await endTurn(result: result())
+        await ended(round)
+        return try #require(mark?.kept?.commit)
+    }
+
+    // The click on Push merge, and the round that it starts. It comes after the look for an own
+    // request that each poll starts, as a click does nothing during that.
+    func push(_ merge: CommitID) async {
+        await waitUntil { self.rounds.ownRuns[self.pr] == nil }
+        await rounds.pushMerge(pr, merge, click: UserClick())
+        await ended(rounds.queue.task(of: pr))
+    }
+
+    var row: ReviewRow? { Rows.mine(poll, store.state).first }
+
     // A round of a new conflict that resolves the conflict and pushes the merge. The result is the
     // merge on feat.
-    func resolvedRound(typed sends: Int? = nil) async throws -> CommitID {
+    func resolvedRound(
+        typed sends: Int? = nil, _ text: String = "line eleven both"
+    ) async throws -> CommitID {
         let round = try pollNow()
         if let sends { await typedTurnWorks(sends: sends) } else { await sessionWorks() }
-        try resolve()
+        try resolve(text)
         try await endTurn(result: result())
         await ended(round)
         return try await branch()
@@ -401,7 +455,7 @@ private final class ConflictFixture {
         let merge = try await ConflictMerge.commit(
             pr: pr, start: start, head: head, base: base, message: "Merge main into feat",
             git: store.git)
-        await store.markLeftovers(pr)
+        await store.markLeftovers(pr, only: ["src/a.swift"])
         if pushed {
             try await repos.setup(
                 ["push", "-q", bare, "\(merge.hex):refs/heads/feat"], in: repos.clone(pr.repo))
@@ -417,6 +471,11 @@ private final class ConflictFixture {
             state.prs[pr] = prState
         }
         return merge
+    }
+
+    // True while the clone keeps the commit under its held ref.
+    func keepsRef(_ commit: CommitID) async -> Bool {
+        await HeldChanges(git: repos.store.git).find(commit, pr: pr) == .here
     }
 
     var bgRuns: [[String]] { deps.calls.claudeRuns.filter { $0.first == "--bg" } }
@@ -518,6 +577,8 @@ struct ConflictRoundTests {
     struct Checks {}
     @MainActor @Suite("the ends of a round", .serialized)
     struct Ends {}
+    @MainActor @Suite("a resolved merge that waits", .serialized)
+    struct Waits {}
 }
 
 extension ConflictRoundTests.Rounds {
@@ -528,6 +589,8 @@ extension ConflictRoundTests.Rounds {
     // lastError, the worktree goes to the merge, and a poll runs at once.
     @Test func aConflictingPRGetsOneRoundThatPushesAnUnsignedMerge() async throws {
         let f = try await ConflictFixture()
+        let worked = Recorder<LogTask>()
+        f.rounds.log = .joining(f.events, worked: worked)
         let round = try f.pollNow()
         await f.sessionWorks()
         #expect(f.store.state.queue.isEmpty)
@@ -547,6 +610,7 @@ extension ConflictRoundTests.Rounds {
         #expect(
             Set(names) == [
                 "input-\(id).json", "mode-\(id).md", "ours-\(id).diff", "theirs-\(id).diff",
+                "access-\(id).json",
             ])
         try f.resolve()
         try await f.endTurn(result: f.result())
@@ -560,6 +624,7 @@ extension ConflictRoundTests.Rounds {
         #expect(state.lastError == nil && state.waiting == nil && !state.resolveNow)
         #expect(await f.worktreeHead() == merge)
         #expect(f.polls.values.count == 1 && f.events.values.isEmpty)
+        #expect(worked.values == [.round(.conflict, f.pr)])
         await f.end()
     }
 
@@ -567,7 +632,8 @@ extension ConflictRoundTests.Rounds {
     // of request sessions after Bifrost's message (docs/behaviour/reviews.md, "AI credit").
     @Test func theMergeNamesTheCoAuthorWithTheSettingOn() async throws {
         let f = try await ConflictFixture(
-            config: ReviewsConfig(resolveConflicts: true, aiCoAuthor: true, requestModel: .opus))
+            config: ReviewsConfig(
+                resolveConflicts: true, pushMerges: true, aiCoAuthor: true, requestModel: .opus))
         let merge = try await f.resolvedRound()
         #expect(
             try await f.object(merge).message.trimmed()
@@ -583,7 +649,7 @@ extension ConflictRoundTests.Rounds {
         try await f.followBranch()
         let base = try await f.pushMain(lineEleven: "line main again")
         try f.github(head: first, base: base)
-        let second = try await f.resolvedRound(typed: 1)
+        let second = try await f.resolvedRound(typed: 1, "line eleven both again")
         #expect(f.bgRuns.count == 1)
         let input = try #require(f.prompts.sends.first?.text)
         #expect(input.hasPrefix("/bifrost-resolve-conflicts bifrost-input="))
@@ -654,7 +720,9 @@ extension ConflictRoundTests.Rounds {
         try g.resolve()
         try await g.endTurn(result: g.result())
         await ended(clicked)
-        #expect(g.mark?.outcome == .pushed(try await g.branch()))
+        // With the settings off the click only resolves. What it made waits as well.
+        #expect(g.mark?.outcome == .resolved("") && g.mark?.kept != nil)
+        #expect(try await g.branch() == g.head)
         await g.end()
     }
 
@@ -671,6 +739,44 @@ extension ConflictRoundTests.Rounds {
         #expect(await f.worktreeHead() == f.head)
         #expect(f.store.state.prs[f.pr]?.round == nil)
         #expect(f.store.state.prs[f.pr]?.lastError == nil)
+        await f.end()
+    }
+
+    // A line that neither side had may hold a token: the merge isn't pushed, the row says where to
+    // look, and the worktree goes back to the head.
+    @Test func aMergeThatMayHoldATokenIsNotPushed() async throws {
+        let f = try await ConflictFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.resolve("ghp_" + String(repeating: "a", count: 36))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(
+            f.mark?.outcome
+                == .failed(
+                    "Nothing was pushed, as the merge may contain a token in src/a.swift. Resolve "
+                        + "it yourself, or choose Resolve now to try again."))
+        #expect(try await f.branch() == f.head)
+        #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // A merge whose lines Bifrost can't read isn't pushed either.
+    @Test func aMergeThatCannotBeReadIsNotPushed() async throws {
+        let runner = LongDiffRunner()
+        let f = try await ConflictFixture(runner: runner)
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.resolve()
+        runner.arm()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(
+            f.mark?.outcome
+                == .failed(
+                    "Nothing was pushed, as the merge may contain something Bifrost couldn't "
+                        + "check. Resolve it yourself, or choose Resolve now to try again."))
+        #expect(try await f.branch() == f.head)
         await f.end()
     }
 
@@ -770,18 +876,168 @@ extension ConflictRoundTests.Stops {
         await f.end()
     }
 
-    // A round that was posting when Bifrost quit pushes its merge after the next start. A merge
-    // that reached GitHub before the quit goes no second time: the push checks the branch first.
-    @Test(arguments: [false, true])
-    func aPostingRoundPushesAfterARestart(_ alreadyPushed: Bool) async throws {
+    // A round was posting when Bifrost quit, and its merge reached GitHub: the start records it
+    // and pushes nothing.
+    @Test func aPostingMergeThatLandedGoesNoSecondTime() async throws {
         let f = try await ConflictFixture()
-        let merge = try await f.postingRound(pushed: alreadyPushed)
+        let merge = try await f.postingRound(pushed: true)
         await f.restart()
         let round = try #require(f.rounds.queue.task(of: f.pr))
         await ended(round)
         #expect(try await f.branch() == merge)
         #expect(f.mark?.outcome == .pushed(merge) && f.store.state.prs[f.pr]?.round == nil)
         #expect(f.bgRuns.isEmpty)
+        await f.end()
+    }
+
+    // The merge isn't on the branch: it never got there, or it did and somebody took it off again.
+    // So nothing goes by itself, not at the start and not when the base branch moves. The row says
+    // so, and one Push merge pushes that same merge with no new session.
+    @Test func aPostingMergeThatIsntOnTheBranchWaitsForAClick() async throws {
+        let f = try await ConflictFixture()
+        let merge = try await f.postingRound(pushed: false)
+        let (pr, head) = (f.pr, f.head)
+        await f.store.update { $0.prs[pr]?.ci = CIMark(chain: [head]) }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        let reason =
+            "This merge isn't on the branch now, and Bifrost can't tell whether it was removed or "
+            + "never got there. Choose Push merge to push it."
+        #expect(try await f.branch() == f.head)
+        #expect(await f.worktreeHead() == f.head)
+        #expect(f.mark?.outcome == .failed(reason) && f.mark?.kept?.commit == merge)
+        var state = try #require(f.store.state.prs[f.pr])
+        #expect(state.round == nil && state.ci?.chain == [f.head, merge])
+        #expect(await f.keepsRef(merge))
+        let base = try await f.pushMain(lineEleven: "line main again")
+        try f.github(head: f.head, base: base)
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
+        #expect(f.row?.mineState?.claude == .mergeReady(reason))
+        await f.push(merge)
+        #expect(try await f.branch() == merge && f.bgRuns.isEmpty)
+        #expect(await f.worktreeHead() == merge)
+        state = try #require(f.store.state.prs[f.pr])
+        #expect(state.conflict?.outcome == .pushed(merge) && state.conflict?.kept == nil)
+        #expect(state.round == nil && !state.resolveNow && state.ci?.chain == [f.head, merge])
+        #expect(await !f.keepsRef(merge))
+        await f.end()
+    }
+
+    // Bifrost can't read the PR or fetch its branch at the start, so the merge may be there. It's
+    // kept, a click that can't look either sends nothing and keeps it, and a click that can look
+    // finds the merge that had landed after all.
+    @Test(arguments: ["read", "fetch"])
+    func aPostingMergeBifrostCantLookForIsKept(_ what: String) async throws {
+        let git = ConflictHookRunner()
+        let f = try await ConflictFixture(runner: git)
+        let merge = try await f.postingRound(pushed: true)
+        let read = f.github.answers[HeadQueries.name]
+        if what == "read" {
+            f.github.answers[HeadQueries.name] = .failure(.refused("Bad gateway"))
+        } else {
+            git.fail("fetch")
+        }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(
+            f.mark?.outcome
+                == .failed(
+                    "Bifrost couldn't tell whether this merge reached GitHub. Choose Push merge "
+                        + "to check again, and push it if it isn't there."))
+        #expect(f.mark?.kept?.commit == merge && f.store.state.prs[f.pr]?.round == nil)
+        await f.push(merge)
+        #expect(f.mark?.kept?.commit == merge && f.store.state.prs[f.pr]?.resolveNow == false)
+        f.github.answers[HeadQueries.name] = read
+        git.fail(nil)
+        await f.push(merge)
+        #expect(try await f.branch() == merge && f.bgRuns.isEmpty)
+        #expect(f.mark?.outcome == .pushed(merge) && f.mark?.kept == nil)
+        await f.end()
+    }
+
+    // GitHub is still working out whether the PR has conflicts when the user clicks. The kept merge
+    // goes, as it still may be needed, with no new session. With none kept, the row
+    // says why nothing happened, and the next click works.
+    @Test(arguments: [false, true])
+    func aClickWhileGitHubWorksItOutKeepsTheMerge(_ kept: Bool) async throws {
+        let f = try await ConflictFixture()
+        var merge: CommitID?
+        if kept {
+            merge = try await f.postingRound(pushed: false)
+            await f.restart()
+            await ended(f.rounds.queue.task(of: f.pr))
+            try #require(f.mark?.kept?.commit == merge)
+        }
+        let conflicting = f.github.answers[HeadQueries.name]
+        f.github.answers[HeadQueries.name] = .success(
+            ConflictFixture.headRead(head: f.head, base: f.base, mergeable: "UNKNOWN"))
+        if let merge {
+            await f.push(merge)
+        } else {
+            await f.rounds.resolveNow(f.pr)
+            await ended(f.rounds.queue.task(of: f.pr))
+        }
+        #expect(f.bgRuns.isEmpty && f.store.state.prs[f.pr]?.resolveNow == false)
+        if let merge {
+            #expect(try await f.branch() == merge)
+            #expect(f.mark?.outcome == .pushed(merge) && f.mark?.kept == nil)
+        } else {
+            #expect(try await f.branch() == f.head)
+            #expect(
+                f.mark?.outcome
+                    == .failed(
+                        "GitHub hasn't worked out yet whether this pull request still has "
+                            + "conflicts. Choose Resolve now to try again in a moment."))
+            f.github.answers[HeadQueries.name] = conflicting
+            await f.rounds.resolveNow(f.pr)
+            await f.sessionWorks()
+            #expect(f.bgRuns.count == 1)
+        }
+        await f.end()
+    }
+
+    // The push of the click is cut off by a quit as well: the merge waits for another click.
+    @Test func aQuitInThePushOfAClickKeepsTheMergeAgain() async throws {
+        let f = try await ConflictFixture()
+        let merge = try await f.postingRound(pushed: false)
+        let pr = f.pr
+        await f.store.update { $0.prs[pr]?.resolveNow = true }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == f.head && f.mark?.kept?.commit == merge)
+        #expect(f.store.state.prs[f.pr]?.resolveNow == false)
+        await f.end()
+    }
+
+    // The branch got a new commit, or the kept merge is gone from the clone: a round makes a new
+    // merge in the session. A new head doesn't wait for the click either.
+    @Test(arguments: [false, true])
+    func aKeptMergeThatNoLongerFitsGivesWay(_ moved: Bool) async throws {
+        let f = try await ConflictFixture()
+        let merge = try await f.postingRound(pushed: false)
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        try #require(f.mark?.kept?.commit == merge && f.mark?.head == f.head)
+        try #require(try await f.branch() == f.head)
+        let pr = f.pr
+        if moved {
+            let head = try await f.otherPush()
+            try await f.followBranch()
+            try f.github(head: head, base: f.base)
+            f.rounds.afterPoll(f.poll)
+        } else {
+            let gone = try #require(CommitID(String(repeating: "f", count: 40)))
+            await f.store.update { $0.prs[pr]?.conflict?.kept?.commit = gone }
+            await f.rounds.pushMerge(f.pr, gone, click: UserClick())
+        }
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.sessionWorks()
+        #expect(f.mark?.kept == nil)
+        try f.resolve()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(f.mark?.outcome == .pushed(try await f.branch()) && f.bgRuns.count == 1)
         await f.end()
     }
 
@@ -803,12 +1059,56 @@ extension ConflictRoundTests.Stops {
         await f.end()
     }
 
+    // The PR goes into another branch while Bifrost isn't running, as when GitHub moves a stacked
+    // one: the merge is of the old branch, so nothing of it is kept or pushed.
+    @Test func anotherTargetAfterARestartEndsTheRound() async throws {
+        let f = try await ConflictFixture()
+        _ = try f.pollNow()
+        await f.sessionWorks()
+        try f.resolve()
+        #expect(f.store.state.prs[f.pr]?.round?.target == "main")
+        f.github.answers[HeadQueries.name] = .success(
+            ConflictFixture.headRead(head: f.head, base: f.base, target: "release"))
+        f.github.answers[BranchQueries.mergingName] = .success(
+            try ConflictFixture.branchRead(head: f.head, ["baseRefName": "release"]))
+        await f.restart()
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(f.mark == nil && f.store.state.prs[f.pr]?.round == nil)
+        #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // 1.7 saved no name for the target, so what its round makes waits, also with the push on.
+    @Test func aRoundOfAnOlderBifrostNeverPushesByItself() async throws {
+        let f = try await ConflictFixture()
+        _ = try f.pollNow()
+        await f.sessionWorks()
+        try f.resolve()
+        let pr = f.pr
+        await f.store.update { $0.prs[pr]?.round?.target = nil }
+        await f.restart()
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(f.mark?.outcome == .resolved(MergeWait.notRead.message))
+        let merge = try #require(f.mark?.kept)
+        #expect(merge.target == nil)
+        await f.push(merge.commit)
+        #expect(try await f.branch() == merge.commit)
+        await f.end()
+    }
+
     // The PR merges or closes while its round runs: the round stops, and its session, worktree,
     // mark and click go. Nothing is pushed.
     @Test func aClosedPRDropsTheConflictWork() async throws {
         let f = try await ConflictFixture()
         let round = try f.pollNow()
         await f.sessionWorks()
+        f.deps.stopEmptiesTheList()
         f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
         f.rounds.afterPoll(Rows.answer(mine: []))
         await ended(round)
@@ -1013,10 +1313,13 @@ extension ConflictRoundTests.Checks {
     }
 
     // GitHub refuses the push (a protected branch): the mark shows the failure, and the copy goes
-    // back to the head of the PR.
+    // back to the head of the PR. The merge is still there, and Push merge sends that one once
+    // GitHub takes it.
     @Test func aRefusedPushPutsTheCopyBackAtTheHead() async throws {
         let f = try await ConflictFixture()
         try f.protectBranch()
+        let (pr, head) = (f.pr, f.head)
+        await f.store.update { $0.prs[pr, default: PRState()].ci = CIMark(chain: [head]) }
         let round = try f.pollNow()
         await f.sessionWorks()
         try f.resolve()
@@ -1030,7 +1333,45 @@ extension ConflictRoundTests.Checks {
         #expect(try await f.branch() == f.head)
         #expect(await f.worktreeHead() == f.head)
         #expect(f.store.state.prs[f.pr]?.round == nil)
+        let merge = try #require(f.mark?.kept?.commit)
+        #expect(await f.keepsRef(merge))
+        // It never was on the branch, so failing CI there gets its round as usual.
+        #expect(f.store.state.prs[f.pr]?.ci?.chain == [f.head])
+        try FileManager.default.removeItem(atPath: f.bare + "/hooks/pre-receive")
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil)
+        await f.push(merge)
+        #expect(f.mark?.outcome == .pushed(merge))
+        #expect(f.bgRuns.count == 1)
+        #expect(try await f.branch() == merge)
+        #expect(f.store.state.prs[f.pr]?.ci?.chain == [f.head, merge])
         await f.end()
+    }
+
+    // A session that didn't start, and one that went away in its turn, each say what happened: the
+    // user stopped neither. The Event log has one line for each.
+    @Test func aFailedStartAndAVanishedSessionSayWhy() async throws {
+        let f = try await ConflictFixture()
+        f.deps.calls.answerClaude { _ in ExecResult(.exited(1), stderr: "No such model.") }
+        await ended(try f.pollNow())
+        let why = StepReason(.claudeReported("No such model."))
+        #expect(f.mark?.outcome == .failed(ConflictFailure.session(.startFailed(why)).message))
+        let line = "Bifrost couldn't resolve the conflicts of \(f.pr.text). \(why.log)"
+        #expect(f.events.values == [line])
+        await f.end()
+
+        let g = try await ConflictFixture()
+        let round = try g.pollNow()
+        await g.sessionWorks()
+        await g.deps.sessionGoes(ConflictFixture.id)
+        await ended(round)
+        #expect(g.mark?.outcome == .failed(ConflictFailure.session(.sessionEnded).message))
+        #expect(
+            g.events.values == [
+                "Bifrost couldn't resolve the conflicts of \(g.pr.text). The session went "
+                    + "away before it finished."
+            ])
+        await g.end()
     }
 
     // A turn that passes the time limit gets a stop: the round pushes nothing, and the copy goes
@@ -1141,6 +1482,7 @@ extension ConflictRoundTests.Checks {
         _ = try await store.placeWorktree(f.pr, head: f.head)
         try ConflictFixture.lines([11: "line eleven renamed"]).write(
             toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        f.rounds.own.isAtRest(f.pr)
         try f.writeOwnRequest(head: f.head)
         f.github.answers[RequestQueries.contextName] = .success(
             ConflictFixture.context(head: f.head))
@@ -1181,17 +1523,23 @@ extension ConflictRoundTests.Checks {
         await f.end()
     }
 
-    // A pushed merge goes on the CI chain of its head, so it counts in the budget of that head.
+    // A pushed merge goes on the CI chain of its head, so it counts in the budget of that head. An
+    // open question about that head goes, as the branch has moved on.
     @Test func aPushedMergeJoinsTheCIChainOfItsHead() async throws {
         let f = try await ConflictFixture()
         let (pr, head) = (f.pr, f.head)
         await f.store.update { state in
             var prState = PRState()
-            prState.ci = CIMark(chain: [head])
+            prState.ci = CIMark(
+                chain: [head],
+                question: CIQuestion(
+                    text: "Is the network down?", head: head, jobs: ["test"], at: Rows.now,
+                    byClaude: true))
             state.prs[pr] = prState
         }
         let merge = try await f.resolvedRound()
         #expect(f.store.state.prs[pr]?.ci?.chain == [head, merge])
+        #expect(f.store.state.prs[pr]?.ci?.question == nil)
         await f.end()
     }
 
@@ -1207,6 +1555,187 @@ extension ConflictRoundTests.Checks {
         #expect(try await f.branch() == f.head)
         #expect(f.mark == nil && f.store.state.prs[f.pr]?.round == nil)
         #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+}
+
+extension ConflictRoundTests.Waits {
+    // Without the setting, or before the user has said yes to it, a resolved merge stays on this
+    // Mac. It's there after a restart, no poll starts another round, and only the click on that
+    // merge pushes it, as it is and with no new session.
+    @Test(arguments: [true, false])
+    func aResolvedMergeWaitsForItsClick(_ asks: Bool) async throws {
+        let config =
+            asks
+            ? ReviewsConfig(resolveConflicts: true, pushMerges: true) : ConflictFixture.waits
+        let f = try await ConflictFixture(config: config) {
+            if asks { $0.mergePushConsent = nil }
+        }
+        let merge = try await f.waitingRound()
+        #expect(try await f.branch() == f.head)
+        #expect(await f.worktreeHead() == f.head)
+        #expect(f.mark?.outcome == .resolved(""))
+        #expect(f.mark?.kept?.files == ["src/a.swift"] && f.mark?.kept?.target == "main")
+        #expect(f.store.state.asksAboutPushes(resolves: true) == asks)
+
+        await f.restart()
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
+        #expect(f.row?.mineState?.claude == .mergeReady(nil) && f.row?.merge?.commit == merge)
+        #expect(f.row?.resolvable == false)
+        // Resolve now has nothing to do, and a click on another merge isn't about this one.
+        await f.rounds.resolveNow(f.pr)
+        await f.push(f.base)
+        #expect(try await f.branch() == f.head && f.mark?.kept?.commit == merge)
+
+        await f.push(merge)
+        #expect(try await f.branch() == merge && f.bgRuns.count == 1)
+        #expect(f.mark?.outcome == .pushed(merge) && f.mark?.kept == nil)
+        #expect(await f.worktreeHead() == merge)
+        #expect(await !f.keepsRef(merge))
+        #expect(f.fileA == ConflictFixture.lines([11: "line eleven both"]))
+        await f.end()
+    }
+
+    // The branch gets a commit first, or the PR goes into another branch: the merge is never pushed
+    // on that. A click makes a new one instead, which waits as well.
+    @Test(arguments: ["pushed", "target"])
+    func aMergeThatIsOutOfDateIsResolvedAgain(_ what: String) async throws {
+        let f = try await ConflictFixture(config: ConflictFixture.waits)
+        let merge = try await f.waitingRound()
+        var head = f.head
+        if what == "pushed" {
+            head = try await f.otherPush()
+            try await f.followBranch()
+            // The click comes before the next poll knows of it.
+            let poll = f.poll
+            try f.github(head: head, base: f.base)
+            f.poll = poll
+        } else {
+            let pr = f.pr
+            await f.store.update { $0.prs[pr]?.conflict?.kept?.target = "release" }
+            #expect(f.row?.merge == nil && f.row?.resolvable == true)
+            await f.push(merge)
+            #expect(try await f.branch() == f.head)
+        }
+        if what == "pushed" {
+            await f.rounds.pushMerge(f.pr, merge, click: UserClick())
+        } else {
+            await f.rounds.resolveNow(f.pr)
+        }
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
+        // Another text, as the same one in the same second is the same commit.
+        try f.resolve("line eleven both again")
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        let new = try #require(f.mark?.kept?.commit)
+        #expect(try await f.branch() == head && f.mark?.outcome == .resolved(""))
+        #expect(new != merge && f.mark?.head == head)
+        #expect(await !f.keepsRef(merge))
+        #expect(await f.keepsRef(new))
+        await f.end()
+    }
+
+    // With the push on, each of these still leaves the merge to the user, with the reason.
+    @Test(
+        arguments: [
+            ("one side", "src/a.swift is exactly as it was in main."),
+            ("approval", "reviewer-b approved this pull request, and a push may dismiss that."),
+            ("stack", "This pull request is in a stack."),
+            ("no merges", "This branch doesn't take merge commits."),
+            ("submission", "You have a submission that isn't finished."),
+            ("no answer", "Bifrost couldn't check whether it can go."),
+            ("no read", "Bifrost couldn't check whether it can go."),
+        ])
+    func anythingInTheWayMakesItWait(_ what: String, _ reason: String) async throws {
+        let f = try await ConflictFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.resolve(what == "one side" ? "line main" : "line eleven both")
+        func github(_ approvers: [String] = [], _ fields: [String: Any] = [:]) throws {
+            f.github.answers[BranchQueries.mergingName] = .success(
+                try ConflictFixture.branchRead(head: f.head, approvers: approvers, fields))
+        }
+        switch what {
+        case "approval": try github(["reviewer-b"])
+        case "stack": try github([], ["stack": ["baseRefName": "feat-0"]])
+        case "no merges":
+            try github([], ["headRef": ["refUpdateRule": ["requiresLinearHistory": true]]])
+        case "no answer": f.github.answers[BranchQueries.mergingName] = .failure(.timedOut)
+        case "no read": f.github.answers[HeadQueries.name] = .failure(.timedOut)
+        case "submission":
+            var draft = ReviewDraft()
+            draft.summary = "Two points."
+            let list = try Submission.list(
+                draft, .comment,
+                on: PRNow(key: f.pr, head: f.head, target: "main", tip: f.base),
+                mergeBases: [f.base], account: Rows.viewer, isOwn: true, known: [], at: Rows.now,
+                shows: { _ in true }
+            ).get()
+            #expect(await f.store.files.save(f.pr) { _ = $0.start(list) })
+        default: break
+        }
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(f.mark?.outcome == .resolved("Not pushed yet. " + reason))
+        let merge = try #require(f.mark?.kept?.commit)
+        #expect(await f.keepsRef(merge))
+        #expect(await f.worktreeHead() == f.head)
+        #expect(f.row?.mineState?.claude == .mergeReady("Not pushed yet. " + reason))
+        // Nothing sends it later by itself.
+        try f.github(head: f.head, base: f.base)
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil)
+        await f.end()
+    }
+
+    // A discarded merge is gone, also from the clone. The same head gets no new one by itself, not
+    // even when the target moves, and Resolve now still works.
+    @Test func aDiscardedMergeIsntMadeAgain() async throws {
+        let f = try await ConflictFixture(config: ConflictFixture.waits)
+        let merge = try await f.waitingRound()
+        await f.rounds.discardMerge(f.pr, f.base)
+        #expect(f.mark?.kept?.commit == merge)
+        await f.rounds.discardMerge(f.pr, merge)
+        #expect(f.mark?.outcome == .discarded && f.mark?.kept == nil)
+        #expect(await !f.keepsRef(merge))
+        await f.push(merge)
+        try f.github(head: f.head, base: try await f.pushMain(lineEleven: "line main again"))
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.bgRuns.count == 1)
+        #expect(f.row?.resolvable == true && f.row?.mineState?.claude == .conflicts(nil))
+        #expect(try await f.branch() == f.head)
+        await f.end()
+    }
+
+    // Both changed the same line of a file with merge=union, so git keeps both lines and there's
+    // nothing for a session to do. The copy can still be on an older commit then, and it has the
+    // files of the merge afterwards.
+    @Test(arguments: [true, false])
+    func aMergeThatUnionFinishesNeedsNoSession(_ pushes: Bool) async throws {
+        let f = try await ConflictFixture(
+            config: ReviewsConfig(resolveConflicts: true, pushMerges: pushes), union: true)
+        let store = f.repos.store
+        try await store.ensureClone(f.pr.repo)
+        _ = try await store.fetchPR(f.pr, base: try #require(BranchName("main")))
+        _ = try await store.placeWorktree(f.pr, head: f.base)
+        await ended(try f.pollNow())
+        #expect(f.bgRuns.isEmpty && f.prompts.sends.isEmpty)
+        if !pushes {
+            #expect(try await f.branch() == f.head && f.mark?.outcome == .resolved(""))
+            await f.push(try #require(f.mark?.kept?.commit))
+        }
+        let merge = try await f.branch()
+        let object = try await f.object(merge)
+        #expect(object.parents == [f.head, f.base] && f.mark?.outcome == .pushed(merge))
+        #expect(object.message.trimmed() == "Merge main into feat")
+        let text = await f.sourceGit(["cat-file", "-p", "\(merge.hex):src/a.swift"])
+        #expect(text.contains("line 10\nline eleven feat\nline main\nline 12"))
+        #expect(await f.worktreeHead() == merge)
+        let copy = try String(contentsOfFile: f.worktree + "/src/a.swift", encoding: .utf8)
+        #expect(copy.trimmed() == text)
         await f.end()
     }
 }
@@ -1350,7 +1879,7 @@ extension ConflictRoundTests.Ends {
         await ended(round)
         #expect(f.mark == nil && f.store.state.prs[f.pr]?.round == nil)
         let line = try #require(f.events.values.first)
-        #expect(line.contains("Owner-A/Repo-A#7") && line.contains("couldn't load"))
+        #expect(line.contains("Owner-A/Repo-A#7") && line.contains("Bad gateway"))
         await f.end()
     }
 

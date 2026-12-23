@@ -12,12 +12,17 @@ package struct StartingSession: Sendable, Equatable, Identifiable {
     package let cwd: String
     // The short ID that claude --bg gave, or nil while claude --bg runs.
     package var shortId: ShortID?
+    // The folder that Claude Code refused, while the start waits for the user to trust it.
+    package var refused: RefusedFolder?
 
-    package init(id: Int, name: String, cwd: String, shortId: ShortID? = nil) {
+    package init(
+        id: Int, name: String, cwd: String, shortId: ShortID? = nil, refused: RefusedFolder? = nil
+    ) {
         self.id = id
         self.name = name
         self.cwd = cwd
         self.shortId = shortId
+        self.refused = refused
     }
 
     // True when the rows have the owned row of the short ID of the start. Then the real row

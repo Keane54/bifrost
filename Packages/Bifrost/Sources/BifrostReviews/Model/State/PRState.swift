@@ -108,6 +108,8 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
     // Conflict rounds: the commit with the conflict markers that the worktree of the round starts
     // from (the merge start in the clone of Bifrost). File: startSha.
     package var startSHA: CommitID?
+    // Conflict rounds: the name of the branch that baseSHA is the tip of. nil from 1.7 and older.
+    package var target: String?
     // Review rounds: the base at the start of the round, for its result.
     package var base: ReviewedBase?
 
@@ -116,7 +118,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         baseSHA: CommitID? = nil, shortID: ShortID? = nil, sessionID: SessionID? = nil,
         stoppedByUser: Bool = false, kind: PRSessionKind, items: [NodeID: Date] = [:],
         fixSHA: CommitID? = nil, token: String? = nil, startSHA: CommitID? = nil,
-        base: ReviewedBase? = nil
+        target: String? = nil, base: ReviewedBase? = nil
     ) {
         self.phase = phase
         self.startedAt = startedAt
@@ -131,6 +133,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         self.fixSHA = fixSHA
         self.token = token
         self.startSHA = startSHA
+        self.target = target
         self.base = base
     }
 
@@ -158,6 +161,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
             fixSHA: object.read("fixSha", &dropped, \.commitID),
             token: object.read("token", &dropped, \.string),
             startSHA: object.read("startSha", &dropped, \.commitID),
+            target: object.read("target", &dropped, \.string),
             base: object.read("base", &dropped) { ReviewedBase($0) })
     }
 
@@ -173,6 +177,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         if let fixSHA { fields["fixSha"] = .string(fixSHA.hex) }
         if let token { fields["token"] = .string(token) }
         if let startSHA { fields["startSha"] = .string(startSHA.hex) }
+        if let target { fields["target"] = .string(target) }
         if let base { fields["base"] = base.json }
         return .object(fields)
     }
@@ -297,8 +302,24 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // The reviewers that Bifrost asked for a new review, by login, each with the head commit of
     // the request. File: rerequested.
     package var askedReviewers: [String: CommitID] = [:]
-    // The reason of the last failed or stopped round. The row shows it with Try again.
-    package var lastError: String?
+    // The reason of the last failed or stopped round. The row shows it with what can help (next).
+    package var lastError: String? {
+        didSet { step = nil }
+    }
+    // What can help after the failure of lastError, which goes with it. nil for a reason with no
+    // step of its own. File: lastErrorStep, only when there's one. An older Bifrost skips it and
+    // offers Try again.
+    private var step: NextStep?
+    package var next: NextStep {
+        lastError == ProposalTexts.noWorkflowScope ? .afterChange : step ?? .again
+    }
+
+    // A round or the writes of one failed: the row gets the reason and what can help.
+    package mutating func fail(_ failure: RoundFailure, _ kind: PRSessionKind) {
+        lastError = failure.message(for: kind)
+        step = failure.next(for: kind)
+    }
+
     // Why the work on the PR waits for the user (docs/behaviour/reviews.md, "Your own
     // requests"): an own request that Bifrost did not commit or push, or changes in the worktree
     // that no round made. The row shows Needs you with the reason. Files: waitsForYou and
@@ -344,6 +365,9 @@ package struct PRState: Sendable, Equatable, StoredValue {
     package var conflict: ConflictMark?
     // The budget, the handled failure and the question of the CI rounds. File: ci.
     package var ci: CIMark?
+    // What the user should know about the checks of the last round's turn. File: checksNote, only
+    // when there's one.
+    package var checksNote: ChecksNote?
     // A Resolve now click that waits for its conflict round, until the round ends. File:
     // resolveNow.
     package var resolveNow = false
@@ -391,6 +415,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
         askedReviewers = object.map(
             "rerequested", &lost, key: { $0.isEmpty ? nil : $0 }, \.commitID)
         lastError = object.read("lastError", &lost, \.string)
+        step = object["lastErrorStep"]?.string.flatMap(NextStep.init(rawValue:))
         if let reason = object.read("waitsForYou", &lost, \.string) {
             let files = object.list("waitsForYouFiles", &lost, \.string)
             let kind = object.read("waitsForYouKind", &lost, \.string)
@@ -412,6 +437,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
         checkedAt = object.read("checkedAt", &lost, \.time)
         conflict = object.read("conflict", &lost, ConflictMark.init(stored:dropped:))
         ci = object.read("ci", &lost, CIMark.init(stored:dropped:))
+        checksNote = object.read("checksNote", &lost, ChecksNote.init(stored:dropped:))
         resolveNow = object.flag("resolveNow", &lost)
         // Bifrost never writes null here, so a null is a mark that something damaged.
         for key in ["conflict", "ci"] where object.fields[key] == .null {
@@ -452,8 +478,10 @@ package struct PRState: Sendable, Equatable, StoredValue {
             }
             if waiting.kind != .other { fields["waitsForYouKind"] = .string(waiting.kind.rawValue) }
         }
+        if lastError != nil, let step { fields["lastErrorStep"] = .string(step.rawValue) }
         if let conflict { fields["conflict"] = conflict.stored }
         if let ci { fields["ci"] = ci.stored }
+        if let checksNote { fields["checksNote"] = checksNote.stored }
         if markInDoubt { fields["markInDoubt"] = .bool(true) }
         if resolveNow { fields["resolveNow"] = true }
         if reworkOnly { fields["reworkOnly"] = true }
@@ -529,6 +557,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
         clearClicks()
         requestSession = nil
         waiting = nil
+        checksNote = nil
         leftOutSince = nil
         leftOutNoted = false
         if round?.kind.isMine == true { round = nil }
@@ -601,15 +630,18 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // later Apply posts them a second time. One whose answer may have gone keeps its card with the
     // outbox's start (Question.sentFrom), so its next Apply looks on GitHub before it posts. A
     // held CI fix that went adds the commit the branch now has to the CI chain it was made in, so
-    // it keeps counting in that chain's budget, as a fix a round pushes does. Any other outbox
-    // changes nothing.
+    // it keeps counting in that chain's budget, as a fix a round pushes does, and takes the
+    // question about the head it was made for. Any other outbox changes nothing.
     package mutating func dropApplied(_ outbox: Outbox) {
         guard outbox.applying else { return }
         let applied = OutboxRules.applied(outbox)
         if applied.contains(CIHold.item), let pushed = OutboxRules.pushedHead(outbox),
-            var mark = ci, mark.chain.contains(outbox.headSHA), !mark.chain.contains(pushed)
+            var mark = ci
         {
-            mark.chain.append(pushed)
+            if mark.chain.contains(outbox.headSHA), !mark.chain.contains(pushed) {
+                mark.chain.append(pushed)
+            }
+            mark.dropAsked(about: outbox.headSHA)
             ci = mark
         }
         for item in applied { questions[item] = nil }
@@ -619,8 +651,50 @@ package struct PRState: Sendable, Equatable, StoredValue {
         }
     }
 
-    // The held commits the PR still needs: each one a question holds, and the one an applying
-    // outbox has yet to push. Every other held ref of the PR can go (HeldChanges.prune).
+    // The change that a fix of your draft stands for, while a card of it could still be applied:
+    // nobody sent it back, and it isn't out of date. It can answer several comments, so the quiet
+    // cards only count once there's no other.
+    package func heldChange(of owner: NodeID) -> HeldChange? {
+        var found: HeldChange?
+        for question in questions.values where !question.isQuiet {
+            guard case .change(let held) = question.ask, held.owner == owner else { continue }
+            if question.outOfDate { return nil }
+            found = held
+        }
+        guard let found, !ProposalRules.sentBack(found.commit, in: self) else { return nil }
+        return found
+    }
+
+    // The items whose cards hold one of these fixes, by its owner.
+    package func items(holding fixes: Set<NodeID>) -> Set<NodeID> {
+        Set(
+            questions.filter { _, question in
+                guard case .change(let held) = question.ask else { return false }
+                return fixes.contains(held.owner)
+            }.keys)
+    }
+
+    // A submission of yours pushed these held commits, and GitHub has them as made. Their cards go
+    // as they do after an Apply, so no round takes those comments again.
+    package mutating func landed(_ commits: Set<CommitID>, as made: CommitID, at time: Date) {
+        for (item, question) in questions {
+            guard case .change(let change) = question.ask, commits.contains(change.commit) else {
+                continue
+            }
+            if item == CIHold.item {
+                CIHold.land(made, in: &self)
+            } else {
+                handled[item] = Handled(at: time, lastReplyAt: question.seenUntil)
+                questions[item] = nil
+                held.removeAll { $0 == item }
+            }
+        }
+        dropStaleScopeReason()
+    }
+
+    // The held commits the PR still needs: each one a question holds, the one an applying outbox
+    // has yet to push, the merge a conflict mark keeps and the fix a CI question keeps. Every other
+    // held ref of the PR can go (HeldChanges.prune).
     package var heldCommits: Set<CommitID> {
         var commits: Set<CommitID> = []
         for question in questions.values {
@@ -629,6 +703,8 @@ package struct PRState: Sendable, Equatable, StoredValue {
         for post in outbox?.posts ?? [] where outbox?.applying == true {
             if case .commit(_, _, let commit?) = post.write { commits.insert(commit) }
         }
+        if let merge = conflict?.kept { commits.insert(merge.commit) }
+        if let fix = ci?.question?.fix { commits.insert(fix) }
         return commits
     }
 

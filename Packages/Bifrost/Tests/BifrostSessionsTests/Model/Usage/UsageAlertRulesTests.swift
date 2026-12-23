@@ -215,6 +215,16 @@ struct UsageAlertRulesTests {
                 + "credits, which costs real money. It resets at Fri 13:00.")
     }
 
+    // Not known is never a promise that nothing is spent.
+    @Test func extraUsageThatIsNotKnownSaysWhatHappensEitherWay() {
+        let five = UsageAlertRules.text(fiveAlert, extraUsage: nil, now: now, zone: utc)
+        #expect(five.title == "5-hour limit at 92%")
+        #expect(
+            five.body
+                == "After 100%, Claude Code stops, or spends your extra usage credits if extra "
+                + "usage is on. The limit resets at 14:05.")
+    }
+
     @Test func theResetTimeUsesTheZone() throws {
         let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
         // 14:05 UTC on 10 November is 23:05 in Tokyo, the same day as now there (21:00).
@@ -239,7 +249,7 @@ struct UsageAlertRulesTests {
     }
 
     @Test func noTextHasAnEmDash() {
-        for extraUsage in [false, true] {
+        for extraUsage in [false, true, nil] {
             for alert in [fiveAlert, sevenAlert] {
                 let text = UsageAlertRules.text(
                     alert, extraUsage: extraUsage, now: now, zone: utc)

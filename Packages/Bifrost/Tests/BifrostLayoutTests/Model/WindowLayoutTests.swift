@@ -76,12 +76,6 @@ struct WindowLayoutTests {
         #expect(openedSize("service-status") == size(h: 240, w: 420))
     }
 
-    @Test("the review draft is a panel kind")
-    func reviewDraft() {
-        #expect(kind("review-draft") == .reviewDraft)
-        #expect(defaultSize(.reviewDraft) == size(h: 560, w: 700))
-    }
-
     // The Proposals panel keeps the panel ID "answer".
     @Test("the answer is a panel kind")
     func answer() {
@@ -121,17 +115,28 @@ struct WindowLayoutTests {
     @Test("the usage HUD is a panel kind")
     func usageHUD() {
         #expect(kind("usage-hud") == .usageHud)
-        #expect(defaultSize(.usageHud) == size(h: 180, w: 360))
-        #expect(openedSize("usage-hud") == size(h: 180, w: 360))
+        #expect(defaultSize(.usageHud) == size(h: 243, w: 360))
+        #expect(openedSize("usage-hud") == size(h: 243, w: 360))
     }
 
+    // It opens whole in the middle of a small laptop's window, and of about what the smallest
+    // window has at the largest interface scale. A size that was saved, such as the 200 it opened
+    // at before, stays.
     @Test
-    func usageHUDMargin() {
-        // A hand check measured 146 px of content. The frame has the title bar and a 1 px
-        // border at the top and at the bottom. The margin is at least 4 px.
-        let contentHeight = 146.0
-        let area = defaultSize(.usageHud).h - Geometry.titleHeight - 2
-        #expect(area >= contentHeight + 4)
+    func theUsageHUDFitsASmallScreenAndKeepsASavedSize() {
+        let hud = panel("usage-hud")
+        for (area, place) in [
+            (size(h: 740, w: 1230), rect(h: 243, w: 360, x: 435, y: 249)),
+            (size(h: 290, w: 480), rect(h: 243, w: 360, x: 60, y: 24)),
+        ] {
+            let layout = run([.open(hud)], from: WindowLayout(bounds: area))
+            #expect(layout.frames.first?.rect == place)
+        }
+        let saved = rect(h: 200, w: 360, x: 40, y: 50)
+        var layout = withMemory([hud: saved])
+        layout.apply(.open(hud))
+        #expect(layout.frames.first?.rect == saved)
+        #expect(Geometry.minSize == size(h: 120, w: 200))
     }
 
     @Test
@@ -505,6 +510,34 @@ struct WindowLayoutTests {
         #expect(s.frames.last?.panels == [panel("overview:2"), panel("selected-item")])
         #expect(s.memory == memory)
         #expect(s.nextFrame == 4)
+    }
+
+    // Settings was a panel, and a saved layout can still have it. It goes at the load, with its
+    // frame when nothing else is in it, and the saved layout itself stays as it was.
+    @Test("a saved layout with the Settings panel opens without it")
+    func loadWithSettings() {
+        func saved(_ panels: [String], active: String) -> SavedFrame {
+            SavedFrame(
+                panels: panels.map(panel), active: panel(active),
+                rect: rect(h: 300, w: 400, x: 20, y: 20), minimised: false, locked: false)
+        }
+        let snapshot = LayoutSnapshot(
+            frames: [
+                saved(["overview:1"], active: "overview:1"),
+                saved(["settings"], active: "settings"),
+                saved(["event-log", "settings", "watchlist"], active: "settings"),
+                saved(["settings", "usage-hud"], active: "usage-hud"),
+            ], memory: [:])
+        let s = run([.load(snapshot)])
+        #expect(
+            s.frames.map(\.panels) == [
+                [panel("overview:1")], [panel("event-log"), panel("watchlist")],
+                [panel("usage-hud")],
+            ])
+        #expect(
+            s.frames.map(\.active)
+                == [panel("overview:1"), panel("event-log"), panel("usage-hud")])
+        #expect(s.shownFrames.count == 3)
     }
 
     @Test("an action that changes nothing returns the same state")

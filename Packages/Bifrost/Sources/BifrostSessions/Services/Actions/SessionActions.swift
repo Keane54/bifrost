@@ -205,7 +205,7 @@ package final class SessionActions {
                 && rows.contains { $0.sessionId == sessionId && $0.listing == .unconfirmed }
         case .resumeAll:
             return !resumingAll && rows.contains { $0.resumable && $0.listing == .unconfirmed }
-        case .create, .stop, .remove, .takeControl:
+        case .create, .stop, .end, .remove, .takeControl:
             return false
         }
     }
@@ -224,6 +224,7 @@ package final class SessionActions {
     private enum Job {
         case create(NewSessionSpec, steps: @MainActor (StartStep) -> Void)
         case stop(String)
+        case end(String)
         case resume(String)
         case remove(String, seen: SeenCounts?)
         case takeControl(String)
@@ -245,6 +246,9 @@ package final class SessionActions {
         case .stop(let sessionId):
             try lock(sessionId)
             return .stop(sessionId)
+        case .end(let sessionId):
+            try lock(sessionId)
+            return .end(sessionId)
         case .resume(let sessionId):
             try lock(sessionId)
             return .resume(sessionId)
@@ -319,8 +323,8 @@ package final class SessionActions {
     private func release(_ job: Job) {
         switch job {
         case .create: creating = false
-        case .stop(let sessionId), .resume(let sessionId), .remove(let sessionId, _),
-            .takeControl(let sessionId):
+        case .stop(let sessionId), .end(let sessionId), .resume(let sessionId),
+            .remove(let sessionId, _), .takeControl(let sessionId):
             locked.remove(sessionId)
         case .resumeAll(let held, _):
             for row in held { locked.remove(row.sessionId) }
@@ -335,6 +339,9 @@ package final class SessionActions {
             return .created(sessionId: try await create(spec, steps: steps))
         case .stop(let sessionId):
             try await stop(sessionId)
+            return .done
+        case .end(let sessionId):
+            try await end(sessionId)
             return .done
         case .resume(let sessionId):
             try await resume(sessionId)
@@ -358,7 +365,8 @@ package final class SessionActions {
     // ends, first with no PID. So the job reads the active list at once, and the row shows in the
     // rows then, not at the next poll. A failed read keeps the rows, and the wait goes on with the
     // polls. A stop of the registry ends the wait. The PID comes with a later poll.
-    // steps gets accepted just before claude --bg starts, and launched with its short ID.
+    // steps gets accepted just before claude --bg starts, and then launched with its short ID, or
+    // refused with the folder when Claude Code doesn't trust it.
     private func create(
         _ spec: NewSessionSpec, steps: @MainActor (StartStep) -> Void
     ) async throws(ActionRefusal) -> String {
@@ -368,7 +376,14 @@ package final class SessionActions {
         if spec.worktree && !dir.git { throw .noGit }
         let claude = try runner()
         steps(.accepted)
-        let result = try await startRun(claude, SessionCommandArgs.newSession(spec), in: spec.cwd)
+        let result: ExecResult
+        do throws(ActionRefusal) {
+            result = try await startRun(
+                claude, SessionCommandArgs.newSession(spec), in: spec.cwd)
+        } catch {
+            if case .trust(let dir) = error { steps(.refused(RefusedFolder(path: dir))) }
+            throw error
+        }
         guard let shortId = ClaudeOutput.shortId(result.stdout) else { throw .startGaveNoId }
         steps(.launched(shortId))
         _ = await registry.checkActive()
@@ -406,6 +421,17 @@ package final class SessionActions {
         } catch {
             // The limit, or the stop of the registry: the stop worked.
         }
+    }
+
+    // Stop a session and wait until its process has gone (stopForDelete). A row with no PID gives
+    // no proof of that, so it fails. The rows can still show the session until their next poll.
+    private func end(_ sessionId: String) async throws(ActionRefusal) {
+        let row = try row(sessionId)
+        guard row.kind == .owned, row.state != .parked else { throw .onlyRunning }
+        guard let shortId = row.shortId else { throw .badSessionId }
+        guard row.pid != nil else { throw .notStopped }
+        try await stopForDelete(try runner(), row, shortId)
+        registry.markStopped(row.sessionId)
     }
 
     // Resume a parked session and wait until its row runs again.
@@ -455,7 +481,7 @@ package final class SessionActions {
             if let error {
                 result.failed.append(ResumeFailure(row, error))
             } else {
-                result.resumed += 1
+                result.resumed.append(row.sessionId)
             }
         }
         return result
@@ -806,7 +832,8 @@ package final class SessionActions {
     }
 
     // Run a claude command that starts a session in the folder. A trust error gives the trust
-    // text, and an exit code other than 0 gives the failure of claude. At the time limit and at
+    // text (or the text of the home folder, which Claude Code never trusts for good), and an exit
+    // code other than 0 gives the failure of claude. At the time limit and at
     // a cancel the start gets SIGTERM, not SIGKILL, so claude can end the start cleanly and leaves
     // no half started session. A start that still runs after the grace of the runner (5 s) gets
     // SIGKILL, so the job always ends. claude stop keeps SIGKILL.
@@ -816,8 +843,8 @@ package final class SessionActions {
         let result = await claude.run(
             args, directory: folder, timeout: Self.runTimeout, killSignal: .terminate)
         try checkCancel()
-        if ClaudeOutput.isTrustError(result.stdout) || ClaudeOutput.isTrustError(result.stderr) {
-            throw .trust(dir: folder)
+        for text in [result.stdout, result.stderr] where ClaudeOutput.isTrustError(text) {
+            throw ClaudeOutput.isHomeTrustError(text) ? .homeFolder : .trust(dir: folder)
         }
         guard result.succeeded else { throw ClaudeOutput.claudeFailure(result) }
         return result
@@ -926,7 +953,7 @@ package final class SessionActions {
         let (action, session): (ActionID, String?) =
             switch command {
             case .create: (.newSession, nil)
-            case .stop(let sessionId): (.stop, sessionId)
+            case .stop(let sessionId), .end(let sessionId): (.stop, sessionId)
             case .resume(let sessionId): (.resume, sessionId)
             case .resumeAll: (.resumeAll, nil)
             case .remove(let sessionId, _, _): (.delete, sessionId)

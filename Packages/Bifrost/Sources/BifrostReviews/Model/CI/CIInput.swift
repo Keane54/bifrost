@@ -190,6 +190,7 @@ package struct CIInput: Sendable, Equatable, Encodable {
             "failed": .array(jobs.map(\.json)),
             "other": .array(other.map(\.json)),
             "allowed": .array(allowed.map(\.rawValue).sorted().map(JSONValue.string)),
+            "protectedPaths": .array(ProtectedPaths.all.map(JSONValue.string)),
             "tried": ["fixes": .int(tried.fixes), "retries": .int(tried.retries)],
             "answer": answered,
             "files": [

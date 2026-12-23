@@ -39,7 +39,7 @@ package protocol ChatKeyTarget: AnyObject {
 package enum FocusMark {
     // The send box of the Selected Item panel (phase 4).
     package static let sendBox = NSUserInterfaceItemIdentifier("bifrost.send-box")
-    // The key recorder of Settings > Keys (phase 4). Bifrost keys pause while it records (C4).
+    // The key recorder of Settings > Keyboard (phase 4). Bifrost keys pause while it records (C4).
     package static let keyRecorder = NSUserInterfaceItemIdentifier("bifrost.key-recorder")
     // A dialog, a menu or a list box inside the window.
     package static let modal = NSUserInterfaceItemIdentifier("bifrost.modal")

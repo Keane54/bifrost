@@ -50,6 +50,9 @@ package final class ReviewFiles {
     private var movedAside: [PRKey: String]
     // The PRs whose last write failed, so what you've typed there would be gone after a restart.
     package private(set) var unsaved: Set<PRKey> = []
+    // Who you don't want to ask for a review again with the fixes in your draft. The file doesn't
+    // have it, and it goes once the draft and what was made of it are gone.
+    package var unasked: [PRKey: Set<AskedReviewer>] = [:]
     @ObservationIgnored private let shut: [PRKey: SavedReview.Shut]
     @ObservationIgnored private let allShut: Bool
     @ObservationIgnored private let layout: ReviewsLayout
@@ -176,6 +179,9 @@ package final class ReviewFiles {
         change(&review)
         guard review != old else { return false }
         reviews[pr] = review
+        if unasked[pr] != nil, review.draft.isSpent, review.submission?.isOpen != true {
+            unasked[pr] = nil
+        }
         return true
     }
 
@@ -201,11 +207,13 @@ package final class ReviewFiles {
     // Read every file of the folder. The store calls it off the main actor, under its lock.
     nonisolated static func read(_ layout: ReviewsLayout, log: any StoreLog) -> Opened {
         var opened = Opened()
+        let folder = layout.reviewsFolder.path(percentEncoded: false)
         let files: [URL]
         do {
             files = try jsonFiles(layout.reviewsFolder)
+            log.worked(.read(file: folder))
         } catch {
-            let path = layout.reviewsFolder.path(percentEncoded: false)
+            let path = folder
             let failure = FileError(error, call: .read, path: path)
             log.record(.readFailed(file: path, what: what, error: failure))
             opened.allShut = true
@@ -233,7 +241,9 @@ package final class ReviewFiles {
                 opened.shut[pr] = .unreadable
                 continue
             }
-            switch SavedReview.read(data) {
+            let read = SavedReview.read(data)
+            if case .unreadable = read {} else { log.worked(.read(file: path)) }
+            switch read {
             case .review(let review):
                 // A file with nothing left in it goes. One that can't go does no harm.
                 if review.isEmpty {

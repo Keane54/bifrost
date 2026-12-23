@@ -81,8 +81,15 @@ package final class FakeOpener: AppOpener {
 @MainActor
 package final class FakeClipboard: Clipboard {
     package private(set) var texts: [String] = []
+    // The HTML of those that came with one.
+    package private(set) var htmls: [String] = []
 
     package init() {}
 
     package func write(_ text: String) { texts.append(text) }
+
+    package func write(_ text: String, html: String) {
+        texts.append(text)
+        htmls.append(html)
+    }
 }

@@ -1,0 +1,188 @@
+// What the review window does at a key or from its menu (docs/behaviour/review-window.md, "Keys"),
+// as plain data. No command here approves, requests changes, resolves or merges: those are buttons.
+// Submit and Update Branch only open their sheets.
+import BifrostKeyboard
+
+public enum ReviewCommand: Sendable, Hashable, CaseIterable {
+    case overview, files, checks
+    case pullRequests, allPullRequests, fileList, notes, codeOnly
+    case previousPullRequest, nextPullRequest, search, refresh
+    case previousFile, nextFile, previousChange, nextChange
+    case viewed, toggleViewed, hideViewed
+    case sinceReview, sideBySide
+    case find, nextMatch, previousMatch
+    case comment, note, explain, reply, submit
+    case updateBranch, openOnGitHub, shortcuts
+
+    package var title: String {
+        switch self {
+        case .overview: "Overview"
+        case .files: "Files"
+        case .checks: "Checks"
+        case .pullRequests: "Pull Request List"
+        case .allPullRequests: "All Pull Requests"
+        case .fileList: "File List"
+        case .notes: "Conversations and Notes"
+        case .codeOnly: "Only the Code"
+        case .previousPullRequest: "Previous Pull Request"
+        case .nextPullRequest: "Next Pull Request"
+        case .search: "Search Pull Requests"
+        case .refresh: "Refresh"
+        case .previousFile: "Previous File"
+        case .nextFile: "Next File"
+        case .previousChange: "Previous Change"
+        case .nextChange: "Next Change"
+        case .viewed: "Mark as Viewed and Continue"
+        case .toggleViewed: "Viewed"
+        case .hideViewed: "Hide Viewed Files"
+        case .sinceReview: "Since Your Review"
+        case .sideBySide: "Side by Side"
+        case .find: "Find in Changes"
+        case .nextMatch: "Find Next"
+        case .previousMatch: "Find Previous"
+        case .comment: "Comment"
+        case .note: "Add Note"
+        case .explain: "Explain"
+        case .reply: "Reply"
+        case .submit: "Submit\u{2026}"
+        case .updateBranch: "Update Branch\u{2026}"
+        case .openOnGitHub: "Open on GitHub"
+        case .shortcuts: "Keyboard Shortcuts"
+        }
+    }
+
+    // The key, as it's typed. Refresh has none, as Bifrost looks by itself, and the others without
+    // one here have a key with a modifier.
+    package var key: Character? {
+        switch self {
+        case .overview: "1"
+        case .files: "2"
+        case .checks: "3"
+        case .pullRequests: "q"
+        case .allPullRequests: "0"
+        case .fileList: "f"
+        case .notes: "p"
+        case .codeOnly: "."
+        case .previousPullRequest: "["
+        case .nextPullRequest: "]"
+        case .search: "/"
+        case .previousFile: "k"
+        case .nextFile: "j"
+        case .viewed: "v"
+        case .hideViewed: "h"
+        case .sinceReview: "s"
+        case .sideBySide: "u"
+        case .refresh, .previousChange, .nextChange, .toggleViewed, .find, .nextMatch,
+            .previousMatch, .submit, .updateBranch:
+            nil
+        case .comment: "c"
+        case .note: "n"
+        case .explain: "e"
+        case .reply: "r"
+        case .openOnGitHub: "o"
+        case .shortcuts: "?"
+        }
+    }
+
+    // The key with Cmd, which the menu bar can take, as it's never text.
+    package var chord: Chord? {
+        switch self {
+        case .find: Chord(.command, key: .character("F"))
+        case .nextMatch: Chord(.command, key: .character("G"))
+        case .previousMatch: Chord([.command, .shift], key: .character("G"))
+        case .submit: Chord([.command, .shift], key: .named(.enter))
+        default: nil
+        }
+    }
+
+    // The key as the list of shortcuts shows it.
+    package var keyText: String? {
+        switch self {
+        case .previousChange: "\u{2325}\u{2191}"
+        case .nextChange: "\u{2325}\u{2193}"
+        case .toggleViewed: "\u{21e7}V"
+        case .find: "\u{2318}F"
+        case .nextMatch: "\u{2318}G"
+        case .previousMatch: "\u{21e7}\u{2318}G"
+        case .submit: "\u{21e7}\u{2318}\u{21a9}"
+        default: key.map { String($0).uppercased() }
+        }
+    }
+
+    // It's about the files, so it only acts while they show.
+    package var isOfFiles: Bool {
+        switch self {
+        case .previousFile, .nextFile, .previousChange, .nextChange, .viewed, .toggleViewed,
+            .hideViewed, .sinceReview, .sideBySide, .find, .nextMatch, .previousMatch, .comment,
+            .note, .explain, .reply:
+            true
+        default: false
+        }
+    }
+
+    // Holding the key down does it again and again. A panel would only flicker, and nobody views a
+    // file in the blink of a held key.
+    package var repeats: Bool {
+        switch self {
+        case .previousPullRequest, .nextPullRequest, .previousFile, .nextFile, .previousChange,
+            .nextChange:
+            true
+        default: false
+        }
+    }
+
+    private static let byKey = Dictionary(
+        uniqueKeysWithValues: allCases.compactMap { command in command.key.map { ($0, command) } })
+
+    // The command of a key press, or nil. Caps Lock changes nothing, and a letter with Shift is
+    // another key. A sign counts however the keyboard makes it, also with Shift or Option. The
+    // chords are the menu bar's.
+    package static func of(_ event: KeyEvent) -> ReviewCommand? {
+        guard event.isDown, event.modifiers.isDisjoint(with: [.command, .control]) else {
+            return nil
+        }
+        if event.modifiers.contains(.option), !event.modifiers.contains(.shift) {
+            if event.key == .named(.arrowUp) { return .previousChange }
+            if event.key == .named(.arrowDown) { return .nextChange }
+        }
+        guard case .text(let text) = event.key, text.count == 1, let typed = text.first
+        else { return nil }
+        if typed.lowercased() == "v", event.modifiers.contains(.shift),
+            !event.modifiers.contains(.option)
+        {
+            return .toggleViewed
+        }
+        if typed.isLetter, !event.modifiers.isDisjoint(with: [.shift, .option]) { return nil }
+        return typed.lowercased().first.flatMap { byKey[$0] }
+    }
+}
+
+// What the menu shows of the review window: what's on, what can't act now, and whether a sheet is
+// over it.
+public struct ReviewMenuState: Sendable, Equatable {
+    package var on: Set<ReviewCommand>
+    package var off: Set<ReviewCommand>
+    // Why one of them can't act, for the item itself to say.
+    package var why: [ReviewCommand: String]
+    package var isFullScreen: Bool
+    package var hasSheet: Bool
+
+    package init(
+        on: Set<ReviewCommand> = [], off: Set<ReviewCommand> = [],
+        why: [ReviewCommand: String] = [:], isFullScreen: Bool = false, hasSheet: Bool = false
+    ) {
+        self.on = on
+        self.off = off
+        self.why = why
+        self.isFullScreen = isFullScreen
+        self.hasSheet = hasSheet
+    }
+
+    package func can(_ command: ReviewCommand) -> Bool { !hasSheet && !off.contains(command) }
+
+    // "Update Branch (conflicts with main)" for one that can't act.
+    package func title(_ command: ReviewCommand) -> String {
+        guard off.contains(command), let why = why[command] else { return command.title }
+        return command.title.replacing("\u{2026}", with: "") + " (\(why))"
+    }
+}

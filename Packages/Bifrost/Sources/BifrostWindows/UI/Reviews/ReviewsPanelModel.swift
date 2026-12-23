@@ -19,18 +19,18 @@
 //   in the error line.
 // - Approve (the button, or the item of the menu) approves through ApproveFlow with the click of
 //   the user when Claude found nothing or only nits. When Claude found something above a nit, it
-//   opens the Review panel on Claude's findings, and on Claude's old Approve draft it opens the
-//   Review panel on that draft: then it writes nothing. Its button waits while CI runs. A refusal
-//   shows in the error line. Comment and Request changes open the Review panel for Claude's
-//   draft, and See Claude's review opens it on Claude's findings.
-// - While a review write of a PR runs (an approval, or a send of the Review panel), and for the
-//   time of ReviewWrites.hold after GitHub confirmed it, the row shows the progress in the place
-//   of its state text and its buttons (ReviewWrites.progress), and the menu has no Approve, no
-//   Comment, no Request changes and no See Claude's review. A refusal ends the progress at once.
+//   opens the review window at the agent's findings, and for an old Approve draft on GitHub it
+//   opens the PR there: then it writes nothing. Its button waits while CI runs. A refusal shows
+//   in the error line. Comment, Request changes and View the agent's review open the review window
+//   at the findings too.
+// - While a review write of a PR runs (an approval, or a send of a review), and for the time of
+//   ReviewWrites.hold after GitHub confirmed it, the row shows the progress in the place of its
+//   state text and its buttons (ReviewWrites.progress), and the menu has no Approve, no Comment, no
+//   Request changes and no View the agent's review. A refusal ends the progress at once.
 // - While a review write of a PR may have gone and no poll after it has shown the true state
 //   (ReviewWrites.waitsForPoll), Approve, Comment and Request changes are off and not in the
 //   menu, so nothing goes a second time. The tip of Approve then says to click Refresh. When only
-//   the user can end that wait (ReviewWrites.isUnclear), they act and open the Review panel.
+//   the user can end that wait (ReviewWrites.isUnclear), Approve says so and links to GitHub.
 // - A display clock ticks while the panel is in a frame. Each tick asks the watcher for new time
 //   texts of the rows, with no poll, and moves the time of "Last checked".
 // - Reviewed and Closed keep the PRs you've reviewed until you clear them, and their counts are
@@ -77,6 +77,11 @@ package struct ReviewsSnapshot: Sendable, Equatable {
     package var problem: GitHubError?
     // The time of the last good poll, or nil before the first one.
     package var lastPoll: Date?
+    // What the last good poll's answer lacks.
+    package var gaps: PollAnswer.Gaps
+    // True while the user has to say whether Bifrost goes on pushing merges by itself
+    // (ReviewsState.asksAboutPushes).
+    package var asksAboutPushes: Bool
     // True until the user turns on "Handle comments on my PRs automatically" in this app with its
     // confirm.
     package var needsConsent: Bool
@@ -91,8 +96,9 @@ package struct ReviewsSnapshot: Sendable, Equatable {
     package init(
         phase: Phase, toReview: [ReviewRow] = [], mine: [ReviewRow] = [],
         reviewed: [ReviewRow] = [], closed: [ReviewRow] = [], problem: GitHubError? = nil,
-        lastPoll: Date? = nil, needsConsent: Bool = false, rowFlash: Bool = true,
-        needsTrust: [RepoName: Int] = [:], refreshing: Bool = false
+        lastPoll: Date? = nil, gaps: PollAnswer.Gaps = PollAnswer.Gaps(),
+        needsConsent: Bool = false, rowFlash: Bool = true, needsTrust: [RepoName: Int] = [:],
+        refreshing: Bool = false, asksAboutPushes: Bool = false
     ) {
         self.phase = phase
         self.toReview = toReview
@@ -101,15 +107,17 @@ package struct ReviewsSnapshot: Sendable, Equatable {
         self.closed = closed
         self.problem = problem
         self.lastPoll = lastPoll
+        self.gaps = gaps
         self.needsConsent = needsConsent
         self.rowFlash = rowFlash
         self.needsTrust = needsTrust
         self.refreshing = refreshing
+        self.asksAboutPushes = asksAboutPushes
     }
 }
 
-// A command of the panel to the watcher and the rounds. None of them writes to GitHub: a review
-// round leaves only a pending review.
+// A command of the panel to the watcher and the rounds. Only pushMerge writes to GitHub, with the
+// click of the user: a review round leaves only a pending review.
 package enum ReviewsCommand: Sendable, Equatable {
     case refresh
     case pause(PRKey)
@@ -125,6 +133,11 @@ package enum ReviewsCommand: Sendable, Equatable {
     case handleCopilot(PRKey)
     // Resolve now: queue a conflict round.
     case resolveNow(PRKey)
+    // Push the resolved merge that the row showed, or discard it.
+    case pushMerge(PRKey, CommitID, click: UserClick)
+    case discardMerge(PRKey, CommitID)
+    // The answer to the question about pushing merges by itself.
+    case answerPushes(Bool)
     case tryAgain(PRKey)
     case cancelRequest(PRKey)
     // Don't send the rest: the kept writes of a stopped request round go, and nothing is sent.
@@ -148,16 +161,17 @@ package final class ReviewsPanelLinks {
     package var session: @MainActor (PRKey) -> SessionRow? = { _ in nil }
     // Open the chat of the session (the Open action).
     package var openChat: @MainActor (String) -> Void = { _ in }
-    // Open Settings > Reviews.
+    // Open Settings > Pull requests.
     package var openSettings: @MainActor () -> Void = {}
     // Open the Proposals panel of the PR.
     package var openProposals: @MainActor (PRKey) -> Void = { _ in }
-    // Open the Review panel for Claude's draft of the PR.
-    package var openDraft: @MainActor (PRKey) -> Void = { _ in }
-    // Open the Review panel on Claude's findings of the PR.
-    package var openFindings: @MainActor (PRKey) -> Void = { _ in }
-    // Open the Review panel on what the user typed on an earlier review of the PR.
-    package var openKept: @MainActor (PRKey) -> Void = { _ in }
+    // Something went wrong with the PR that hasn't worked since, as the Event log has it, and the
+    // open of the log at the last of it.
+    package var hasProblem: @MainActor (PRKey) -> Bool = { _ in false }
+    package var showInLog: @MainActor (PRKey) -> Void = { _ in }
+    // Open the review window on the PR, at the agent's findings or at what the user wrote. The
+    // shell sets it.
+    package var openReview: @MainActor (PRKey, ReviewPlace) -> Void = { _, _ in }
     // Open the PR on GitHub in the browser.
     package var openOnGitHub: @MainActor (PRKey) async throws(ActionRefusal) -> Void = { _ in }
     // The Approve button (ApproveFlow) while Reviews runs, or nil.
@@ -166,10 +180,6 @@ package final class ReviewsPanelLinks {
     package var merger: @MainActor () -> MergeFlow? = { nil }
     // The progress and the result of the review writes of the rows while Reviews runs, or nil.
     package var writes: @MainActor () -> ReviewWrites? = { nil }
-    // A new flow of the Review panel, or nil while Reviews doesn't run.
-    package var makeDraftFlow: @MainActor () -> DraftFlow? = { nil }
-    // A new flow of the findings form of the Review panel, or nil while Reviews doesn't run.
-    package var makeFindingsFlow: @MainActor () -> FindingsFlow? = { nil }
     // A new flow of the Proposals panel for the PR, or nil while Reviews doesn't run.
     package var makeProposalsFlow: @MainActor (PRKey) -> ProposalsFlow? = { _ in nil }
     // The check of Discard these changes: the changed files of the copy of the PR, or why the
@@ -237,7 +247,7 @@ package final class ReviewsPanelModel {
     nonisolated package static let tick = Duration.seconds(30)
 
     nonisolated package static let offText =
-        "Reviews is off. Turn on Watch GitHub in Settings to see your pull requests."
+        "Watch GitHub is off. Turn it on in Settings to see your pull requests."
     nonisolated package static let checkingText = "Checking GitHub\u{2026}"
     nonisolated package static let noClaudeText =
         "Reviews needs Claude Code, and Bifrost can't find it. Install it, then open Bifrost again."
@@ -250,7 +260,7 @@ package final class ReviewsPanelModel {
     nonisolated package static let tabs: [ReviewsTab] = [.toReview, .mine, .reviewed, .closed]
     nonisolated package static let openSettingsText = "Open Settings"
     nonisolated package static let autoFixHint =
-        "Want Claude to fix and answer new review comments for you? Turn on "
+        "Want the agent to fix and answer new review comments for you? Turn on "
         + "\(ReviewsSettingsRow.autoFix.rawValue) in Settings."
 
     // The open tab.
@@ -259,11 +269,13 @@ package final class ReviewsPanelModel {
     package private(set) var now: Date
     // The reason of the last failed action of the panel, until the user closes it.
     package private(set) var error: String? {
-        didSet { errorPR = nil }
+        didSet { (errorPR, errorLogPR) = (nil, nil) }
     }
     // The PR that the error line links to on GitHub, for an approval that CI or a pending review
     // stopped.
     package private(set) var errorPR: PRKey?
+    // The PR whose entry in the Event log the error line links to, for a refusal it has more of.
+    package private(set) var errorLogPR: PRKey?
     // The folded groups of Reviewed. The model keeps its own copy, seeded from the links, so the
     // list follows each fold, and it writes each change back through them.
     package private(set) var folded: Set<ReviewVerdict>
@@ -336,7 +348,8 @@ package final class ReviewsPanelModel {
             guard let problem = snapshot.problem else { return .starting }
             switch problem {
             case .notInstalled, .notLoggedIn: return .notice(problem.message)
-            case .notSent, .refused, .timedOut, .badAnswer, .unknownOutcome: return .failed
+            case .notSent, .readOnly, .refused, .timedOut, .badAnswer, .unknownOutcome:
+                return .failed
             }
         }
         return rows(tab).isEmpty ? .empty : .rows
@@ -355,7 +368,7 @@ package final class ReviewsPanelModel {
     // The count of the tab. The rows of a folded group count too.
     package func count(_ tab: ReviewsTab) -> Int { rows(tab).count }
 
-    // The text in place of the rows of a tab that has none. To review and My PRs share one.
+    // The text in place of the rows of a tab that has none. For review and My PRs share one.
     nonisolated package static func emptyText(for tab: ReviewsTab) -> String {
         switch tab {
         case .toReview, .mine: "Nothing needs you here."
@@ -449,7 +462,7 @@ package final class ReviewsPanelModel {
         return ConfirmText(title: title, body: body, confirm: clearAllText)
     }
 
-    // True when the count of the tab is red: a To review row flashes (ReviewRow.flash: a new
+    // True when the count of the tab is red: a For review row flashes (ReviewRow.flash: a new
     // request whose CI does not fail), or Claude needs the user on a My PRs row. The Row flash
     // setting stops the flash of the rows, not the red count. Reviewed and Closed stay quiet, so
     // their counts are never red (user decision, 2026-12-07).
@@ -538,6 +551,27 @@ package final class ReviewsPanelModel {
         return problem.message
     }
 
+    // What the open tab may be missing, in the place of the gh line, until a whole answer comes. A
+    // poll that failed since then has the gh line instead.
+    package var gapLine: String? {
+        guard snapshot.phase == .on, snapshot.problem == nil else { return nil }
+        return snapshot.gaps.line(tab)
+    }
+
+    // True once a poll failed after the one that gave the marks of the checks, so they're dimmed
+    // until the next good one.
+    package var marksAreOld: Bool { snapshot.problem != nil }
+
+    // The tip of the mark of the checks. An old one says when Bifrost read it and for which commit.
+    package func markTip(_ row: ReviewRow) -> String? {
+        guard marksAreOld, let tip = row.tag?.tip, let time = lastCheckedTime else {
+            return row.tag?.tip
+        }
+        let commit = row.head.map { " for commit \($0)" } ?? ""
+        return tip + (tip.hasSuffix(".") ? "" : ".")
+            + " That was at \(time)\(commit), and Bifrost couldn't refresh since."
+    }
+
     // The row of the PR in its tab, or nil when the PR has no row. A PR has a row in one tab at
     // most, and the tabs are read in the order of the bar.
     package func row(_ pr: PRKey) -> ReviewRow? {
@@ -551,11 +585,14 @@ package final class ReviewsPanelModel {
     // progress or waits for a poll.
     package func menuItems(_ pr: PRKey) -> [ReviewsMenuItem]? {
         row(pr).map { row in
-            ReviewsMenu.items(
+            var items = ReviewsMenu.items(
                 row, hasSession: links.session(pr) != nil, hasText: hasText(row)
             ).filter {
                 !Self.writeItems.contains($0) || isEnabled($0, row)
             }
+            // After Open on GitHub, which every row has first.
+            if links.hasProblem(pr) { items.insert(.showInLog, at: 1) }
+            return items
         }
     }
 
@@ -564,36 +601,39 @@ package final class ReviewsPanelModel {
         guard !row.findingsPanel, !row.offersDraft, let files = links.writes()?.files else {
             return false
         }
-        return files[row.id].hasUnsentText
+        return files[row.id].hasOwnText
     }
 
-    // The PRs you typed text for that have no row to reach it from, as after a merge or when the
-    // repository was renamed. To review ends with a line for each, only while there are any.
+    // The PRs you wrote something for, private notes too, that no tab has any more, as when the
+    // repository was renamed. For review ends with a line for each, only while there are any.
     package var keptPRs: [PRKey] {
         let snapshot = snapshot
         guard tab == .toReview, body == .rows || body == .empty,
             let files = links.writes()?.files
         else { return [] }
-        let listed = Set((snapshot.toReview + snapshot.reviewed + snapshot.closed).map(\.id))
+        let rows = snapshot.toReview + snapshot.mine + snapshot.reviewed + snapshot.closed
+        let listed = Set(rows.map(\.id))
         return files.prs.filter {
-            !listed.contains($0) && files[$0].hasUnsentText
+            !listed.contains($0) && files[$0].hasOwnText
         }
         .sorted { $0.text < $1.text }
     }
 
-    nonisolated package static func keptText(_ pr: PRKey) -> String {
-        "Unsent review of \(pr.text), no longer listed"
+    package func keptText(_ pr: PRKey) -> String {
+        let isUnsent = links.writes()?.files[pr].hasUnsentText == true
+        return "\(isUnsent ? "Unsent review of" : "Your notes on") \(pr.text), no longer listed"
     }
 
     // Open the text of a PR with no row, to read, copy or delete.
-    package func openKept(_ pr: PRKey) { links.openKept(pr) }
+    package func openKept(_ pr: PRKey) { links.openReview(pr, .text) }
 
-    // The items of a review write: Approve, and the Review panel of Claude's draft or findings.
+    // The items that wait while a review write of the PR runs: Approve, and what opens the agent's
+    // review.
     private static let writeItems: Set<ReviewsMenuItem> = [
         .approve, .comment, .requestChanges, .seeReview,
     ]
     // The items that can send a review again: they wait while a review write of the PR waits
-    // for a poll. See Claude's review only opens the Review panel, which waits on its own.
+    // for a poll. View the agent's review only opens the review window, which waits on its own.
     private static let sendItems: Set<ReviewsMenuItem> = [.approve, .comment, .requestChanges]
 
     // The progress of the review write of the PR, or nil. The row shows it in the place of its
@@ -627,6 +667,15 @@ package final class ReviewsPanelModel {
         return item != .approve || row.approve == .ready
     }
 
+    // The question above My PRs, from the first merge that waits until it's answered.
+    package var asksAboutPushes: Bool {
+        let snapshot = snapshot
+        return tab == .mine && snapshot.asksAboutPushes
+            && snapshot.mine.contains { $0.merge != nil }
+    }
+
+    package func answerPushes(_ yes: Bool) { links.run(.answerPushes(yes)) }
+
     nonisolated package static let removeTip =
         "Hide this pull request in Bifrost. Nothing changes on GitHub. It comes back if someone "
         + "asks for your review again."
@@ -646,14 +695,16 @@ package final class ReviewsPanelModel {
                 return ApproveRefusal.waitsForPoll.message
             }
             if let refusal = row.approve?.refusal { return refusal.message }
-            switch row.approveCheck {
-            case .findings?: return "Check Claude's findings before you approve."
-            case .draft?: return Self.pendingTip
-            case nil:
-                return row.nits > 0
-                    ? "Approve this pull request on GitHub without posting nits."
-                    : "Approve this pull request on GitHub."
-            }
+            let tip =
+                switch row.approveCheck {
+                case .findings?: "Check the agent's findings before you approve."
+                case .draft?: Self.pendingTip
+                case nil:
+                    row.nits > 0
+                        ? "Approve this pull request on GitHub without posting nits."
+                        : "Approve this pull request on GitHub."
+                }
+            return RowText.joined(tip, row.checksNote)
         case .comment, .requestChanges: return row.offersDraft ? Self.pendingTip : Self.draftTip
         case .remove: return Self.removeTip
         case .clear: return Self.clearTip
@@ -688,14 +739,20 @@ package final class ReviewsPanelModel {
         guard menuItems(pr)?.contains(item) == true else { return }
         switch item {
         case .openOnGitHub: openOnGitHub(pr)
+        case .showInLog: links.showInLog(pr)
         case .openSession:
             if let session = links.session(pr) { links.openChat(session.sessionId) }
         // Approve needs the click of the user (approve(_:click:)).
         case .approve: break
         case .comment, .requestChanges:
-            if row(pr)?.offersDraft == true { links.openDraft(pr) } else { links.openFindings(pr) }
-        case .seeReview: links.openFindings(pr)
-        case .seeText: links.openKept(pr)
+            // One that Bifrost 1.7 or older left on GitHub can only be finished there.
+            if row(pr)?.offersDraft == true {
+                openOnGitHub(pr)
+            } else {
+                links.openReview(pr, .findings)
+            }
+        case .seeReview: links.openReview(pr, .findings)
+        case .seeText: links.openReview(pr, .text)
         case .review: links.run(.review(pr))
         case .tryAgain:
             links.run(row(pr)?.tab == .mine ? .tryAgain(pr) : .review(pr))
@@ -708,6 +765,12 @@ package final class ReviewsPanelModel {
         case .handleNow: links.run(.handleNow(pr))
         case .handleCopilot: links.run(.handleCopilot(pr))
         case .resolveNow: links.run(.resolveNow(pr))
+        case .pushMerge:
+            if let merge = row(pr)?.merge {
+                links.run(.pushMerge(pr, merge.commit, click: UserClick()))
+            }
+        case .discardMerge:
+            if let merge = row(pr)?.merge { links.run(.discardMerge(pr, merge.commit)) }
         case .cancel: links.run(.cancelRequest(pr))
         case .dropUpdates: links.run(.dropUpdates(pr, click: UserClick()))
         case .discardChanges: discard(pr)
@@ -752,7 +815,7 @@ package final class ReviewsPanelModel {
         return ConfirmText(
             title: title,
             body: "They aren't on GitHub, and you can't get them back: \(names). Files that git "
-                + "ignores in Bifrost's copy go too.",
+                + "ignores stay.",
             confirm: "Discard")
     }
 
@@ -764,24 +827,20 @@ package final class ReviewsPanelModel {
 
     // Approve the PR with the click of the user: the button or the item of the menu. It acts only
     // while the row of now offers Approve and the approval of the PR has no progress. When the row
-    // has a check (ReviewRow.approveCheck), Approve only opens the Review panel on Claude's
-    // findings or on an old Approve draft on GitHub, and writes nothing. It also opens the panel
-    // when only the user can say whether an earlier review went, and when the user ticked or typed
-    // something there that a plain approval would leave out. Else the task starts in
+    // has a check (ReviewRow.approveCheck), Approve only opens the agent's findings in the review
+    // window, or the PR on GitHub for an old Approve draft there, and writes nothing. It opens the
+    // window too when a plain approval would leave out something the user did. Else the task starts
+    // in
     // the click, so the row shows Approving at once and a second click finds the progress. A
     // refusal shows in the error line.
     package func approve(_ pr: PRKey, click: UserClick) {
         guard let row = row(pr), isEnabled(.approve, row) else { return }
-        if links.writes()?.isUnclear(pr) == true {
-            links.openFindings(pr)
-            return
-        }
         switch row.approveCheck {
         case .findings?:
-            links.openFindings(pr)
+            links.openReview(pr, .findings)
             return
         case .draft?:
-            links.openDraft(pr)
+            openOnGitHub(pr)
             return
         case nil:
             break
@@ -792,12 +851,16 @@ package final class ReviewsPanelModel {
             do throws(ApproveRefusal) {
                 try await approver.approve(pr, click: click)
             } catch {
-                if error == .hasMoreToSend {
-                    links.openFindings(pr)
+                if error == .hasMoreToSend || error == .draftWaits {
+                    links.openReview(pr, error == .draftWaits ? .text : .findings)
                     return
                 }
                 self?.error = error.message
-                if error.linksToGitHub { self?.errorPR = pr }
+                if error.linksToGitHub {
+                    self?.errorPR = pr
+                } else if ErrorLink.namesLog(error.message) {
+                    self?.errorLogPR = pr
+                }
             }
         }
     }
@@ -825,12 +888,12 @@ package final class ReviewsPanelModel {
         guard canMerge(pr), let offer = mergeOffer(pr) else { return }
         let method = method ?? offer.method
         guard offer.methods.contains(method) else { return }
-        let links = links
+        let (links, note) = (links, row(pr)?.checksNote)
         error = nil
         merging.insert(pr)
         mergeTask = Task { [weak self] in
             let confirmed = await links.confirm(
-                MergeTexts.confirm(method, pr: pr, base: offer.base))
+                MergeTexts.confirm(method, pr: pr, base: offer.base, note: note))
             guard let self else { return }
             defer { merging.remove(pr) }
             guard confirmed else { return }

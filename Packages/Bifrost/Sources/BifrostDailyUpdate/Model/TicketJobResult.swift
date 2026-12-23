@@ -18,10 +18,14 @@ package struct BoardTexts: Sendable, Equatable {
     }
 }
 
-// What the apply job did: it wrote the new text, or it found the field changed since the
-// prepare job read it and wrote nothing.
+// How an apply job ended on the board, by its word and the record of its steps (TicketWriteCheck).
 package enum BoardWrite: Sendable, Equatable {
-    case written, changed
+    // The field has the new text.
+    case written
+    // The field changed since the prepare job read it, and nothing was written.
+    case changed
+    // Something may have been written, and Bifrost can't confirm it's what the user approved.
+    case unchecked
 }
 
 // Why a ticket job gave no result. message is the reason for the Event log, after the line that
@@ -38,6 +42,8 @@ package enum TicketJobFailure: Error, Sendable, Equatable {
     case claudeTooOld(ClaudeCodeVersion?)
     case timeout
     case badResult
+    // The field's text, now or with the change made, is longer than maxText.
+    case tooLong
     // claude didn't run to its end. The value is the short reason, or nil.
     case claudeFailed(String?)
     // The caller stopped the job.
@@ -50,10 +56,10 @@ package enum TicketJobFailure: Error, Sendable, Equatable {
             "Bifrost couldn't reach the board (\(status)), check its connection."
         case .noTool:
             "The board has no tool to read or update that field, check its tools in Settings > "
-                + "Reviews > Ticket edits."
+                + "Pull requests > Ticket edits."
         case .claudeTooOld(let found?):
             "Ticket edits need Claude Code \(ClaudeVersionCheck.mentionsMinimum) or later, and "
-                + "this Mac has \(found). Please update Claude Code."
+                + "this Mac has \(found). Update Claude Code."
         case .claudeTooOld(nil):
             "Bifrost couldn't check the Claude Code version, and ticket edits need "
                 + "\(ClaudeVersionCheck.mentionsMinimum) or later."
@@ -61,6 +67,8 @@ package enum TicketJobFailure: Error, Sendable, Equatable {
             "Bifrost stopped the ticket job because it exceeded the time limit (3 minutes)."
         case .badResult:
             "The ticket job's response didn't match the expected shape, so Bifrost ignored it."
+        case .tooLong:
+            "The text is longer than the 10,000 characters Bifrost can edit."
         case .claudeFailed(let reason): reason ?? "The ticket job stopped before it finished."
         case .stopped: "Bifrost stopped the ticket job."
         }
@@ -75,18 +83,24 @@ package enum TicketJobResult {
     package static let maxText = 10_000
 
     // The texts of a prepare job: {"current", "new"} and nothing else. The current text can be
-    // empty, the new one can't, and the two must differ. Neither may hold a control character
-    // other than a line break or a tab, or a bidi override or isolate, so what the card shows is
-    // what gets written.
+    // empty, the new one can't, and the two must differ. Windows line breaks become plain ones, as
+    // the card and the check of the write take them for the same. Neither may hold a control
+    // character other than a line break or a tab, or a bidi override or isolate, so what the card
+    // shows is what gets written. A good answer with a text over maxText is tooLong, which no
+    // second try changes.
     package static func prepared(_ output: Data) -> Result<BoardTexts, TicketJobFailure> {
         guard let fields = answer(output), Set(fields.keys) == ["current", "new"],
-            let current = fields["current"]?.string, let new = fields["new"]?.string,
-            isText(current, from: 0), isText(new, from: 1), current != new
+            let current = fields["current"]?.string?.replacing("\r\n", with: "\n"),
+            let new = fields["new"]?.string?.replacing("\r\n", with: "\n"),
+            isText(current), isText(new), !new.isEmpty, current != new
         else { return .failure(.badResult) }
+        guard max(current.utf16.count, new.utf16.count) <= maxText else {
+            return .failure(.tooLong)
+        }
         return .success(BoardTexts(current: current, new: new))
     }
 
-    // The outcome of an apply job: {"outcome": "written" | "changed"} and nothing else.
+    // What an apply job says it did: {"outcome": "written" | "changed"} and nothing else.
     package static func applied(_ output: Data) -> Result<BoardWrite, TicketJobFailure> {
         guard let fields = answer(output), fields.count == 1 else { return .failure(.badResult) }
         switch fields["outcome"]?.string {
@@ -102,13 +116,12 @@ package enum TicketJobResult {
         return (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)))?.object
     }
 
-    private static func isText(_ text: String, from least: Int) -> Bool {
-        (least...maxText).contains(text.utf16.count)
-            && text.unicodeScalars.allSatisfy { scalar in
-                scalar == "\n" || scalar == "\t"
-                    || (scalar.properties.generalCategory != .control
-                        && !bidiControls.contains { $0.contains(scalar) })
-            }
+    private static func isText(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { scalar in
+            scalar == "\n" || scalar == "\t"
+                || (scalar.properties.generalCategory != .control
+                    && !bidiControls.contains { $0.contains(scalar) })
+        }
     }
 
     // The bidi overrides and isolates, which can make a text read in another order than it's

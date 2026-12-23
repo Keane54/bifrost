@@ -7,7 +7,7 @@ import Testing
 
 @testable import BifrostSettings
 
-// Settings > Updates (docs/behaviour/updates.md, "Settings > Updates"): the rows, Check now with
+// Updates in Settings (docs/behaviour/updates.md, "Updates in Settings"): the rows, Check now with
 // its reason, the Release notes button, and the search. The updater is a set of fake links, so no
 // test starts a check.
 
@@ -30,15 +30,13 @@ private func links(
 }
 
 @MainActor
-@Suite("Settings > Updates", .serialized, .testTimeLimit, .tags(.window))
+@Suite("Updates in Settings", .serialized, .testTimeLimit, .tags(.window))
 struct UpdatesSectionTests {
     @Test func theRowsAreInOrder() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.updates)
-        #expect(UpdatesSection.rows.map(\.rawValue) == UpdatesRow.allCases.map(\.rawValue))
         #expect(
-            await shownLabels(UpdatesSection(model: p.model)) == UpdatesRow.allCases.map(\.rawValue)
-        )
+            await shownLabels(SectionRows(model: p.model, section: .updates))
+                == UpdatesRow.allCases.map(\.rawValue))
     }
 
     @Test func theDefaultLinksCheckNothing() async throws {
@@ -134,32 +132,5 @@ struct UpdatesSectionTests {
         let given = links(Calls(), state: UpdaterState(), version: "1.2.3")
         p.model.links = SettingsLinks(updates: given)
         #expect(UpdatesSection(model: p.model).versionText == "1.2.3")
-    }
-
-    @Test func theSearchFindsTheUpdatesRowsAndTheModelIndexHasThem() async throws {
-        let p = try await SettingsParts()
-        #expect(SettingsModel.built.contains(.updates))
-        #expect(p.model.index.first { $0.id == .updates }?.rows.count == UpdatesRow.allCases.count)
-        p.model.query = "automatically"
-        #expect(
-            await shownLabels(UpdatesSection(model: p.model)) == ["Check for updates automatically"]
-        )
-        p.model.query = "release notes"
-        #expect(await shownLabels(UpdatesSection(model: p.model)) == ["Release notes"])
-        // The title finds the whole section.
-        p.model.query = "updates"
-        #expect(
-            await shownLabels(UpdatesSection(model: p.model)) == UpdatesRow.allCases.map(\.rawValue)
-        )
-    }
-
-    @Test func theSectionIsNoLaterSection() async throws {
-        let p = try await SettingsParts()
-        UITestApp.prepare()
-        let later = NSHostingView(rootView: LaterSection(model: p.model)).fittingSize
-        let body = NSHostingView(
-            rootView: SectionBody(model: p.model, section: .updates, hit: nil)
-        ).fittingSize
-        #expect(body != later)
     }
 }

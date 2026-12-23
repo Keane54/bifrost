@@ -104,6 +104,72 @@ struct DailyStateTests {
         #expect(first.marks.sent.isEmpty)
     }
 
+    // The draft read up to 09:30 and was sent at 09:55. The next one starts at 09:30, or a merge at
+    // 09:40 would be in neither.
+    @Test func theNextPeriodStartsWhereTheSentDraftStoppedReading() throws {
+        let read = now
+        let sent = now.addingTimeInterval(1500)
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        #expect(state.start(of: "a") == nil)
+        state.apply(run: [result("a", "one")], unplaced: [], at: read, readTo: read)
+        state.markSent("a", at: sent)
+        #expect(state.start(of: "a") == read)
+        #expect(state.lastSent["a"] == sent)
+        #expect(state.updates == [SentUpdate(area: "a", at: sent, text: "one")])
+        let saved = try JSONDecoder().decode(
+            DailyState.self, from: JSONEncoder().encode(state))
+        #expect(saved.start(of: "a") == read && saved.updates == state.updates)
+        // An older Bifrost only knows lastSent, so its send counts by itself.
+        var older = saved
+        older.lastSent["a"] = sent.addingTimeInterval(86400)
+        #expect(older.start(of: "a") == sent.addingTimeInterval(86400))
+        // An Undo and the send before it.
+        let next = sent.addingTimeInterval(86400)
+        state.apply(run: [], unplaced: [], at: next)
+        state.markSent("a", at: next)
+        state.undoSent("a")
+        #expect(state.start(of: "a") == read && state.updates.count == 1)
+    }
+
+    // The user's own text covers what they had read. A newer draft that waits beside it only
+    // counts once they take it.
+    @Test func aDraftThatWaitsDoesNotMoveTheStart() {
+        let later = now.addingTimeInterval(600)
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(run: [result("a", "one")], unplaced: [], at: now, readTo: now)
+        state.editDraft("a", text: "mine")
+        state.apply(run: [result("a", "two")], unplaced: [], at: later, readTo: later)
+        #expect(state.readTo["a"] == now)
+        var taken = state
+        taken.usePending("a")
+        #expect(taken.readTo["a"] == later)
+        state.keepMine("a")
+        #expect(state.readTo["a"] == now && state.pendingReadTo.isEmpty)
+    }
+
+    // With no draft today, the user writes and sends their own, and it covers everything so far.
+    @Test func aFailedDayStartsAtTheSend() {
+        let morning = now.addingTimeInterval(86400)
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(run: [result("a", "one")], unplaced: [], at: now, readTo: now)
+        // A Refresh that fails a few minutes later changes nothing for the draft of today.
+        state.failRun(at: now.addingTimeInterval(300), .timeout)
+        #expect(state.readTo["a"] == now)
+        state.failRun(at: morning, .timeout)
+        state.markSent("a", at: morning)
+        #expect(state.start(of: "a") == morning)
+    }
+
+    @Test func aRunLeavesASentAreaAlone() {
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(run: [result("a", "one"), result("b", "one")], unplaced: [], at: now)
+        state.markSent("a", at: now)
+        state.apply(run: [result("a", "nothing"), result("b", "two")], unplaced: [], at: now)
+        #expect(state.areas["a"]?.draft == "one" && state.areas["b"]?.draft == "two")
+        state.redo(result("a", "again"))
+        #expect(state.areas["a"]?.draft == "again")
+    }
+
     @Test func skipTodayAndFailures() {
         var state = DailyState(marks: .fresh("2026-11-18"))
         state.setSkipped(true)

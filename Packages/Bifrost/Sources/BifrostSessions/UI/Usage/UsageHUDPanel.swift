@@ -1,14 +1,16 @@
 // The Usage HUD panel (docs/behaviour/usage.md, "The Usage HUD"): the notice of extra usage while
-// there is one, one bar for each limit window, the extra usage lines, then the source line at the
-// bottom. SwiftUI in one NSHostingView (UsageHUDPanels). Each text and each value comes from
-// UsageView.of and ExtraUsageView.of through UsageHUD, so the view only lays them out. Its one
-// control is the Manage usage link, which can take the keyboard focus. The HUD itself takes none.
-// In a frame that's too low for everything the HUD scrolls, and the notice is at the top so it
-// still shows.
+// there is one, one bar for each limit window and the spend of extra credits. At the bottom are two
+// quiet lines: whether extra usage is on, then the source. SwiftUI in one NSHostingView
+// (UsageHUDPanels). Each text and each value comes from UsageView.of and ExtraUsageView.of through
+// UsageHUD, so the view only lays them out. Its one control is the Manage usage link, which can
+// take the keyboard focus. The HUD itself takes none. In a frame that's too low for everything the
+// limits stay on top and the rest scrolls under them, with the notice first. In one so low that the
+// limits would leave no room for the notice, all of it scrolls together.
 //
-// The sizes are in layout units at the interface scale: a padding of 12, 12 between the bars, a
-// text of 12 for the label and the percent, a bar of 6 with 4 above and below it, and a text of
-// 11 for the detail and the source line.
+// It has the look of the rebuilt windows (docs/behaviour/look.md). The colours and the type are
+// Look's, except for the bars, whose three colours say how full a limit is and nothing else. The
+// sizes are in layout units at the interface scale: 12 at the sides and between the parts, and a
+// bar of 6 with 4 above and below it.
 import AppKit
 import BifrostLook
 import SwiftUI
@@ -22,46 +24,109 @@ package struct UsageHUDPanel: View {
 
     package var body: some View {
         let metrics = hud.metrics
+        let gap = metrics.points(12)
+        // The least height under the limits: the first line of the notice.
+        let least = metrics.points(24)
         ViewThatFits(in: .vertical) {
-            lines(metrics)
-            ScrollView(.vertical) { lines(metrics) }
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: gap) {
+                    notice(metrics)
+                    limits(metrics)
+                    spend(metrics)
+                }
+                Spacer(minLength: gap)
+                footer(metrics)
+            }
+            .padding(gap)
+            // The gap under the limits is outside the part that scrolls, so nothing touches them.
+            VStack(alignment: .leading, spacing: gap) {
+                limits(metrics)
+                    .padding(.horizontal, gap)
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: gap) {
+                        notice(metrics)
+                        spend(metrics)
+                        footer(metrics)
+                    }
+                    .padding([.horizontal, .bottom], gap)
+                }
                 .scrollBounceBehavior(.basedOnSize)
+                .frame(minHeight: least, idealHeight: least, maxHeight: .infinity)
+            }
+            .padding(.top, gap)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: gap) {
+                    notice(metrics)
+                    limits(metrics)
+                    spend(metrics)
+                    footer(metrics)
+                }
+                .padding(gap)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .font(Self.font(12, metrics))
-        .foregroundStyle(ThemeTokens.text.color)
+        .font(Self.font(.name, metrics))
+        .foregroundStyle(Look.text.color)
         .focusable(false)
         .focusEffectDisabled()
     }
 
-    private func lines(_ metrics: CanvasMetrics) -> some View {
-        let content = hud.content
-        let extra = hud.extraUsage
-        // The source line is at the bottom, at least 12 below the line above it.
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: metrics.points(12)) {
-                if let notice = extra?.notice {
-                    ExtraUsageNotice(text: notice, metrics: metrics)
-                }
-                ForEach(content.bars, id: \.label) { bar in
-                    UsageBarView(bar: bar, metrics: metrics)
-                }
-                if let extra {
-                    ExtraUsageLines(extra: extra, metrics: metrics, manage: hud.manageUsage)
-                }
-            }
-            Spacer(minLength: metrics.points(12))
-            Text(content.source)
-                .font(Self.font(11, metrics))
-                .foregroundStyle(ThemeTokens.textDim.color)
+    @ViewBuilder
+    private func notice(_ metrics: CanvasMetrics) -> some View {
+        if let notice = hud.extraUsage.notice {
+            ExtraUsageNotice(text: notice, metrics: metrics)
         }
-        .padding(metrics.points(12))
-        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    // The font of the UI at a size in layout units.
-    static func font(_ size: Double, _ metrics: CanvasMetrics) -> Font {
-        Font(Fonts.ui(metrics.points(size), weight: .regular) as CTFont)
+    private func limits(_ metrics: CanvasMetrics) -> some View {
+        VStack(alignment: .leading, spacing: metrics.points(12)) {
+            ForEach(hud.content.bars, id: \.label) { bar in
+                UsageBarView(bar: bar, metrics: metrics)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func spend(_ metrics: CanvasMetrics) -> some View {
+        if let spend = hud.extraUsage.spend {
+            ExtraCreditsView(spend: spend, metrics: metrics)
+        }
+    }
+
+    // The status of extra usage, with the link to the provider's page at its right, then the
+    // source.
+    private func footer(_ metrics: CanvasMetrics) -> some View {
+        let extra = hud.extraUsage
+        return VStack(alignment: .leading, spacing: metrics.points(4)) {
+            HStack(alignment: .top, spacing: metrics.points(8)) {
+                Text(extra.status)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if extra.hasLink {
+                    ManageUsageLink(
+                        font: Fonts.look(.second, metrics: metrics),
+                        action: hud.manageUsage)
+                }
+            }
+            Text(source)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Self.font(.second, metrics))
+        .foregroundStyle(Look.second.color)
+    }
+
+    // The source line ends with an age, such as "30 s ago.". Those three words stay on one line.
+    private var source: String {
+        let words = hud.content.source.split(separator: " ", omittingEmptySubsequences: false)
+        let age = words.suffix(3).joined(separator: "\u{a0}")
+        return (words.dropLast(3).map(String.init) + [age]).joined(separator: " ")
+    }
+
+    static func font(
+        _ role: Look.Role, weight: NSFont.Weight? = nil, _ metrics: CanvasMetrics
+    ) -> Font {
+        Font(Fonts.look(role, weight: weight, metrics: metrics) as CTFont)
     }
 }
 
@@ -76,10 +141,10 @@ struct UsageBarView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(bar.label)
                 Spacer(minLength: metrics.points(8))
-                Text(bar.percentText).foregroundStyle(ThemeTokens.textStrong.color)
+                Text(bar.percentText).foregroundStyle(Look.strong.color)
             }
             ZStack(alignment: .leading) {
-                Rectangle().fill(ThemeTokens.panelEdge.color)
+                Rectangle().fill(Look.hairline.color)
                 Rectangle().fill(bar.colour.color)
                     .scaleEffect(x: bar.fill, y: 1, anchor: .leading)
             }
@@ -87,60 +152,67 @@ struct UsageBarView: View {
             .padding(.vertical, metrics.points(4))
             .accessibilityHidden(true)
             Text(bar.detail)
-                .font(UsageHUDPanel.font(11, metrics))
-                .foregroundStyle(ThemeTokens.textDim.color)
+                .font(UsageHUDPanel.font(.second, metrics))
+                .foregroundStyle(Look.second.color)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-// The notice that credits were used: an amber box with an icon and two lines. The words say it
-// all, so it works without the colour too. VoiceOver reads it as one element.
+// The notice that credits were used: an amber sign and two lines. Only the sign has the colour, and
+// the words say it all without it. VoiceOver reads it as one element.
 private struct ExtraUsageNotice: View {
     let text: String
     let metrics: CanvasMetrics
 
     var body: some View {
-        let amber = ThemeTokens.usageRaised
         HStack(alignment: .top, spacing: metrics.points(8)) {
-            ButtonIcon(icon: .circleAlert, size: metrics.points(14))
-                .foregroundStyle(amber.color)
+            ButtonIcon(icon: .circleAlert, size: metrics.points(16))
+                .foregroundStyle(Look.needsYou.color)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: metrics.points(2)) {
-                Text(text).foregroundStyle(ThemeTokens.textStrong.color)
+                Text(text)
+                    .font(UsageHUDPanel.font(.name, weight: .semibold, metrics))
+                    .foregroundStyle(Look.strong.color)
                 Text(ExtraUsageView.noticeDetail)
-                    .font(UsageHUDPanel.font(11, metrics))
+                    .font(UsageHUDPanel.font(.note, metrics))
+                    .foregroundStyle(Look.second.color)
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(metrics.points(8))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(amber.opacity(0.18).color)
-        .border(amber.color, width: metrics.points(1))
         .accessibilityElement(children: .combine)
     }
 }
 
-// Whether extra usage is on, with the link to the provider's page at its right, then the spend of
-// the billing period. They have the plain look, so past spend never looks like a warning.
-private struct ExtraUsageLines: View {
-    let extra: ExtraUsageView
+// The spend of the billing period, laid out as a bar without the bar. In a narrow frame the amounts
+// go under the label. It has the plain look, so past spend never looks like a warning. VoiceOver
+// reads it as one element.
+private struct ExtraCreditsView: View {
+    let spend: ExtraUsageView.Spend
     let metrics: CanvasMetrics
-    let manage: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.points(4)) {
-            HStack(spacing: metrics.points(8)) {
-                if let status = extra.status { Text(status) }
-                Spacer(minLength: 0)
-                ManageUsageLink(
-                    font: Fonts.ui(metrics.points(11), weight: .regular), action: manage)
+        VStack(alignment: .leading, spacing: metrics.points(2)) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(ExtraUsageView.spendLabel)
+                    Spacer(minLength: metrics.points(8))
+                    amount
+                }
+                VStack(alignment: .leading, spacing: metrics.points(2)) {
+                    Text(ExtraUsageView.spendLabel)
+                    amount
+                }
             }
-            if let spent = extra.spent {
-                Text(spent).fixedSize(horizontal: false, vertical: true)
-            }
+            Text(spend.detail)
+                .font(UsageHUDPanel.font(.second, metrics))
+                .foregroundStyle(Look.second.color)
         }
-        .font(UsageHUDPanel.font(11, metrics))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var amount: some View {
+        Text(spend.amount).foregroundStyle(Look.strong.color)
     }
 }
 
@@ -184,8 +256,9 @@ package final class ManageUsageButton: NSButton {
         attributedTitle = NSAttributedString(
             string: ExtraUsageView.manage,
             attributes: [
-                .font: font, .foregroundColor: ThemeTokens.text.nsColor,
+                .font: font, .foregroundColor: Look.text.nsColor,
                 .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .underlineColor: Look.accentQuiet.nsColor,
             ])
         invalidateIntrinsicContentSize()
     }

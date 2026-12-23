@@ -86,6 +86,28 @@ struct ProcessRunnerTests {
         #expect(await task.value.end == .timedOut)
     }
 
+    // git writes its progress to stderr while it runs. The program here waits for a file that only
+    // comes once the first line has been heard, so a hook that hears nothing until the end times
+    // out. The result still has all of it.
+    @Test func stderrIsHeardWhileTheProgramRuns() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let go = temp.appending("go")
+        let script = "echo one >&2; while [ ! -e '\(go)' ]; do sleep 0.05; done; echo two >&2"
+        let heard = Recorder<Data>()
+        let result = await ProcessRunner().run(Command("/bin/sh", ["-c", script], timeout: ends)) {
+            heard.record($0)
+            FileManager.default.createFile(atPath: go, contents: nil)
+        }
+        #expect(result.succeeded && result.stderr == "one\ntwo\n")
+        #expect(heard.values.count > 1)
+        #expect(String(decoding: Data(heard.values.joined()), as: UTF8.self) == "one\ntwo\n")
+        // A fake hears it at the end.
+        let late = Recorder<Data>()
+        _ = await OnlyRun().run(Command("/bin/sh", timeout: ends)) { late.record($0) }
+        #expect(late.values.count == 1)
+    }
+
     // claude adds piped stdin to the prompt. So each program gets an empty, closed stdin.
     // cat reads stdin until its end. With an open stdin, cat waits until the timeout.
     @Test("the program gets an empty, closed stdin")

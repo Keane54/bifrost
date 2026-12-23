@@ -35,19 +35,24 @@ package final class UsageHUD {
     @ObservationIgnored private let readMetrics: @MainActor () -> CanvasMetrics
     @ObservationIgnored private let wallNow: () -> Date
     @ObservationIgnored private let zone: TimeZone
+    @ObservationIgnored private let locale: Locale
+    @ObservationIgnored private let amounts: Bool
     @ObservationIgnored private let openURL: (URL) -> Void
     @ObservationIgnored private let timer: TimerSlot
 
     init(
         usage: @escaping () -> UsageSnapshot?, poller: @escaping () -> AccountPoller?,
         metrics: @escaping @MainActor () -> CanvasMetrics, clock: any Clock<Duration>,
-        now: @escaping () -> Date, zone: TimeZone, open: @escaping (URL) -> Void
+        now: @escaping () -> Date, zone: TimeZone, locale: Locale, amounts: Bool,
+        open: @escaping (URL) -> Void
     ) {
         self.usage = usage
         self.poller = poller
         readMetrics = metrics
         wallNow = now
         self.zone = zone
+        self.locale = locale
+        self.amounts = amounts
         openURL = open
         timer = TimerSlot(clock: clock)
         self.now = now().millisecondsSince1970
@@ -58,9 +63,12 @@ package final class UsageHUD {
         UsageView.of(usage(), now: now, account: poller()?.value, zone: zone)
     }
 
-    // The extra usage lines, or nil when the account values say nothing about it.
-    package var extraUsage: ExtraUsageView? {
-        ExtraUsageView.of(poller()?.value, now: now, zone: zone)
+    // The extra usage lines.
+    package var extraUsage: ExtraUsageView {
+        let poller = poller()
+        return ExtraUsageView.of(
+            poller?.value, status: poller?.extraUsage, now: now, amounts: amounts, zone: zone,
+            locale: locale)
     }
 
     package var metrics: CanvasMetrics { readMetrics() }
@@ -105,17 +113,19 @@ package final class UsageHUDPanels: PanelBodiesPart {
 
     // usage gives the session snapshot of the registry. poller gives the account poller, or nil
     // (a test home, or before the start of the services). metrics gives the metrics of the
-    // interface scale. Each of these closures reads observed values. open opens the page of Manage
+    // interface scale. Each of these closures reads observed values. amounts is false while the
+    // amounts of money stay out. open opens the page of Manage
     // usage: the app opens it in the browser, and a test records it.
     package init(
         usage: @escaping () -> UsageSnapshot?, poller: @escaping () -> AccountPoller?,
         metrics: @escaping @MainActor () -> CanvasMetrics, clock: any Clock<Duration>,
         now: @escaping () -> Date, zone: TimeZone = .autoupdatingCurrent,
+        locale: Locale = .autoupdatingCurrent, amounts: Bool = ExtraUsageRules.showsAmounts,
         open: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }
     ) {
         hud = UsageHUD(
             usage: usage, poller: poller, metrics: metrics, clock: clock, now: now, zone: zone,
-            open: open)
+            locale: locale, amounts: amounts, open: open)
     }
 
     package func body(for panel: PanelID) -> NSView? {

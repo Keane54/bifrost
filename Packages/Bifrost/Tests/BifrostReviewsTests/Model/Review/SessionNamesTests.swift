@@ -21,6 +21,11 @@ struct SessionNamesTests {
         #expect(
             SessionNames.free(pr, .review, inUse: ["other"], testPrefix: false)
                 == "Repo-A-7-review")
+        // Sessions that the user made their own can hold both names.
+        let both: Set = ["Repo-A-7-review", "Owner-A-Repo-A-7-review"]
+        #expect(
+            SessionNames.free(pr, .review, inUse: both, testPrefix: false)
+                == "Owner-A-Repo-A-7-review-2")
     }
 
     // The rounds on a PR of the user share its one request session, so a conflict round and a

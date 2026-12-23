@@ -318,6 +318,47 @@ struct TicketPrepTests {
         await f.end()
     }
 
+    // A failed read goes again once for each click of Try again, and never by itself, whether that
+    // one fails too or not. The card gets its texts once the board answers.
+    @Test func aFailedReadCanBeTriedAgain() async throws {
+        let f = try await PrepFixture()
+        f.board.texts = [:]
+        try await f.ask([("PRRT_1", Self.edit(), 30)])
+        let item = try Rows.node("PRRT_1")
+        let poll = Rows.answer(mine: [try Rows.pull("Owner-A/Repo-A#7")])
+        await f.prepare()
+        for reads in 1...2 {
+            #expect(try f.edit("PRRT_1")?.prepareFailed == true)
+            f.rounds.afterPoll(poll)
+            await ended(f.rounds.ticketPreps[f.pr])
+            #expect(f.board.calls.count == reads)
+            if reads == 2 { f.board.texts["PTF-0808"] = Self.texts }
+            #expect(await f.rounds.redoTicket(f.pr, item: item))
+            await ended(f.rounds.ticketPreps[f.pr])
+            #expect(f.board.calls.count == reads + 1)
+        }
+        var ready = Self.edit()
+        ready.texts = Self.texts
+        #expect(try f.edit("PRRT_1") == ready)
+        #expect(await f.rounds.redoTicket(f.pr, item: item) == false)
+        #expect(f.store.state.queue.isEmpty && f.rounds.queue.waiting.isEmpty)
+        await f.end()
+    }
+
+    // A text that's too long to edit would be as long the next time, so there's no second read.
+    @Test func aTextThatsTooLongIsntReadAgain() async throws {
+        let f = try await PrepFixture()
+        f.board.tooLong = ["PTF-0808"]
+        try await f.ask([("PRRT_1", Self.edit(), 30)])
+        await f.prepare()
+        let edit = try #require(try f.edit("PRRT_1"))
+        #expect(edit.prepareFailed && edit.tooLong && edit.texts == nil)
+        #expect(await f.rounds.redoTicket(f.pr, item: try Rows.node("PRRT_1")) == false)
+        await f.prepare()
+        #expect(f.board.calls.count == 1)
+        await f.end()
+    }
+
     // Redo it on a ticket edit that went out of date reads the ticket again, with no round: the
     // edit drops the texts it showed, a failed read and the out-of-date mark straight away, and
     // the board's read gives it the new texts. A ticket edit that isn't out of date, and another
@@ -327,12 +368,13 @@ struct TicketPrepTests {
         f.board.gate = f.gate
         var stale = Self.edit()
         stale.texts = TicketTexts(current: "Given a PR", new: "Given a PR (except bots)")
-        stale.prepareFailed = true
         try await f.ask([("PRRT_1", stale, 30)])
         let (pr, item, other) = (f.pr, try Rows.node("PRRT_1"), try Rows.node("PRRT_2"))
         #expect(await f.rounds.redoTicket(pr, item: item) == false)
         await f.store.update { state in
             state.prs[pr]?.questions[item]?.outOfDate = true
+            stale.prepareFailed = true
+            state.prs[pr]?.questions[item]?.ask = .ticket(stale)
             state.prs[pr]?.questions[other] = Question(
                 text: "Say no?", ask: .reply("No."), place: "user-b", at: Rows.at(-20),
                 seenUntil: Rows.at(-30), outOfDate: true)

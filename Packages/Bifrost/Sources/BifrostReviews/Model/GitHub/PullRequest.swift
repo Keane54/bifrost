@@ -1,5 +1,5 @@
 // One pull request as a poll reads it from GitHub (docs/behaviour/reviews.md, "The GitHub data").
-// A To review PR carries no reviews, decisions, threads or comments: those lists are empty.
+// A For review PR carries no reviews, decisions, threads or comments: those lists are empty.
 import Foundation
 
 package enum ReviewState: String, Sendable, Equatable {
@@ -61,13 +61,36 @@ package enum CIState: Sendable, Equatable {
     // head, so it counts as running. A missing result or an unknown state gives no value, as for
     // a PR with no checks.
     package init?(rollup state: String?, commit: String?, head: String) {
-        switch Rollup(state: state) {
+        self.init(Rollup(state: state), onHead: head.isEmpty || commit == head)
+    }
+
+    // The same from the checks as they were read. The page of a PR asks this one, so it can't say
+    // something else than its row.
+    package init?(_ checks: HeadChecks) {
+        guard let state = CIState(checks.rollup, onHead: checks.onHead) else { return nil }
+        self = state.with(checks.testMerge)
+    }
+
+    private init?(_ rollup: Rollup, onHead: Bool) {
+        switch rollup {
         case .failing: self = .failing
         case .running: self = .running
         case .passed: self = .passed
         case .absent, .unread: return nil
         }
-        if !head.isEmpty && commit != head { self = .running }
+        if !onHead { self = .running }
+    }
+
+    // The state with GitHub's test merge: a pass of the head isn't one while the test merge failed
+    // or still runs, just as for an approval (ApproveGuard.refusal(of:)). Any other test merge
+    // changes nothing here.
+    func with(_ testMerge: TestMerge) -> CIState {
+        guard self == .passed, case .made(let rollup) = testMerge else { return self }
+        return switch rollup {
+        case .failing: .failing
+        case .running: .running
+        case .passed, .absent, .unread: self
+        }
     }
 }
 
@@ -96,6 +119,9 @@ package struct PRThread: Sendable, Equatable {
     package var comments: [PRComment]
     // True when the thread has comments that comments doesn't hold.
     package var commentsCut = false
+    // True when the missing ones came first, so nobody knows who opened the thread or in which
+    // review. reviewID is nil then.
+    package var lacksFirst = false
 
     // A thread is open until GitHub says otherwise.
     package var isResolved: Bool { resolved ?? false }
@@ -148,22 +174,21 @@ package struct PullRequest: Sendable, Equatable {
     package var comments: [PRComment]
     package var failedChecks: Int
     package var ci: CIState?
-    // The checks of the newest commit: the first 20 on To review, the first 50 on My PRs.
+    // The checks of the newest commit: the first 20 on For review, the first 50 on My PRs.
     package var checks: HeadChecks
     package var headRef: String
     package var headSHA: String
     package var baseRef: String
-    // The commit of the base branch, or empty when GitHub gave none. Only a PR of the user reads
-    // it.
+    // The commit of the base branch, or empty when GitHub gave none.
     package var baseSHA: String
-    // The merge state. Only a PR of the user reads it; it is nil on To review and when GitHub gave
+    // The merge state. Only a PR of the user reads it; it is nil on For review and when GitHub gave
     // no known state.
     package var mergeable: Mergeable?
     package var isCrossRepository: Bool
     package var viewerPendingReviewID: NodeID?
-    // The latest opinion of the viewer: 0 or 1 review. Only a To review PR reads it.
+    // The latest opinion of the viewer: 0 or 1 review. Only a For review PR reads it.
     package var viewerReviews: [ViewerOpinion]
-    // The count of the other reviewers whose latest opinion approves the PR. Only a To review PR
+    // The count of the other reviewers whose latest opinion approves the PR. Only a For review PR
     // reads it.
     package var approvals: Int
     // Each flag is true when the list can lack items: GitHub has more items than the query reads,

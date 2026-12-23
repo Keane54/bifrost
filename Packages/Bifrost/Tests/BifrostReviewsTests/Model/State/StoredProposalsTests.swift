@@ -114,6 +114,20 @@ struct StoredProposalsTests {
         }
     }
 
+    // The two marks are only in the file when they're true, so an older Bifrost reads the rest as
+    // before.
+    @Test func aTicketKeepsItsDoubtAndItsLength() throws {
+        let ask = try #require(question(.ticket(ticket())).stored.object?["ask"]?.object)
+        #expect(ask["doubtful"] == nil && ask["tooLong"] == nil)
+        var long = ticket(prepareFailed: true)
+        long.tooLong = true
+        var doubtful = ticket(texts: TicketTexts(current: "Old.", new: "New."))
+        doubtful.doubtful = true
+        for edit in [long, doubtful] {
+            #expect(read(question(.ticket(edit)).stored) == question(.ticket(edit)))
+        }
+    }
+
     // A bad ask refuses the whole question, as a bad text does: Bifrost never shows a card, or
     // applies a change, from a damaged entry.
     @Test func aDamagedAskDropsTheQuestion() throws {
@@ -153,6 +167,8 @@ struct StoredProposalsTests {
             try ask(.ticket(ticket()), "change", .string(String(repeating: "x", count: 301))),
             try ask(.ticket(ticket()), "texts", ["current": "", "new": 3]),
             try ask(.ticket(ticket()), "prepareFailed", "yes"),
+            try ask(.ticket(ticket()), "tooLong", "yes"),
+            try ask(.ticket(ticket()), "doubtful", "yes"),
             try ask(.reply("Fine."), "text", .string(String(repeating: "r", count: 4_001))),
             try with("ask", "change"),
             try with("proposal", .string(String(repeating: "l", count: 301))),

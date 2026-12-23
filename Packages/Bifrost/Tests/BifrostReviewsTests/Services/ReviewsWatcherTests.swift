@@ -409,6 +409,33 @@ struct ReviewsWatcherTests {
         await harness.end()
     }
 
+    // Polls that fail in a row for the same reason are one record with their count. A good poll
+    // ends them all, so the next failure is a record of its own.
+    @Test func tenFailedPollsAreOneRecordForEachReason() async throws {
+        let harness = try await Harness()
+        var log = EventLog()
+        harness.watcher.events = LogWriter(
+            record: { _ = log.record($0, at: 1) }, worked: { _ = log.worked($0, at: 2) })
+        await harness.start()
+        #expect(log.entries.isEmpty)
+        for index in 1...10 {
+            harness.github.answers["poll"] = .failure(index < 10 ? .timedOut : .notLoggedIn)
+            harness.watcher.refresh()
+            await harness.settle()
+        }
+        #expect(log.entries.map { $0.run?.count } == [9, 1])
+        #expect(log.entries.first?.record?.why == GitHubError.timedOut.message)
+        #expect(log.entries.last?.record?.next?.contains("gh auth login") == true)
+        #expect(log.entries.allSatisfy { $0.run?.worked == nil })
+        await harness.poll(try FixtureFiles.data("poll-basic"))
+        harness.github.answers["poll"] = .failure(.timedOut)
+        harness.watcher.refresh()
+        await harness.settle()
+        #expect(log.entries.map { $0.run?.worked } == [2, 2, nil])
+        #expect(log.entries.last?.run?.count == 1)
+        await harness.end()
+    }
+
     @Test func aStopDuringTheGhReadChangesNothing() async throws {
         let harness = try await Harness(holdRead: true)
         harness.watcher.apply(ReviewsConfig(watch: true))
@@ -572,7 +599,7 @@ struct ReviewsWatcherTests {
         for _ in 0..<2 {
             await harness.poll(try againAnswer(ci: "FAILURE"))
             #expect(row()?.toReviewState == .newRequest && row()?.flash == false)
-            #expect(row()?.status.text == "CI failing" && row()?.reviewable == false)
+            #expect(row()?.status.text == "Checks failed" && row()?.reviewable == false)
             #expect(!harness.watcher.attention && harness.notifier.shown.isEmpty)
             #expect(waits() == true)
         }
@@ -645,7 +672,7 @@ struct ReviewsWatcherTests {
         #expect(harness.notifier.shown.allSatisfy { $0.source == .reviews })
         // The notice of a review that waits says that nothing has gone yet.
         let review = harness.notifier.shown[0]
-        #expect(review.title == "Your review is ready to check")
+        #expect(review.title == "Agent review ready")
         #expect(
             review.body
                 == "The review of \(key.text) is done. Nothing goes to GitHub until you send it.")
@@ -690,12 +717,13 @@ struct ReviewsWatcherTests {
         await found([.nit, .nit])
         #expect(
             harness.notifier.shown.map(\.body) == [
-                "Claude found nothing to flag in owner-a/repo-b#101, so nothing was posted.",
-                "Claude suggests approving owner-a/repo-b#101, but found 2 minor points and 1 nit "
-                    + "for you to check.",
-                "Claude suggests approving owner-a/repo-b#101, but found 2 nits for you to check.",
+                "The agent found nothing to flag in owner-a/repo-b#101, so nothing was posted.",
+                "The agent suggests approving owner-a/repo-b#101, but found 2 minor points and 1 "
+                    + "nit for you to check.",
+                "The agent suggests approving owner-a/repo-b#101, but found 2 nits for you to "
+                    + "check.",
             ])
-        #expect(harness.notifier.shown.allSatisfy { $0.title == "Claude suggests you approve" })
+        #expect(harness.notifier.shown.allSatisfy { $0.title == "The agent suggests you approve" })
         await harness.end()
     }
 
@@ -742,14 +770,14 @@ struct ReviewsWatcherTests {
         let calls = harness.github.calls.count
         func status() -> String? { harness.watcher.toReview.first { $0.id == key }?.status.text }
         func notes() -> [[String]] { harness.watcher.toReview.map(\.notes) }
-        #expect(status() == "Paused 2880m")
+        #expect(status() == "Snoozed 2880m")
         let ages = notes()
         #expect(ages.contains(["user-b", "+10 \u{2212}2", "6d ago"]))
         // The wall time moves one day, and the manual clock does not: no timer ends.
         harness.wall.date += 86_400
-        #expect(status() == "Paused 2880m")
+        #expect(status() == "Snoozed 2880m")
         harness.watcher.refreshTimes()
-        #expect(status() == "Paused 1440m")
+        #expect(status() == "Snoozed 1440m")
         #expect(notes().contains(["user-b", "+10 \u{2212}2", "7d ago"]))
         #expect(harness.github.calls.count == calls)
         await harness.end()
@@ -885,7 +913,7 @@ struct ReviewsWatcherTests {
     // A poll fills Reviewed with the open PRs you've reviewed, in their groups (Changes
     // requested, Commented, Approved) with the newest update first, and Closed with the ones that
     // merged or closed after the first run, the newest close first. The re-requested 306 has a
-    // mark but shows only in To review.
+    // mark but shows only in For review.
     @Test func aPollFillsReviewedAndClosed() async throws {
         let harness = try await Harness()
         try await harness.startReviewed()
@@ -903,7 +931,7 @@ struct ReviewsWatcherTests {
         await harness.end()
     }
 
-    // A PR you reviewed that asks for your review again shows only in To review. Once the request
+    // A PR you reviewed that asks for your review again shows only in For review. Once the request
     // goes, it's back in Reviewed with your verdict.
     @Test func aRequestedPRShowsOnlyInToReview() async throws {
         let harness = try await Harness()
@@ -923,7 +951,7 @@ struct ReviewsWatcherTests {
         await harness.end()
     }
 
-    // Clear takes only the PRs with a Reviewed or Closed row now. A PR with a To review row or an
+    // Clear takes only the PRs with a Reviewed or Closed row now. A PR with a For review row or an
     // unknown key changes no state, and a later poll that still lists the cleared PRs doesn't
     // bring them back.
     @Test func clearTakesOnlyRowsThatShowNow() async throws {
@@ -950,11 +978,11 @@ struct ReviewsWatcherTests {
         await harness.end()
     }
 
-    // An approval given here makes its mark as soon as GitHub confirms it, from the To review PR
+    // An approval given here makes its mark as soon as GitHub confirms it, from the For review PR
     // it went on, and with this computer's time when GitHub gave none. While the answer still
-    // lists the request, the To review row says You approved and the PR stays out of Reviewed. A
+    // lists the request, the For review row says You approved and the PR stays out of Reviewed. A
     // poll that has dropped the request but whose reviewed search doesn't list the review yet
-    // takes the To review row away, and the PR is in Reviewed at once (R22).
+    // takes the For review row away, and the PR is in Reviewed at once (R22).
     @Test func aReviewConfirmedHereLandsInReviewedBeforeTheSearchListsIt() async throws {
         let harness = try await Harness()
         let key = try #require(PRKey(text: approvedKey))

@@ -227,7 +227,7 @@ private struct Rig {
             manifest: manifest, code: code, hostPath: fake.path,
             environment: HostEnvironment(locale: "en-GB", timeZone: "Europe/London"),
             limits: limits, relay: relay, router: router, clock: clock,
-            log: { log.record($0) })
+            log: { log.record($0) }, records: .reasons(log))
     }
 
     func start() -> Task<RuntimeEnd, Never> {

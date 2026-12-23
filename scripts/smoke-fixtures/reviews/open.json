@@ -1,0 +1,178 @@
+{
+  "data": {
+    "viewer": {
+      "login": "smoke-user"
+    },
+    "repository": {
+      "pullRequest": {
+        "id": "PR_smoke_7",
+        "url": "https://github.com/smoke-owner/smoke-repo/pull/7",
+        "title": "Add a second line to the notes",
+        "body": "This adds a second line to the notes.",
+        "state": "OPEN",
+        "author": {
+          "login": "smoke-author",
+          "__typename": "User",
+          "id": "U_smoke-author"
+        },
+        "isCrossRepository": false,
+        "repository": {
+          "defaultBranchRef": {
+            "name": "main"
+          }
+        },
+        "baseRefName": "main",
+        "baseRefOid": "@BASE@",
+        "headRefName": "smoke-notes",
+        "headRefOid": "@HEAD@",
+        "updatedAt": "@REQUESTED@",
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "BLOCKED",
+        "reviewDecision": "REVIEW_REQUIRED",
+        "viewerCanUpdateBranch": false,
+        "isMergeQueueEnabled": false,
+        "mergeCommit": null,
+        "potentialMergeCommit": null,
+        "retarget": {
+          "nodes": []
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "@HEAD@",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "unit-tests",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "databaseId": 7001,
+                        "detailsUrl": "https://example.invalid/checks/7001",
+                        "startedAt": "2026-11-01T09:00:00Z",
+                        "checkSuite": {
+                          "createdAt": "2026-11-01T09:00:00Z",
+                          "app": {
+                            "slug": "smoke-checks"
+                          },
+                          "workflowRun": null
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "required": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": {
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "databaseId": 7001,
+                        "isRequired": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "latestOpinionatedReviews": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          },
+          "nodes": []
+        },
+        "reviewRequests": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          },
+          "nodes": [
+            {
+              "requestedReviewer": {
+                "login": "smoke-user",
+                "__typename": "User",
+                "id": "U_smoke-user"
+              }
+            }
+          ]
+        },
+        "pending": {
+          "nodes": []
+        },
+        "reviews": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          },
+          "nodes": []
+        },
+        "comments": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          },
+          "nodes": []
+        },
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          },
+          "nodes": [
+            {
+              "id": "PRRT_smoke_1",
+              "isResolved": false,
+              "isOutdated": false,
+              "path": "notes.txt",
+              "line": 2,
+              "diffSide": "RIGHT",
+              "viewerCanReply": true,
+              "viewerCanResolve": true,
+              "viewerCanUnresolve": false,
+              "comments": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                },
+                "nodes": [
+                  {
+                    "id": "PRRC_smoke_1",
+                    "databaseId": 7101,
+                    "author": {
+                      "login": "smoke-author",
+                      "__typename": "User",
+                      "id": "U_smoke-author"
+                    },
+                    "authorAssociation": "MEMBER",
+                    "body": "Is one more line enough?",
+                    "createdAt": "2026-11-01T09:00:00Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/smoke-owner/smoke-repo/pull/7#discussion_r7101",
+                    "pullRequestReview": null,
+                    "diffHunk": "@@ -1 +1,2 @@\n one\n+two"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

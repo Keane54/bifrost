@@ -18,21 +18,87 @@ these panels deliberately differ from the Electron app.
 The Event log is a running list of what your sessions did, newest first. Each time a session
 starts a turn, runs a tool, asks for permission or stops, Live details reports a state event, and
 the log adds an entry for it. Bifrost adds its own lines too, such as the one that tells you macOS
-didn't show a notification. The log lives in memory only, so it starts empty each time Bifrost
-starts.
+didn't show a notification. What the sessions did lives in memory only, so that part starts empty
+each time Bifrost starts. Bifrost's own lines and records stay for 14 days (see "On disk").
 
-- The log keeps the newest 5,000 entries. Each entry gets the next number of the log itself, not
-  the number that the Live details mod gave its line.
+- The log keeps the newest 5,000 events. Bifrost's own lines and records have a list of their own
+  with the newest 1,000, so a busy session with thousands of tool events never pushes out why
+  something went wrong. The panel shows the two together in the order they came. Each entry gets the
+  next number of the log itself, not the number that the Live details mod gave its line.
 - An event entry has the time of the event, the row ID of its session, the event's name (such as
-  `PreToolUse`) and the tool, when the event has one.
+  `PreToolUse`) and the tool, when the event has one. A turn that failed (`StopFailure`) is a
+  record instead, and the next turn of that session that ends well closes it. Claude Code can say
+  twice that one turn failed, once with the error and once without, and that's one row whichever
+  comes first.
 - The events come from the registry, which hands them out one at a time on a stream that has one
   reader: `EventLogModel.read` reads it in a single task, and nothing else does. While nobody reads
   the stream it holds the newest 1,000 events, so the first read can bring in events from a little
   earlier.
-- Bifrost's own lines come in two kinds. A notice shows once for each text, so a second refused
-  notification doesn't add a second line, while a plain line shows every time. The text for a
-  refused notification is "macOS didn't show a notification. Allow notifications for Bifrost in
-  System Settings."
+- What Bifrost adds is either a line, for something that went as it should, or a record, for
+  something that didn't.
+
+### Records
+
+When something goes wrong, Bifrost writes a record rather than a line (`LogRecord`). It has:
+
+- what Bifrost was doing, such as "Getting the code", and what it was about: a pull request, a
+  session, a module, or nothing in particular.
+- where it comes from: GitHub and pull request work, sessions and agents, modules, the Daily update,
+  or Bifrost itself, which is everything else.
+- how bad it is: Info, Warning or Error.
+- whose it was. Either Bifrost couldn't do its own part, something it needs said no or didn't answer
+  (GitHub, git, the network, the disk or macOS), the agent ended without what it was asked for, or
+  one of your settings says no, in which case nothing is broken.
+- what happened, why, what you can do about it and the setting it depends on, as far as Bifrost
+  knows, and one line of detail as GitHub, git or macOS gave it.
+
+The same thing going wrong again is one row, with how many times it happened and when it was first
+and last. It moves to its last time and shows that time's detail. Another pull request or another
+reason is a row of its own. Once the same work goes well, the row says when, and if it goes wrong
+after that a new row starts. That holds after a restart too: the first save, read or round that
+works closes what was still going wrong when Bifrost last quit, so Problems shows what's still
+wrong. A few things are never tried again by themselves, such as an approval, so those rows stay red
+until you do.
+
+A record never holds chat, a prompt, code, or what somebody wrote on a pull request. What the agent
+or its CLI printed when it failed can hold any of those, so that's only there while Bifrost runs
+(see "On disk"). Besides the steps below, a home folder in a line or a record becomes `~`, and a
+user name or password in a web address goes. What went as it should is still a plain line, with
+where it comes from.
+
+### What gets a record
+
+| From | What went wrong |
+| --- | --- |
+| GitHub and pull requests | A refresh of GitHub, Reviews that couldn't be turned on, a clone that failed, reading a pull request before something is sent to it, an approval, a review or a delete of a draft that GitHub didn't take or that Bifrost can't be sure of, the same for a merge, an update of a branch, "Ready for review" and an edit or a delete of your own comment, a push of your changes, an explanation of code that failed, and a read or an update of a ticket |
+| Sessions and agents | A turn that ended with an error, Claude Code that Bifrost can't find, a session list that couldn't be read or saved, a command on a session that failed, and Live details that couldn't start or save its setup |
+| Modules and Heimdall | A module that stopped or couldn't start, one that this Bifrost can't run, a check for updates, a job that failed, permissions that couldn't be saved, and Slack: the sign-in, a read or a sign-out |
+| Bifrost itself | A file that couldn't be read or saved, the login item, a notification that macOS didn't show, your usage, the status of the services and the check for an update |
+
+A refresh and a check that Bifrost makes again by itself is a warning, and so is anything that costs
+you nothing. The rest are errors. The parts that already told the macOS log or `health.log` what
+failed still do, and those same calls write the record (`RecordingStoreLog`, `RecordingSessionsLog`,
+`RecordingLiveLog`, `RecordingReviewsLog` and `AppServices.followHealth`). What stays in the macOS
+log alone is the work around something that did get a record, such as each step of putting files
+back, and what nobody would look for here, such as an alert sound that didn't play.
+
+### On disk
+
+Bifrost's own lines and records go to `event-log.json` in its logs folder (`~/Library/Logs/Bifrost`
+for the released app), next to `health.log`, so you can still look up what went wrong after a
+restart. Only you can read the file. It's kept to the newest 1,000 entries, and what's older than 14
+days goes when Bifrost starts and at each save. A row that was still going wrong when Bifrost
+closed goes on counting.
+
+What your sessions did never goes there. Nor does what a module logs, the detail of a record about a
+module, or what the agent or its CLI printed, as Bifrost can't know what's in it. After a restart
+such a row still has what happened and why. The first new entry is saved at once, as Bifrost could
+be about to crash, then the log saves at most every two seconds, and once more when you quit. A file
+Bifrost can't open is left alone, and then the log is in memory only. One that makes no sense is
+written over at the next save, as it's only a log, and an entry of a newer version is left out. A
+save that fails is in the macOS log.
+
+`EventLogModel.clear` empties the log, the events of the sessions included, and the file with it.
 
 ### Safe texts
 
@@ -87,37 +153,65 @@ data (`docs/behaviour/modules.md`).
 
 ## The Event log panel
 
-The panel shows the log as a table, with a bar on top that holds the Session filter and the
-number of entries it shows, such as "1 event" or "5000 events".
+The panel shows the log as a table, newest first, with three menus, a search and the number of
+entries that show on top. It starts with Problems from all of Bifrost, as the events of a busy
+session are nearly always what's in the way.
 
-- Each row is 18 units high and has three columns: the time with milliseconds (`14:03:07.045`),
-  the session, and the event. The session column shows the name of the session's row, or the
-  first 8 characters of its ID when the row has gone. A name goes through the same steps as a
-  text of the log (see "Safe texts"), so a label never shows an invisible character or a token.
-  The event column shows the event's name followed by its tool in brackets, as in "PreToolUse
-  (AskUserQuestion)".
-- A line from Bifrost has no session, so its text starts in the session column and runs across
-  the event column too, in the strong text colour. A narrow panel cuts the text, so resting the
-  pointer on it shows the whole text in a tooltip.
-- The Session filter is a menu with "All sessions" and then each session that has an entry in the
-  log, sorted by label in English order, where case and accents count for less than the letters
-  themselves. Two sessions with the same name are two items, and the chosen one has a tick.
-  Choosing a session shows only its entries and scrolls back to the newest. A chosen session stays
-  in the menu after its last entry leaves the log, so the menu always says what the table shows.
-  While the menu is open its list holds still, and a new session joins it once the menu closes,
-  so an item never moves under the pointer.
-- With nothing to show, the panel says "No events yet.". If Live details isn't on, it adds
-  "Events come from Live details. Turn it on in Settings to see them here." Live details counts as
-  on only when its plugin is installed and enabled, Bifrost is listening for it and the plugin's
-  files match this Bifrost, which is the On state of Settings > Live details. While Bifrost is
-  still checking, the hint shows too, and it follows each change of that state.
+- **The menus** are how bad (Everything, Problems, which are warnings and errors, or only Errors),
+  where from (All of Bifrost, or one of the five sources), and one session, pull request or module.
+  They all have to fit, so Errors with GitHub and pull requests shows only the errors of GitHub.
+- The last menu has everything the log has an entry about, the sessions first, each part sorted by
+  label in English order, where case and accents count for less than the letters themselves. Two
+  sessions with the same name are two items. A choice stays in the menu after its last entry leaves
+  the log, so the menu always says what the table shows. While it's open its list holds still, and a
+  new session joins it once it closes, so an item never moves under the pointer.
+- **The search** looks at every word that a row or its details show, and all the words you type have
+  to be there. Esc empties it, and a second Esc gives the keys back to the window.
+- What you chose stays until Bifrost quits, also when the panel closes. Another choice goes back to
+  the newest entry.
+- Each row is 24 units high: the time (`14:03:07.045`, or the day and the clock when it isn't from
+  today), a mark, the session and the text. The mark is a red cross for an error, an amber triangle
+  for a warning, and a grey tick once it has worked again. The session shows the name of its row, or
+  the first 8 characters of its ID when the row has gone, and a name goes through the same steps as
+  a text of the log (see "Safe texts"). With no session the text starts in that column. A record
+  that happened more than once has its count at the end, as in "7×". Only a mark has a colour of
+  its own. What's still wrong is in the brightest text, and what works again is quiet.
+- **A click opens the row**, and another one closes it. It gets the stripe of a selected row. Under
+  it are the whole text if the row cuts it, why, what to do, what failed, what Bifrost was doing,
+  when, where it's from and what GitHub, git or macOS said, as far as Bifrost knows. "Worked again"
+  only shows when it did, as some things are never tried again by themselves.
+- Under those: Go to the session, pull request or module while it's still there, Open in Settings at
+  the setting it depends on, **Show around this time**, which drops every filter and puts the row in
+  the middle of what came before and after it, and **Copy**, which copies the details. A right-click
+  on any row copies its line or its details without opening it. A copy has the same hidden tokens as
+  the row.
+- **Your place stays.** New entries push the rows down only while you're at the top with no row
+  open. Otherwise the row you look at stays where it is, and an open one stays open, also when the
+  same thing happens again and it moves to the top.
+- A text elsewhere in Bifrost that sends you to the Event log has a link to its entry, which opens
+  the panel with that entry open: what's still wrong with it before what's over. If it's gone, the
+  panel says "This was too long ago, so the details have gone."
+- With nothing to show, the panel says "Nothing's gone wrong lately.", "No events yet." for
+  Everything, or "Nothing matches." when you've narrowed it down further. A session, pull request or
+  module with nothing wrong has Show everything under that, as what it did is still there.
+  Everything with Live details off says "Turn on Live details to see what your sessions do." with
+  Open Settings. Live details counts as on only in the On state of Live details in Settings.
+- The "…" at the end of the bar has "Clear the Event log…", which asks first and then empties the
+  log and its file.
 - The table changes at most once every 250 milliseconds. The first new entry shows at once, and
   everything that arrives in the next 250 milliseconds shows together at the end of that gap
   (`EventBatcher`), so a flood of thousands of events costs only a handful of table updates. A
   session row changes at every event, but the panel only looks at row names, so a change that
   keeps the name doesn't touch the table.
+- **A small panel** gives its room to the rows. Under 320 units wide the time only shows in the
+  details, and each label stands above its text. Under 420 a menu that leaves nothing out just says
+  All or Any. When it's too low for more than a few rows (160 without the title bar), the search and
+  the count wait until it's higher, unless you're searching. There, Search in the "…" menu opens
+  it.
 - The table never takes the keyboard focus and passes every key on, so clicking it leaves your
-  focus where it was. It has no selection and no context menu.
+  focus where it was. Only the search takes it, and its edge has the accent while it does. The
+  look is the shared one (`docs/behaviour/look.md`), and the sizes of this panel are in
+  `EventLogLook`.
 
 ## Show Info
 
@@ -213,7 +307,7 @@ What `gh` gives back turns into the PR line like this:
 | A good exit with the number (a whole number), the title, the state and an `https://` address | The PR |
 | An error that says "no pull requests found" (in any case) | None |
 | No answer within 10 seconds | GitHub CLI (gh) didn't answer within 10 seconds. |
-| No start, because `gh` isn't on the `PATH` or can't run | GitHub CLI (gh) isn't installed. |
+| No start, because `gh` isn't on the `PATH` or can't run | Bifrost can't find GitHub CLI (gh). |
 | No start, because the folder went away after the check | The session folder isn't there any more. |
 | Any other error | The first line of the error, without hidden characters, cut to 200 characters |
 | An error with no text, output over the runner's 1 MiB limit, a run that was stopped, or a good exit without a usable PR | GitHub CLI (gh) couldn't check for a PR. |
@@ -247,8 +341,9 @@ as it does in the Overview.
 
 - Each watched session gets one row, 26 units high, in watch order. A row shows the session's row
   icon with its box, its name and its state, on a tint of its watch colour at 12 % with a 3-unit
-  stripe of the full colour down its left edge. A parked session's name is in the parked colour,
-  and the state has the same colours as in the Overview.
+  stripe of the full colour down its left edge. The state always shows in full and a long name
+  shortens to make room for it. A parked session's name is in the parked colour, and the state has
+  the same colours as in the Overview.
 - The selected session has the selection colour over its tint, with the stripe still on top, so
   you can always see the watch colour.
 - A click selects a row. A click while you hold a hold key runs that key's command on the row

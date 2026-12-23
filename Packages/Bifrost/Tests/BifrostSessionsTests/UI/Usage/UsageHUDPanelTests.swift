@@ -42,24 +42,24 @@ private struct FakeKeychain: CommandRunner {
     func run(_ command: Command) async -> ExecResult { keychain }
 }
 
-// An answer with this spend of extra usage credits, out of a limit of 5000.
-private func spent(_ credits: Int) -> Data {
+// An answer with this spend of extra usage credits, out of the limit.
+private func spent(_ credits: Int, of limit: Int = 5000, _ currency: String = "USD") -> Data {
     Data(
         """
         {"five_hour":{"utilization":100,"resets_at":"2026-11-12T13:00:00+00:00"},\
         "seven_day":{"utilization":95,"resets_at":"2026-11-14T13:00:00+00:00"},\
-        "extra_usage":{"is_enabled":true,"used_credits":\(credits),"monthly_limit":5000,\
-        "currency":"USD"}}
+        "extra_usage":{"is_enabled":true,"used_credits":\(credits),"monthly_limit":\(limit),\
+        "currency":"\(currency)"}}
         """.utf8)
 }
 
 // A fetcher that gives the answers in their order, then the last one again, and counts the
-// fetches. It records no token.
+// fetches. An answer that's nil is a request that failed. It records no token.
 private final class FakeFetcher: UsageFetcher {
-    private let bodies: [Data]
+    private let bodies: [Data?]
     private let count = Mutex(0)
 
-    init(_ bodies: [Data]) { self.bodies = bodies }
+    init(_ bodies: [Data?]) { self.bodies = bodies }
 
     var fetches: Int { count.withLock { $0 } }
 
@@ -68,7 +68,7 @@ private final class FakeFetcher: UsageFetcher {
             count += 1
             return count - 1
         }
-        return UsageResponse(status: 200, body: bodies[min(index, bodies.count - 1)])
+        return bodies[min(index, bodies.count - 1)].map { UsageResponse(status: 200, body: $0) }
     }
 }
 
@@ -79,11 +79,57 @@ private func manageLink(in view: NSView) -> ManageUsageButton? {
     return view.subviews.lazy.compactMap { manageLink(in: $0) }.first
 }
 
+extension NSView {
+    // The frame of the view in the coordinates of the other one, from its top.
+    fileprivate func frame(in other: NSView) -> NSRect {
+        let frame = other.convert(bounds, from: self)
+        guard !other.isFlipped else { return frame }
+        return NSRect(
+            x: frame.minX, y: other.bounds.height - frame.maxY, width: frame.width,
+            height: frame.height)
+    }
+}
+
 // What a click on a usage notification asked of the shell.
 private enum ShellCall: Equatable {
     case showWindow
     case open(PanelID)
 }
+
+// What the pictures show, with long amounts: a rise in three currencies, a rise with no amount in
+// the answer after it, and values that a failed refresh left old, next to a session's. used is what
+// the app shows of a rise, as it keeps the amounts out.
+private enum Shown: String, CaseIterable {
+    case dollars, pounds, euros, noAmount, old, used
+
+    var region: String { self == .euros ? "de_DE" : "en_GB" }
+
+    var answers: [Data?] {
+        switch self {
+        case .dollars: [spent(1_200_000, of: 5_000_000), spent(1_234_567, of: 5_000_000)]
+        case .pounds:
+            [spent(1_200_000, of: 5_000_000, "GBP"), spent(1_234_567, of: 5_000_000, "GBP")]
+        case .euros:
+            [spent(1_200_000, of: 5_000_000, "EUR"), spent(1_234_567, of: 5_000_000, "EUR")]
+        case .noAmount: [onWithNoAmount]
+        case .old: [spent(1000), spent(1234), nil]
+        case .used: [spent(1000), spent(1234)]
+        }
+    }
+}
+
+// Extra usage is on, but the answer doesn't say what was spent.
+private let onWithNoAmount = Data(
+    """
+    {"five_hour":{"utilization":100,"resets_at":"2026-11-12T13:00:00+00:00"},\
+    "seven_day":{"utilization":95,"resets_at":"2026-11-14T13:00:00+00:00"},\
+    "extra_usage":{"is_enabled":true}}
+    """.utf8)
+
+// The body of the panel when it first opens: its frame without the title bar and the border.
+private let firstBody = NSSize(
+    width: PanelKind.usageHud.defaultSize.w - 2,
+    height: PanelKind.usageHud.defaultSize.h - Geometry.titleHeight - 2)
 
 // The HUD of a test: a real registry service that is not started, a real account poller with the
 // fakes, and a window that is never ordered front. The frame view stands in for a frame of the
@@ -104,7 +150,9 @@ private final class HUDFixture {
         self.init(answers: [answer])
     }
 
-    init(answers: [Data]) {
+    init(
+        answers: [Data?], locale: Locale = Locale(identifier: "en_US"), amounts: Bool = true
+    ) {
         UITestApp.prepare()
         let wall: @Sendable () -> Date = { [clock] in
             Date(timeIntervalSince1970: Double(start) / 1000 + clock.now.offset / .seconds(1))
@@ -127,6 +175,7 @@ private final class HUDFixture {
         panels = UsageHUDPanels(
             usage: { registry.usage }, poller: { poller },
             metrics: { CanvasMetrics(interfaceScale: 100) }, clock: clock, now: wall, zone: .gmt,
+            locale: locale, amounts: amounts,
             open: { [opened] in opened.record($0) })
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
@@ -151,6 +200,26 @@ private final class HUDFixture {
     // Wait for the end of a poll that runs.
     func pollEnded() async {
         await poller.pollTask?.value
+    }
+
+    // Start the poller, then poll again a minute later, so a higher spend is a rise.
+    func showRise() async throws {
+        _ = try body()
+        await startPoller()
+        clock.advance(by: .seconds(61))
+        poller.hudOpened()
+        await pollEnded()
+        await nextTick()
+    }
+
+    // The body in the frame at a size in points.
+    func show(_ size: NSSize) throws -> UsageHUDHost {
+        let host = try body()
+        window.setContentSize(size)
+        frame.setFrameSize(size)
+        frame.addSubview(host)
+        host.frame = frame.bounds
+        return host
     }
 
     // Move the clock to the next tick of the HUD, and wait for the end of the tick.
@@ -258,20 +327,19 @@ struct UsageHUDPanelTests {
         let f = HUDFixture(answers: [spent(1000), spent(1234)])
         defer { f.close() }
         let host = try f.body()
-        #expect(f.hud.extraUsage == nil)
+        #expect(f.hud.extraUsage == ExtraUsageView(status: "Extra usage unavailable"))
         await f.startPoller()
         #expect(
             f.hud.extraUsage
                 == ExtraUsageView(
-                    status: "Extra usage is on.",
-                    spent: "Spent this billing period: US$10.00 of US$50.00, US$40.00 left"))
+                    spend: ExtraUsageView.Spend(
+                        amount: "$10.00 of $50.00", detail: "$40.00 left this billing period"),
+                    status: "Extra usage enabled"))
         f.clock.advance(by: .seconds(61))
         f.poller.hudOpened()
         await f.pollEnded()
-        #expect(f.hud.extraUsage?.notice == "Extra usage credits used since 12:00")
-        #expect(
-            f.hud.extraUsage?.spent
-                == "Spent this billing period: US$12.34 of US$50.00, US$37.66 left")
+        #expect(f.hud.extraUsage.notice == "Extra credits used since 12:00")
+        #expect(f.hud.extraUsage.spend?.amount == "$12.34 of $50.00")
         f.frame.addSubview(host)
         host.frame = f.frame.bounds
         await waitUntil {
@@ -285,6 +353,89 @@ struct UsageHUDPanelTests {
         #expect(f.window.firstResponder === link)
         link.performClick(nil)
         #expect(f.opened.values.map(\.absoluteString) == ["https://claude.ai/settings/usage"])
+    }
+
+    // In a frame that's too low for everything the limits stay on top and only the rest scrolls. In
+    // the lowest one of the canvas that would leave the notice no room, so everything scrolls. The
+    // sizes are those of the body, inside the border and under the title bar.
+    @Test(arguments: [(198.0, 90.0, false), (358.0, 170.0, true)])
+    func theLimitsStayOnTopWhileTheRestScrolls(
+        width: Double, height: Double, limitsStay: Bool
+    ) async throws {
+        let f = HUDFixture(answers: [spent(1000), spent(1234)])
+        defer { f.close() }
+        try await f.showRise()
+        let host = try f.show(NSSize(width: width, height: height))
+        await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            return manageLink(in: host) != nil
+        }
+        let scroll = try #require(manageLink(in: host)?.enclosingScrollView)
+        #expect((scroll.frame(in: host).minY > 80) == limitsStay)
+    }
+
+    // At its first size the panel shows everything the app has after a rise, with no scrolling.
+    @Test func theFirstSizeShowsTheNoticeAndTheFoot() async throws {
+        let f = HUDFixture(answers: [spent(1000), spent(1234)], amounts: false)
+        defer { f.close() }
+        try await f.showRise()
+        let host = try f.show(firstBody)
+        await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            return manageLink(in: host) != nil
+        }
+        #expect(f.hud.extraUsage.notice != nil)
+        let link = try #require(manageLink(in: host))
+        #expect(link.enclosingScrollView == nil)
+    }
+
+    // With BIFROST_PICTURES=1, the body of the panel in its smallest, its first and a very large
+    // frame, for a person to look at in .build/pictures. FixedUsageBoxTests has the Fixed layout's.
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["BIFROST_PICTURES"] == "1"),
+        arguments: Shown.allCases)
+    private func pictures(_ shown: Shown) async throws {
+        let first = (Int(firstBody.width), Int(firstBody.height))
+        let sizes = [(198, 90), (198, 290), first, (1598, 970)]
+        for (width, height) in sizes {
+            for end in [false, true] where !end || height < 290 {
+                let f = HUDFixture(
+                    answers: shown.answers, locale: Locale(identifier: shown.region),
+                    amounts: shown != .used)
+                defer { f.close() }
+                try await f.showRise()
+                if shown == .old {
+                    for _ in 0..<4 {
+                        let timer = f.poller.timerTask
+                        f.clock.advance(by: AccountPoller.interval)
+                        await timer?.value
+                        await f.pollEnded()
+                    }
+                    f.pushSession(
+                        fiveHour: RateWindow(usedPercent: 88, resetsAt: start + 7_500_000),
+                        sevenDay: RateWindow(usedPercent: 91, resetsAt: start + 176_400_000))
+                    await f.nextTick()
+                }
+                let host = try f.show(NSSize(width: width, height: height))
+                await waitUntil {
+                    host.layoutSubtreeIfNeeded()
+                    return manageLink(in: host) != nil
+                }
+                if end {
+                    guard let scroll = manageLink(in: host)?.enclosingScrollView else { continue }
+                    let content = try #require(scroll.documentView)
+                    content.scroll(NSPoint(x: 0, y: content.isFlipped ? content.frame.maxY : 0))
+                    host.layoutSubtreeIfNeeded()
+                }
+                let image = try #require(
+                    Snapshot.image(of: host, background: NSColor(white: 0.1, alpha: 1)))
+                let folder = try Repo.root().appending(path: ".build/pictures")
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                let name = "usage-\(shown)-\(width)x\(height)\(end ? "-end" : "").png"
+                try Snapshot.png(image)?.write(to: folder.appending(path: name))
+            }
+        }
     }
 
     // The HUD asks the poller for a poll when it comes into a window in a frame that shows. A body

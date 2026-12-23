@@ -23,8 +23,11 @@ package struct GitHubQuery: Sendable, Equatable {
     // False when a GraphQL name of the text is the word "mutation", in any case. A GraphQL name
     // is a run of letters, digits and "_", so clientMutationId is no match. A comment counts
     // too: a text that only names the word in a comment is no read either.
-    package var isRead: Bool {
-        !text.split(whereSeparator: { !Self.isNameCharacter($0) }).contains {
+    package var isRead: Bool { Self.isRead(text) }
+
+    // One mutation among several operations is enough to make it a write.
+    static func isRead(_ text: String) -> Bool {
+        !text.split(whereSeparator: { !isNameCharacter($0) }).contains {
             $0.lowercased() == "mutation"
         }
     }
@@ -109,6 +112,9 @@ package enum GitHubError: Error, Sendable, Equatable {
     case notLoggedIn
     // Bifrost did not send the call: a read whose text holds a mutation.
     case notSent
+    // Bifrost Inside only reads, and the trial build only writes to its one pull request
+    // (ReadOnlyRunner), so it never went.
+    case readOnly
     // GitHub answered and refused the call, and the answer proves that a write did not happen:
     // an HTTP 4xx status, or GraphQL errors with no result and no sign that GitHub stopped on
     // the way. The text is the error of GitHub (or the line of gh), without hidden characters,
@@ -130,19 +136,31 @@ package enum GitHubError: Error, Sendable, Equatable {
     package var writeMayHaveHappened: Bool {
         switch self {
         case .timedOut, .badAnswer, .unknownOutcome: true
-        case .notInstalled, .notLoggedIn, .notSent, .refused: false
+        case .notInstalled, .notLoggedIn, .notSent, .readOnly, .refused: false
+        }
+    }
+
+    // What a person can do about it. A refusal comes back each time, unless it was for one of
+    // GitHub's limits.
+    package var next: NextStep {
+        switch self {
+        case .notInstalled, .notLoggedIn: .afterChange
+        case .notSent, .readOnly: .byHand
+        case .refused: OutboxRules.lasts(self) ? .afterChange : .later
+        case .timedOut, .badAnswer, .unknownOutcome: .again
         }
     }
 
     package var message: String {
         switch self {
         case .notInstalled:
-            "GitHub CLI (gh) isn't installed. Install it with Homebrew (brew install gh), log in "
-                + "with gh auth login -s workflow, then click Refresh."
+            "Bifrost can't find GitHub CLI (gh). Install it with Homebrew (brew install gh), log "
+                + "in with gh auth login -s workflow, then click Refresh."
         case .notLoggedIn:
             "GitHub CLI (gh) isn't logged in. Run gh auth login -s workflow in a terminal, then "
                 + "click Refresh."
         case .notSent: "Bifrost didn't send this request, because it would change GitHub."
+        case .readOnly: ReadOnlyRunner.refusal
         case .refused(let line):
             line.isEmpty ? "GitHub refused the request." : "GitHub refused the request: \(line)"
         case .timedOut: "GitHub didn't answer in time."

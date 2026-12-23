@@ -95,6 +95,13 @@ package enum CIRule {
         return adopted
     }
 
+    // True when Bifrost made a commit to go on top of this head, and the PR is back on the head.
+    // Somebody may have taken that commit off on purpose, so no round starts here by itself again,
+    // whatever fails and however often it's run. The user can start one with an answer.
+    package static func takenOff(_ mark: CIMark, head: CommitID) -> Bool {
+        mark.chain.contains(head) && mark.chain.last != head
+    }
+
     // The actions that a round of the chain may give: a fix while the chain has fixes left, or
     // when the round answers a CI question of the user (one more fix), and a re-run while the
     // chain has re-runs left. A round that goes on after a restart checks its result against

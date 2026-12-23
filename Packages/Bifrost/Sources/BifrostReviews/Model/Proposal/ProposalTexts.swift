@@ -141,12 +141,18 @@ package enum ProposalTexts {
     package static let applyAndResolve = "Apply and resolve"
     // Apply on a held CI fix, which has no thread to resolve.
     package static let applyAndPush = "Apply and push"
-    package static let askForChanges = "Ask for changes"
+    // Apply on a ticket edit that may have been written already.
+    package static let replyAndResolve = "Reply and resolve"
+    package static let askForChanges = "Revise\u{2026}"
+    package static let discard = "Discard"
+    // On a question, which leaves nothing to discard.
     package static let handleIt = "I'll handle it"
     package static let somethingElse = "Something else"
     package static let send = "Send"
     package static let cancel = "Cancel"
-    package static let redoIt = "Redo it"
+    package static let redoIt = "Redo"
+    // On a CI card whose failure takes no answer, and on a ticket that couldn't be read.
+    package static let tryAgain = "Try again"
 
     package static let askPlaceholder = "What should change?"
     package static let choicePlaceholder = "What would you like instead?"
@@ -193,7 +199,7 @@ package enum ProposalTexts {
     package static let repliedOpen = "Replied. " + stillOpen
 
     private static let stillOpen =
-        "The conversation is still open, as somebody commented or opened it again."
+        "The conversation is still open, as someone commented or opened it again."
 
     // Somebody wrote in the conversation after the card was, and the start of what they said.
     package static func newComment(_ comment: PRComment, isEdit: Bool) -> String {
@@ -207,7 +213,7 @@ package enum ProposalTexts {
     // MARK: - A fix that didn't go by itself
 
     // The lines of a round's fix that waits on a card: somebody pushed to one of its files, or
-    // finished its conversations, before it went.
+    // finished its conversations, before it went, or it changes a workflow.
     package static let pushedMeanwhile =
         "Someone pushed to this branch while the agent worked, so check this before it goes."
     package static let finishedMeanwhile =
@@ -215,22 +221,43 @@ package enum ProposalTexts {
     package static let uncheckedMeanwhile =
         "Bifrost couldn't check whether this conversation is still open, so the fix wasn't pushed."
 
+    package static let workflowFix =
+        "This changes a GitHub workflow or action, so it only goes when you apply it."
+
+    // The same for a fix whose push didn't go, with what to do first when something has to change.
+    package static func notPushed(_ why: PushRefusal) -> String {
+        switch why {
+        case .target, .fork: "Bifrost won't push to this branch, so the fix is waiting here."
+        case .rewritten:
+            "Someone rewrote this branch while the agent worked, so the fix wasn't pushed."
+        // Pusher gives this without a merge too, when somebody changed one of the fix's files.
+        case .conflict: pushedMeanwhile
+        case .moved: "The branch changed before Bifrost could push, so the fix is waiting here."
+        case .deleted(madeAgain: false):
+            "The branch isn't on GitHub any more, so the fix wasn't pushed."
+        case .deleted(madeAgain: true):
+            "The branch was deleted on GitHub while Bifrost pushed, so the push made it again. "
+                + "Delete it on GitHub if you don't need it."
+        case .tooLarge:
+            "This is over 4 MB, which is too large for a commit that GitHub signs. Turn off Sign "
+                + "commits through GitHub, then apply it."
+        case .fileMode:
+            "This changes a link or an executable file, which GitHub can't keep in a commit it "
+                + "signs. Turn off Sign commits through GitHub, then apply it."
+        case .refused:
+            "GitHub refused this fix, for example because the branch is protected. The Event log "
+                + "has its reason."
+        case .workflowScope: noWorkflowScope
+        case .git, .unknown: notOnBranch
+        }
+    }
+
     // The line of a change whose Apply a quit cut off in its push, once it isn't on the branch. It
     // comes before the session's line, so a long one never hides it.
     package static func notOnBranch(_ line: String?) -> String {
         guard let line, !line.isEmpty else { return notOnBranch }
         return line.hasPrefix(notOnBranch)
             ? line : (notOnBranch + " " + line).cut(utf16: Question.maxLine)
-    }
-
-    // The Event log line of an Apply that a quit cut off and that didn't go on by itself.
-    package static func applyHeld(_ pr: PRKey, _ why: String) -> String {
-        "Reviews: Bifrost didn't go on with what you applied on \(pr.text). \(why)"
-    }
-
-    package static func applyHeld(_ pr: PRKey, _ why: RoundFailure) -> String {
-        if case .pushFailed(.unknown) = why { return applyHeld(pr, notOnBranch) }
-        return applyHeld(pr, why.message(for: .request))
     }
 
     package static let notOnBranch = sentence(.notOnBranch) + "."
@@ -281,19 +308,30 @@ package enum ProposalTexts {
 
     // An Apply that git couldn't get at the held change for. The card stays as it is.
     package static let couldntReadChange =
-        "Bifrost couldn't read this change from its clone just now, so nothing was pushed. Try "
-        + "again in a moment."
+        "Bifrost couldn't read this change from its copy of the repository just now, so nothing "
+        + "was pushed. Try again in a moment."
+
+    // Another message for a fix's commit that git couldn't make or Bifrost couldn't save.
+    package static let couldntSaveMessage =
+        "Bifrost couldn't save this message. Try again in a moment."
+    package static let messageTooLong =
+        "This message is too long. Keep it under 4,000 characters."
 
     // For a patch with a byte that isn't UTF-8, or a real U+FFFD, which HeldPatch.files refuses.
     package static let cantDisplay =
-        "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. Ask for "
-        + "changes, or handle the comment yourself."
+        "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. Revise "
+        + "it, or handle the comment yourself."
 
     package static let turnOnTicketEdits =
         "Turn on ticket edits in Settings to apply this from here."
 
     package static func couldntRead(key: String, board: String) -> String {
-        "Bifrost couldn't read \(key) from \(board), so you'll need to handle this one yourself."
+        "Bifrost couldn't read \(key) from \(board), check the Event log for details."
+    }
+
+    package static func tooLong(_ key: String) -> String {
+        "That text in \(key) is too long for Bifrost to edit, so you'll need to handle this one "
+            + "yourself."
     }
 
     // A ticket card's line while the board can't read any ticket. Each poll tries again.
@@ -311,6 +349,13 @@ package enum ProposalTexts {
         "Bifrost couldn't update \(key), check the Event log for details."
     }
 
+    // After a write that Bifrost couldn't confirm. It stays on the card until the user sends the
+    // reply or handles it.
+    package static func doubtful(_ key: String) -> String {
+        "\(key) may have been edited, but Bifrost couldn't confirm the text. Check the ticket, "
+            + "correct it if you need to, then choose \(replyAndResolve)."
+    }
+
     // MARK: - Why an Apply didn't go
 
     // The card's line when an Apply didn't go, so the click never ends with nothing to show.
@@ -319,10 +364,13 @@ package enum ProposalTexts {
         case .roundRuns: "Bifrost is working on this PR, try again when it's done."
         case .otherRuns: "Something else is running on this PR, try again when it's finished."
         case .unsentWrites:
-            "This PR has unsent changes from an earlier round, use Try again or Don't send the "
+            "This PR has earlier changes that weren't sent, use Try again or Don't send the "
                 + "rest first."
         case .notReady: "Reviews hasn't checked GitHub yet, try again in a moment."
         case .changed: "This proposal has changed, so it can't be applied."
+        case .inSubmission:
+            "This fix is in a submission that isn't finished. Open the pull request in Bifrost to "
+                + "finish it."
         }
     }
 
@@ -331,14 +379,19 @@ package enum ProposalTexts {
     package static func notNowEvent(_ pr: PRKey, _ reason: NotNowReason) -> String {
         let why =
             switch reason {
-            case .roundRuns: "a round is running"
+            case .roundRuns: "Bifrost is working on it"
             case .otherRuns: "something else is running"
-            case .unsentWrites: "it has unsent changes from an earlier round"
+            case .unsentWrites: "it has earlier changes that weren't sent"
             case .notReady: "Reviews hasn't checked GitHub yet"
             case .changed: "the proposal is gone"
+            case .inSubmission: "it's in a submission that isn't finished"
             }
         return "Reviews: couldn't apply a proposal on \(pr.text): \(why)."
     }
+
+    // A fix of a submission isn't the one its sheet showed any more.
+    package static let fixesChanged =
+        "A fix has changed since you opened this. Review it before you submit."
 
     // MARK: - Asks with no proposal
 
@@ -426,6 +479,38 @@ package enum ProposalTexts {
             + whys.map(ciWhy).joined(separator: ", and ") + ". The fix is pending your review."
     }
 
+    // The card of a reply or a fix that the outgoing check held.
+    static let checkedReply = "A reply to this comment is ready."
+    static let checkedFix = "A fix for this comment is ready."
+    static func checkFirst(_ hit: OutgoingCheck.Hit) -> String {
+        "Check this before it's posted, as it may contain \(hit.words)."
+    }
+
+    // Why Apply all leaves a card out. The card's line says already what it may hold when that's
+    // the reason it waits.
+    static func leftOut(_ hit: OutgoingCheck.Hit, line: String?) -> String {
+        let said = line?.contains("may contain \(hit.words)") == true
+        return (said ? "" : checkFirst(hit) + " ") + "Apply all leaves it out."
+    }
+
+    // What the agent reported of the checks it ran on a change. It's the agent's own
+    // word and not CI's, and nothing decides by it. nil when there's no report.
+    package static let agentChecks = "Agent checks"
+    static func agentChecks(_ checks: ChecksState?) -> RowLabel {
+        guard let checks else {
+            return RowLabel(
+                text: "Unknown", tone: .dim, tip: "Bifrost has no report of these checks.")
+        }
+        let (text, tone): (String, RowTone) =
+            switch checks {
+            case .passed: ("Passed", .green)
+            case .failed: ("Failed", .red)
+            case .blocked: ("Incomplete", .amber)
+            case .none: ("Not run", .amber)
+            }
+        return RowLabel(text: text, tone: tone, tip: "Reported by the agent.")
+    }
+
     private static func ciWhy(_ why: CIHoldReason) -> String {
         switch why {
         case .notTestsOnly(let first, let others):
@@ -436,11 +521,13 @@ package enum ProposalTexts {
                 default: " and \(others) more files"
                 }
             return "changes \(ciPath(first))\(more)"
+        case .mayHold(let hit): return "may contain \(hit.words)"
         case .changesBehaviour: return "marked as a behaviour change"
         case .unchecked: return "Bifrost couldn't read the whole change"
         case .weakensTests(let path): return "removes or skips tests in \(ciPath(path))"
         case .ranAgain: return "the checks ran again while this was being made"
         case .otherFailure: return "a different check is failing now"
+        // ciSays looks for these words in lines that are already saved, so they stay as they are.
         case .running: return "CI is running again"
         case .cantTell: return "Bifrost couldn't tell whether this is still needed"
         case .maybePushed: return "Bifrost couldn't tell whether this reached GitHub"
@@ -465,14 +552,45 @@ package enum ProposalTexts {
         "The checks have changed since this fix was made, so it might be outdated."
 
     // A held CI fix whose commit is gone from the clone, on its card and in the Event log.
-    package static let ciFixLost = "This fix " + lostWhy
+    package static func ciFixLost(_ lost: LostFix) -> String { "This fix " + why(lost) }
 
-    package static func ciFixLostEvent(_ pr: PRKey) -> String {
-        "Reviews: the CI fix for \(pr.text) " + lostWhy
+    package static func ciFixLostEvent(_ pr: PRKey, _ lost: LostFix) -> String {
+        "Reviews: the CI fix for \(pr.text) " + why(lost)
     }
 
-    private static let lostWhy =
-        "isn't in Bifrost's clone any more, so it'll make another one if CI still fails."
+    // The people the user confirmed for another review, when none of them can be asked by then.
+    package static func nobodyToAskEvent(_ pr: PRKey) -> String {
+        "Reviews: Nobody you confirmed for another review of \(pr.text) can be asked any more, so "
+            + "no request was sent."
+    }
+
+    private static func why(_ lost: LostFix) -> String {
+        switch lost {
+        case .madeAgain:
+            "isn't in Bifrost's copy of the repository any more, so it'll make another one if the "
+                + "checks still fail."
+        case .leftToUser:
+            "isn't in Bifrost's copy of the repository any more. It may have been taken off the "
+                + "branch on purpose, so Bifrost won't make another one by itself."
+        }
+    }
+
+    // The CI question about that failure.
+    package static let ciFixMayHaveGone =
+        "Bifrost made a fix for this, but it isn't in its copy of the repository any more. It may "
+        + "have been taken off the branch on purpose, so Bifrost won't make another one by itself. "
+        + "Say what to try next to start one, or fix it yourself."
+
+    // The CI question when the PR is back on a commit that Bifrost made another one for.
+    package static let ciFixTakenOff =
+        "Bifrost already made a commit to go on top of this one, but it isn't on the branch now. "
+        + "It may have been taken off on purpose, so Bifrost won't make another one by itself. Say "
+        + "what to try next to start one, or fix it yourself."
+
+    // The CI question about a finished fix, once Bifrost has stopped trying to read it.
+    package static let ciFixUnreadable =
+        "There's a finished fix for this, but git can't read it, so Bifrost has stopped trying. "
+        + "Say what to try next to start another one, or fix it yourself."
 
     // A held CI fix whose Apply went.
     package static func pushedFix(_ commit: CommitID) -> String {
@@ -483,7 +601,7 @@ package enum ProposalTexts {
     // its last ciPathLength characters after an ellipsis when it's longer.
     package static let ciPathLength = 100
 
-    private static func ciPath(_ path: String) -> String {
+    package static func ciPath(_ path: String) -> String {
         let clean = String(
             String.UnicodeScalarView(path.unicodeScalars.filter { !$0.isControlOrDirection }))
         guard clean.count > ciPathLength else { return clean }
@@ -504,12 +622,7 @@ package enum ProposalTexts {
     // The Event log line when Bifrost couldn't put the files of a round's changes back after it
     // held them, with the first few paths.
     package static func putBackFailedEvent(_ pr: PRKey, _ paths: [String]) -> String {
-        "Reviews: Bifrost couldn't undo a proposed fix in its clone of \(pr.text), so these files "
+        "Reviews: Bifrost couldn't undo a proposed fix in its copy of \(pr.text), so these files "
             + "are still changed there: \(paths.prefix(3).joined(separator: ", "))."
-    }
-
-    // The Event log line when a round couldn't hold one of its changes, with git's reason.
-    package static func heldNotKeptEvent(_ pr: PRKey, _ reason: String) -> String {
-        "Reviews: Bifrost made a fix on \(pr.text) but was unable to save it: \(reason)"
     }
 }

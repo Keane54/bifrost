@@ -314,8 +314,8 @@ struct ReviewsPanelTests {
         #expect(listedHeaders(model).isEmpty)
     }
 
-    // Only To review and My PRs can turn red: Reviewed and Closed stay quiet with rows of every
-    // verdict and closure, beside a To review row that flashes and a My PRs row that needs you.
+    // Only For review and My PRs can turn red: Reviewed and Closed stay quiet with rows of every
+    // verdict and closure, beside a For review row that flashes and a My PRs row that needs you.
     @Test func theNewTabsCountsAreNeverRed() async throws {
         let p = Parts()
         p.feed.snapshot.toReview = [try toReview("owner-a/repo-a#1", .newRequest)]
@@ -500,7 +500,71 @@ struct ReviewsPanelTests {
         #expect(model.refreshTip(hidesLastChecked: true) == "Refresh")
     }
 
-    // The count of To review is red while a row flashes, and the count of My PRs while Claude
+    // The size of a row in a panel of the width.
+    private func size(_ row: ReviewRow, _ model: ReviewsPanelModel, width: CGFloat) -> CGSize {
+        let view = ReviewRowView(
+            model: model, row: row, first: true, rowFlash: false, style: model.style,
+            clears: ItemFrames())
+        return NSHostingController(rootView: view).sizeThatFits(
+            in: CGSize(width: width, height: 1000))
+    }
+
+    // A row of each tab stays inside the panel at the width of the Fixed layout's column and in
+    // the smallest frame, where the status and the buttons have a line of their own. A wide panel
+    // keeps the two lines.
+    @Test func aRowStaysInsideANarrowPanel() async throws {
+        let model = try Parts().model()
+        var draft = try toReview("owner-a/repo-a#482", .draftReady)
+        draft.draft = .comment
+        var changed = try kept("owner-a/repo-d#301")
+        changed.notes = ["user-a", "reviewed 2h ago"]
+        changed.since = RowLabel(text: "2 new commits", tone: .amber, tip: nil)
+        var closed = try kept("owner-a/repo-d#307", closure: .merged)
+        closed.review = RowLabel(text: "Merged", tone: .green, tip: nil)
+        closed.notes = ["a-rather-long-user-name", "3d ago"]
+        var asked = try mine("owner-a/repo-c#4", .proposals(proposals: 2, questions: 1))
+        asked.reviewers = [Reviewer(name: "user-b", tone: .green)]
+        asked.notes = ["Copilot: 2 more"]
+        for row in [draft, asked, changed, closed] {
+            let wide = size(row, model, width: 700)
+            #expect(wide.width == 700)
+            for width in [298, 198] as [CGFloat] {
+                let narrow = size(row, model, width: width)
+                #expect(narrow.width == width, "\(row.id) at \(width)")
+                #expect(narrow.height > wide.height, "\(row.id) at \(width)")
+            }
+        }
+    }
+
+    // At no width does a row change its height while its text does: For review while a review goes
+    // out, My PRs through the texts of the work that runs, and an age as it counts up.
+    @Test func aRowKeepsItsHeightWhileItsTextChanges() async throws {
+        let model = try Parts().model()
+        let states: [ClaudeState] = [.queued, .fixing(3), .fixingCI, .resolvingConflicts]
+        let working = try states.map { try mine("owner-a/repo-c#4", $0) }
+        let ages = try ["just now", "5m ago", "12m ago", "3h ago", "20d ago"].map { age in
+            var row = try toReview("owner-a/repo-a#1", .reviewing)
+            row.notes = ["user-a", "+12 \u{2212}3", age]
+            return row
+        }
+        let reviewed = try ["just now", "5m ago", "12m ago"].map { age in
+            var row = try kept("owner-a/repo-d#301")
+            row.notes = ["user-a", "reviewed \(age)"]
+            return row
+        }
+        var heights = Set<CGFloat>()
+        for rows in [working, ages, reviewed] {
+            for width in stride(from: 200.0, through: 480, by: 5) {
+                let sizes = Set(rows.map { size($0, model, width: width).height })
+                #expect(sizes.count == 1, "\(rows[0].id) at \(width)")
+                heights.formUnion(sizes)
+            }
+        }
+        // Both forms were in it.
+        #expect(heights.count == 2)
+    }
+
+    // The count of For review is red while a row flashes, and the count of My PRs while Claude
     // needs the user.
     @Test func theTabCountIsRedWhileARowFlashes() async throws {
         let p = Parts()
@@ -688,6 +752,30 @@ struct ReviewsPanelTests {
         #expect(p.feed.chats == ["bifrost-test-pr-4"])
     }
 
+    // Try again shows only where the same again can work. Elsewhere the ordinary way to start stays
+    // in the menu, and a review keeps a button while something can put it right.
+    @Test(arguments: NextStep.allCases)
+    func tryAgainShowsOnlyWhereItCanHelp(step: NextStep) throws {
+        let pr = try key("owner-a/repo-a#1")
+        var review = try toReview(pr.text, .failed("A reason."))
+        (review.reviewable, review.next) = (true, step)
+        var own = try mine(pr.text, .error("A reason."))
+        own.next = step
+        let (items, mineItems) = (
+            ReviewsMenu.items(review, hasSession: false),
+            ReviewsMenu.mineItems(own, hasSession: false)
+        )
+        let again = step.offersTryAgain
+        #expect(items == [.openOnGitHub, again ? .tryAgain : .review])
+        #expect(mineItems == [.openOnGitHub, again ? .tryAgain : .handleNow])
+        #expect(
+            ReviewsMenu.buttons(review)
+                == (again ? [.tryAgain] : step == .afterChange ? [.review] : []))
+        // Writes that wait look on GitHub first, so Try again stays the way to send them.
+        own.unsentUpdates = true
+        #expect(ReviewsMenu.mineItems(own, hasSession: false).contains(.tryAgain))
+    }
+
     // The items of a My PRs row, in the order of the Electron menu: Review while proposals or
     // questions wait; Handle now and Handle Copilot comments while their items wait and Claude
     // waits, needs the user or failed; Try again on a failed row; Don't send the rest while the
@@ -770,6 +858,40 @@ struct ReviewsPanelTests {
         #expect(p.feed.commands == [.resolveNow(conflicts)])
     }
 
+    // A resolved merge has its button on the row, and Push merge and Discard merge in the menu.
+    // Each is about the merge that the row shows. The question about pushing them by itself is only
+    // there beside one that waits.
+    @Test func aResolvedMergeIsPushedOrDiscardedFromItsRow() async throws {
+        let p = Parts()
+        let ready = try key("owner-a/repo-a#1")
+        let plain = try key("owner-a/repo-a#2")
+        let (one, two) = (
+            try #require(CommitID(String(repeating: "1", count: 40))),
+            try #require(CommitID(String(repeating: "2", count: 40)))
+        )
+        var row = try mine(ready.text, .mergeReady(nil))
+        row.merge = WaitingMerge(
+            commit: one, head: two, base: two, branch: "topic", target: "main", files: ["a.txt"])
+        p.feed.snapshot.mine = [try mine(plain.text, .waiting)]
+        p.feed.snapshot.asksAboutPushes = true
+        let model = try p.model()
+        model.tab = .mine
+        #expect(!model.asksAboutPushes)
+        p.feed.snapshot.mine.append(row)
+        #expect(model.asksAboutPushes)
+        #expect(model.menuItems(ready) == [.openOnGitHub, .pushMerge, .discardMerge])
+        #expect(ReviewsMenu.buttons(row) == [.pushMerge])
+        model.choose(.pushMerge, for: ready)
+        model.choose(.discardMerge, for: ready)
+        model.choose(.pushMerge, for: plain)
+        model.answerPushes(true)
+        #expect(
+            p.feed.commands == [
+                .pushMerge(ready, one, click: UserClick()), .discardMerge(ready, one),
+                .answerPushes(true),
+            ])
+    }
+
     // A fork row, a row with a round that runs and a row with a round that waits do not offer
     // Resolve now (their rows are not resolvable).
     @Test func resolveNowIsNotOfferedOnAForkOrWhileARoundRunsOrWaits() async throws {
@@ -844,8 +966,8 @@ struct ReviewsPanelTests {
     // A row whose work waits for the user (an own request that did not go, or changes that no
     // round made) has Handle now also with no item that waits, so a click clears the reason, and
     // Try again only while the writes of its own request wait. Don't send the rest drops those
-    // writes. Discard these changes shows only for files that Bifrost found in its copy: not on a
-    // row that waits with no files, and not on a row with a question.
+    // writes. Discard these changes shows only for files that Bifrost found in its copy, on a row
+    // with a question too, and not on a row that waits with no files.
     @Test func aRowThatWaitsForTheUserGetsHandleNowAndTryAgainForItsWrites() async throws {
         let p = Parts()
         let held = try key("owner-a/repo-a#1")
@@ -867,7 +989,7 @@ struct ReviewsPanelTests {
         #expect(model.menuItems(held) == [.openOnGitHub, .handleNow, .discardChanges])
         #expect(model.menuItems(writes) == [.openOnGitHub, .handleNow, .tryAgain, .dropUpdates])
         #expect(model.menuItems(noFiles) == [.openOnGitHub, .handleNow])
-        #expect(model.menuItems(asks) == [.openOnGitHub, .answerClaude])
+        #expect(model.menuItems(asks) == [.openOnGitHub, .answerClaude, .discardChanges])
         model.choose(.handleNow, for: held)
         model.choose(.tryAgain, for: writes)
         model.choose(.tryAgain, for: held)
@@ -919,7 +1041,7 @@ struct ReviewsPanelTests {
 
     // A row where proposals or questions wait has one Review button, which opens their panel as a
     // click on the row does. The menu item says Review too, but keeps its "answer-claude" ID so
-    // nothing saved under it changes. Review on a To review row is a different action that starts
+    // nothing saved under it changes. Review on a For review row is a different action that starts
     // a round, and both keep working side by side.
     @Test func aRowWithProposalsHasAReviewButton() throws {
         let p = Parts()
@@ -938,7 +1060,7 @@ struct ReviewsPanelTests {
         #expect(ReviewsMenu.buttons(asks) == [.answerClaude])
         #expect(ReviewsMenu.buttonLabel(.answerClaude, asks) == "Review")
         #expect(ReviewsMenuItem.answerClaude.rawValue == "answer-claude")
-        #expect(model.menuItems(pr) == [.openOnGitHub, .answerClaude])
+        #expect(model.menuItems(pr) == [.openOnGitHub, .answerClaude, .discardChanges])
         #expect(
             ReviewsMenu.rows([.answerClaude])
                 == [.item(MenuItemSpec(id: "answer-claude", label: "Review"))])
@@ -965,6 +1087,26 @@ struct ReviewsPanelTests {
             pr.text, .proposals(proposals: 3, questions: 0, reason: ProposalTexts.noWorkflowScope))
         scope.questions = 3
         #expect(!ReviewsMenu.mineItems(scope, hasSession: false).contains(.tryAgain))
+    }
+
+    // Changes wait in the copy of a PR that has a card too. The menu offers to discard them, and no
+    // Try again, as that round would stop on the same files. After a failed round it offers both,
+    // and with updates that wait only Try again.
+    @Test func aRowWithACardOffersDiscardForChangesInTheCopy() throws {
+        let pr = try key("owner-a/repo-a#1")
+        var row = try mine(
+            pr.text, .proposals(proposals: 1, questions: 0, reason: "The files are still there."))
+        (row.questions, row.unsavedFiles, row.copyWaits) = (1, 1, true)
+        #expect(
+            ReviewsMenu.mineItems(row, hasSession: true)
+                == [.openOnGitHub, .openSession, .answerClaude, .discardChanges])
+        row.copyWaits = false
+        #expect(
+            ReviewsMenu.mineItems(row, hasSession: false)
+                == [.openOnGitHub, .answerClaude, .tryAgain, .discardChanges])
+        (row.copyWaits, row.unsentUpdates) = (true, true)
+        let unsent = ReviewsMenu.mineItems(row, hasSession: false)
+        #expect(unsent.contains(.tryAgain) && !unsent.contains(.discardChanges))
     }
 
     // The safety net of a CI round acts as the one of a conflict round: the row has Open session
@@ -1001,6 +1143,7 @@ struct ReviewsPanelTests {
             head: try #require(CommitID(head)), base: "main", method: .squash,
             methods: [.merge, .squash])
         p.feed.snapshot.mine = [try mine(pr.text, .readyToMerge(offer))]
+        p.feed.snapshot.mine[0].checksNote = "1 of 2 checks."
         let github = FakeGitHub()
         let fresh = #"{"data":{"repository":{"squashMergeAllowed":true,"mergeCommitAllowed":true,"#
             + #""rebaseMergeAllowed":false,"pullRequest":{"id":"PR_1","state":"OPEN","#
@@ -1025,7 +1168,10 @@ struct ReviewsPanelTests {
         model.merge(pr, click: UserClick())
         #expect(model.merging == [pr] && !model.canMerge(pr))
         await model.mergeTask?.value
-        #expect(asked.values == [MergeTexts.confirm(.squash, pr: pr, base: "main")])
+        #expect(
+            asked.values
+                == [MergeTexts.confirm(.squash, pr: pr, base: "main", note: "1 of 2 checks.")])
+        p.feed.snapshot.mine[0].checksNote = nil
         #expect(asked.values.first?.title == "Squash and merge owner-a/repo-a#1 into main?")
         #expect(github.calls.isEmpty && model.merging.isEmpty)
         answers.record(true)
@@ -1115,7 +1261,7 @@ struct ReviewsPanelTests {
         let text = ConfirmText(
             title: "Discard the changes in 3 files?",
             body: "They aren't on GitHub, and you can't get them back: notes.txt, src/a.swift and "
-                + "src/b.swift. Files that git ignores in Bifrost's copy go too.",
+                + "src/b.swift. Files that git ignores stay.",
             confirm: "Discard")
         #expect(asked.values == [text])
         #expect(discarded.values.isEmpty && model.error == nil)
@@ -1142,13 +1288,13 @@ struct ReviewsPanelTests {
                 == ConfirmText(
                     title: "Discard the changes in 1 file?",
                     body: "They aren't on GitHub, and you can't get them back: a.txt. Files that "
-                        + "git ignores in Bifrost's copy go too.",
+                        + "git ignores stay.",
                     confirm: "Discard"))
         let seven = (1...7).map { "f\($0).txt" }
         #expect(
             ReviewsPanelModel.discardConfirm(seven).body
                 == "They aren't on GitHub, and you can't get them back: f1.txt, f2.txt, f3.txt, "
-                + "f4.txt, f5.txt and 2 more. Files that git ignores in Bifrost's copy go too.")
+                + "f4.txt, f5.txt and 2 more. Files that git ignores stay.")
     }
 
     // Approve shows as a button, and in the menu while CI doesn't run; while CI runs the button
@@ -1172,10 +1318,11 @@ struct ReviewsPanelTests {
         var plainRow = try toReview(plain.text, .reviewed)
         plainRow.reviewable = true
         p.feed.snapshot.toReview = [readyRow, waitsRow, draftRow, plainRow]
-        let drafts = Recorder<PRKey>()
-        p.panels.links.openDraft = { drafts.record($0) }
         let findings = Recorder<PRKey>()
-        p.panels.links.openFindings = { findings.record($0) }
+        p.panels.links.openReview = {
+            #expect($1 == .findings)
+            findings.record($0)
+        }
         let model = try p.model()
         #expect(ReviewsMenu.buttons(readyRow) == [.approve])
         #expect(model.menuItems(ready) == [.openOnGitHub, .approve, .review])
@@ -1184,7 +1331,8 @@ struct ReviewsPanelTests {
         #expect(ReviewsMenu.buttons(waitsRow) == [.approve])
         #expect(model.menuItems(waits) == [.openOnGitHub])
         #expect(!model.isEnabled(.approve, waitsRow))
-        #expect(model.tip(.approve, waitsRow) == "CI is still running. Approve when it has passed.")
+        #expect(model.tip(.approve, waitsRow) == "The checks are still running. Approve when "
+            + "they've passed.")
         // With no CI result, or one Bifrost can't read, the button is off too and says why.
         for (offer, refusal) in [
             (ApproveOffer.noChecks, ApproveRefusal.noChecks), (.checksUnread, .checksUnread),
@@ -1204,7 +1352,9 @@ struct ReviewsPanelTests {
         model.choose(.requestChanges, for: draft)
         model.choose(.comment, for: draft)
         model.choose(.approve, for: ready)
-        #expect(drafts.values == [draft] && findings.values.isEmpty)
+        await model.opening?.value
+        #expect(p.opener.calls == [.browse(draft.webURL.absoluteString)])
+        #expect(findings.values.isEmpty)
         draftRow.findingsPanel = true
         p.feed.snapshot.toReview = [readyRow, waitsRow, draftRow, plainRow]
         #expect(ReviewsMenu.buttons(draftRow) == [.requestChanges])
@@ -1213,48 +1363,35 @@ struct ReviewsPanelTests {
             model.tip(.requestChanges, draftRow)
                 == "Check the review, change it if you like, and send it.")
         model.choose(.requestChanges, for: draft)
-        #expect(findings.values == [draft] && drafts.values == [draft])
+        #expect(findings.values == [draft] && p.opener.calls.count == 1)
         #expect(model.approval == nil && p.feed.commands.isEmpty)
     }
 
-    // Approve on a row where Claude found something above a nit opens the Review panel on
-    // Claude's findings: no approval starts, nothing goes to GitHub and no error shows.
-    @Test func approveOnAFindingsRowOpensThePanelAndWritesNothing() async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+    // Approve on a row where Claude found something above a nit opens the review window at
+    // the findings: no approval starts, nothing goes to GitHub and no error shows.
+    @Test func approveOnAFindingsRowOpensTheReviewAndWritesNothing() async throws {
+        let f = try await ReviewRowFixture(.approve, draft: false)
         await f.setMark(.approve, draft: false, findings: [finding(.minor), finding(.nit)])
         f.answerFresh(pending: false)
         f.row.approveCheck = .findings
         f.row.findingsPanel = true
-        let findings = Recorder<PRKey>()
-        let drafts = Recorder<PRKey>()
-        f.links.openFindings = { findings.record($0) }
-        f.links.openDraft = { drafts.record($0) }
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         #expect(model.isEnabled(.approve, f.row))
         model.approve(f.pr, click: UserClick())
-        #expect(findings.values == [f.pr] && drafts.values.isEmpty)
-        #expect(model.approval == nil && model.error == nil)
+        #expect(f.reviews.values == [.init(pr: f.pr, place: .findings)])
+        #expect(model.approval == nil && model.error == nil && f.opener.calls.isEmpty)
         #expect(f.github.calls.isEmpty && model.progress(f.pr) == nil)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
 
     // The PR is for another branch than at the review, so its changes may be others. Saying yes to
-    // a warning isn't looking at them, so there's no dialog: nothing goes, from the row or from the
-    // panel, and the reason shows with the way to GitHub.
-    @Test(arguments: [false, true])
-    func anotherTargetStopsTheApproval(_ panel: Bool) async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+    // a warning isn't looking at them, so there's no dialog: nothing goes, and the reason shows
+    // with the way to GitHub.
+    @Test func anotherTargetStopsTheApproval() async throws {
+        let f = try await ReviewRowFixture(.approve, draft: false)
         f.target = "basket-v2"
-        if panel {
-            await f.setFindingsMark()
-            f.row.approveCheck = .findings
-            f.row.findingsPanel = true
-            f.draft.openFindings(f.pr)
-            f.draft.findings?.ticked = []
-        } else {
-            await f.setMark(.approve, draft: false)
-        }
+        await f.setMark(.approve, draft: false)
         f.answerFresh(pending: false)
         let approve = GitHubWrite.approveCommit(
             pr: try #require(NodeID("PR_node7")), commit: f.head, click: UserClick())
@@ -1266,28 +1403,19 @@ struct ReviewsPanelTests {
             return true
         }
         for _ in 1...2 {
-            if panel {
-                f.draft.approveFindings(click: UserClick())
-                await f.draft.task?.value
-                await f.draft.task?.value
-            } else {
-                model.approve(f.pr, click: UserClick())
-                await model.approval?.value
-                await model.approval?.value
-            }
+            model.approve(f.pr, click: UserClick())
+            await model.approval?.value
             #expect(asked.values.isEmpty && f.written.isEmpty)
-            let error = panel ? f.draft.error : model.error
-            #expect(error == ApproveRefusal.notWhole.message)
-            #expect(panel ? f.draft.errorLinks : model.errorPR == f.pr)
+            #expect(model.error == ApproveRefusal.notWhole.message && model.errorPR == f.pr)
         }
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
 
     // Approve on a row where Claude found only nits approves at once with no text: one plain
-    // approval, and no Review panel.
+    // approval, and no window.
     @Test func approveOnANitsOnlyRowApprovesAtOnce() async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+        let f = try await ReviewRowFixture(.approve, draft: false)
         await f.setMark(.approve, draft: false, findings: [finding(.nit), finding(.nit)])
         f.answerFresh(pending: false)
         f.row.findingsPanel = true
@@ -1295,43 +1423,56 @@ struct ReviewsPanelTests {
         let approve = GitHubWrite.approveCommit(
             pr: try #require(NodeID("PR_node7")), commit: f.head, click: UserClick())
         f.answer(approve, state: "APPROVED")
-        let findings = Recorder<PRKey>()
-        f.links.openFindings = { findings.record($0) }
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         model.approve(f.pr, click: UserClick())
         await model.approval?.value
         #expect(f.written == [approve] && model.error == nil)
-        #expect(findings.values.isEmpty && f.opened.values.isEmpty)
+        #expect(f.reviews.values.isEmpty && f.opened.values.isEmpty)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
 
-    // A nit the user ticked in the panel, or a summary they typed there, wouldn't go with a plain
-    // approval, so Approve on the row opens the panel and sends nothing.
+    // A nit the user ticked in an earlier Bifrost, or a summary they typed there, wouldn't go with
+    // a plain approval, so Approve on the row opens the review and sends nothing.
     @Test(arguments: [false, true])
-    func approveOnARowWithEditsOpensThePanel(_ typed: Bool) async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+    func approveOnARowWithEditsOpensTheReview(_ typed: Bool) async throws {
+        let f = try await ReviewRowFixture(.approve, draft: false)
         await f.setMark(.approve, draft: false, findings: [finding(.nit)])
         f.answerFresh(pending: false)
         f.row.findingsPanel = true
         f.row.nits = 1
-        f.draft.openFindings(f.pr)
-        if typed { f.draft.findings?.summary = "Nice." } else { f.draft.findings?.ticked = [0] }
-        let findings = Recorder<PRKey>()
-        f.links.openFindings = { findings.record($0) }
+        var run = try #require(f.store.files[f.pr].runs.last)
+        if typed { run.editedSummary = "Nice." } else { run.findings[0].state = .included }
+        f.store.files.type(f.pr) { $0.keep(run) }
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         model.approve(f.pr, click: UserClick())
         await model.approval?.value
-        #expect(findings.values == [f.pr] && model.error == nil && f.github.calls.isEmpty)
+        #expect(f.reviews.values == [.init(pr: f.pr, place: .findings)] && model.error == nil)
+        #expect(f.github.calls.isEmpty)
+        f.panels.releaseBody(for: .reviews)
+        await f.end()
+    }
+
+    // The same goes for what's in your draft, which it opens on.
+    @Test func approveOnARowWithADraftOpensTheDraft() async throws {
+        let f = try await ReviewRowFixture(.approve, draft: false)
+        await f.setMark(.approve, draft: false, findings: [])
+        f.answerFresh(pending: false)
+        f.store.files.type(f.pr) { $0.draft.summary = "Mine." }
+        let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
+        model.approve(f.pr, click: UserClick())
+        await model.approval?.value
+        #expect(f.reviews.values == [.init(pr: f.pr, place: .text)] && model.error == nil)
+        #expect(f.github.calls.isEmpty)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
 
     // See Claude's review is an item of the row menu, before Review, and not a button of the row. A
-    // row with Comment or Request changes has no such item, as that one opens the same form. It
-    // opens the Review panel on Claude's findings. While a review write of the PR runs, it is not
+    // row with Comment or Request changes has no such item, as that one opens the same place. It
+    // opens the review window at the findings. While a review write of the PR runs, it is not
     // in the menu.
-    @Test func seeClaudesReviewOpensThePanel() async throws {
+    @Test func viewTheAgentsReviewOpensItsFindings() async throws {
         var both = try toReview("owner-a/repo-a#3", .draftReady)
         both.draft = .comment
         both.findingsPanel = true
@@ -1341,21 +1482,20 @@ struct ReviewsPanelTests {
         both.draft = nil
         #expect(
             ReviewsMenu.items(both, hasSession: false) == [.openOnGitHub, .seeReview, .review])
-        let f = try await DraftPanelFixture(.approve, draft: false)
+        let f = try await ReviewRowFixture(.approve, draft: false)
         await f.setMark(.approve, draft: false, findings: [finding(.nit)])
         f.answerFresh(pending: false)
         f.row.findingsPanel = true
         f.row.nits = 1
         f.row.reviewable = true
-        let findings = Recorder<PRKey>()
-        f.links.openFindings = { findings.record($0) }
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         #expect(model.menuItems(f.pr) == [.openOnGitHub, .approve, .seeReview, .review])
         #expect(ReviewsMenu.buttons(f.row) == [.approve])
-        #expect(ReviewsMenuItem.seeReview.label == "See Claude's review")
+        #expect(ReviewsMenuItem.seeReview.label == "View the agent's review")
         #expect(ReviewsMenuItem.seeReview.rawValue == "see-review")
         model.choose(.seeReview, for: f.pr)
-        #expect(findings.values == [f.pr] && f.github.calls.isEmpty)
+        #expect(f.reviews.values == [.init(pr: f.pr, place: .findings)])
+        #expect(f.github.calls.isEmpty)
         // While the approval runs, the item leaves the menu, and a choice does nothing.
         let approve = GitHubWrite.approveCommit(
             pr: try #require(NodeID("PR_node7")), commit: f.head, click: UserClick())
@@ -1367,7 +1507,7 @@ struct ReviewsPanelTests {
         #expect(await gate.waitUntilHolding(1))
         #expect(model.menuItems(f.pr) == [.openOnGitHub, .review])
         model.choose(.seeReview, for: f.pr)
-        #expect(findings.values == [f.pr])
+        #expect(f.reviews.values.count == 1)
         gate.open()
         await model.approval?.value
         await f.endHold()
@@ -1376,18 +1516,16 @@ struct ReviewsPanelTests {
         await f.end()
     }
 
-    // What you typed can be read again on a row that offers no review, as after a push or once the
-    // PR is in Reviewed or Closed: See your text opens the panel on just that. A row that offers
-    // the review shows the text there, and with no text there's no item.
-    @Test func whatYouTypedCanBeReadWithNoReviewToShow() async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+    // What you wrote can be opened from a row that offers no review, as after a push or once the PR
+    // is in Reviewed or Closed, and a private note is enough for it. A row that offers the review
+    // has the text there, and with no text there's no item.
+    @Test func whatYouWroteCanBeOpenedWithNoReviewToShow() async throws {
+        let f = try await ReviewRowFixture(.approve, draft: false)
         await f.setFindingsMark()
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         f.row.approve = nil
         #expect(model.menuItems(f.pr) == [.openOnGitHub])
-        let flow = try #require(f.links.makeFindingsFlow())
-        try flow.open(f.pr)
-        flow.summary = "Two points."
+        f.store.files.type(f.pr) { $0.draft.summary = "Two points." }
         let offered = f.row
         f.row.findingsPanel = true
         #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeReview])
@@ -1401,78 +1539,68 @@ struct ReviewsPanelTests {
         }
         f.row = offered
         #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeText])
-        #expect(ReviewsMenuItem.seeText.label == "See your text")
+        #expect(ReviewsMenuItem.seeText.label == "View your text")
         model.choose(.seeText, for: f.pr)
-        #expect(f.opened.values.last == .reviewDraft && f.draft.pr == f.pr)
-        #expect(f.draft.earlier == ["Two points."] && !f.draft.showsForm)
-        #expect(f.draft.error == nil && f.github.calls.isEmpty)
-        f.draft.deleteEarlier()
-        #expect(f.draft.earlier.isEmpty && model.menuItems(f.pr) == [.openOnGitHub])
-        #expect(await f.store.files.save(f.pr) { $0.draft.summary = "Unsent." })
-        #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeText])
-        #expect(f.draft.draftTexts == ["Unsent."])
-        f.draft.deleteDraft()
+        #expect(f.reviews.values == [.init(pr: f.pr, place: .text)])
+        #expect(f.opened.values.isEmpty && f.github.calls.isEmpty)
+        f.store.files.type(f.pr) { $0.deleteOwnTexts() }
         #expect(model.menuItems(f.pr) == [.openOnGitHub])
-        // An open that fails shows it too.
-        flow.summary = "Again."
-        await f.store.update { $0.prs[f.pr]?.recommendation = nil }
-        f.draft.openFindings(f.pr)
-        #expect(f.draft.error != nil && f.draft.earlier == ["Again."])
+        f.store.files.type(f.pr) { $0.notes = [PrivateNote(anchor: nil, text: "Ask first.")] }
+        #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeText])
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
 
-    // Text for a PR that has no row any more has a line at the end of To review, which opens it to
-    // read, copy or delete. It goes with the text, and no other tab has it.
-    @Test func whatYouTypedOnAPRWithNoRowHasALineOfItsOwn() async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+    // Text for a PR that has no row any more has a line at the end of For review, which opens it to
+    // read, copy or delete, and private notes count too. It goes with the text, and no other tab
+    // has it.
+    @Test func whatYouWroteOnAPRWithNoRowHasALineOfItsOwn() async throws {
+        let f = try await ReviewRowFixture(.approve, draft: false)
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         let gone = try #require(PRKey(text: "Owner-A/Repo-A#8"))
         let empty = try #require(PRKey(text: "Owner-A/Repo-A#9"))
-        for pr in [f.pr, gone] {
+        let own = try #require(PRKey(text: "Owner-A/Repo-A#10"))
+        for pr in [f.pr, gone, own] {
             #expect(await f.store.files.save(pr) { $0.earlier = ["Two points."] })
         }
         #expect(await f.store.files.save(empty) { $0.goneSince = .now })
         // Before the first good poll nobody knows which PRs have a row.
         #expect(model.keptPRs.isEmpty)
-        let row = f.row
+        let (row, mine) = (f.row, try mine(own.text, .fixing(2)))
         f.links.snapshot = {
-            ReviewsSnapshot(phase: .on, toReview: [row], lastPoll: Date(timeIntervalSince1970: 0))
+            ReviewsSnapshot(
+                phase: .on, toReview: [row], mine: [mine],
+                lastPoll: Date(timeIntervalSince1970: 0))
         }
         #expect(model.keptPRs == [gone])
-        #expect(
-            ReviewsPanelModel.keptText(gone)
-                == "Unsent review of Owner-A/Repo-A#8, no longer listed")
+        #expect(model.keptText(gone) == "Unsent review of Owner-A/Repo-A#8, no longer listed")
         model.tab = .reviewed
         #expect(model.keptPRs.isEmpty)
         model.tab = .toReview
         model.openKept(gone)
-        #expect(f.opened.values.last == .reviewDraft && f.draft.pr == gone)
-        #expect(f.draft.earlier == ["Two points."] && f.github.calls.isEmpty)
-        f.draft.deleteEarlier()
+        #expect(f.reviews.values == [.init(pr: gone, place: .text)])
+        #expect(f.opened.values.isEmpty && f.github.calls.isEmpty)
+        f.store.files.type(gone) { $0.deleteOwnTexts() }
         #expect(model.keptPRs.isEmpty)
-        // A draft you never sent counts just as much, and it shows without a review below it.
-        #expect(await f.store.files.save(gone) { $0.draft.summary = "Unsent." })
-        #expect(model.keptPRs == [gone] && f.draft.draftTexts == ["Unsent."])
-        #expect(f.draft.earlier.isEmpty && f.draft.canDeleteDraft)
-        f.draft.deleteDraft()
-        #expect(model.keptPRs.isEmpty && f.draft.draftTexts.isEmpty && !f.draft.canDeleteDraft)
+        f.store.files.type(gone) { $0.notes = [PrivateNote(anchor: nil, text: "Ask first.")] }
+        #expect(model.keptPRs == [gone])
+        #expect(model.keptText(gone) == "Your notes on Owner-A/Repo-A#8, no longer listed")
+        f.store.files.type(gone) { $0.draft.summary = "Unsent." }
+        #expect(model.keptText(gone) == "Unsent review of Owner-A/Repo-A#8, no longer listed")
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
 
-    // Approve on a row with Claude's old Approve draft (from before the findings) opens that
-    // draft in the Review panel: no approval starts and nothing goes to GitHub.
-    @Test func approveOnAnOldApproveDraftOpensTheDraft() async throws {
-        let f = try await DraftPanelFixture(.approve)
+    // Approve on a row with Claude's old Approve draft (from before the findings) opens the PR on
+    // GitHub, where that draft is: no approval starts and nothing is written.
+    @Test func approveOnAnOldApproveDraftOpensGitHub() async throws {
+        let f = try await ReviewRowFixture(.approve)
         #expect(f.row.approveCheck == .draft && f.row.draft == nil)
-        let drafts = Recorder<PRKey>()
-        let findings = Recorder<PRKey>()
-        f.links.openDraft = { drafts.record($0) }
-        f.links.openFindings = { findings.record($0) }
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         model.approve(f.pr, click: UserClick())
-        #expect(drafts.values == [f.pr] && findings.values.isEmpty)
+        await model.opening?.value
+        #expect(f.opener.calls == [.browse(f.pr.webURL.absoluteString)])
+        #expect(f.reviews.values.isEmpty)
         #expect(model.approval == nil && model.error == nil && f.github.calls.isEmpty)
         f.panels.releaseBody(for: .reviews)
         await f.end()
@@ -1481,7 +1609,7 @@ struct ReviewsPanelTests {
     // An approval that CI stops shows the reason with a link to the pull request on GitHub. Another
     // reason has no link, and closing the line ends it.
     @Test func anApprovalThatCIStopsLinksToGitHub() async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+        let f = try await ReviewRowFixture(.approve, draft: false)
         await f.setMark(.approve, draft: false)
         f.answerFresh(ci: nil, pending: false)
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
@@ -1512,7 +1640,7 @@ struct ReviewsPanelTests {
         let model = try p.model()
         #expect(
             model.tip(.approve, try row(.findings, nits: 1))
-                == "Check Claude's findings before you approve.")
+                == "Check the agent's findings before you approve.")
         #expect(
             model.tip(.approve, try row(.draft))
                 == "Check your pending review on GitHub.")
@@ -1522,14 +1650,20 @@ struct ReviewsPanelTests {
         #expect(model.tip(.approve, try row(nil)) == "Approve this pull request on GitHub.")
         #expect(
             model.tip(.approve, try row(.findings, ci: true))
-                == "CI is still running. Approve when it has passed.")
+                == "The checks are still running. Approve when they've passed.")
+        // The note about the checks of an older target follows what a click does.
+        var noted = try row(nil)
+        noted.checksNote = "1 of 2 checks."
+        #expect(
+            model.tip(.approve, noted) == "Approve this pull request on GitHub. 1 of 2 checks.")
     }
 
     // While a review write of the PR may have gone and no read has settled it, the row's Approve
     // and draft buttons are off and those items leave the menu, so nothing goes twice. The tip
-    // of Approve says why. See Claude's review stays. Two reads that don't find it end the wait.
+    // of Approve says why. View the agent's review stays. Two reads that don't find it end the
+    // wait.
     @Test func theRowWaitsForThePollOfAnUnsureReview() async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+        let f = try await ReviewRowFixture(.approve, draft: false)
         f.answerFresh(pending: false)
         f.row.findingsPanel = true
         var draftRow = f.row
@@ -1555,13 +1689,11 @@ struct ReviewsPanelTests {
         await f.end()
     }
 
-    // When GitHub has a new review that may be the unsure one, only the user can end the wait. The
-    // row's buttons then act and open the Review panel, which has the click for it.
-    @Test func theRowLeadsToThePanelWhenOnlyTheUserCanTell() async throws {
-        let f = try await DraftPanelFixture(.approve, draft: false)
+    // When GitHub has a new review that may be the unsure one, only the user can tell. Approve then
+    // sends nothing, and says why with the way to GitHub.
+    @Test func approveLeadsToGitHubWhenOnlyTheUserCanTell() async throws {
+        let f = try await ReviewRowFixture(.approve, draft: false)
         f.row.findingsPanel = true
-        let findings = Recorder<PRKey>()
-        f.links.openFindings = { findings.record($0) }
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         try await f.unsureReview()
         let other = OwnReview(
@@ -1571,7 +1703,9 @@ struct ReviewsPanelTests {
         #expect(model.isEnabled(.approve, f.row))
         #expect(model.tip(.approve, f.row) == ApproveRefusal.unclear.message)
         model.approve(f.pr, click: UserClick())
-        #expect(findings.values == [f.pr] && model.approval == nil && f.written.isEmpty)
+        await model.approval?.value
+        #expect(model.error == ApproveRefusal.unclear.message && model.errorPR == f.pr)
+        #expect(f.written.isEmpty && f.reviews.values.isEmpty)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
@@ -1629,12 +1763,22 @@ struct ReviewsPanelTests {
         #expect(model.menuItems(try key("owner-a/repo-a#9")) == nil)
         #expect(
             ReviewsMenuItem.allCases.map(\.label) == [
-                "Open on GitHub", "Open session", "Approve", "Comment", "Request changes",
-                "See Claude's review", "See your text", "Review", "Try again", "Remove",
-                "Cancel review", "Stop session", "Pause", "End pause now", "Review",
+                "Open on GitHub", "Show in the Event log", "Open session", "Approve", "Comment",
+                "Request changes", "View the agent's review", "View your text", "Review",
+                "Try again", "Remove",
+                "Cancel review", "Stop session", "Snooze", "Unsnooze", "Review",
                 "Handle now", "Handle Copilot comments",
-                "Resolve now", "Cancel", "Don't send the rest", "Discard these changes", "Clear",
+                "Resolve now", "Push merge", "Discard merge", "Cancel", "Don't send the rest",
+                "Discard these changes", "Clear",
             ])
+        // A row offers the log only while something about its PR is wrong.
+        var shown: [PRKey] = []
+        model.links.hasProblem = { $0 == new }
+        model.links.showInLog = { shown.append($0) }
+        #expect(model.menuItems(new) == [.openOnGitHub, .showInLog, .pause])
+        for pr in [new, waiting] { model.choose(.showInLog, for: pr) }
+        #expect(shown == [new])
+        model.links.hasProblem = { _ in false }
         model.choose(.pause, for: new)
         model.choose(.endPause, for: paused)
         model.choose(.remove, for: approved)
@@ -1652,7 +1796,7 @@ struct ReviewsPanelTests {
         model.showMenu(new, at: NSPoint(x: 20, y: 300), in: window)
         #expect(p.menu.isOpen)
         let labels = p.menu.panels.first?.list.state.rows.map(\.spec?.label)
-        #expect(labels == ["Open on GitHub", "Pause"])
+        #expect(labels == ["Open on GitHub", "Snooze"])
         p.feed.snapshot.toReview.removeAll { $0.id == new }
         #expect(await waitUntil { !p.menu.isOpen })
     }
@@ -1892,7 +2036,7 @@ struct ReviewsPanelTests {
         #expect(model.body == .off && !model.showsTabs)
         #expect(
             ReviewsPanelModel.offText
-                == "Reviews is off. Turn on Watch GitHub in Settings to see your pull requests.")
+                == "Watch GitHub is off. Turn it on in Settings to see your pull requests.")
         model.openSettings()
         #expect(p.feed.settingsOpens == 1)
         p.feed.snapshot = ReviewsSnapshot(phase: .starting)
@@ -1921,6 +2065,60 @@ struct ReviewsPanelTests {
         #expect(p.feed.commands == [.refresh])
     }
 
+    // GitHub answers with an error and leaves out a PR. The line stays until a whole answer, and a
+    // failed poll has its own.
+    @Test func aPartialAnswerSaysSoInThePanel() async throws {
+        let p = Parts()
+        let model = try p.model()
+        p.feed.snapshot.mine = [try mine("owner-a/repo-a#7", .waiting)]
+        #expect(model.gapLine == nil)
+        p.feed.snapshot.mine = []
+        p.feed.snapshot.gaps = PollAnswer(viewer: "user-v", errors: ["Something went wrong"]).gaps
+        for tab in ReviewsPanelModel.tabs {
+            model.tab = tab
+            #expect(model.gapLine == "Some pull requests couldn't be read.")
+        }
+        p.feed.snapshot.problem = .timedOut
+        #expect(model.gapLine == nil && model.ghLine == GitHubError.timedOut.message)
+        p.feed.snapshot.problem = nil
+        p.feed.snapshot.gaps = PollAnswer(viewer: "user-v").gaps
+        #expect(model.gapLine == nil && model.ghLine == nil)
+    }
+
+    // GitHub has more than 50 PRs of yours. Only the tab with that list says so.
+    @Test func aCutListSaysSo() async throws {
+        let p = Parts()
+        let model = try p.model()
+        p.feed.snapshot.gaps = PollAnswer.Gaps(mine: 50)
+        #expect(model.gapLine == nil)
+        model.tab = .mine
+        #expect(model.gapLine == "Showing only 50 of your pull requests.")
+        p.feed.snapshot.gaps = PollAnswer.Gaps(toReview: 50)
+        #expect(model.gapLine == nil)
+        model.tab = .toReview
+        #expect(model.gapLine == "Showing only 50 of the review requests.")
+    }
+
+    // A failed poll keeps the cross of the last good one, dimmed, and its tip says from when and
+    // for which commit it is.
+    @Test func anOldAnswerDimsItsMarks() async throws {
+        let p = Parts()
+        let model = try p.model()
+        var row = try mine("owner-a/repo-a#7", .waiting)
+        row.tag = RowLabel(text: "\u{2715}", tone: .red, tip: "2 checks failed")
+        row.head = "4f2a91c"
+        p.feed.snapshot.mine = [row]
+        #expect(!model.marksAreOld && model.markTip(row) == "2 checks failed")
+        p.feed.snapshot.problem = .timedOut
+        #expect(model.marksAreOld)
+        #expect(
+            model.markTip(row)
+                == "2 checks failed. That was at 12:00 for commit 4f2a91c, and Bifrost couldn't "
+                + "refresh since.")
+        p.feed.snapshot.problem = nil
+        #expect(!model.marksAreOld && model.markTip(row) == "2 checks failed")
+    }
+
     // The hint of the automatic comment handling shows on My PRs until the consent, with Open
     // Settings.
     @Test func theHintShowsOnMyPRsUntilTheConsent() async throws {
@@ -1932,7 +2130,7 @@ struct ReviewsPanelTests {
         #expect(model.body == .empty && model.showsHint)
         #expect(
             ReviewsPanelModel.autoFixHint
-                == "Want Claude to fix and answer new review comments for you? Turn on Handle "
+                == "Want the agent to fix and answer new review comments for you? Turn on Handle "
                 + "comments on my PRs automatically in Settings.")
         p.feed.snapshot.needsConsent = false
         #expect(!model.showsHint)

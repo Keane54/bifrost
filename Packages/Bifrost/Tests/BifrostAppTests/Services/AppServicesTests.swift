@@ -245,7 +245,7 @@ struct AppServicesTests {
             let registry = try #require(services.registry)
             await waitUntil { services.sessions.rows.count == 2 }
             try fake.setAgents([FakeClaude.alpha, FakeClaude.beta, FakeClaude.gamma])
-            await waitUntil { registry.sleeps == 4 && clock.sleeperCount == 4 }
+            await waitUntil { registry.sleeps == 4 && services.sleepersOfTheRegistry(clock) == 4 }
             clock.advance(by: registry.activeInterval)
             await waitUntil { services.sessions.rows.count == 3 }
             #expect(services.sessions.rows.contains { $0.sessionId == FakeClaude.gamma.sessionId })
@@ -395,6 +395,22 @@ struct AppServicesTests {
         }
     }
 
+    // A login shell that gives nothing: Bifrost still finds claude on its own PATH, and the Event
+    // log says that the shell is what went wrong.
+    @Test func aBrokenLoginShellIsNamedInTheEventLog() async throws {
+        try await withScope { scope in
+            var environment = scope.fake.environment
+            environment["SHELL"] = "/nonexistent-bifrost-test/shell"
+            let (services, _) = try scope.services(testHome: false, environment: environment)
+            await services.start()
+            #expect(services.registry != nil)
+            #expect(
+                await waitUntil {
+                    services.eventLog.entries.contains { $0.record?.task == LoginShell.logTask }
+                })
+        }
+    }
+
     // A stop while the login shells run. The shells end after the stop, and nothing more starts.
     @Test func aStopDuringTheClaudeLookupStartsNothing() async throws {
         try await withScope { scope in
@@ -507,12 +523,12 @@ struct AppServicesTests {
             // lists count here.
             let lists = { fake.runs().filter { $0.hasPrefix("agents") } }
             await waitUntil { lists() == ["agents --json", "agents --json --all"] }
-            await waitUntil { registry.sleeps == 4 && clock.sleeperCount == 4 }
+            await waitUntil { registry.sleeps == 4 && services.sleepersOfTheRegistry(clock) == 4 }
             try fake.setAgents([FakeClaude.alpha, FakeClaude.beta, FakeClaude.gamma])
             // 5 s is less than the 15 s of a hidden window and the 10 s of the branch loop.
             clock.advance(by: .seconds(5))
             // The tick loop woke and sleeps again. No other loop was due.
-            await waitUntil { clock.sleeperCount == 4 }
+            await waitUntil { services.sleepersOfTheRegistry(clock) == 4 }
             #expect(lists().count == 2)
             #expect(services.sessions.rows.count == 2)
             services.setWindowVisible(true)
@@ -549,9 +565,78 @@ struct AppServicesTests {
             #expect(lists.values.filter { $0.loaded }.allSatisfy { $0.ptys })
             try fake.setAgents([FakeClaude.alpha])
             let registry = try #require(services.registry)
-            await waitUntil { registry.sleeps == 4 && clock.sleeperCount == 4 }
+            await waitUntil { registry.sleeps == 4 && services.sleepersOfTheRegistry(clock) == 4 }
             clock.advance(by: registry.activeInterval)
             await waitUntil { lists.values.last?.ids == [FakeClaude.alpha.sessionId] }
+        }
+    }
+
+    // Bifrost Inside starts Reviews by itself, with no claude on the PATH, and nothing that could
+    // run an agent. A command it can't run leaves a line in its Event log.
+    @Test func insideStartsReviewsAndNothingElse() async throws {
+        try await withScope { scope in
+            let identity = try #require(
+                AppIdentity(bundleID: "com.example.app.inside.native-dev"))
+            let home = scope.fake.home
+            let folders = DataFolders(identity: identity, home: home)
+            try folders.create()
+            let base = FakeRunner(ExecResult(.exited(1)))
+            let services = AppServices(
+                plan: StartPlan(
+                    identity: identity, home: home, realHome: scope.fake.realHome, testHome: true,
+                    folders: folders),
+                home: home, environment: ["PATH": "/nonexistent-bifrost-test"], runner: base,
+                processes: scope.processes,
+                speechEngine: { _ in FakeSpeechEngine() }, notifier: FakeNotifier())
+            defer { services.stop() }
+            await services.start()
+            let parts = try #require(services.reviews)
+            #expect(await waitUntil { parts.watcher != nil && !base.commands.isEmpty })
+            #expect(services.settings?.settings.reviewsWatch == true)
+            #expect(services.registry == nil && services.ptys == nil && services.actions == nil)
+            #expect(services.liveControl == nil && services.skillsControl == nil)
+            #expect(parts.rounds == nil && parts.setup == nil && parts.reader != nil)
+            #expect(base.commands.allSatisfy { $0.executable == "gh" })
+            let git = RepoGit(
+                path: "git", environment: [:],
+                layout: ReviewsLayout(folder: services.sharedState.reviewsFolder),
+                runner: services.runner)
+            let push = GitPush(
+                commit: try #require(CommitID(String(repeating: "a", count: 40))),
+                branch: try #require(BranchName("main")))
+            let repo = try #require(RepoName("Owner-A/Repo-A"))
+            #expect(await !git.run(.push(push), in: .clone(repo)).succeeded)
+            let text = "\(ReadOnlyRunner.refusal) It didn't run git."
+            #expect(
+                await waitUntil { services.eventLog.entries.contains { $0.record?.text == text } })
+        }
+    }
+
+    // What a poll tells the health log is in the Event log as well: twice failed is one row, and
+    // the next good one closes it. A refresh of GitHub has a record of its own.
+    @Test func aFailedPollIsInTheEventLogUntilItWorks() async throws {
+        try await withScope { scope in
+            let clock = ManualClock()
+            let (services, _) = try scope.services(clock: clock)
+            await services.start()
+            @MainActor func row() -> LogEntry? {
+                services.eventLog.entries.first { $0.record?.task.doing == "Reading your usage" }
+            }
+            services.health.record(.poll(.reviews, .failed))
+            for _ in 1...2 { services.health.record(.poll(.accountUsage, .failed)) }
+            #expect(
+                await waitUntil {
+                    clock.advance(by: EventBatcher.gap)
+                    return row()?.run?.count == 2
+                })
+            #expect(row()?.severity == .warning)
+            services.health.record(.poll(.accountUsage, .ok))
+            #expect(
+                await waitUntil {
+                    clock.advance(by: EventBatcher.gap)
+                    return row()?.run?.worked != nil
+                })
+            #expect(!services.eventLog.entries.contains { $0.source == .github })
         }
     }
 
@@ -853,17 +938,16 @@ struct AppServicesTests {
             #expect(services.prLookup != nil)
             await waitUntil { services.liveServer?.state == LiveServerState(listening: true) }
             await waitUntil { services.sessions.rows.count == 2 }
-            #expect(services.eventLog.entries.isEmpty)
+            let start = try await services.endTheStartOfTheLog(clock)
             let alpha = FakeClaude.alpha.sessionId
             let answer = Task { try await post(socket, liveLine(alpha)) }
             let server = try #require(services.liveServer)
             await waitUntil { server.batchCount == 1 }
             clock.advance(by: .milliseconds(50))
             #expect(try await answer.value.hasPrefix("HTTP/1.1 204 "))
-            await waitUntil { !services.eventLog.entries.isEmpty }
-            let entries = services.eventLog.entries
+            await waitUntil { services.eventLog.entries.count > start }
             #expect(
-                entries.map(\.kind)
+                services.eventLog.entries.dropFirst(start).map(\.kind)
                     == [.event(sessionId: alpha, name: .userPromptSubmit, tool: nil)])
         }
     }
@@ -886,19 +970,21 @@ struct AppServicesTests {
             await waitUntil { notifier.shown.count == 1 }
             let note = try #require(notifier.shown.first)
             #expect(note.source == .usageLimit)
+            let start = try await services.endTheStartOfTheLog(clock)
             #expect(note.title.contains("5-hour") && note.title.hasSuffix(" at 92%"))
             notifier.click(0)
             #expect(clicks == 1)
             notifier.refuse(0)
             notifier.refuse(0)
             services.notificationRefused()
-            await waitUntil { !services.eventLog.entries.isEmpty }
+            await waitUntil { services.eventLog.entries.count > start }
             // The gap of the batcher ends, so a second line would be in the entries now.
             let gap = services.eventLog.batchTimer
             clock.advance(by: EventBatcher.gap)
             await gap?.value
             #expect(
-                services.eventLog.entries.map(\.kind) == [.notice(EventLog.notificationRefused)])
+                services.eventLog.entries.dropFirst(start).map(\.record)
+                    == [EventLog.notificationRefused])
         }
     }
 
@@ -930,9 +1016,14 @@ struct AppServicesTests {
             notifier.click(0)
             #expect(window.clicks == 1)
             notifier.refuse(0)
-            await waitUntil { !services.eventLog.entries.isEmpty }
-            #expect(
-                services.eventLog.entries.map(\.kind) == [.notice(EventLog.notificationRefused)])
+            // The first poll fails here, as there's no gh, and its record can come before this one
+            // and hold it back until the gap ends.
+            let refused = EventLog.notificationRefused
+            await waitUntil {
+                clock.advance(by: EventBatcher.gap)
+                return services.eventLog.entries.contains { $0.record == refused }
+            }
+            #expect(services.eventLog.entries.count { $0.record == refused } == 1)
             await services.reviews?.closeForQuit().value
         }
     }
@@ -976,6 +1067,35 @@ struct AppServicesTests {
             #expect(poller.lastResult == nil)
             #expect(poller.timerTask == nil)
         }
+    }
+}
+
+extension AppServices {
+    // The log waits on the same clock while it has a batch to show, for example about the list of
+    // plugins that the fake doesn't have.
+    fileprivate func sleepersOfTheRegistry(_ clock: ManualClock) -> Int {
+        clock.sleeperCount - (eventLog.batchTimer == nil ? 0 : 1)
+    }
+
+    // The start always writes two records, as the fake has no list of plugins for Live details or
+    // for the skills. Wait for both and let their gaps end, so what comes next shows at once.
+    // Gives how many entries there are.
+    fileprivate func endTheStartOfTheLog(_ clock: ManualClock) async throws -> Int {
+        let registry = try #require(registry)
+        var hasBoth = false
+        while !hasBoth {
+            // One gap runs at a time, and the second record starts one of its own.
+            try #require(
+                await waitUntil {
+                    eventLog.batchTimer != nil && registry.sleeps >= 4
+                        && clock.sleeperCount == registry.sleeps + 1
+                })
+            hasBoth = eventLog.entries.count == 2
+            let gap = eventLog.batchTimer
+            clock.advance(by: EventBatcher.gap)
+            await gap?.value
+        }
+        return eventLog.entries.count
     }
 }
 

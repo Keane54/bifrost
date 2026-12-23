@@ -41,12 +41,33 @@ package struct ReviewOutcome: Sendable, Equatable {
 // hold no text of the file.
 package struct ResultRefusal: Error, Sendable, Equatable {
     package var field: String
+    // True when the session isn't asked to correct the file (PRSessions.correct).
+    package var isFinal: Bool
 
-    package init(_ field: String) {
+    package init(_ field: String, isFinal: Bool = false) {
         self.field = field
+        self.isFinal = isFinal
     }
 
     package var message: String { field }
+
+    // The refusal of the bytes of a request or CI result. When the agent says that the checks of
+    // its fix failed, it's final whatever rule the file broke: asked to write the file again, the
+    // agent could change that one word, and the fix would go.
+    func of(_ data: Data) -> ResultRefusal {
+        guard let fields = (try? JSONDecoder().decode(JSONValue.self, from: data))?.object,
+            fields["checks"]?.string == ChecksState.failed.rawValue,
+            fields["outcome"]?.string == "fix" || fields["commit"].map({ $0 != .null }) == true
+        else { return self }
+        return ResultRefusal(field, isFinal: true)
+    }
+}
+
+extension Result where Failure == ResultRefusal {
+    // Why the check refused the result, or nil.
+    var refusal: ResultRefusal? {
+        if case .failure(let refusal) = self { refusal } else { nil }
+    }
 }
 
 package enum ReviewResult {

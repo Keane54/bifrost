@@ -77,7 +77,7 @@
 # a printable key shows, Ctrl+U clears the line and Return starts the stream again. The stream
 # runs in /bin/zsh -f, which reads no file of the user. The SIGHUP of a close stops it.
 #
-# A run with no arguments is the trust terminal of Reviews (see the branch below the checks of
+# A run with only --settings is the trust terminal of Reviews (see the branch below the checks of
 # the home).
 #
 # "--version" prints "2.1.318 (Claude Code)", or the text of the file fake-version in the test
@@ -91,6 +91,9 @@
 # - With the format json (the run of the drafts), the fake prints the file fake-daily-result.json
 #   of the test home: the JSON output of the run. When the file fake-daily-hang is in the test
 #   home, the fake first writes its pid to fake-daily-pid and waits in the same way.
+# - With stream-json and --allowedTools (a job that writes a ticket), the fake prints the same file
+#   fake-daily-result.json, here one line for each step, and waits with fake-daily-hang as well.
+# With the file fake-daily-exit in the test home, both end with the code in it.
 # Each print run adds one line to claude-print-env.log in the test home: its format and the value
 # of CLAUDE_CODE_DISABLE_FILE_MENTIONS, or "unset".
 # With no such file, the fake exits 1. A print run must have --no-session-persistence, because
@@ -160,11 +163,11 @@ agents="$home/fake-agents.json"
 $*
 CALL
 
-# A run with no arguments: the trust terminal of Reviews. The fake prints the one line
+# A run with only --settings: the trust terminal of Reviews. The fake prints the one line
 # "FAKE TRUST", adds its real current folder to trust.log in the test home, and then adds each
 # byte of its input to trust-input.log at once, with no echo, until its input closes. The SIGHUP
 # of a close stops it.
-if [ "$#" -eq 0 ]; then
+if [ "$#" -eq 2 ] && [ "$1" = --settings ]; then
     stty raw -echo opost onlcr
     echo 'FAKE TRUST'
     pwd -P >>"$home/trust.log"
@@ -211,16 +214,18 @@ wait_for_stop() {
 
 if [ "${1:-}" = -p ] && [ "${2:-}" = --output-format ]; then
     no_session=false
+    has_tools=false
     for arg in "$@"; do
         [ "$arg" = --no-session-persistence ] && no_session=true
+        [ "$arg" = --allowedTools ] && has_tools=true
     done
     if [ "$no_session" = false ]; then
         echo 'fake claude: a print run with no --no-session-persistence' >&2
         exit 1
     fi
     echo "${3:-} ${CLAUDE_CODE_DISABLE_FILE_MENTIONS:-unset}" >>"$home/claude-print-env.log"
-    case "${3:-}" in
-        stream-json)
+    case "$has_tools ${3:-}" in
+        'false stream-json')
             if [ ! -f "$home/fake-mcp-init.json" ]; then
                 echo 'fake claude: no fake-mcp-init.json' >&2
                 exit 1
@@ -229,7 +234,7 @@ if [ "${1:-}" = -p ] && [ "${2:-}" = --output-format ]; then
             wait_for_stop
             exit 1
             ;;
-        json)
+        *' json' | 'true stream-json')
             if [ -f "$home/fake-daily-hang" ]; then
                 echo "$$" >"$home/fake-daily-pid"
                 wait_for_stop
@@ -240,6 +245,7 @@ if [ "${1:-}" = -p ] && [ "${2:-}" = --output-format ]; then
                 exit 1
             fi
             cat "$home/fake-daily-result.json"
+            [ -f "$home/fake-daily-exit" ] && exit "$(cat "$home/fake-daily-exit")"
             exit 0
             ;;
     esac

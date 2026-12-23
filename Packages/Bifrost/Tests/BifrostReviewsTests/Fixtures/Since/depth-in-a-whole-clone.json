@@ -1,0 +1,20 @@
+{
+  "name": "depth-in-a-whole-clone",
+  "what": "Not a comparison. In a whole clone, fetching one commit with --depth=1 cuts its parents off for every branch. merge-base then names an older commit and reports no error. So the two-commit copy is a folder of its own.",
+  "depth": {
+    "head": "head",
+    "tip": "main",
+    "fetch": "work",
+    "mergeBase": "main-2",
+    "afterDepth": "start"
+  },
+  "commits": {
+    "head": "a19392757f0f7c4184b22ca55c4662de1937a67f",
+    "main": "1530a7d7584f184672b67c3b0df375acb2eccbbc",
+    "main-1": "c8121ad1ca7ca7e4d681ede1caa2fa930d48c271",
+    "main-2": "a7a1ddbe0304a66ab2e5270e59183b68a37b77a9",
+    "side": "55a04871445e208278f82eace70905a6c48d9671",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955",
+    "work": "93a8f5711d2a1bbf0971c1e1c7fd1494c55d92b0"
+  }
+}

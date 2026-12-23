@@ -15,6 +15,8 @@ import Testing
 final class RunHome {
     let folder: TemporaryFolder
     let layout: DailyLayout
+    // Where the writer runs, which is outside the Daily update folder.
+    var writerFolder: URL { folder.url.appending(path: "temporary/bifrost-daily-update/a") }
     let skills: URL
     let claude: ClaudeRunner
     let gh: FakeRunner
@@ -42,15 +44,34 @@ final class RunHome {
         folder.remove()
     }
 
-    // The runner of the drafts, with the gh fake in the runs folder.
-    func runner() -> DailyRunner {
+    // The rules of the skill that go to the agent.
+    func writeRules() throws {
+        let place = skills.appending(path: "skills/bifrost-daily-update")
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        for name in [DraftWriter.rulesFile, DraftWriter.styleFile] {
+            try Data("The rules of \(name).\n".utf8).write(to: place.appending(path: name))
+        }
+    }
+
+    // The runner of the drafts, with the gh fake in the runs folder. agent answers in place of the
+    // fake claude.
+    func runner(agent: (any CommandRunner)? = nil) -> DailyRunner {
         let ghCommand = GHCommand(
             path: "gh", environment: claude.environment, folder: layout.runsFolder, runner: gh)
         return DailyRunner(
-            claude: claude, gh: ghCommand, layout: layout, skills: skills,
+            claude: agent.map {
+                ClaudeRunner(path: "/fake/claude", baseEnvironment: [:], runner: $0)
+            } ?? claude, gh: ghCommand,
+            git: WorkGit(
+                path: testGit, environment: ThrowawayRepo.environment, skipRoots: SkipRoots([]),
+                runner: ProcessRunner()),
+            layout: layout, writerFolder: writerFolder, skills: skills,
             report: { [weak self] in self?.events.append($0) }, clock: clock,
             calendar: calendar())
     }
+
+    // What a part of a run reports.
+    func record(_ event: DailyRunEvent) { events.append(event) }
 
     // The runner of the ticket jobs.
     func ticketRunner() -> TicketJobRunner {
@@ -89,8 +110,14 @@ final class RunHome {
     }
 
     // The calls of the run of the drafts, and of the ticket jobs. A prompt with a line break goes
-    // on over the next lines of the log.
-    var runCalls: [String] { calls.filter { $0.hasPrefix("-p --output-format json ") } }
+    // on over the next lines of the log. Only the probe prints its steps with no tool allowed.
+    var runCalls: [String] {
+        calls.filter { call in
+            call.hasPrefix("-p --output-format json ")
+                || (call.hasPrefix("-p --output-format stream-json ")
+                    && call.contains(" --allowedTools "))
+        }
+    }
 
     // The pid of the fake run that waits, once it wrote it.
     var hangingPid: pid_t? {

@@ -2,8 +2,8 @@
 // that never takes the focus: the picked session's state dot, its name over its project and model,
 // its context bar and percent, Open in terminal and Hand over as text buttons, the More actions
 // button and, at the far right, the right column's toggle, whose chevron turns round while the
-// column is folded. It sits on a faint fill with an edge line under it, and nothing here is
-// focusable.
+// column is folded, with an amber dot while the Usage HUD in it has one. It sits on a faint fill
+// with an edge line under it, and nothing here is focusable.
 import AppKit
 import BifrostLook
 import BifrostSessions
@@ -126,19 +126,28 @@ package struct FixedChatHeader: View {
     }
 
     private func foldToggle(_ style: PanelStyle) -> some View {
-        Button {
+        let dot = model.usageDot
+        return Button {
             model.toggleRight()
         } label: {
             ButtonIcon(icon: .chevronRight, size: style.points(14))
                 .rotationEffect(.degrees(model.rightShows ? 0 : 180))
                 .frame(width: style.points(24), height: style.points(24))
+                .overlay(alignment: .topTrailing) {
+                    if let dot {
+                        Rectangle().fill(dot.colour.color)
+                            .frame(width: style.points(6), height: style.points(6))
+                            .accessibilityHidden(true)
+                    }
+                }
         }
         .buttonStyle(IconButtonStyle(style: style, fills: true))
         .frame(width: style.points(24), height: style.points(24))
         .focusable(false)
         .focusEffectDisabled()
         .background(TipAnchor(text: model.foldTip, side: .top))
-        .accessibilityLabel(model.foldTip)
+        .accessibilityLabel(model.foldLabel)
+        .accessibilityHint(dot?.text ?? "")
     }
 }
 

@@ -97,6 +97,12 @@ package struct Question: Sendable, Equatable, StoredValue {
     // sending when its outbox dropped). The next Apply looks on GitHub for it from then on before
     // it posts anything. File: sentFrom, only when there's one.
     package var sentFrom: Date?
+    // What the outgoing check found in the proposal, so Apply all leaves it out. File: mayHold,
+    // only when it found something.
+    package var mayHold: OutgoingCheck.Hit?
+    // What the agent reported of its checks, only for a change. nil is unknown, and so is
+    // the form that development builds of 2.0 wrote. File: checks.
+    package var checks: ChecksState?
     // What happened to the conversation on GitHub since, or nil while it's as it was. File:
     // thread, only when there's one.
     package var thread: ThreadMark?
@@ -170,6 +176,11 @@ package struct Question: Sendable, Equatable, StoredValue {
         body = object.read("body", &dropped) { $0.string.flatMap(Self.limited(Self.maxQuote)) }
         url = object.read("url", &dropped) { $0.string.flatMap(Self.commentURL) }
         kind = object.read("kind", &dropped) { $0.string.flatMap(Kind.init(rawValue:)) }
+        // A mark Bifrost can't read still says that something was found.
+        if let mark = object["mayHold"] {
+            mayHold = mark.string.flatMap(OutgoingCheck.Hit.init(rawValue:)) ?? .unread
+        }
+        checks = object["checks"]?.string.flatMap(ChecksState.init(rawValue:))
         thread = object.read("thread", &dropped) { $0.string.flatMap(ThreadMark.init(rawValue:)) }
     }
 
@@ -186,6 +197,8 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let body { fields["body"] = .string(body) }
         if let url { fields["url"] = .string(url.absoluteString) }
         if let kind { fields["kind"] = .string(kind.rawValue) }
+        if let mayHold { fields["mayHold"] = .string(mayHold.rawValue) }
+        if let checks { fields["checks"] = .string(checks.rawValue) }
         return .object(fields)
     }
 
@@ -234,8 +247,10 @@ package enum PlannedWrite: Sendable, Equatable {
     case resolve(item: NodeID)
     // The answer to a top-level comment, with the quote of the request.
     case comment(item: NodeID, quote: String, text: String?, by: CommitID?, comment: NodeID?)
-    // The new review requests. nil logins: the send finds the reviewers.
-    case rerequest(logins: [String]?)
+    // The new review requests. logins: who the last try asked, or nil before one. confirmed: the
+    // people the user said yes to by name, so nobody else is ever asked (RoundWrites.rerequest).
+    // nil: no names were shown, as in a round, and the rules alone choose.
+    case rerequest(logins: [String]?, confirmed: [String]? = nil)
 
     // The kind of a write in the file. The raw values are the names of the cases. The writes that
     // are not about one item have the name of their kind as their ID (OutboxRules).
@@ -273,6 +288,7 @@ package struct OutboxPost: Sendable, Equatable {
             let by = optional(fields["by"], \.commitID),
             let comment = optional(fields["commentId"], \.nodeID),
             let logins = optional(fields["logins"], names),
+            let confirmed = optional(fields["confirmed"], names),
             let signed = optional(fields["signed"], \.flag)
         else { return nil }
         let item = fields["itemId"]?.nodeID
@@ -301,7 +317,7 @@ package struct OutboxPost: Sendable, Equatable {
             guard let item, let text, let quote = fields["quote"]?.string else { return nil }
             write = .comment(item: item, quote: quote, text: text, by: by, comment: comment)
         case .rerequest:
-            write = .rerequest(logins: logins)
+            write = .rerequest(logins: logins, confirmed: confirmed)
         }
         self.id = id
         self.state = state
@@ -339,8 +355,10 @@ package struct OutboxPost: Sendable, Equatable {
             fields["text"] = .text(text)
             add("by", by)
             add("commentId", comment)
-        case .rerequest(let logins):
+        case .rerequest(let logins, let confirmed):
             kind = .rerequest
+            // A null says that no names were shown. Without the key it's from an earlier version.
+            fields["confirmed"] = confirmed.map { .array($0.map(JSONValue.string)) } ?? .null
             if let logins { fields["logins"] = .array(logins.map(JSONValue.string)) }
         }
         fields["kind"] = .string(kind.rawValue)
@@ -378,13 +396,37 @@ package struct Outbox: Sendable, Equatable, StoredValue {
     // first) and the next poll leaves it alone. The click clears it before any write
     // (RoundWrites.run), so a quit from then on, like a quit before any stop, leaves the writes
     // for the next poll. File: stopped, only while it's true.
+    // On an own outbox it says that the user has to look at the commit before its push goes: the
+    // outgoing check found something in it, or Bifrost can't tell who asked for it. Only Try again
+    // clears it (OwnRequests.resend).
     package var stopped: Bool
+    // What the agent reported of its checks, for the fix's card if it never goes, as in Question.
+    // File: checks.
+    package var checks: ChecksState?
+
+    // The people the user said yes to by name for its review requests (PlannedWrite.rerequest).
+    package var confirmed: [String]? {
+        get {
+            for post in posts {
+                if case .rerequest(_, let confirmed) = post.write { return confirmed }
+            }
+            return nil
+        }
+        set {
+            for index in posts.indices {
+                if case .rerequest(let logins, _) = posts[index].write {
+                    posts[index].write = .rerequest(logins: logins, confirmed: newValue)
+                }
+            }
+        }
+    }
 
     package init(
         headSHA: CommitID, mergeBase: CommitID, startedAt: Date, seen: [NodeID: Date],
         posts: [OutboxPost], own: Bool = false, stamps: [String: PathStamp]? = nil,
-        applying: Bool = false, stopped: Bool = false
+        applying: Bool = false, stopped: Bool = false, checks: ChecksState? = nil
     ) {
+        self.checks = checks
         self.stamps = stamps
         self.headSHA = headSHA
         self.mergeBase = mergeBase
@@ -396,7 +438,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         self.stopped = stopped
     }
 
-    package init?(stored value: JSONValue, dropped _: inout DroppedFields) {
+    package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let fields = value.object, let headSHA = fields["headSha"]?.commitID,
             let mergeBase = fields["mergeBase"]?.commitID,
             let startedAt = fields["startedAt"]?.time,
@@ -429,6 +471,10 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         self.init(
             headSHA: headSHA, mergeBase: mergeBase, startedAt: startedAt, seen: seen, posts: posts,
             own: own, stamps: stamps, applying: applying, stopped: stopped)
+        checks = fields["checks"]?.string.flatMap(ChecksState.init(rawValue:))
+        // An Apply of an earlier version doesn't say whether the user confirmed names, so it asks
+        // nobody.
+        if applying, !items.contains(where: { $0.object?["confirmed"] != nil }) { confirmed = [] }
     }
 
     package var stored: JSONValue {
@@ -440,6 +486,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         if own { fields["own"] = true }
         if applying { fields["applying"] = true }
         if stopped { fields["stopped"] = true }
+        if let checks { fields["checks"] = .string(checks.rawValue) }
         if let stamps { fields["stamps"] = .object(stamps.mapValues(\.stored)) }
         return .object(fields)
     }

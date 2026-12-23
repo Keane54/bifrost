@@ -6,3 +6,4 @@ let block = """
     """
 let raw = #"{"query": "mutation { x }"}"#
 let merge = "mergePullRequest"
+let update = "updatePullRequestBranch"

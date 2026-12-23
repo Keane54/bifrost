@@ -69,6 +69,22 @@ private func outcome<Value>(_ task: Task<Value, any Error>) async -> TicketJobFa
     }
 }
 
+// A job's claude run that has printed its steps and goes on until something stops it. The version
+// check and the probe run as they are.
+private struct CutOffRunner: CommandRunner {
+    let steps: String
+    let jobs = Recorder<[String]>()
+
+    func run(_ command: Command) async -> ExecResult {
+        guard command.arguments.contains("--allowedTools") else {
+            return await ProcessRunner().run(command)
+        }
+        jobs.record(command.arguments)
+        try? await Task.sleep(for: .seconds(600))
+        return ExecResult(.cancelled, stdout: steps)
+    }
+}
+
 private func isGone(_ pid: pid_t) -> Bool {
     kill(pid, 0) == -1 && errno == ESRCH
 }
@@ -154,7 +170,7 @@ struct TicketJobRunnerTests {
         let write = try await runner.apply(
             ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
         #expect(write == .changed)
-        try home.write("fake-daily-result.json", ticketOutput(#"{"outcome":"written"}"#))
+        try home.write("fake-daily-result.json", writtenRun(new))
         let written = try await runner.apply(
             ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
         #expect(written == .written)
@@ -200,11 +216,11 @@ struct TicketJobRunnerTests {
         try home.write("fake-daily-result.json", ticketOutput(prepared))
         _ = try await runner.prepare(
             ticketSettings, key: "PTF-0808", field: .criteria, change: named)
-        try home.write("fake-daily-result.json", ticketOutput(#"{"outcome":"written"}"#))
+        try home.write("fake-daily-result.json", writtenRun("\(named) too"))
         _ = try await runner.apply(
             ticketSettings, key: "PTF-0808", field: .criteria, expected: "First\n\(named)",
             new: "\(named) too")
-        #expect(home.printRuns == ["stream-json 1", "json 1", "stream-json 1", "json 1"])
+        #expect(home.printRuns == ["stream-json 1", "json 1", "stream-json 1", "stream-json 1"])
         let lines = home.calls.filter { $0.hasPrefix("{") }
         try #require(lines.count == 2)
         #expect(lines[0].contains(#""change":"\#(named)""#))
@@ -243,7 +259,7 @@ struct TicketJobRunnerTests {
         #expect(
             TicketJobFailure.claudeTooOld("2.1.298").message
                 == "Ticket edits need Claude Code 2.1.299 or later, and this Mac has 2.1.298. "
-                + "Please update Claude Code.")
+                + "Update Claude Code.")
         #expect(
             TicketJobFailure.claudeTooOld(nil).message
                 == "Bifrost couldn't check the Claude Code version, and ticket edits need 2.1.299 "
@@ -383,7 +399,7 @@ struct TicketJobRunnerTests {
         // and D. Those three go out at about the same moment, so their reads come in no fixed
         // order, but B only gets a turn once one of them has run to its end.
         try FileManager.default.removeItem(at: home.folder.url.appending(path: "fake-daily-hang"))
-        try home.write("fake-daily-result.json", ticketOutput(#"{"outcome":"written"}"#))
+        try home.write("fake-daily-result.json", writtenRun(new))
         home.clock.advance(by: .seconds(180))
         for job in running { #expect(await outcome(job) == .timeout) }
         for job in applies { #expect(try await job.value == .written) }
@@ -455,6 +471,87 @@ struct TicketJobRunnerTests {
         #expect(await outcome(prepare) == .noTool)
         #expect(home.calls.filter { $0 == probe }.count == 3 && home.jobFolders.count == 3)
         #expect(runner.runningJobs == 0)
+    }
+
+    // The job's word isn't enough. It says written each time here, but once the text isn't the one
+    // that was approved and once there's no write at all.
+    @Test func aJobThatSaysWrittenIsCheckedAgainstItsSteps() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let runner = home.ticketRunner()
+        let (old, new) = ("Given a PR from here\nIt runs", "Given a PR from here\nIt runs twice")
+        let cases: [(Data, BoardWrite)] = [
+            (writtenRun("Given a PR from here\nIt runs once"), .unchecked),
+            (ticketOutput(#"{"outcome":"written"}"#), .unchecked),
+            (writtenRun(new), .written),
+        ]
+        for (output, write) in cases {
+            try home.write("fake-daily-result.json", output)
+            #expect(
+                try await runner.apply(
+                    ticketSettings, key: "PTF-0808", field: .criteria, expected: old, new: new)
+                    == write)
+        }
+        #expect(home.runCalls.count == 3)
+    }
+
+    // A job that's cut off after its write, at its limit or at a stop, isn't one that failed with
+    // nothing written, and it never got to say that the write went right.
+    @Test(arguments: [false, true]) func aJobCutOffAfterItsWriteIsUnchecked(isStopped: Bool)
+        async throws
+    {
+        let home = try RunHome()
+        defer { home.finish() }
+        let call = TestCall("mcp__board__update_item", ["id": "PTF-0808", "criteria": .string(new)])
+        let cutOff = CutOffRunner(steps: String(decoding: ticketRun([call]), as: UTF8.self))
+        let runner = TicketJobRunner(
+            claude: ClaudeRunner(
+                path: home.claude.path, baseEnvironment: home.claude.environment, runner: cutOff),
+            layout: home.layout, clock: home.clock)
+        let job = Task {
+            try await runner.apply(
+                ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
+        }
+        try #require(await waitUntil { !cutOff.jobs.values.isEmpty })
+        try #require(await home.clock.waitForSleepers(1))
+        if isStopped { job.cancel() } else { home.clock.advance(by: .seconds(180)) }
+        #expect(try await job.value == .unchecked)
+        #expect(runner.runningJobs == 0)
+    }
+
+    // The same for a job whose board refused the edit in words: it ends with no result.
+    @Test func aJobThatLeavesItsResultOutAfterAWriteIsUnchecked() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let call = TestCall(
+            "mcp__board__update_item", ["id": "PTF-0808", "criteria": .string(new)],
+            answer: "Error: you can't edit this ticket")
+        try home.write(
+            "fake-daily-result.json", ticketRun([call], reply: reply("The board said no.")))
+        #expect(
+            try await home.ticketRunner().apply(
+                ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
+                == .unchecked)
+    }
+
+    // A reason never holds a step, since those have the ticket's text.
+    @Test func theReasonOfAFailedApplyNeverHoldsItsSteps() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let read = TestCall("mcp__board__get_item", ["id": "PTF-0808"], answer: "secret plans")
+        try home.write("fake-daily-result.json", ticketRun([read]))
+        try home.write("fake-daily-exit", "1")
+        do {
+            _ = try await home.ticketRunner().apply(
+                ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
+            Issue.record("The job has to fail.")
+        } catch {
+            guard case .claudeFailed(let reason) = error else {
+                Issue.record("\(error)")
+                return
+            }
+            #expect(reason?.contains("secret") != true && reason?.contains("tool_") != true)
+        }
     }
 
     // The prune of the folders keeps the folder of a job that still runs, however old it is, on

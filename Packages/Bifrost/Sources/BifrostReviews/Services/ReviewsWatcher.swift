@@ -14,15 +14,16 @@
 //   the rows. So the first poll after the first turn-on never flashes an open request. Then the
 //   new requests notify (ReviewsState.recordNotices): a request whose CI fails waits until its
 //   row flashes.
-// - A poll that fails keeps the last good answer and its rows. problem holds the reason.
+// - A poll that fails keeps the last good answer and its rows. problem holds the reason, and the
+//   Event log has one record for all the failed polls in a row (LogTask.refresh).
 // - A second TimerSlot wakes the rows at the earliest end of a pause. No tick runs here: the
 //   panel asks for new time texts on its own display clock (refreshTimes).
 // - A store that did not open (refusal) means no poll: the panel shows the message.
 // - Each good poll goes to the clones of Reviews after its rows (answered: RepoSetup.run), and
 //   the rows read the clone states (clones), so a queued round shows why it waits.
-// - A To review row whose PR has the progress of a review write (held: ReviewWrites.held) stays
+// - A For review row whose PR has the progress of a review write (held: ReviewWrites.held) stays
 //   when a poll drops the PR, so the row shows the progress to its end (ReviewRows.holding).
-// - A To review row of a review that GitHub confirmed says You approved, You requested changes or
+// - A For review row of a review that GitHub confirmed says You approved, You requested changes or
 //   You commented until a poll shows the review (reviewedHere: ReviewWrites.reviewedHere), so a
 //   poll that is behind GitHub never brings Approve or Claude's draft back.
 // - The watcher counts the polls that start and keeps the number of the poll of the last good
@@ -30,10 +31,10 @@
 //   started after its result (ReviewWrites.waitsForPoll).
 // - The Reviewed and Closed rows come from the PRs the state keeps until you clear them
 //   (ReviewedMarks.swift), which each good poll brings up to date in the same update as its
-//   requests. A PR with a To review row shows only there, so a re-request moves it back. A review
+//   requests. A PR with a For review row shows only there, so a re-request moves it back. A review
 //   you give in Bifrost makes its mark as soon as GitHub confirms it, or a check finds an unsure
 //   Comment (noteReview). The mark takes the PR from the start of the write, so it's made even
-//   when a poll has already dropped the request, and the PR lands in Reviewed when its To review
+//   when a poll has already dropped the request, and the PR lands in Reviewed when its For review
 //   row goes while GitHub's search still lags. Neither tab ever lights the attention dot.
 import BifrostFoundation
 import BifrostSessions
@@ -141,13 +142,18 @@ package final class ReviewsWatcher {
     @ObservationIgnored private var scopesReadAtStart = false
     // The start of the wait that runs, on the timeline.
     @ObservationIgnored private var waitStart: Duration = .zero
+    // The Event log. The shell gives it.
+    @ObservationIgnored package var events = LogWriter.none
     // macOS refused a notification. The shell adds one line to the Event log, as for the alerts.
     @ObservationIgnored package var refused: @MainActor () -> Void = {}
     // The clone states of the rows (RepoSetup.clones). The default has no clone state.
     @ObservationIgnored package var clones: @MainActor () -> CloneStates = { CloneStates() }
+    // The poll's answer with the reviews you really gave (OutsideReviews.told), for the marks. The
+    // default takes GitHub's word for it.
+    @ObservationIgnored package var told: @MainActor (PollAnswer) -> PollAnswer = { $0 }
     // A good poll, after its rows and its notifications: the clones of its repositories.
     @ObservationIgnored package var answered: @MainActor (PollAnswer) -> Void = { _ in }
-    // The PRs whose To review row stays when a poll drops them (ReviewWrites.held). The default
+    // The PRs whose For review row stays when a poll drops them (ReviewWrites.held). The default
     // holds no row.
     @ObservationIgnored package var held: @MainActor () -> Set<PRKey> = { [] }
     // The reviews of the user that GitHub confirmed and that the answer does not show yet
@@ -313,7 +319,7 @@ package final class ReviewsWatcher {
         }
     }
 
-    // The IDs that GitHub gave no conversation for (completed).
+    // The IDs that GitHub said aren't conversations (completed).
     @ObservationIgnored private var noConversation: Set<NodeID> = []
 
     private func fetch() async -> Result<PollAnswer, GitHubError> {
@@ -327,7 +333,7 @@ package final class ReviewsWatcher {
     // The answer with the conversations that something waits on (PRState.unresolvedItems) and that
     // a cut list left out, asked for by their IDs in one small call for all the PRs. Without such a
     // conversation there's no call, and one that fails leaves the answer as it is, so nothing
-    // changes until the next poll. An ID that GitHub has no conversation for isn't asked for again:
+    // changes until the next poll. An ID that GitHub says is something else isn't asked for again:
     // a failed round also holds comments, and nothing says which they are.
     private func completed(_ answer: PollAnswer) async -> PollAnswer {
         guard let store else { return answer }
@@ -340,11 +346,11 @@ package final class ReviewsWatcher {
         let ids = missing.values.flatMap(\.self)
         guard !ids.isEmpty, let read = try? await ThreadQueries.resolved(ids, client: github)
         else { return answer }
-        noConversation.formUnion(Set(ids.prefix(ThreadQueries.limit)).subtracting(read.keys))
+        noConversation.formUnion(read.others)
         var answer = answer
         for index in answer.mine.indices {
             for id in missing[answer.mine[index].key] ?? [] {
-                guard let resolved = read[id] else { continue }
+                guard let resolved = read.resolved[id] else { continue }
                 // It has no comments, so it's never an open item of its own.
                 answer.mine[index].threads.append(
                     PRThread(
@@ -364,22 +370,35 @@ package final class ReviewsWatcher {
         // The check runs on a copy, so the store writes only when the poll changes the state.
         var probe = store.state
         probe.recordPoll(fresh, now: time)
-        probe.recordReviewed(fresh, now: time)
+        let reviews = told(fresh)
+        probe.recordReviewed(reviews, now: time)
         var arrived: Set<PRKey> = []
         if probe != store.state {
             store.change { state in
                 arrived = state.recordPoll(fresh, now: time)
-                state.recordReviewed(fresh, now: time)
+                state.recordReviewed(reviews, now: time)
             }
         }
         answer = fresh
         problem = nil
+        events.worked(.refresh)
         lastPoll = time
         polls.answered = polls.started
         health.record(.poll(.reviews, .ok))
         rebuild()
         notifyNew(arrived)
         answered(fresh)
+    }
+
+    // Your reviews of the last poll have been read since, so the marks can follow them.
+    package func reviewsRead() {
+        guard let store, let answer, let lastPoll else { return }
+        let reviews = told(answer)
+        var probe = store.state
+        probe.recordReviewed(reviews, now: lastPoll)
+        guard probe != store.state else { return }
+        store.change { $0.recordReviewed(reviews, now: lastPoll) }
+        rebuild()
     }
 
     // The notifications of the new requests, after the rows of a good poll. A new request
@@ -405,10 +424,15 @@ package final class ReviewsWatcher {
     private func reject(_ failure: GitHubError) {
         if problem != failure { log.record(.pollFailed(failure)) }
         problem = failure
+        let needsYou = failure == .notInstalled || failure == .notLoggedIn
+        events.record(
+            LogRecord(
+                .refresh, "Bifrost couldn't check GitHub.", failure, severity: .warning,
+                next: needsYou ? nil : "Bifrost tries again by itself."))
         switch failure {
         case .notInstalled, .notLoggedIn:
             health.record(.poll(.reviews, .noData))
-        case .notSent, .refused, .timedOut, .badAnswer, .unknownOutcome:
+        case .notSent, .readOnly, .refused, .timedOut, .badAnswer, .unknownOutcome:
             health.record(.poll(.reviews, .failed))
         }
     }
@@ -436,7 +460,7 @@ package final class ReviewsWatcher {
 
     // Build the tabs again from the last good answer, the state and the settings, and plan the
     // wake at the end of the first pause. A held row stays. Reviewed and Closed come after To
-    // review, as a PR with a To review row, held or not, shows only there.
+    // review, as a PR with a For review row, held or not, shows only there.
     private func rebuild() {
         guard let store, let answer else { return }
         let time = now()
@@ -499,7 +523,7 @@ package final class ReviewsWatcher {
 
     // Clear the Reviewed and Closed rows of these PRs from Bifrost. Nothing changes on GitHub, and
     // a PR comes back only when you review it again. Only a key with one of those rows now counts,
-    // so a clear never reaches a PR that moved back to To review or that a poll hasn't shown.
+    // so a clear never reaches a PR that moved back to For review or that a poll hasn't shown.
     package func clear(_ keys: [PRKey]) {
         let shown = Set((reviewed + closed).map(\.id))
         let cleared = keys.filter(shown.contains)
@@ -509,9 +533,9 @@ package final class ReviewsWatcher {
     }
 
     // A review you gave in Bifrost that GitHub confirmed (ReviewWrites.confirmedReview), with the
-    // To review PR as it was when the write started. The PR gets its mark at once, as GitHub's
+    // For review PR as it was when the write started. The PR gets its mark at once, as GitHub's
     // reviewed search can take a while to list it, whether or not a poll has dropped the request
-    // since. Only the state changes: a confirmed write keeps its held To review row until the hold
+    // since. Only the state changes: a confirmed write keeps its held For review row until the hold
     // ends or a poll comes, and the check of an unsure Comment builds the rows itself. A build
     // now would read the answer from before the write, and a head there that differs from the
     // reviewed one would end that row's You approved.
@@ -519,6 +543,24 @@ package final class ReviewsWatcher {
         guard let store else { return }
         let time = now()
         store.change { $0.noteReview(request, review, now: time) }
+    }
+
+    // The list of the review window, from the rows of now.
+    package var queue: PRQueue {
+        PRQueue.make(
+            toReview: toReview, mine: mine, reviewed: reviewed, closed: closed, answer: answer,
+            state: store?.state ?? ReviewsState())
+    }
+
+    // The PR you had open in the review window last.
+    package var lastOpened: PRKey? {
+        store?.state.opened.max { $0.value < $1.value }?.key
+    }
+
+    // You had the PR open in the review window until now.
+    package func noteOpened(_ pr: PRKey) {
+        let time = now()
+        store?.change { $0.noteOpened(pr, now: time) }
     }
 
     // Change the state at once, then build the rows again. The store saves the change.
@@ -544,11 +586,11 @@ package final class ReviewsWatcher {
         switch notice {
         case .newRequest: "New review request"
         case .newRequests: "New review requests"
-        case .draftReady: "Your review is ready to check"
-        case .reviewed: "Claude suggests you approve"
+        case .draftReady: "Agent review ready"
+        case .reviewed: "The agent suggests you approve"
         case .needsYou: "Comments need you"
         case .ciFixHeld: "CI fix pending review"
-        case .trustNeeded: "Claude needs your trust"
+        case .trustNeeded: "The agent needs your trust"
         }
     }
 
@@ -564,9 +606,9 @@ package final class ReviewsWatcher {
         case .reviewed(let pr):
             let findings = store?.state.prs[pr]?.recommendation?.findings ?? []
             guard !findings.isEmpty else {
-                return "Claude found nothing to flag in \(pr.text), so nothing was posted."
+                return "The agent found nothing to flag in \(pr.text), so nothing was posted."
             }
-            return "Claude suggests approving \(pr.text), but found "
+            return "The agent suggests approving \(pr.text), but found "
                 + "\(RowText.findingsList(findings)) for you to check."
         case .needsYou(let pr, let questions):
             return questions == 1
@@ -575,7 +617,7 @@ package final class ReviewsWatcher {
         case .ciFixHeld(let pr):
             return "A CI fix on \(pr.text) is pending review."
         case .trustNeeded(let repo):
-            return "Trust the folder of \(repo) so Claude can start on it."
+            return "Trust the folder of \(repo) so the agent can start on it."
         }
     }
 }

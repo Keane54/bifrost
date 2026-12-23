@@ -1,5 +1,6 @@
 import BifrostFoundation
 import BifrostSessions
+import Foundation
 
 // The settings of the Daily update: the block "dailyUpdate" of settings.json. The block keeps the
 // field names and the meaning of the file of the Electron app (docs/behaviour/daily-update.md).
@@ -143,6 +144,22 @@ package struct DailyFormat: Sendable, Equatable, Codable {
     }
 }
 
+// A repository that the user picked for their update. Bifrost never reads another one.
+package struct DailyRepo: Sendable, Equatable, Codable, Identifiable {
+    // The real path of the folder.
+    package var path: String
+    // The work area its work goes to, or nil when the area descriptions decide.
+    package var area: String?
+
+    package init(path: String, area: String? = nil) {
+        self.path = path
+        self.area = area
+    }
+
+    package var id: String { path }
+    package var name: String { (path as NSString).lastPathComponent }
+}
+
 package struct DailySettings: Sendable, Equatable, Codable {
     package var source: DailySource
     // The name, email or ID of the user on the board.
@@ -157,6 +174,17 @@ package struct DailySettings: Sendable, Equatable, Codable {
     package var areas: [WorkArea]
     // The fields that a ticket proposal may edit on the board, and their write tools.
     package var ticketEdits: TicketEdits
+    // The repositories to read. With none, a run is the one from before: merged PRs and the board.
+    package var repos: [DailyRepo] = []
+    // Other addresses that the user commits with, on top of each repository's own.
+    package var emails: [String] = []
+    // The states of the board that mean finished.
+    package var doneStates: [String] = []
+    // How the user writes, in their own words.
+    package var style = ""
+    // The examples after the first three, which stay in format.examples: an older Bifrost drops a
+    // longer list there.
+    package var moreExamples: [String] = []
     // The fields of the block that this app does not know. A save writes them again.
     package var unknown = UnknownFields()
 
@@ -172,11 +200,22 @@ package struct DailySettings: Sendable, Equatable, Codable {
     package static let maxTools = 500
     package static let maxServer = 200
     package static let maxID = 100
+    package static let maxRepos = 20
+    package static let maxEmails = 10
+    package static let maxDoneStates = 10
+    package static let maxStyle = 600
+    // The examples in both lists together.
+    package static let maxAllExamples = 20
     // The least time between the draft time and the deadline.
     package static let minGap = 10
 
     // The plain template. It names no board, no company and no person.
     package static let defaultTemplate =
+        "**Daily update**\n**What's moved**\n**What's blocked or at risk?**\n"
+        + "**Does what I'm working on move us closer to the outcome?**"
+    // The default before that one. Every save writes the template, so saved settings without a
+    // good one are from somebody who's been using this one, and it stays theirs.
+    package static let olderTemplate =
         "**Daily update**\n**Done since my last update**\n**Next**\n**Blocked or at risk**"
 
     package static let defaults = DailySettings(
@@ -208,6 +247,7 @@ package struct DailySettings: Sendable, Equatable, Codable {
 extension DailySettings {
     private enum Key: String, CodingKey {
         case source, you, mergedPrs, draftTime, deadline, days, model, format, areas, ticketEdits
+        case repos, emails, doneStates, style, moreExamples
     }
 
     // The settings of a stored value. A value that is not an object gives nil. In an object, a bad
@@ -216,6 +256,7 @@ extension DailySettings {
     package init?(json: JSONValue) {
         guard let object = json.object else { return nil }
         self = Self.defaults
+        format.template = Self.olderTemplate
         unknown = UnknownFields(object, known: Set(Self.knownKeys))
         if let source = object["source"]?.object { readSource(source) }
         if let you = object["you"]?.string, you.count <= Self.maxYou { self.you = you }
@@ -233,11 +274,43 @@ extension DailySettings {
         if let format = object["format"]?.object { readFormat(format) }
         if let list = object["areas"]?.array { readAreas(list) }
         if let edits = object["ticketEdits"]?.object { readTicketEdits(edits) }
+        for case let item? in (object["repos"]?.array ?? []).map(\.object) {
+            guard let path = item["path"]?.string, Self.isRepoPath(path),
+                !repos.contains(where: { $0.path == path }), repos.count < Self.maxRepos
+            else { continue }
+            repos.append(DailyRepo(path: path, area: item["area"]?.string))
+        }
+        emails = Self.readTexts(object["emails"], most: Self.maxEmails, longest: Self.maxYou)
+        doneStates = Self.readTexts(
+            object["doneStates"], most: Self.maxDoneStates, longest: Self.maxName)
+        if let text = object["style"]?.string, text.count <= Self.maxStyle { style = text }
+        moreExamples = Self.readTexts(
+            object["moreExamples"], most: Self.maxAllExamples - Self.maxExamples,
+            longest: Self.maxExample)
+    }
+
+    // One bad text costs only itself.
+    private static func readTexts(_ value: JSONValue?, most: Int, longest: Int) -> [String] {
+        let texts = (value?.array ?? []).compactMap(\.string)
+        return Array(texts.filter { (1...longest).contains($0.count) }.prefix(most))
+    }
+
+    private static func isRepoPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && path.count > 1 && path.utf8.count < Int(PATH_MAX)
+    }
+
+    // Every example, oldest first: the user adds them at the end.
+    package var allExamples: [String] {
+        get { format.examples + moreExamples }
+        set {
+            format.examples = Array(newValue.prefix(Self.maxExamples))
+            moreExamples = Array(newValue.dropFirst(Self.maxExamples))
+        }
     }
 
     private static let knownKeys = [
         "source", "you", "mergedPrs", "draftTime", "deadline", "days", "model", "format", "areas",
-        "ticketEdits",
+        "ticketEdits", "repos", "emails", "doneStates", "style", "moreExamples",
     ]
 
     private mutating func readSource(_ object: [String: JSONValue]) {
@@ -342,7 +415,14 @@ extension DailySettings {
             format.examples.count <= Self.maxExamples,
             format.examples.allSatisfy({ $0.count <= Self.maxExample }),
             areas.count <= Self.maxAreas, areas.filter(\.takesRest).count <= 1,
-            Set(areas.map(\.id)).count == areas.count
+            Set(areas.map(\.id)).count == areas.count,
+            repos.count <= Self.maxRepos, repos.allSatisfy({ Self.isRepoPath($0.path) }),
+            Set(repos.map(\.path)).count == repos.count, style.count <= Self.maxStyle,
+            Self.fits(emails, most: Self.maxEmails, longest: Self.maxYou),
+            Self.fits(doneStates, most: Self.maxDoneStates, longest: Self.maxName),
+            // A new example starts empty, as in the first three.
+            moreExamples.count <= Self.maxAllExamples - Self.maxExamples,
+            moreExamples.allSatisfy({ $0.count <= Self.maxExample })
         else { return false }
         if let server = source.server {
             let prefix = DailySource.toolPrefix(of: server)
@@ -359,6 +439,10 @@ extension DailySettings {
                 && $0.channel.count <= Self.maxChannel
                 && $0.description.count <= Self.maxDescription
         }
+    }
+
+    private static func fits(_ texts: [String], most: Int, longest: Int) -> Bool {
+        texts.count <= most && texts.allSatisfy { (1...longest).contains($0.count) }
     }
 
     // MARK: Codable
@@ -382,6 +466,11 @@ extension DailySettings {
         // A block keeps the form it had until the user changes the ticket edits, so a save of an
         // untouched block, the Electron app's included, writes no new field.
         if ticketEdits != .defaults { try container.encode(ticketEdits, forKey: .ticketEdits) }
+        if !repos.isEmpty { try container.encode(repos, forKey: .repos) }
+        if !emails.isEmpty { try container.encode(emails, forKey: .emails) }
+        if !doneStates.isEmpty { try container.encode(doneStates, forKey: .doneStates) }
+        if !style.isEmpty { try container.encode(style, forKey: .style) }
+        if !moreExamples.isEmpty { try container.encode(moreExamples, forKey: .moreExamples) }
         try unknown.encode(to: encoder)
     }
 }

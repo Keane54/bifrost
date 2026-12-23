@@ -1,0 +1,49 @@
+// What a sealed run printed with SealedRun.Output.events, one JSON event a line. Its first event
+// says which tools, servers and plugins it started with, and nothing of the answer is used unless
+// that's none of them. It only tells afterwards: what keeps them out is the arguments (SealedRun).
+import BifrostFoundation
+import Foundation
+
+package struct SealedOutput: Sendable, Equatable {
+    package struct Reply: Sendable, Equatable {
+        package var isError: Bool
+        package var text: String
+    }
+
+    // False when no event says what the run started with.
+    package private(set) var hasStart = false
+    // What it started with and shouldn't have, for the Event log. Empty when it had nothing.
+    package private(set) var found: [String] = []
+    package private(set) var reply: Reply?
+
+    private static let parts = [
+        ("tools", "tools"), ("mcp_servers", "servers"), ("plugins", "plugins"),
+    ]
+
+    package init(_ stdout: String) {
+        // Only an LF ends an event, as a text in one can hold other line breaks.
+        for line in stdout.split(separator: "\n") {
+            guard let event = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)),
+                let fields = event.object
+            else { continue }
+            switch (fields["type"]?.string, fields["subtype"]?.string) {
+            case ("system", "init"):
+                hasStart = true
+                found += Self.parts.compactMap { Self.found(fields[$0], $1) }
+            case ("result", _):
+                guard case .bool(let isError)? = fields["is_error"] else { continue }
+                reply = Reply(isError: isError, text: fields["result"]?.string ?? "")
+            default: break
+            }
+        }
+    }
+
+    // nil for an empty list. A list that isn't there says nothing, so it isn't an empty one.
+    private static func found(_ value: JSONValue?, _ what: String) -> String? {
+        guard let list = value?.array else { return "\(what) unknown" }
+        if list.isEmpty { return nil }
+        let names = list.prefix(5).map { $0.string ?? $0.object?["name"]?.string ?? "?" }
+        let more = list.count > 5 ? " and \(list.count - 5) more" : ""
+        return "\(what): \(names.joined(separator: ", "))\(more)"
+    }
+}

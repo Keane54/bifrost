@@ -1,5 +1,5 @@
-// The key recorder of Settings > Keys (docs/behaviour/keys.md, "Changing a key"). The view draws
-// nothing: the Keys section shows the prompt. It has the key recorder mark, so the focus zone is
+// The key recorder of Settings > Keyboard (docs/behaviour/keys.md, "Changing a key"). The view
+// draws nothing: the table shows the prompt. It has the key recorder mark, so the focus zone is
 // modal: no Bifrost key acts, and the focus on it clears the hold gate.
 //
 // While it records, the view takes each key and never gives a key on:
@@ -20,10 +20,8 @@
 // onEnd tells each end one time. At an end the view gives up the focus, so the Bifrost keys act
 // again.
 //
-// The Keys section shows a recorder only while its row records. That recorder starts when it
-// joins the window (beginsInWindow). When a recorder leaves the window, it tells the host of the
-// panel (SettingsHost.focusLeft(_:)). So a focus that fell to the window goes to the search field
-// or to the panel, where Enter, Space, the arrows and the hold keys do not act.
+// The table shows a recorder only while its line records. That recorder starts when it joins the
+// window (beginsInWindow).
 import AppKit
 import BifrostKeyboard
 
@@ -36,9 +34,6 @@ package final class KeyRecorderView: NSView {
     // True: the recording starts when the view joins a window, one time.
     package var beginsInWindow = false
     private var recording = KeyRecording()
-    // The host of the Settings panel that holds the view, from the time the view joined the
-    // window.
-    private weak var host: SettingsHost?
 
     package var isRecording: Bool { recording.on }
 
@@ -120,9 +115,9 @@ package final class KeyRecorderView: NSView {
         NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
     ]
 
-    // The view leaves its window: the recording ends, the view stops the observation of the
-    // window, and it tells the host of the panel. AppKit calls this method before each change of
-    // the window, so the old window is still there. The host checks the focus after the change.
+    // The view leaves its window: the recording ends, and the view stops the observation of the
+    // window. AppKit calls this method before each change of the window, so the old window is still
+    // there.
     override package func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow !== window {
             end(releaseFocus: false)
@@ -130,7 +125,6 @@ package final class KeyRecorderView: NSView {
                 for name in Self.endingNotifications {
                     NotificationCenter.default.removeObserver(self, name: name, object: window)
                 }
-                host?.focusLeft(self)
             }
         }
         super.viewWillMove(toWindow: newWindow)
@@ -143,7 +137,6 @@ package final class KeyRecorderView: NSView {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(windowEnds(_:)), name: name, object: window)
         }
-        host = SettingsHost.holding(self)
         if beginsInWindow {
             beginsInWindow = false
             begin()

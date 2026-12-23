@@ -151,7 +151,8 @@ private final class RegistryHarness {
         _ registry: SessionRegistry = SessionRegistry(
             store: RegistryStore(), escalation: .seconds(600)),
         timing: RegistryTiming = .standard, stepBack: (at: Int, by: Int)? = nil,
-        health: HealthReporter = .none, _ setUp: (FakeRegistryDeps) -> Void = { _ in }
+        health: HealthReporter = .none, log: (any SessionsLog)? = nil,
+        _ setUp: (FakeRegistryDeps) -> Void = { _ in }
     ) {
         deps = FakeRegistryDeps(clock: clock)
         setUp(deps)
@@ -162,7 +163,7 @@ private final class RegistryHarness {
                 let elapsed = Int(clock.now.offset / .milliseconds(1))
                 let back = stepBack.map { elapsed >= $0.at ? $0.by : 0 } ?? 0
                 return date(epoch + elapsed - back)
-            }, timing: timing, log: records.log, health: health)
+            }, timing: timing, log: log ?? records.log, health: health)
     }
 
     isolated deinit {
@@ -575,6 +576,16 @@ struct RegistryChangeTests {
         await h.idle()
         #expect(h.deps.saves.last?.aliases == ["s1": "Work"])
         #expect(!h.service.setAlias("nope", "x"))
+        // A quit just after a rename: the save that runs has the old name, and the wait ends when
+        // the new one is saved.
+        h.deps.held.insert(.save)
+        #expect(h.service.setAlias("s1", "Play"))
+        await waitUntil { h.deps.waitingCalls > 0 }
+        #expect(h.service.setAlias("s1", "Rest"))
+        let quit = Task { await h.service.waitForSave() }
+        h.deps.release(.save)
+        await quit.value
+        #expect(h.deps.saves.last?.aliases == ["s1": "Rest"])
     }
 
     @Test func aRememberedWorktreeShowsAtOnceAndIsSaved() async {
@@ -732,7 +743,9 @@ struct RegistryChangeTests {
                     jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "alpha"]))
         await h.run(for: .seconds(10))
         #expect(h.deps.saves.count == 2)
-        #expect(h.records.log.values == [.registryStoreSaveFailed(message: "disk full")])
+        #expect(
+            h.records.log.values
+                == [.registryStoreSaveFailed(message: "disk full"), .registryStoreSavedAgain])
     }
 
     @Test func eachFailedSaveTriesAgainAndTheLogShowsTheFirstFailure() async {
@@ -743,7 +756,9 @@ struct RegistryChangeTests {
         await h.start()
         await h.run(for: .seconds(10))
         #expect(h.deps.saves.count == 3)
-        #expect(h.records.log.values.count == 1)
+        #expect(
+            h.records.log.values
+                == [.registryStoreSaveFailed(message: "disk full"), .registryStoreSavedAgain])
     }
 
     // The health log gets the first failed save of each series, with the name of the data of
@@ -798,6 +813,28 @@ struct RegistryChangeTests {
         #expect(h.deps.branchCalls.count == 4)
         #expect(
             h.records.log.values == [.registryLoopFailed(message: "boom")])
+    }
+
+    // What went wrong in the run before this one is over with the first save, and with a round of
+    // both loops, so one that works doesn't hide the other.
+    @Test(arguments: [true, false])
+    func aRunThatGoesWellClosesTheFailuresOfTheLastOne(branches: Bool) async {
+        let box = TestLog(wrong: .savingSessions, .followingSessions)
+        let h = RegistryHarness(
+            log: RecordingSessionsLog(Recorder<SessionsLogEvent>(), log: box.writer)
+        ) {
+            $0.active = { _ in list(bg()) }
+            $0.all = { _ in list(bg()) }
+            $0.branch = { _ in
+                if !branches { throw RegistryFailure("boom") }
+                return "main"
+            }
+        }
+        await h.start()
+        await h.run(for: .seconds(15))
+        await waitUntil { !box.problems.contains { $0.task == .savingSessions } }
+        let isLost = box.problems.contains { $0.task == .followingSessions }
+        #expect(isLost != branches)
     }
 
     @Test func atMost20LoopErrorsAreLogged() async {

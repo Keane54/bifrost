@@ -506,7 +506,7 @@ struct PTYManagerSpawnTests {
     }
 }
 
-// The trust run (docs/behaviour/pty.md, "The trust run"): claude with no arguments in a folder
+// The trust run (docs/behaviour/pty.md, "The trust run"): claude with no prompt in a folder
 // that TrustRuns.check allowed. It is never one of the attaches of the views.
 @MainActor
 @Suite("PTY manager trust run", .testTimeLimit)
@@ -538,7 +538,12 @@ struct PTYManagerTrustTests {
         #expect(run.isOpen)
         let spawn = try #require(spawner.spawns.last)
         #expect(spawn.program == "/bin/claude")
-        #expect(spawn.arguments == [])
+        // The user's own statusline would start in the moment between the accept and the close.
+        #expect(
+            spawn.arguments == [
+                "--settings",
+                #"{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}"#,
+            ])
         #expect(spawn.directory == clone.run.folder)
         #expect(spawn.environment["TERM"] == "xterm-256color")
         #expect(m.list().map(\.view) == [.chat(v1)])

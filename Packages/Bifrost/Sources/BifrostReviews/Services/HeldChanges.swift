@@ -77,10 +77,36 @@ package struct HeldChanges: Sendable {
         try await keep(commit, plan, head: head, pr: pr)
     }
 
+    // Keep a commit that Bifrost made under its held ref, as it is, so git's clean-up leaves it
+    // until a click or a later try. One that can't get its ref now is still in the clone for weeks,
+    // so the caller goes on.
+    @concurrent package func keep(_ commit: CommitID, pr: PRKey) async {
+        do {
+            try await mustRun(.updateRef(HeldRef(number: pr.number, commit: commit)), pr)
+        } catch {
+            Self.logger.error(
+                "Bifrost couldn't add a ref for a commit of \(pr.text, privacy: .private).")
+        }
+    }
+
+    // True when the clone has no such commit, or there's no clone at all. False while git can't
+    // say.
+    @concurrent package func isGone(_ commit: CommitID, pr: PRKey) async -> Bool {
+        let asked = await git.run(.hasObject(commit), in: .clone(pr.repo))
+        if asked.succeeded { return false }
+        return asked.end == .exited(1) ? true : await hasNoClone(pr)
+    }
+
+    private func hasNoClone(_ pr: PRKey) async -> Bool {
+        let folder = git.layout.clone(pr.repo).plainPath + "/.git"
+        return await BlockingExecutor.run { RepoFolders.isAbsent(folder) }
+    }
+
     // The held change made again on the head with git's merge, from its own base. It's the same
     // only when it touches the same paths and HeldPatch.same holds for the two patches, and only
-    // then does a ref keep the new commit. A conflict, a patch too large to compare and a commit
-    // the held rule refuses are all out of date, since it's the head that moved under the change.
+    // then does a ref keep the new commit. A conflict, a patch too large to compare, a new copy of
+    // the lines it goes on and a commit the held rule refuses are all out of date, since it's the
+    // head that moved under the change.
     // message: the new commit's message, the held one's by default.
     @concurrent package func rebuild(
         _ held: HeldChange, onto head: CommitID, pr: PRKey, message: String? = nil
@@ -99,7 +125,7 @@ package struct HeldChanges: Sendable {
         guard before == after,
             let seen = try await comparable(held.base, held.commit, held.paths, pr),
             let rebuilt = try await comparable(head, made, held.paths, pr),
-            HeldPatch.same(seen, rebuilt)
+            HeldPatch.same(seen, rebuilt), try await !isCopied(held, on: head, pr)
         else { return .outOfDate }
         do {
             try await FixCommit.checkMade(
@@ -116,19 +142,89 @@ package struct HeldChanges: Sendable {
                 paths: held.paths, stat: held.stat))
     }
 
+    // Whether the head has a new copy of the lines a hunk goes on (HeldPatch.isCopied), or a file
+    // too large to tell. Only the files that changed since the base are read, and both commits
+    // have those, as the change came out the same on the two.
+    private func isCopied(_ held: HeldChange, on head: CommitID, _ pr: PRKey)
+        async throws(HeldFailure) -> Bool
+    {
+        let moved = Set(try await changedPaths(held.base, head, pr))
+        for path in held.paths where moved.contains(path) {
+            guard let patch = try await comparable(held.base, held.commit, [path], pr),
+                let before = try await file(path, in: held.base, pr),
+                let after = try await file(path, in: head, pr)
+            else { return true }
+            if HeldPatch.isCopied(patch, before: before, after: after) { return true }
+        }
+        return false
+    }
+
+    // The bytes of a file of the commit, or nil when it's past git's output limit.
+    private func file(_ path: String, in commit: CommitID, _ pr: PRKey)
+        async throws(HeldFailure) -> Data?
+    {
+        let read = await git.run(.blob("\(commit.hex):\(path)"), in: .clone(pr.repo))
+        if read.end == .overflow { return nil }
+        guard read.succeeded, let bytes = read.stdoutBytes else {
+            throw .git(RepoStore.reason(read))
+        }
+        return bytes
+    }
+
     // The held change with a new message: a commit of the same tree on the same base, kept under
     // its own ref. Its patch and its stat stay the same.
     @concurrent package func reword(_ held: HeldChange, message: String, pr: PRKey)
         async throws(HeldFailure) -> HeldChange
     {
-        let read = await git.run(.catFile(held.commit.hex), in: .clone(pr.repo))
-        guard read.succeeded, let object = CommitObject(read.stdout), object.parents == [held.base]
-        else { throw .git(read.succeeded ? "git gave a bad commit." : RepoStore.reason(read)) }
+        let object = try await object(held.commit, pr)
+        guard object.parents == [held.base] else { throw .git("git gave a bad commit.") }
         let made = try await commitTree(object.tree, on: held.base, message, pr)
         try await mustRun(.updateRef(HeldRef(number: pr.number, commit: made)), pr)
         return HeldChange(
             owner: held.owner, commit: made, base: held.base, message: message, paths: held.paths,
             stat: held.stat)
+    }
+
+    // Changes that each stand on the one before, as one commit on the head where the first one
+    // stands, checked as any held one is. Nothing keeps a ref to it, as it either goes to GitHub
+    // now or is made again.
+    @concurrent package func join(
+        _ changes: [HeldChange], on head: CommitID, message: String, pr: PRKey
+    ) async throws(HeldFailure) -> HeldChange {
+        guard let first = changes.first, let last = changes.last else {
+            throw .refused(.unchanged)
+        }
+        var paths: [String] = []
+        for path in changes.flatMap(\.paths) where !paths.contains(path) { paths.append(path) }
+        let tree = try await object(last.commit, pr).tree
+        let made = try await commitTree(tree, on: head, message, pr)
+        do {
+            try await FixCommit.checkMade(
+                made, head: head, paths: paths, pr: pr, git: git, kind: .held)
+        } catch {
+            throw HeldFailure(error)
+        }
+        let stats = changes.map(\.stat)
+        return HeldChange(
+            owner: first.owner, commit: made, base: head, message: message, paths: paths,
+            stat: DiffStat(
+                files: paths.count, added: stats.map(\.added).reduce(0, +),
+                removed: stats.map(\.removed).reduce(0, +)))
+    }
+
+    // True when the held change is still what the commit was, as it is after a rebuild on another
+    // head. False when git can't tell.
+    @concurrent package func isSame(_ seen: CommitID, as held: HeldChange, pr: PRKey) async
+        -> Bool
+    {
+        if seen == held.commit { return true }
+        guard let base = try? await object(seen, pr).parents.first,
+            let before = try? await changedPaths(base, seen, pr),
+            let after = try? await changedPaths(held.base, held.commit, pr), before == after,
+            let old = try? await comparable(base, seen, held.paths, pr),
+            let new = try? await comparable(held.base, held.commit, held.paths, pr)
+        else { return false }
+        return HeldPatch.same(old, new)
     }
 
     // The patch of the held change for the card, as git writes it, whatever its size. The card
@@ -155,8 +251,7 @@ package struct HeldChanges: Sendable {
     // when git lists the refs without it, or when there's no clone at all (Remove all clones).
     @concurrent package func find(_ commit: CommitID, pr: PRKey) async -> HeldFind {
         guard let refs = await refs(pr) else {
-            let folder = git.layout.clone(pr.repo).plainPath + "/.git"
-            return await BlockingExecutor.run { RepoFolders.isAbsent(folder) } ? .gone : .unread
+            return await hasNoClone(pr) ? .gone : .unread
         }
         let ref = HeldRef(number: pr.number, commit: commit)
         return refs.contains { $0.ref == ref && $0.object == commit.hex } ? .here : .gone
@@ -165,11 +260,6 @@ package struct HeldChanges: Sendable {
     // Drop every held ref of the PR whose commit isn't kept.
     @concurrent package func prune(_ pr: PRKey, keeping: Set<CommitID>) async {
         await drop(pr) { !keeping.contains($0.commit) }
-    }
-
-    // Drop every held ref of the PR.
-    @concurrent package func dropAll(_ pr: PRKey) async {
-        await drop(pr) { _ in true }
     }
 
     // Drop the held refs of just these commits of the PR, so a round that holds new changes at the
@@ -224,6 +314,14 @@ package struct HeldChanges: Sendable {
         return HeldChange(
             owner: plan.owner, commit: commit, base: head, message: plan.message,
             paths: plan.paths, stat: stat)
+    }
+
+    private func object(_ commit: CommitID, _ pr: PRKey) async throws(HeldFailure) -> CommitObject {
+        let read = await git.run(.catFile(commit.hex), in: .clone(pr.repo))
+        guard read.succeeded, let object = CommitObject(read.stdout) else {
+            throw .git(read.succeeded ? "git gave a bad commit." : RepoStore.reason(read))
+        }
+        return object
     }
 
     private func commitTree(_ tree: String, on head: CommitID, _ message: String, _ pr: PRKey)

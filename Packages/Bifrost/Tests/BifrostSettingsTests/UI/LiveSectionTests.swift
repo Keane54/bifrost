@@ -10,7 +10,7 @@ import Testing
 @testable import BifrostSettings
 @testable import BifrostWindows
 
-// Settings > Live details (docs/behaviour/live.md, "Settings > Live details"): the state line and
+// Live details in Settings (docs/behaviour/live.md, "Live details in Settings"): the state line and
 // the buttons of each status, the steps before Install, Remove with its confirm, the notes, the
 // version line, the section with no claude, the one status read for each open of Settings, the
 // words of the search, the new reads while a warning shows, and the warning dot of the side bar
@@ -20,7 +20,7 @@ import Testing
 private let scope = " --scope user --json"
 
 @MainActor
-@Suite("Settings > Live details", .serialized, .testTimeLimit, .tags(.window))
+@Suite("Live details in Settings", .serialized, .testTimeLimit, .tags(.window))
 struct LiveSectionTests {
     // Before the shell gives the controls, the section says that it checks, with no button.
     @Test func beforeTheControlsTheSectionChecks() async throws {
@@ -177,7 +177,7 @@ struct LiveSectionTests {
         #expect(section.claudeLine == "Claude Code 2.1.200")
         #expect(
             section.versionNotice
-                == "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. Please update "
+                == "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. Update "
                 + "Claude Code.")
         #expect(l.model.warning)
     }
@@ -196,7 +196,7 @@ struct LiveSectionTests {
         #expect(l.livePlugins.lists == 2)
         #expect(l.model.readOnce(.live) == nil)
         #expect(l.livePlugins.lists == 2)
-        p.model.panelClosed()
+        p.model.windowClosed()
         await l.model.readOnce(.live)?.value
         #expect(l.livePlugins.lists == 3)
     }
@@ -215,27 +215,6 @@ struct LiveSectionTests {
         #expect(LiveNotice.of(l.model.status) == .notInstalled)
     }
 
-    // In the panel, the section reads when it shows, and a search that shows it again does not
-    // read again. The search for "plugin" also shows Skills for the first time in this open, so
-    // its read tells that the views of the hits showed.
-    @Test func theSectionReadsWhenItShowsInThePanel() async throws {
-        let l = try LiveParts()
-        defer { l.finish() }
-        let s = try await ShownSettings(live: l.model)
-        defer { s.close() }
-        await l.attach()
-        s.model.showTab(.live)
-        #expect(await waitUntil { l.livePlugins.lists == 2 && !l.model.liveState.busy })
-        s.model.query = "plugin"
-        #expect(s.model.hits?.map(\.id) == [.live, .skills])
-        #expect(await waitUntil { l.skillsPlugins.lists == 2 && !l.model.skillsState.busy })
-        #expect(l.livePlugins.lists == 2)
-        // A new open reads again.
-        s.model.close()
-        s.panels.releaseBody(for: .settings)
-        #expect(l.model.readOnce(.live) != nil)
-    }
-
     @Test func theSearchFindsLiveDetailsByItsButtons() async throws {
         let l = try LiveParts(live: FakePlugins(.live, installed: true, enabled: false))
         defer { l.finish() }
@@ -245,18 +224,16 @@ struct LiveSectionTests {
             l.model.words(.live) == [
                 "Live details", "plugin", "Off.", "Turn on", "Remove", "Claude Code 2.1.300",
             ])
-        p.model.query = "turn on"
-        #expect(p.model.hits?.map(\.id) == [.live])
-        #expect(p.model.hits?.first?.rows == ["live"])
-        p.model.query = "2.1.300"
-        #expect(p.model.hits?.map(\.id) == [.live])
-        p.model.query = "sending"
-        #expect(p.model.hits == [])
+        func finds(_ query: String) -> Bool {
+            p.model.navigator.search(query)
+            return p.model.navigator.results?.contains { $0.target?.row == .live } == true
+        }
+        #expect(finds("turn on"))
+        #expect(finds("2.1.300"))
+        #expect(!finds("sending"))
         // The words follow the status.
         await LiveSection(model: p.model).press(.enable).value
-        p.model.query = "sending"
-        #expect(p.model.hits?.map(\.id) == [.live])
-        #expect(p.model.content == .hits(p.model.hits ?? []))
+        #expect(finds("sending"))
     }
 
     // While a warning shows, the model reads the status again on the back-off, so a short
@@ -276,8 +253,8 @@ struct LiveSectionTests {
         #expect(LiveNotice.of(l.model.status) == .notInstalled)
     }
 
-    // The Settings button of the side bar and the Live details tab show the dot, with its
-    // tooltip, while there is a warning.
+    // The Settings button of the side bar shows the dot, with its tooltip, while there is a
+    // warning.
     @Test func theDotShowsWhileThereIsAWarning() async throws {
         let plugins = FakePlugins(.live)
         plugins.change { $0.listFails = true }
@@ -291,7 +268,8 @@ struct LiveSectionTests {
             log: Recorder<StoreEvent>())
         let live = l.model
         let sideBar = SideBarModel(
-            layout: p.layout, store: store,
+            layout: WindowLayoutModel(layout: WindowLayout(bounds: LayoutSize(w: 1200, h: 800))),
+            store: store,
             dot: { panel in
                 panel == .settings && live.warning
                     ? SideBarDot(text: SideBarView.settingsAttention) : nil
@@ -304,14 +282,11 @@ struct LiveSectionTests {
         #expect(view.settingsButton.dot == SideBarView.settingsAttention)
         #expect(view.settingsButton.tip == SideBarView.settingsAttention)
         #expect(view.settingsButton.label == "Settings")
-        #expect(SettingsPanel.showsDot(.live, p.model))
-        #expect(!SettingsPanel.showsDot(.skills, p.model))
         // Try again reads a good status, and the dot goes.
         plugins.change { $0.listFails = false }
         await LiveSection(model: p.model).press(.retry).value
         #expect(view.settingsButton.dot == nil)
         #expect(view.settingsButton.tip == "Settings")
-        #expect(!SettingsPanel.showsDot(.live, p.model))
     }
 
     // The view draws what the model gives: the steps of Install make the section taller, and

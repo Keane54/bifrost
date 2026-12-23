@@ -44,7 +44,7 @@
 // - setting: change the settings with the patch of the request, in one edit of the settings
 //   store (SettingsPatch). A refused patch changes nothing and gives the reason as the error, for
 //   example "Two actions can't share the same key." for a new key conflict.
-// - live and skills: run an action of Settings > Live details or of Settings > Skills, as its
+// - live and skills: run an action of Live details in Settings or of Skills in Settings, as its
 //   button does, also Remove with no confirm. The answer comes at the end of the action. A
 //   failed action gives its text as the error, for example "claude was not found.".
 // - resume: run the session command Resume on the row of the session. A refusal gives its text
@@ -54,18 +54,22 @@
 //   when the action is off, a dialog did not save or start, or the run did not end in time.
 // - send: type the text into the session, as the send box does. The answer comes at the end of
 //   the send: ok, or the reason of the refusal.
-// - releaseNotes: open the release notes dialog, as the Release notes button of Settings > Updates
+// - releaseNotes: open the release notes dialog, as the Release notes button of Updates in Settings
 //   does.
 // - daily: Refresh of the Daily update (the answer comes at once, and the state shows the run),
 //   or Mark as sent of an area. With no service, or no tab for the area, the error says why.
 // - reviews: a click on Review or Pause of the row of a PR in the Reviews panel, as its button
 //   does (Shell.runReviewsTest). The answer comes at once, and the state shows the result. A PR
 //   with no row, or a row that does not offer the item now, gives an error.
+// - review-window: open the review window at a pull request and a tab (Shell.openTestReview). The
+//   answer comes at once. The state's reviewWindow has the counts of the groups, the pull request,
+//   the tab, the number of files and conversations, and what couldn't be read, or null while the
+//   window is closed (Shell.reviewWindowState). Only with a test home.
 // - quit: quit the app after the answer went to the client, as the Quit item does.
 //
 // The screenshot copy's ops and state only work with a test home (TestPortRequest.needsTestHome),
 // and the shell runs each one as the user's own press would:
-// - settings-section, window-size and frame open Settings at a section, size the window and move
+// - settings-section, window-size and frame open Settings at a page, size the window and move
 //   a panel's frame (Shell.openTestSection, sizeTestWindow and setTestFrame).
 // - module-install installs from a folder with no picker and answers once Heimdall's panel asks
 //   (Shell.installTestModule).
@@ -159,6 +163,8 @@ final class TestPortHandler {
             return answer(shell.runHeimdallTest(action))
         case .slack(let action):
             return answer(shell.runSlackTest(action))
+        case .reviewWindow(let pr, let tab):
+            return answer(shell.openTestReview(pr, tab: tab))
         case .quit:
             return ["ok": true]
         }
@@ -213,7 +219,7 @@ final class TestPortHandler {
             "import": shell.importState, "settings": shell.settingsState, "menuKeys": menuKeys(),
             "events": shell.eventsState, "usage": shell.usageState,
             "watchlist": shell.watchlistState, "showInfo": shell.showInfoState,
-            "reviews": shell.reviewsState,
+            "reviews": shell.reviewsState, "reviewWindow": shell.reviewWindowState,
             "live": shell.liveDetailsState, "skills": shell.skillsPluginState,
             "sessions": shell.sessionsState, "releaseNotes": shell.releaseNotesState,
             "dailyUpdate": shell.dailyUpdateState, "performance": shell.performanceState,

@@ -518,7 +518,7 @@ final class ScenarioRun {
 }
 
 // The target of the Bifrost items of the menu of the app. The menu gets the keys of the two menu
-// slots first.
+// slots and of Settings first.
 @MainActor
 final class MenuLog: NSObject, MainMenuTarget {
     private let state: GateState
@@ -531,6 +531,7 @@ final class MenuLog: NSObject, MainMenuTarget {
         switch MainMenu.action(of: sender) {
         case .closePanel: state.record("menu:\(KeySlot.closePanel)")
         case .toggleFullScreen: state.record("menu:\(KeySlot.toggleFullscreen)")
+        case .settings: state.record("menu:\(KeySlot.settings)")
         default: state.record("menu:other")
         }
     }

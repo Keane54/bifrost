@@ -86,11 +86,18 @@ struct CIResultTests {
         #expect(
             try check(result { $0["commit"] = .null }) == refusal("a fix result has no commit"))
         for checks: JSONValue? in ["failed", nil, .null, "ok", 1] {
+            // A slip can be corrected, and a fix whose checks failed can't be made to pass.
             #expect(
                 try check(result { $0["checks"] = checks })
-                    == refusal("the checks field of a fix is not passed, blocked or none"),
+                    == .failure(
+                        ResultRefusal(
+                            "the checks field of a fix is not passed, blocked or none",
+                            isFinal: checks == "failed")),
                 "\(String(describing: checks))")
         }
+        // The same when the file breaks another rule first.
+        let both = try check(result { ($0["checks"], $0["reason"]) = ("failed", "") })
+        #expect(both == .failure(ResultRefusal("the reason field is empty", isFinal: true)))
         #expect(
             try check(result { $0["question"] = "Why?" })
                 == refusal("a fix result has a question field"))

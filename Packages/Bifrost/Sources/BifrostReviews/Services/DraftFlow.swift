@@ -11,6 +11,7 @@
 // - The one write goes through the guard (DraftEdits.discard). A write that GitHub can have made is
 //   never sent again by itself; a poll follows it. After a delete the mark goes.
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 import Observation
 
@@ -41,20 +42,20 @@ package final class DraftFlow {
     @ObservationIgnored private let github: GitHubClient
     @ObservationIgnored private let viewer: @MainActor () -> String?
     @ObservationIgnored private let ended: @MainActor () -> Void
-    @ObservationIgnored private let eventLine: @MainActor (String) -> Void
+    @ObservationIgnored private let log: LogWriter
 
-    // viewer gives the login of the last good poll. ended asks for a poll. eventLine adds a line to
-    // the Event log.
+    // viewer gives the login of the last good poll. ended asks for a poll. log is the Event
+    // log.
     package init(
         store: ReviewsStore, github: GitHubClient, viewer: @escaping @MainActor () -> String?,
         ended: @escaping @MainActor () -> Void = {},
-        eventLine: @escaping @MainActor (String) -> Void = { _ in }
+        log: LogWriter = .none
     ) {
         self.store = store
         self.github = github
         self.viewer = viewer
         self.ended = ended
-        self.eventLine = eventLine
+        self.log = log
     }
 
     // True while the row still offers the draft that the open showed. False before a good open,
@@ -117,18 +118,14 @@ package final class DraftFlow {
         do throws(GitHubError) {
             answer = try await github.write(write)
         } catch {
-            let refusal = DraftEdits.failure(error)
-            event(
-                refusal.mayHaveChanged
-                    ? "Reviews: Bifrost couldn't tell if GitHub deleted the pending review of "
-                        + "\(pr.text). It said: \(error.message)"
-                    : "Reviews: GitHub didn't delete the pending review of \(pr.text). It said: "
-                        + error.message)
-            throw refusal
+            log.record(
+                .notSent(.on(pr, Self.deleting), "the delete of the pending review", pr, error))
+            throw DraftEdits.failure(error)
         }
         guard write.answerNode(answer)?["id"]?.string?.isEmpty == false else {
             throw .discardUnknown
         }
+        log.worked(.on(pr, Self.deleting))
         self.shown = nil
         await clearMark(pr, mark)
     }
@@ -152,9 +149,10 @@ package final class DraftFlow {
         do throws(GitHubError) {
             fresh = try await DraftQueries.fresh(pr, viewer: viewer, on: github)
         } catch {
-            event("Reviews: GitHub couldn't load \(pr.text). It said: \(error.message)")
+            log.record(.notRead(pr, error))
             throw .readFailed(error)
         }
+        log.worked(.reading(pr))
         if let refusal = DraftEdits.refusal(fresh, viewer: viewer, mark: mark) { throw refusal }
         return fresh
     }
@@ -168,9 +166,9 @@ package final class DraftFlow {
         do throws(GitHubError) {
             draft = try await DraftQueries.draft(review, on: github)
         } catch {
-            event(
-                "Reviews: GitHub couldn't load the draft review of \(pr.text). It said: "
-                    + error.message)
+            log.record(
+                LogRecord(
+                    .reading(pr), "Bifrost couldn't read the pending review of \(pr.text).", error))
             throw .readFailed(error)
         }
         if let problem = DraftEdits.problem(draft, mark: mark) { throw problem }
@@ -184,11 +182,13 @@ package final class DraftFlow {
             guard state.prs[pr]?.recommendation == mark else { return }
             state.prs[pr]?.recommendation = nil
         }
-        if !saved { event("Reviews: Bifrost couldn't save the draft change of \(pr.text).") }
+        guard !saved else { return }
+        log.record(
+            LogRecord(
+                .on(pr, Self.deleting), .warning, fault: .bifrost,
+                "The pending review of \(pr.text) is gone, but Bifrost couldn't save that.",
+                next: "The next refresh puts it right."))
     }
 
-    // A line for the Event log, with each secret hidden.
-    private func event(_ text: String) {
-        eventLine(TokenMask.mask(text, token: nil))
-    }
+    private static let deleting = "Deleting the pending review"
 }

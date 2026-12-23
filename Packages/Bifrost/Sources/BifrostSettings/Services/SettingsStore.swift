@@ -35,7 +35,7 @@ public final class SettingsStore {
     @ObservationIgnored private var lastEdit: Task<Result<Settings, SettingsError>, Never>?
 
     // The name of the data of the file in the log (StoreEvent).
-    nonisolated static let what = "the settings"
+    nonisolated package static let what = "the settings"
 
     private init(_ settings: Settings, saver: FileSaver?, log: any StoreLog) {
         self.settings = settings

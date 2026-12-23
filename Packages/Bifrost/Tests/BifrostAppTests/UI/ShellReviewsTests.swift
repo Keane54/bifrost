@@ -12,10 +12,10 @@ import Testing
 
 @testable import BifrostApp
 
-// The Reviews part of the app (docs/behaviour/reviews.md, "The panel" and "Settings > Reviews"):
-// the open and the close of the store with Watch GitHub, the settings that reach the watcher, the
-// consent of the automatic request rounds and the state of the test port. Each test uses a
-// settings store and a Reviews folder in a temporary folder, and the FakeGitHub, so no test
+// The Reviews part of the app (docs/behaviour/reviews.md, "The panel" and "Settings > Pull
+// requests"): the open and the close of the store with Watch GitHub, the settings that reach the
+// watcher, the consent of the automatic request rounds and the state of the test port. Each test
+// uses a settings store and a Reviews folder in a temporary folder, and the FakeGitHub, so no test
 // reaches GitHub or reads the real Reviews folder.
 
 // The wall time of the tests. 2026-11-10 12:00:00 UTC.
@@ -50,6 +50,8 @@ private enum Poll {
             "reviewRequests": ["nodes": [["requestedReviewer": reviewer]]],
             "timelineItems": ["nodes": [["createdAt": requested, "requestedReviewer": reviewer]]],
             "commits": ["nodes": [["commit": ["oid": head, "statusCheckRollup": passed]]]],
+            "mergeable": "MERGEABLE",
+            "potentialMergeCommit": ["oid": "cccc", "statusCheckRollup": NSNull()],
         ]
         if let pending { pr["pendingReviews"] = ["nodes": [["id": pending]]] }
         return pr
@@ -247,18 +249,18 @@ private final class Harness {
         _ = try await settings.edit(change)
     }
 
-    // Settings > Reviews, with a confirm dialog that always confirms and the links of the
+    // Settings > Pull requests, with a confirm dialog that always confirms and the links of the
     // consents to the part, as the shell gives them (Shell.settingsLinks).
     lazy var section: ReviewsSection = {
         let parts = parts
         let model = SettingsModel(
             store: settings,
-            layout: WindowLayoutModel(layout: WindowLayout(bounds: LayoutSize(w: 1200, h: 800))),
             links: SettingsLinks(
                 confirm: { _ in true },
                 reviews: ReviewsLinks(
                     confirmAutoFix: { parts.autoFixConfirmed() },
                     confirmResolveConflicts: { parts.resolveConflictsConfirmed() },
+                    confirmPushMerges: { parts.pushMergesConfirmed() },
                     confirmFixCI: { parts.fixCIConfirmed() })))
         return ReviewsSection(model: model)
     }()
@@ -274,6 +276,13 @@ private final class Harness {
     func confirm(_ setting: ReviewsSection.Confirmed) async {
         #expect(await section.change(setting, to: true))
         await parts.settled()
+    }
+
+    // The clone that opening a PR starts.
+    func openRepo() throws {
+        let repos = try #require(parts.repos)
+        let repo = try #require(RepoName("owner-a/repo-a"))
+        Task { try? await repos.ensureClone(repo) }
     }
 
     // Turn Watch GitHub on and wait for the open, the edits of the open and the first poll.
@@ -481,13 +490,14 @@ struct ShellReviewsTests {
         #expect(h.closes.values.count == 1)
     }
 
-    // A turn-off during a clone of the set-up ends its git, and the close of the store waits for
+    // A turn-off during a clone ends its git, and the close of the store waits for
     // it. The git ignores SIGTERM, so it ends at the SIGKILL of the end of the grace: when the
     // close ends, no git runs and its temporary folder went.
     @Test(.tags(.realProcess)) func aTurnOffDuringACloneEndsItsGit() async throws {
         let h = try await Harness(holding: true)
         let holding = try #require(h.holding)
         try await h.watch()
+        try h.openRepo()
         try #require(await waitUntil { holding.clones.count == 1 })
         let clone = try #require(holding.clones.first)
         #expect(kill(clone.pid, 0) == 0)
@@ -510,6 +520,7 @@ struct ShellReviewsTests {
         let h = try await Harness(holding: true)
         let holding = try #require(h.holding)
         try await h.watch()
+        try h.openRepo()
         try #require(await waitUntil { holding.clones.count == 1 })
         let clone = try #require(holding.clones.first)
         let quit = h.parts.closeForQuit()
@@ -549,6 +560,15 @@ struct ShellReviewsTests {
         await h.end()
     }
 
+    // The folders that rounds may read reach the config of the rounds.
+    @Test func theFoldersReachTheRounds() async throws {
+        let h = try await Harness([Poll.pr(101)])
+        try await h.watch()
+        try await h.set { $0.reviewsFolders = ["~/.foo"] }
+        #expect(await waitUntil { h.parts.config?.folders == ["~/.foo"] })
+        await h.end()
+    }
+
     // Show team requests, the ignore list and the poll interval reach the watcher.
     @Test func theSettingsReachTheWatcher() async throws {
         let h = try await Harness([
@@ -581,7 +601,7 @@ struct ShellReviewsTests {
     // Settings makes after its confirm gives the consent and moves the start of new work.
     @Test func anImportedAutoFixWaitsForTheConfirm() async throws {
         let h = try await Harness()
-        #expect(h.settings.settings.reviewsAutoFix)
+        try await h.set { $0.reviewsAutoFix = true }
         try await h.watch()
         let store = try #require(h.parts.store)
         #expect(store.tookOver)
@@ -724,6 +744,10 @@ struct ShellReviewsTests {
         #expect(h.parts.conflictConsent == true && h.parts.ciConsent == nil)
         #expect(store.state.conflictConsent == true && store.state.ciConsent == nil)
         #expect(store.state.allowsConflictFix(h.settings.settings.reviewsResolveConflicts))
+        // The confirm says that the merges wait, so there's nothing to ask any more.
+        #expect(h.parts.mergePushConsent == false && !h.parts.asksAboutPushes)
+        await h.confirm(.pushMerges)
+        #expect(h.parts.mergePushConsent == true && store.state.allowsMergePush(true))
         await h.confirm(.fixCI)
         #expect(h.parts.ciConsent == true && store.state.ciConsent == true)
         #expect(store.state.ciConsent(h.settings.settings.reviewsFixCI) != nil)
@@ -742,6 +766,42 @@ struct ShellReviewsTests {
         #expect(!store.state.allowsConflictFix(h.settings.settings.reviewsResolveConflicts))
         #expect(store.state.ciConsent(h.settings.settings.reviewsFixCI) == nil)
         #expect(store.state.conflictConsent == true && store.state.ciConsent == true)
+        await h.end()
+    }
+
+    // The old setting is on with its consent, so the user is asked once about the push, and until
+    // the yes nothing is on. A yes turns the setting on with its consent, and a no leaves it off.
+    // Neither is asked again, and a setting that a file turned on goes off at the open.
+    @Test(arguments: [true, false])
+    func theQuestionAboutPushingMergesIsAskedOnce(_ yes: Bool) async throws {
+        let h = try await Harness()
+        try await h.watch()
+        try await h.unwatch()
+        let data = try Data(contentsOf: h.layout.stateFile)
+        var fields = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        fields["conflictConsent"] = true
+        try JSONSerialization.data(withJSONObject: fields).write(to: h.layout.stateFile)
+        try await h.set {
+            $0.reviewsResolveConflicts = true
+            $0.reviewsPushMerges = true
+        }
+        try await h.watch()
+        let store = try #require(h.parts.store)
+        let settings = { h.settings.settings }
+        #expect(settings().reviewsResolveConflicts && !settings().reviewsPushMerges)
+        #expect(h.parts.asksAboutPushes && h.parts.mergePushConsent == nil)
+        #expect(!store.state.allowsMergePush(true))
+        h.parts.run(.answerPushes(yes))
+        #expect(!h.parts.asksAboutPushes && store.state.mergePushConsent == yes)
+        await h.parts.settled()
+        #expect(await waitUntil { settings().reviewsPushMerges == yes })
+        #expect(await waitUntil { h.parts.config?.pushMerges == yes })
+        // A second answer changes nothing.
+        h.parts.run(.answerPushes(!yes))
+        #expect(store.state.mergePushConsent == yes)
+        try await h.unwatch()
+        try await h.watch()
+        #expect(!h.parts.asksAboutPushes && settings().reviewsPushMerges == yes)
         await h.end()
     }
 
@@ -990,12 +1050,22 @@ struct ShellReviewsTests {
         #expect(h.parts.approver == nil && h.parts.draftFlow() == nil)
         try await h.watch()
         #expect(h.parts.approver != nil)
+        // A merge knows of an update of the same PR. Both that and your small changes ask GitHub,
+        // which has no answer here.
+        let updater = try #require(h.parts.updater)
+        #expect(h.parts.merger?.updates === updater)
+        await updater.update(pr, try FakeBranch().read(), click: UserClick())
+        #expect(updater.results[pr].map { $0 != .switchedOff } == true)
+        let own = try #require(h.parts.ownChanges)
+        await own.make(.ready(asked: []), on: pr, click: UserClick())
+        #expect(own.results[OwnChanges.Place(pr)].map { $0 != .switchedOff } == true)
         let first = try #require(h.parts.draftFlow())
         #expect(h.parts.draftFlow() !== first)
         #expect(h.parts.proposalsFlow(for: pr)?.pr == pr)
         try await h.unwatch()
         #expect(h.parts.approver == nil && h.parts.draftFlow() == nil)
-        #expect(h.parts.proposalsFlow(for: pr) == nil)
+        #expect(h.parts.updater == nil && h.parts.proposalsFlow(for: pr) == nil)
+        #expect(h.parts.ownChanges == nil)
         await h.parts.setupTask?.value
         await h.end()
     }
@@ -1257,7 +1327,7 @@ struct ShellReviewsTests {
         let row = try #require(h.parts.watcher?.toReview.first)
         #expect(row.id == pr && row.status.text == "You requested changes")
         #expect(row.draft == nil && row.approve == nil && ReviewsMenu.buttons(row).isEmpty)
-        // The send made its Reviewed mark at GitHub's time for the review, and the To review row
+        // The send made its Reviewed mark at GitHub's time for the review, and the For review row
         // keeps the PR out of Reviewed.
         let mark = try #require(h.parts.store?.state.reviewed[pr])
         #expect(mark.verdict == .requestChanges)
@@ -1306,6 +1376,47 @@ struct ShellReviewsTests {
         #expect(h.snapshot().reviewed.isEmpty)
         #expect(h.parts.store?.state.cleared[pr] == h.wall.date)
         #expect(!h.github.calls.contains { if case .write = $0 { true } else { false } })
+        await h.end()
+    }
+
+    // You approved a commit, the author pushed, and then you only replied, which GitHub lists as a
+    // review of the new commit. The row counts from the approval as soon as your reviews are read.
+    @Test func aReplyDoesNotHideNewCommitsInReviewed() async throws {
+        let h = try await Harness(sessions: true)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#201"))
+        let (old, head) = (String(repeating: "a", count: 40), String(repeating: "b", count: 40))
+        let (first, second) = ("2026-11-09T12:00:00Z", "2026-11-10T11:00:00Z")
+        func at(_ text: String) throws -> Date { try Date(text, strategy: .iso8601) }
+        var listed = Poll.reviewed(201, at: first, head: old)
+        listed["headRefOid"] = head
+        listed["recentCommits"] = [
+            "nodes": [["commit": ["oid": old]], ["commit": ["oid": head]]]
+        ]
+        listed["latestReviews"] = [
+            "nodes": [
+                [
+                    "author": ["login": Poll.viewer], "state": "COMMENTED", "submittedAt": second,
+                    "commit": ["oid": head],
+                ] as [String: Any]
+            ]
+        ]
+        h.github.answers["poll"] = .success(try Poll.answer([], reviewed: [listed]))
+        h.github.answers[DraftQueries.ownReviewsName] = .success(
+            DraftAnswers.ownReviews([
+                OwnReview(
+                    id: "PRR_1", state: .approved, commit: old, submittedAt: try at(first),
+                    body: "", comments: []),
+                OwnReview(
+                    id: "PRR_2", state: .commented, commit: head, submittedAt: try at(second),
+                    body: "", comments: [.init(path: "a.txt", line: 1, body: "Thanks")],
+                    isReply: true),
+            ]))
+        try await h.watch()
+        await waitUntil { h.parts.store?.state.reviewed[pr]?.since == .count(1) }
+        let mark = try #require(h.parts.store?.state.reviewed[pr])
+        let approved = try at(first)
+        #expect(mark.verdict == .approve && mark.reviewedAt == approved)
+        #expect(h.parts.watcher?.reviewed.map(\.id) == [pr])
         await h.end()
     }
 
@@ -1507,7 +1618,7 @@ struct ShellReviewsTests {
     }
 
     // The check usually finds an unsure Comment after the poll that dropped its request. The
-    // comment still makes its Reviewed mark, from the To review PR of the answer before and at
+    // comment still makes its Reviewed mark, from the For review PR of the answer before and at
     // GitHub's time for it, so the PR is in Reviewed though GitHub's search doesn't list the
     // review yet (R8).
     @Test func anUnsureCommentFoundAfterItsRequestWentLandsInReviewed() async throws {
@@ -1577,24 +1688,20 @@ struct ShellReviewsTests {
         await h.end()
     }
 
-    // With the links to the open store, Approve on a row where Claude found something above a
-    // nit opens the Review panel on a findings flow of the store (ReviewsParts.findingsFlow). Its
-    // Approve with one tick sends one review write that holds the approval and that finding.
-    @Test func aFindingsRowApprovesThroughTheReviewPanel() async throws {
+    // With the links to the open store, Approve on a row where Claude found something above a nit
+    // opens the review at the findings, and nothing goes.
+    @Test func approveOnAFindingsRowOpensTheReview() async throws {
         let h = try await Harness()
         try await h.watch()
         let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
         let head = try #require(CommitID(String(repeating: "a", count: 40)))
         let store = try #require(h.parts.store)
-        let at = h.wall.date
         let minor = Finding(
             kind: .minor, place: FindingPlace(path: "src/a.swift", line: 4, side: .right),
             body: "The retry has no limit.", onDiff: true)
-        let nit = Finding(kind: .nit, place: nil, body: "A clearer name helps.", onDiff: false)
         let mark = RecommendationMark(
-            value: .approve, why: "the retry works", headSHA: head, reviewID: nil, at: at,
-            note: "What the change does.", findings: [minor, nit], target: "main")
-        #expect(await store.files.save(pr) { $0.keepResult(of: mark) })
+            value: .approve, why: "the retry works", headSHA: head, reviewID: nil, at: h.wall.date,
+            note: "What the change does.", findings: [minor], target: "main")
         await store.update { $0.prs[pr, default: PRState()].recommendation = mark }
         h.github.answers["poll"] = .success(try Poll.answer([Poll.pr(101, head: head.hex)]))
         h.parts.run(.refresh)
@@ -1608,31 +1715,17 @@ struct ShellReviewsTests {
         }
         links.approver = { parts.approver }
         links.writes = { parts.writes }
-        links.makeFindingsFlow = { parts.findingsFlow() }
-        let panels = ReviewsPanels(
-            links: links, opener: FakeOpener(), look: PanelLook(), menu: { nil },
-            clock: ManualClock(), now: { Date() })
+        let opened = Recorder<PRKey>()
+        links.openReview = {
+            #expect($1 == .findings)
+            opened.record($0)
+        }
         let model = ReviewsPanelModel(
             links: links, opener: FakeOpener(), look: PanelLook(), menu: { nil },
             clock: ManualClock(), now: { Date() })
         model.approve(pr, click: UserClick())
-        let findings = try #require(panels.draft.findings)
-        #expect(panels.draft.pr == pr && findings.ticked == [0] && model.approval == nil)
-        #expect(findings.shown?.note == "What the change does." && panels.draft.canPost)
-        h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
-        let write = GitHubWrite.reviewCommit(
-            pr: try #require(NodeID("PR_node7")), commit: head, event: .approve, body: "",
-            threads: [try #require(minor.comment)], click: UserClick())
-        h.github.answers[FakeGitHub.key(write)] = .success(
-            DraftAnswers.written(write, state: "APPROVED"))
-        let saved = try #require(DraftAnswers.saved(write, at: at))
-        h.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([saved]))
-        panels.draft.approveFindings(click: UserClick())
-        await panels.draft.task?.value
-        await h.settle()
-        #expect(panels.draft.error == nil)
-        let written = h.github.calls.filter { if case .write = $0 { true } else { false } }
-        #expect(written == [.write(write)])
+        #expect(opened.values == [pr] && model.approval == nil)
+        #expect(!h.github.calls.contains { if case .write = $0 { true } else { false } })
         await h.end()
     }
 
@@ -1674,7 +1767,7 @@ struct ShellReviewsTests {
         h.parts.run(.pause(new))
         let paused: JSONValue = [
             "pr": "owner-a/repo-a#102", "tab": "toReview", "flash": false, "paused": true,
-            "state": "Paused 60m",
+            "state": "Snoozed 60m",
         ]
         #expect(state().object?["rows"] == [reviewing, paused])
         // A failed poll gives the gh line.
@@ -1714,5 +1807,74 @@ struct ReviewsConfigOfSettingsTests {
         settings.reviewsAICoAuthor = true
         settings.reviewsRequestModel = .opus
         #expect(ReviewsConfig(settings).coAuthor == CoAuthor(.opus))
+    }
+}
+
+// The builds that only read, and the trial build among them, which writes to its one pull request
+// and pushes nothing. What its filter lets through is in TrialWritesTests.
+@MainActor
+@Suite("the trial build", .testTimeLimit)
+struct TrialBuildTests {
+    // Both know of a pull request, and it only means something in one of them.
+    @Test(arguments: [("trial", true), ("inside", false)])
+    func theTrialBuildSendsAndInsideDoesNot(kind: String, isTrial: Bool) async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let identity = try #require(AppIdentity(bundleID: "com.example.app.\(kind).native-dev"))
+        let folders = DataFolders(identity: identity, home: folder.url)
+        try folders.create()
+        let poll = String(decoding: try Poll.answer([Poll.pr(101), Poll.pr(102)]), as: UTF8.self)
+        let base = FakeRunner { command in
+            let input = String(decoding: command.input ?? Data(), as: UTF8.self)
+            return input.contains("query Poll(")
+                ? ExecResult(.exited(0), stdout: poll) : ExecResult(.exited(1))
+        }
+        let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
+        let services = AppServices(
+            plan: StartPlan(
+                identity: identity, home: folder.url, realHome: URL(filePath: "/Users/someone"),
+                testHome: true, folders: folders, trial: pr.text),
+            home: folder.url, environment: ["PATH": "/nonexistent-bifrost-test"], runner: base,
+            processes: FakeProcessInspector(), speechEngine: { _ in FakeSpeechEngine() },
+            notifier: FakeNotifier())
+        await services.start()
+        let parts = try #require(services.reviews)
+        #expect(await waitUntil { parts.watcher?.answer != nil })
+        let links = Shell.reviewPageLinks(
+            services, clipboard: FakeClipboard(), openOnGitHub: { _ in }, openSettings: {},
+            explain: nil)
+        // Neither starts an agent, so there's no Explain, though it's on in the app.
+        #expect(services.readsOnly && services.claudeRunner == nil)
+        let explain = Shell.makeExplainModel(
+            services, store: ExplainStore(), folder: folder.url.appending(path: "explain"),
+            isOn: true)
+        #expect(!explain.isOffered)
+        #expect(links.list().queue.rows.map(\.id.number).sorted() == (isTrial ? [101] : [101, 102]))
+        #expect((links.updater?() != nil) == isTrial && (links.ownChanges?() != nil) == isTrial)
+        #expect(!links.sendsFixes && !links.asksAboutPushes())
+        let commit = try #require(CommitID(String(repeating: "a", count: 40)))
+        let facts = SubmitFacts(
+            now: PRNow(key: pr, head: commit, target: "main", tip: commit), mergeBases: [commit],
+            account: "viewer-a", isOwn: false, known: [], shows: { _ in true })
+        let sheet = try #require(links.submission?(pr, facts, nil))
+        #expect(sheet.onlyComments == isTrial && sheet.canChoose(.requestChanges) == !isTrial)
+
+        let own = try #require(parts.ownChanges)
+        await own.make(.ready(asked: []), on: pr, click: UserClick())
+        #expect((own.results[.init(pr)] == .switchedOff) == !isTrial)
+        let submitter = try #require(parts.submitter)
+        await submitter.postRemaining(pr, click: UserClick())
+        #expect((submitter.stop(pr) == .switchedOff) == !isTrial)
+        let shown = try await BranchQueries.now(
+            pr,
+            on: GitHubClient(
+                access: FakeGitHub(
+                    answers: [BranchQueries.nowName: .success(try FakeBranch().answer())])))
+        let updater = try #require(parts.updater)
+        await updater.update(pr, shown, click: UserClick())
+        #expect((updater.results[pr] == .switchedOff) == !isTrial)
+
+        services.stop()
+        await parts.settled()
     }
 }

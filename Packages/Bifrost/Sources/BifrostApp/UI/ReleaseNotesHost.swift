@@ -5,7 +5,7 @@ import Foundation
 import Observation
 
 // The release notes dialog in the window (docs/behaviour/updates.md, "Release notes" and "What's
-// new"): the open from Settings > Updates, and What's new at the start. The shell holds one.
+// new"): the open from Updates in Settings, and What's new at the start. The shell holds one.
 @MainActor
 package final class ReleaseNotesHost {
     // nil when the app has no address of the releases: then nothing opens.

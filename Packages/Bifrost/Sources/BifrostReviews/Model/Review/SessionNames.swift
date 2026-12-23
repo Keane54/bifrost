@@ -11,21 +11,29 @@ package enum SessionNames {
     package static let testPrefix = "bifrost-test-"
 
     package static func name(
-        _ pr: PRKey, _ kind: PRSessionKind, clash: Bool, testPrefix: Bool
+        _ pr: PRKey, _ kind: PRSessionKind, clash: Bool, testPrefix: Bool, count: Int = 1
     ) -> String {
         let prefix = testPrefix ? Self.testPrefix : ""
         let part = kind.isMine ? PRSessionKind.request.rawValue : kind.rawValue
-        let tail = "-\(pr.number)-\(part)"
+        let tail = "-\(pr.number)-\(part)" + (count > 1 ? "-\(count)" : "")
         let head = clash ? "\(pr.repo.owner)-\(pr.repo.name)" : pr.repo.name
         let room = max(NewSessionSpec.maxName - prefix.count - tail.count, 0)
         return prefix + String(head.prefix(room)) + tail
     }
 
-    // The short name, or the name with the owner when a session in use has the short name.
+    // The short name, or the name with the owner when a session in use has the short name. When
+    // that one is taken too, for example by sessions that the user made their own, it gets a
+    // number.
     package static func free(
         _ pr: PRKey, _ kind: PRSessionKind, inUse: Set<String>, testPrefix: Bool
     ) -> String {
         let short = name(pr, kind, clash: false, testPrefix: testPrefix)
-        return inUse.contains(short) ? name(pr, kind, clash: true, testPrefix: testPrefix) : short
+        guard inUse.contains(short) else { return short }
+        var (count, next) = (1, name(pr, kind, clash: true, testPrefix: testPrefix))
+        while inUse.contains(next) {
+            count += 1
+            next = name(pr, kind, clash: true, testPrefix: testPrefix, count: count)
+        }
+        return next
     }
 }

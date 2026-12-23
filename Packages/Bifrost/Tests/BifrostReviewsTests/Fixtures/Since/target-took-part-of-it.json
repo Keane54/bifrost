@@ -1,0 +1,39 @@
+{
+  "name": "target-took-part-of-it",
+  "what": "Nothing was pushed. The PR always pointed at main and held the parent's commit too, and that went into main by a merge commit. The diff got smaller.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "reviewed",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 2,
+  "compare": "nothing",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": {
+    "name": false,
+    "diff": "changed",
+    "files": [
+      "b.txt"
+    ]
+  },
+  "viewedMarksKept": [
+    "a.txt"
+  ],
+  "words": "No new commits. 1 file is no longer in the diff, as `main` has it now.",
+  "commits": {
+    "main": "4e12eba57b3c1df5ecd7e79af268280f92b0f525",
+    "parent": "327ee9a60d79b83f8125729b278b134188846b25",
+    "reviewed": "52288d869b5fdbb36f94c01d6a65d7c107e826bd",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

@@ -71,8 +71,9 @@ struct CIInputTests {
         #expect(
             Set(json.keys) == [
                 "version", "round", "pr", "viewer", "failed", "other", "allowed", "tried",
-                "answer", "files",
+                "protectedPaths", "answer", "files",
             ])
+        #expect(json["protectedPaths"] == .array(ProtectedPaths.all.map(JSONValue.string)))
         #expect(json["version"] == 1 && json["round"] == .string(CIData.token))
         #expect(json["viewer"] == "Viewer-A")
         #expect(
@@ -170,8 +171,20 @@ struct CIInputTests {
                 "Never run a step that deploys, publishes, releases, uploads or signs, or that "
                     + "needs a secret. When such a step failed, give `needs-you`, or `retry` for "
                     + "an infrastructure fault."))
+        // A fix in a file that Claude Code asks a person about is a question from the start.
+        #expect(flat.contains("A fix that needs such a change gets `needs-you`"))
         // The file names the first line of a cut log as the cleaner writes it.
         #expect(mode.contains("`\(CILog.cutNote.trimmed())`"))
+    }
+
+    // Bifrost keeps what the result doesn't list, and the next round then stops. So the agent
+    // undoes what it left itself, and never a file that somebody saved in the meantime.
+    @Test func theModeFileSaysToUndoOnlyItsOwnLeftovers() throws {
+        let mode = try modeFile().split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        #expect(mode.contains("undo each change that you or your commands made"))
+        #expect(mode.contains("Never undo or delete a change that you or your commands did not"))
+        #expect(!mode.contains("discards each"))
     }
 
     // Each JSON example of the mode file passes the check that Bifrost runs on the file: the three

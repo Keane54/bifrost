@@ -334,7 +334,8 @@ public struct WindowLayout: Sendable, Equatable {
     }
 
     // Replaces the frames and the memory. A panel that an earlier frame has goes. A frame with
-    // no panel or with a rect that is not finite goes, but its panels still count as seen. Each
+    // no panel or with a rect that is not finite goes, but its panels still count as seen. Settings
+    // has a window of its own, so it goes too, and a frame that only had Settings with it. Each
     // frame keeps its rect as saved: the screen shows it inside the current bounds.
     private mutating func load(_ snapshot: LayoutSnapshot) -> Bool {
         var seen = Set<PanelID>()
@@ -342,7 +343,9 @@ public struct WindowLayout: Sendable, Equatable {
         var number = nextFrame
         for item in snapshot.frames {
             var panels: [PanelID] = []
-            for panel in item.panels where seen.insert(panel).inserted { panels.append(panel) }
+            for panel in item.panels where panel != .settings && seen.insert(panel).inserted {
+                panels.append(panel)
+            }
             guard let first = panels.first, item.rect.isFinite else { continue }
             loaded.append(
                 LayoutFrame(

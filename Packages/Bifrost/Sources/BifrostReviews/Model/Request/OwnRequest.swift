@@ -86,7 +86,7 @@ package enum DiscardOutcome: Sendable, Equatable {
         case .nothing:
             "There's nothing to discard: Bifrost's copy of this pull request has no changes now."
         case .notNow:
-            "Bifrost can't discard the changes now, because Claude or a round is using this pull "
+            "Bifrost can't discard the changes now, because the agent is using this pull "
                 + "request's copy. Try again when it's finished."
         case .failed:
             "Bifrost couldn't discard the changes, so they're still there. The Event log has "
@@ -113,19 +113,22 @@ package enum OwnRequestStop: Error, Sendable, Equatable {
 
     // The end of a text whose change is still in the worktree, as changes.
     private static let kept = "Your change is still in Bifrost's copy of this pull request."
-    private static let askAgain = "Ask Claude in its session to try again."
+    private static let askAgain = "Ask the agent in its session to try again."
+    private static let look =
+        "Open the session to look at it, then choose Try again to push it as it is, or Don't send "
+        + "the rest to keep it in Bifrost's copy."
     private static let unsigned =
-        "Turn off Sign commits through GitHub, then ask Claude in its session to try again."
+        "Turn off Sign commits through GitHub, then ask the agent in its session to try again."
     // The way out when the branch on GitHub moved: the worktree can move to the new head only
     // when the change is out of it.
     private static let startAgain =
-        "Ask Claude in its session to undo it, choose Handle now, then ask for it again."
+        "Ask the agent in its session to undo it, choose Handle now, then ask for it again."
 
     package var message: String {
         switch self {
         case .badFile(let refusal):
-            "Claude wrote a commit request Bifrost couldn't use (\(refusal.message)), so Bifrost "
-                + "didn't commit your change. \(Self.kept) \(Self.askAgain)"
+            "The agent wrote a commit request Bifrost couldn't use (\(refusal.message)), so "
+                + "Bifrost didn't commit your change. \(Self.kept) \(Self.askAgain)"
         case .noWorktree:
             "Bifrost couldn't read its copy of this pull request, so it didn't commit your "
                 + "change. \(Self.askAgain)"
@@ -134,14 +137,25 @@ package enum OwnRequestStop: Error, Sendable, Equatable {
                 + Self.askAgain
         case .wrote(let failure): Self.message(failure)
         case .conflictMerge:
-            "Claude was resolving merge conflicts in Bifrost's copy of this pull request, so "
+            "The agent was resolving merge conflicts in Bifrost's copy of this pull request, so "
                 + "Bifrost didn't commit your change or push the merge. \(Self.kept) Choose "
-                + "Discard these changes, then ask Claude again."
+                + "Discard these changes, then ask the agent again."
         }
+    }
+
+    // The change waits for the user before its push. hit: what the outgoing check found in it, or
+    // nil when Bifrost only can't tell who asked for it.
+    static func waits(_ hit: OutgoingCheck.Hit?) -> String {
+        guard let hit else {
+            return "Bifrost can't tell whether you asked for this change, so it didn't push it. "
+                + look
+        }
+        return "Bifrost didn't push your change. \(ProposalTexts.checkFirst(hit)) \(look)"
     }
 
     private static func message(_ failure: RoundFailure) -> String {
         switch failure {
+        case .ownWaits(let hit): waits(hit)
         case .commitRefused(let refusal):
             "Bifrost didn't commit your change. \(refusal.message) \(kept)"
         case .commitFailed:

@@ -22,7 +22,7 @@ extension ReviewRows {
     package static let groupOrder: [ReviewVerdict] = [.requestChanges, .comment, .approve]
 
     // The Reviewed rows: the open kept PRs, in the order of the groups and then the newest update
-    // first. A PR with a To review row (excluding) stays there instead, so a re-request moves it
+    // first. A PR with a For review row (excluding) stays there instead, so a re-request moves it
     // back, and an ignored repository has no row.
     package static func reviewed(
         _ state: ReviewsState, _ config: ReviewsConfig, excluding: Set<PRKey>, now: Date
@@ -71,7 +71,8 @@ enum ReviewedRules {
             ReviewRow(
                 id: key, state: .reviewed(mark.verdict), repo: key.repo.name, title: mark.title,
                 notes: [mark.author, RowText.reviewedAge(mark.reviewedAt, now: now)],
-                since: RowText.since(mark.since), status: RowText.verdict(mark.verdict, now: now))
+                since: RowText.since(mark.since),
+                status: RowText.verdict(mark.verdict, isDismissed: mark.isDismissed, now: now))
         }
     }
 
@@ -95,11 +96,12 @@ enum ReviewedRules {
                 id: pr.key, state: .closed(closure, pr.mark.verdict), repo: pr.key.repo.name,
                 title: pr.mark.title, review: RowText.closure(closure),
                 notes: [pr.mark.author, RowText.age(RowText.span(since: closedAt, now: now))],
-                status: RowText.verdict(pr.mark.verdict, now: now))
+                status: RowText.verdict(
+                    pr.mark.verdict, isDismissed: pr.mark.isDismissed, now: now))
         }
     }
 
-    // The kept PRs that can have a row: not on To review and not in an ignored repository.
+    // The kept PRs that can have a row: not on For review and not in an ignored repository.
     private static func keptPRs(
         _ state: ReviewsState, _ config: ReviewsConfig, excluding: Set<PRKey>
     ) -> [Kept] {

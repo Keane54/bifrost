@@ -1,0 +1,45 @@
+{
+  "name": "two-merge-bases-parent-newer",
+  "what": "The same history with other dates. Git names the parent's.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "parent"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "parent",
+    "tip": "parent-merged",
+    "merged": null
+  },
+  "step": 5,
+  "compare": "all changes",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": {
+    "name": false,
+    "diff": "unknown",
+    "files": []
+  },
+  "viewedMarksKept": [],
+  "words": "Couldn't compare with your review. Showing all changes.",
+  "firstDesign": {
+    "shown": [
+      "a.txt",
+      "c.txt"
+    ],
+    "wrong": "shows main's c.txt as the author's"
+  },
+  "commits": {
+    "child-merged": "47b7805392fd67b46e5e8a8d517f74634a2fa5ed",
+    "head": "b45db0b4b804fe6a5dc45b7d28449dbb144d9d5c",
+    "main": "0d8b153f4cad8ec41024cbf0fc600ca15145bb5b",
+    "parent": "6c2ed7f32daef40c6faabbcfab5a7608eec51f36",
+    "parent-merged": "bfcca65aacf4237262194ab7d8960202af45e485",
+    "reviewed": "fa66516c832d573ad331cda9dd3b2203f9a4e508",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

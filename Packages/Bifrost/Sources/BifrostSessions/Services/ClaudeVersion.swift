@@ -4,7 +4,7 @@ import Foundation
 // The result of the version check of Claude Code.
 package struct ClaudeVersionCheck: Sendable, Equatable {
     // Bifrost needs this version of Claude Code or a later version. Settings > General and
-    // Settings > Live details show a notice for an older version.
+    // Live details in Settings show a notice for an older version.
     package static let appMinimum: ClaudeCodeVersion = "2.1.299"
     // Live details needs this version of Claude Code or a later version.
     package static let liveMinimum: ClaudeCodeVersion = "2.1.290"

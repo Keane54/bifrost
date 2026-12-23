@@ -5,7 +5,8 @@
 // The panel reads the list of the monitor through Observation, so a new check shows at once. The
 // time of the incident lines and of the since texts is the wall time when the canvas makes the
 // body. Then a tick each 30 s on the injected clock gives a new time, until the canvas releases
-// the body. The monitor runs for the whole app, so the panel starts and stops no check.
+// the body. The host tells the monitor when somebody can see the panel, and the monitor checks only
+// then (ServiceStatusMonitor.panelShown).
 import AppKit
 import BifrostFoundation
 import BifrostLayout
@@ -80,7 +81,8 @@ package final class ServiceStatusModel {
 @MainActor
 package final class ServiceStatusPanels: PanelBodiesPart {
     package let model: ServiceStatusModel
-    private var host: PassiveHostingView<ServiceStatusPanel>?
+    private let monitor: ServiceStatusMonitor?
+    private var host: ShownHost<ServiceStatusPanel>?
 
     // monitor gives the checks, or nil in a test home. open opens a status page: the app opens it
     // in the browser, and a test records it.
@@ -90,6 +92,7 @@ package final class ServiceStatusPanels: PanelBodiesPart {
         zone: TimeZone = .autoupdatingCurrent,
         open: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }
     ) {
+        self.monitor = monitor
         model = ServiceStatusModel(
             monitor: monitor, metrics: metrics, clock: clock, now: now, zone: zone, open: open)
     }
@@ -98,15 +101,22 @@ package final class ServiceStatusPanels: PanelBodiesPart {
         guard panel == .serviceStatus else { return nil }
         if let host { return host }
         model.start()
-        let host = PassiveHostingView(rootView: ServiceStatusPanel(model: model))
+        let host = ShownHost(rootView: ServiceStatusPanel(model: model))
         host.sizingOptions = []
+        host.onChange = { [weak self] in self?.viewChanged() }
         self.host = host
         return host
     }
 
     package func releaseBody(for panel: PanelID) {
-        guard panel == .serviceStatus, host != nil else { return }
-        host = nil
+        guard panel == .serviceStatus, let host else { return }
+        host.stopFollowing()
+        self.host = nil
+        viewChanged()
         model.stop()
+    }
+
+    private func viewChanged() {
+        monitor?.panelShown(host?.shows ?? false)
     }
 }

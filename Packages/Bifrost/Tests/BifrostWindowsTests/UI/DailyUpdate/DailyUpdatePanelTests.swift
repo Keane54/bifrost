@@ -117,8 +117,11 @@ private final class PanelHome {
         let runner = DailyRunner(
             claude: FakeRunner(ExecResult(.exited(1))).claude(),
             gh: GHCommand(path: "gh", environment: [:], folder: layout.runsFolder, runner: gh),
-            layout: layout, skills: folder.url, report: { _ in }, clock: clock,
-            calendar: calendar)
+            git: WorkGit(
+                environment: [:], skipRoots: SkipRoots([]),
+                runner: FakeRunner(ExecResult(.exited(1)))),
+            layout: layout, writerFolder: folder.url.appending(path: "writer"),
+            skills: folder.url, report: { _ in }, clock: clock, calendar: calendar)
         weak var home: PanelHome?
         let service = DailyUpdateService(
             store: store, runner: runner, settings: { config.value },
@@ -172,6 +175,99 @@ struct DailyUpdatePanelTests {
             #expect(home.model.snapshot?.tabs.map(\.name) == ["Alpha", "Beta"])
             // The first tab that is not sent shows first.
             #expect(home.model.shownTab?.id == "a1")
+        }
+    }
+
+    // A draft from the picked repositories: the evidence of the sentence the user is in, what isn't
+    // in the draft, and a piece that's left out and comes back with Undo.
+    @Test func theEvidenceFollowsTheSentence() async throws {
+        var merged = Piece(keys: ["ticket:A-1"], kind: .work, area: "a1", what: "Renew a loan")
+        merged.facts.merged = Fact(.yes, "PR #91")
+        merged.links = [PieceLink(label: "PR #91", url: "https://github.com/example/shop/pull/91")]
+        let other = Piece(keys: ["b"], kind: .work, area: "a1", what: "A tidy-up")
+        let sentences = [
+            DraftSentence(id: "1", heading: 0, text: "Renewals are merged.", work: [merged.id]),
+            DraftSentence(id: "2", heading: 1, text: "Nothing", work: []),
+        ]
+        let template = DraftTemplate(DailySettings.defaultTemplate)
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(
+            run: [
+                DailyAreaResult(
+                    id: "a1", moved: true, items: [], draft: template.draft(sentences),
+                    work: AreaWork(pieces: [merged, other], sentences: sentences))
+            ], unplaced: [], at: november(18, 7, 58), readTo: november(18, 7, 58))
+        let file = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+        try await withHome(areas: [alpha], state: file) { home in
+            let model = home.model
+            let tab = try #require(model.shownTab)
+            let plain = tab.draft.replacing("**", with: "")
+            @MainActor func caret(_ words: String) throws {
+                let range = try #require(plain.range(of: words))
+                let offset = plain.distance(from: plain.startIndex, to: range.lowerBound)
+                model.caret(at: offset + 1, in: plain, of: "a1")
+            }
+            #expect(model.place(in: tab) == nil)
+            #expect(model.shownPieces(tab).map(\.what) == ["Renew a loan"])
+            #expect(model.otherPieces(tab).map(\.what) == ["A tidy-up"])
+            try caret("Nothing")
+            #expect(model.shownPieces(tab).isEmpty)
+            try caret("Renewals")
+            #expect(model.shownPieces(tab).map(\.what) == ["Renew a loan"])
+            #expect(model.fact(merged.facts.merged) == "Yes (PR #91)")
+            #expect(model.fact(merged.facts.released) == "Not known")
+            let begun = Fact(.unknown, "your commits", at: november(18, 7, 0))
+            #expect(model.fact(begun) == "Not known (your commits)")
+            // Only what something is known about is listed.
+            #expect(DailyEvidence.known(of: merged) == [.merged])
+            #expect(DailyEvidence.known(of: other).isEmpty)
+            var started = other
+            started.facts.implemented = begun
+            #expect(DailyEvidence.known(of: started) == [.implemented])
+            model.leaveOut(merged.id, of: "a1")
+            #expect(model.shownTab?.draft.contains("Renewals") == false)
+            #expect(model.otherPieces(try #require(model.shownTab)).count == 2)
+            model.undoChange("a1")
+            #expect(model.shownTab?.draft == tab.draft)
+            // A sent draft is only looked at.
+            model.markSent("a1")
+            #expect(!model.canChange(try #require(model.shownTab)))
+        }
+    }
+
+    // A note leads to the evidence, goes when it's closed, and is in nothing that leaves the panel.
+    @Test func aNoteStaysInThePanel() async throws {
+        var open = Piece(keys: ["ticket:A-1"], kind: .work, area: "a1", what: "Renew a loan")
+        open.facts.merged = Fact(.no, "PR #91")
+        let other = Piece(keys: ["b"], kind: .work, area: "a1", what: "A tidy-up")
+        let sentences = [
+            DraftSentence(id: "1", heading: 0, text: "Renewals are merged.", work: [open.id]),
+            DraftSentence(id: "2", heading: 0, text: "I've tidied up.", work: [other.id]),
+        ]
+        let draft = DraftTemplate(DailySettings.defaultTemplate).draft(sentences)
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(
+            run: [
+                DailyAreaResult(
+                    id: "a1", moved: true, items: [], draft: draft,
+                    work: AreaWork(pieces: [open, other], sentences: sentences))
+            ], unplaced: [], at: november(18, 7, 58), readTo: november(18, 7, 58))
+        let file = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+        for closes in [true, false] {
+            try await withHome(areas: [alpha], state: file) { home in
+                let model = home.model
+                let tab = try #require(model.shownTab)
+                let note = try #require(model.notes(tab).first)
+                #expect(note.text == "The PR is still open.")
+                model.inspect(note, of: "a1")
+                #expect(model.shownPieces(tab).map(\.id) == [open.id])
+                model.copy("a1")
+                #expect(home.clipboard.texts == [draft])
+                #expect(home.clipboard.htmls == [DailyMarkup.html(draft)])
+                if closes { model.closeNote(note, of: "a1") } else { model.markSent("a1") }
+                let after = try #require(model.shownTab)
+                #expect(model.notes(after).isEmpty && after.draft == draft)
+            }
         }
     }
 
@@ -237,6 +333,41 @@ struct DailyUpdatePanelTests {
         }
     }
 
+    // A list and its bold headings come out as they went in: through the editor, after a word that
+    // the user adds, and on the clipboard, which gets the text and the same as HTML.
+    @Test func aListIsCopiedAsItIs() async throws {
+        UITestApp.prepare()
+        let headings = DraftTemplate("**What's moved**\n**What's next**")
+        let items = ["Refunds are out.", "Fines are in review."].enumerated().map { index, text in
+            DraftSentence(id: "\(index)", heading: 0, isItem: true, text: text, work: ["w"])
+        }
+        let draft = headings.draft(
+            items + [DraftSentence(id: "n", heading: 1, text: "Nothing", work: [])])
+        let list = "**What's moved**\n- Refunds are out.\n- Fines are in review.\n"
+        #expect(draft == list + "**What's next**\nNothing")
+
+        let editor = DraftEditor.makeTextView()
+        let font = NSFont.systemFont(ofSize: 12)
+        DraftEditor.update(editor, draft: draft, font: font, boldFont: .boldSystemFont(ofSize: 12))
+        editor.insertText(
+            " yet", replacementRange: NSRange(location: editor.string.utf16.count, length: 0))
+        let edited = DraftEditor.markdown(of: editor.attributedString())
+        #expect(edited == draft + " yet")
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        try await withHome(state: stateFile(["a1": view(edited)])) { home in
+            home.model.copy("a1")
+            let html = try #require(home.clipboard.htmls.first)
+            WorkspaceClipboard(board).write(home.clipboard.texts[0], html: html)
+        }
+        #expect(board.string(forType: .string) == edited)
+        #expect(
+            board.string(forType: .html)?.contains(
+                "<ul><li>Refunds are out.</li><li>Fines are in review.</li></ul>") == true)
+        #expect(board.pasteboardItems?.map(\.types) == [[.string, .html]])
+    }
+
     @Test func sendIsOffWithItsTip() async throws {
         try await withHome { home in
             let tabs = try #require(home.model.snapshot?.tabs)
@@ -271,6 +402,51 @@ struct DailyUpdatePanelTests {
             #expect(running.copy)
             #expect(running.markSent)
             #expect(!running.send)
+        }
+    }
+
+    // Half a line in "Add something Bifrost missed" is still there after a run, another tab and a
+    // close of the panel. It's in no text before it's added, and then the field is empty.
+    @Test func whatIsTypedWaitsUntilItIsAdded() async throws {
+        let words = "Called the supplier"
+        let sentences = [DraftSentence(id: "1", heading: 0, text: "Renewals work.", work: ["w"])]
+        let draft = DraftTemplate(DailySettings.defaultTemplate).draft(sentences)
+        let work = AreaWork(
+            pieces: [Piece(keys: ["w"], kind: .work, what: "Renewals")], sentences: sentences)
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(
+            run: ["a1", "a2"].map {
+                DailyAreaResult(id: $0, moved: true, items: [], draft: draft, work: work)
+            }, unplaced: [], at: november(18, 7, 58), readTo: november(18, 7, 58))
+        let file = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+        try await withHome(state: file, mergedPrs: true) { home in
+            let model = home.model
+            home.service.start()
+            model.typeMissed(words, in: "a1")
+            home.gh.hold()
+            model.refresh()
+            await home.gh.held.wait(for: "the held gh of the run")
+            let running = try #require(model.shownTab)
+            #expect(model.snapshot?.isRunning == true && !model.canAddMissed(running))
+            model.addMissed(to: running)
+            model.choose("a2")
+            #expect(model.missedText("a2").isEmpty)
+            model.panelClosed()
+            model.choose("a1")
+            #expect(model.missedText("a1") == words)
+
+            home.gh.release()
+            let ends = Observations { model.snapshot?.isRunning }
+            for await isRunning in ends where isRunning == false { break }
+            #expect(model.missedText("a1") == words)
+            model.copy("a1")
+            #expect(home.clipboard.texts.last?.contains(words) == false)
+
+            let tab = try #require(model.shownTab)
+            try #require(model.canAddMissed(tab))
+            model.addMissed(to: tab)
+            #expect(model.shownTab?.draft.contains(words) == true)
+            #expect(model.missedText("a1").isEmpty)
         }
     }
 
@@ -427,6 +603,89 @@ struct DailyUpdatePanelTests {
         view.insertText("!", replacementRange: view.selectedRange())
         view.undoManager?.undo()
         #expect(view.string == "New")
+    }
+
+    // A refresh ends while the user types. The next words go where they were typing and not to the
+    // end, which is under the last heading.
+    @Test func aRefreshLeavesTheCaretWhereItWas() throws {
+        UITestApp.prepare()
+        let font = NSFont.systemFont(ofSize: 12)
+        let view = DraftEditor.makeTextView()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView?.addSubview(view)
+        func show(_ text: String) {
+            DraftEditor.update(view, draft: text, font: font, boldFont: font)
+        }
+        func typeAfter(_ words: String, _ more: String) throws {
+            let range = (view.string as NSString).range(of: words)
+            try #require(range.location != NSNotFound)
+            view.setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
+            view.insertText(more, replacementRange: view.selectedRange())
+        }
+        show("Moved\nReminders are up. I did the fines\n\nNext\nNothing")
+        #expect(window.makeFirstResponder(view))
+        try typeAfter("I did the fines", ", and")
+        show("Moved\nReminders are merged now. I did the fines, and\n\nNext\nSend the texts")
+        view.insertText(" more", replacementRange: view.selectedRange())
+        #expect(
+            view.string
+                == "Moved\nReminders are merged now. I did the fines, and more\n\nNext\n"
+                + "Send the texts")
+        // What stood before the caret is gone, so what came after it says where.
+        let caret = DraftTextView.caret
+        let rest = "The rest of it is still here."
+        #expect(caret(5, "Old. " + rest, rest) == 0)
+        #expect(caret(3, "One", "Two") == 3 && caret(0, "One", "Two") == 0)
+    }
+
+    // The space above a heading and the indent of a list item follow what the user types, and the
+    // text, the caret and the undo are as they'd be without them.
+    @Test func headingsAndListsHaveTheirSpace() throws {
+        UITestApp.prepare()
+        let font = NSFont.systemFont(ofSize: 13)
+        let view = DraftEditor.makeTextView()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView?.addSubview(view)
+        let draft = "**Daily update**\n**What's moved**\n- Fines are out.\n\n**Next**\nNothing"
+        DraftEditor.update(view, draft: draft, font: font, boldFont: .boldSystemFont(ofSize: 13))
+        #expect(window.makeFirstResponder(view))
+        func style(_ words: String) throws -> NSParagraphStyle {
+            let place = (view.string as NSString).range(of: words).location
+            try #require(place != NSNotFound)
+            let style = view.textStorage?.attribute(
+                .paragraphStyle, at: place, effectiveRange: nil)
+            return try #require(style as? NSParagraphStyle)
+        }
+        #expect(try style("Daily update").paragraphSpacingBefore == 0)
+        #expect(try style("What's moved").paragraphSpacingBefore == 10)
+        #expect(try style("Next").paragraphSpacingBefore == 0)
+        #expect(try style("Fines").headIndent > 0 && style("Nothing").headIndent == 0)
+        #expect(DraftEditor.markdown(of: view.attributedString()) == draft)
+
+        // A new item in the list, and back again.
+        let end = NSMaxRange((view.string as NSString).range(of: "Fines are out."))
+        view.setSelectedRange(NSRange(location: end, length: 0))
+        view.insertText("\n", replacementRange: view.selectedRange())
+        view.insertText("Search", replacementRange: view.selectedRange())
+        #expect(try style("Search").headIndent == 0)
+        view.setSelectedRange(NSRange(location: end + 1, length: 0))
+        view.insertText("- ", replacementRange: view.selectedRange())
+        #expect(try style("Search").headIndent > 0)
+        #expect(view.selectedRange() == NSRange(location: end + 3, length: 0))
+        #expect(
+            DraftEditor.markdown(of: view.attributedString())
+                == draft.replacing("are out.", with: "are out.\n- Search"))
+        while view.undoManager?.canUndo == true { view.undoManager?.undo() }
+        #expect(DraftEditor.markdown(of: view.attributedString()) == draft)
+        #expect(try style("What's moved").paragraphSpacingBefore == 10)
     }
 
     // The editor shows a bold part bold with no stars, and gives Markdown back.

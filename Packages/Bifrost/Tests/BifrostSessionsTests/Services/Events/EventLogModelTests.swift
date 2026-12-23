@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 // The one Event log of the app (docs/behaviour/panels.md, The Event log): the read of the events
-// of the registry, the notices and lines at the time of now, and the entries that the panel
+// of the registry, the lines at the time of now, and the entries that the panel
 // shows, which change at most once each 250 ms.
 
 private let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -32,13 +32,13 @@ struct EventLogModelTests {
         #expect(model.entries.map(\.tool) == [nil, "Bash", nil])
     }
 
-    @Test func aNoticeAndALineHaveTheTimeOfNow() {
+    @Test func aLineHasTheTimeOfNow() {
         let model = EventLogModel(clock: ManualClock(), now: { start })
-        model.notice(EventLog.notificationRefused)
+        model.line("Merged.", from: .github)
         #expect(
             model.entries == [
                 LogEntry(
-                    seq: 1, at: start.millisecondsSince1970, notice: EventLog.notificationRefused)
+                    seq: 1, at: start.millisecondsSince1970, notice: "Merged.", from: .github)
             ])
     }
 
@@ -50,13 +50,28 @@ struct EventLogModelTests {
         model.line("First.")
         await waitUntil { changes.values == [0, 1] }
         for i in 0..<20_000 { model.append([HookEvent(.stop, "s1", at: i)]) }
-        model.notice("A notice.")
+        model.line("A line.")
         await clock.waitForSleepers(1)
         #expect(model.entries.count == 1)
         clock.advance(by: EventBatcher.gap)
-        await waitUntil { changes.values == [0, 1, 5000] }
-        #expect(model.entries.last?.kind == .notice("A notice."))
+        // The newest 5,000 events, and the two lines of Bifrost.
+        await waitUntil { changes.values == [0, 1, 5002] }
+        #expect(model.entries.last?.kind == .notice("A line."))
         changes.stop()
+    }
+
+    @Test func theWriterWritesAFailureAndSaysWhenItsOver() async {
+        let clock = ManualClock()
+        let model = EventLogModel(clock: clock, now: { start })
+        let task = LogTask(.dailyUpdate, "Writing the drafts")
+        let writer = model.writer
+        writer.record(LogRecord(task, fault: .agent, "The agent wrote no drafts."))
+        #expect(model.entries.first?.run?.worked == nil)
+        writer.worked(task)
+        await clock.waitForSleepers(1)
+        clock.advance(by: EventBatcher.gap)
+        await waitUntil { model.entries.first?.run?.worked == start.millisecondsSince1970 }
+        #expect(model.entries.count == 1)
     }
 
     @Test func afterAStopTheEntriesDoNotChange() async {

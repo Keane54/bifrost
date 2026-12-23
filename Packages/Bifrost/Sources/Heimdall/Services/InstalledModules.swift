@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 import Observation
 
@@ -484,6 +485,7 @@ package final class InstalledModules {
             return failed(.couldntSave, module)
         }
         updates[id] = .upToDate
+        core.links.records.worked(.updating(id))
         log("\(id): Updated from \(old.text) to \(manifest.version.text).")
         for line in manifest.unavailableLines(after: module.manifest) { log(line) }
         changed(.replaced(id))
@@ -526,7 +528,7 @@ package final class InstalledModules {
             guard case .needsNewerBifrost(let incompatibility) = refusal else {
                 return .load(refusal)
             }
-            log(incompatibility.logLine)
+            note(incompatibility)
             return .goBackNeedsNewerBifrost(incompatibility)
         }
         guard case .success(let files) = read, files.manifestSha256 == previous.manifestSha256,
@@ -536,7 +538,7 @@ package final class InstalledModules {
         // The older copy is the one the record pins, so now its requires is held to this build,
         // and one this build can't meet leaves the version that runs as it is.
         if let incompatibility = installer.inventory.incompatibility(of: files.manifest) {
-            log(incompatibility.logLine)
+            note(incompatibility)
             return .goBackNeedsNewerBifrost(incompatibility)
         }
         let entry = ModuleEntry(
@@ -654,18 +656,27 @@ package final class InstalledModules {
             if case .refused(let refusal)? = state,
                 case .updateNeedsNewerBifrost(let incompatibility, _) = refusal
             {
-                if heldIncompatible[id] != refusal { log(incompatibility.logLine) }
+                if heldIncompatible[id] != refusal { note(incompatibility) }
                 heldIncompatible[id] = refusal
             }
             if case .failed(let refusal)? = state {
                 state = Self.failure(refusal, keeping: offer)
                 if let reason = refusal.text, said.insert(reason).inserted {
-                    log("Couldn't check for updates: \(reason)")
+                    core.links.records.record(
+                        LogRecord(
+                            .moduleUpdates, .warning, fault: .outside,
+                            "Bifrost couldn't look for updates of your modules.", why: reason,
+                            next: "Bifrost tries again by itself."))
                 }
             }
             updates[id] = state
+            switch state {
+            case .available, .upToDate: core.links.records.worked(.updating(id))
+            default: break
+            }
             if let repoID, module.repoID == nil { await pin(module, to: repoID) }
         }
+        if said.isEmpty && !listed.isEmpty { core.links.records.worked(.moduleUpdates) }
     }
 
     // What the check of one module puts on its row, or nil for nothing at all, and the repo's id
@@ -803,18 +814,26 @@ package final class InstalledModules {
             return .notNewer(new: incompatibility.version.text, installed: old.text)
         } else {
             refusal = .updateNeedsNewerBifrost(incompatibility, installed: old.text)
-            log(incompatibility.logLine)
+            note(incompatibility)
             if installed(id) == module { heldIncompatible[id] = refusal }
         }
         if installed(id) == module { updates[id] = .refused(refusal) }
         return refusal
     }
 
+    // An update or an older version that doesn't fit says nothing about the version that runs, so
+    // it isn't the task of the module's start.
+    private func note(_ incompatibility: Incompatibility, isUpdate: Bool = true) {
+        let id = incompatibility.id
+        core.links.records.record(
+            incompatibility.record(isUpdate ? .updating(id) : .fitting(id)))
+    }
+
     // Writes the Event log's line for a module this build can't run, which an install's refusal
     // doesn't show, and gives the refusal back.
     private func logged(_ refusal: InstallRefusal) -> InstallRefusal {
         if case .load(.needsNewerBifrost(let incompatibility)) = refusal {
-            log(incompatibility.logLine)
+            note(incompatibility, isUpdate: false)
         }
         return refusal
     }
@@ -1002,7 +1021,7 @@ package final class InstalledModules {
         modules = store.modules
         held = store.held
         for case .incompatible(let incompatibility) in held.map(\.why) {
-            log(incompatibility.logLine)
+            note(incompatibility, isUpdate: false)
         }
     }
 

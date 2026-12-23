@@ -1,4 +1,4 @@
-// The parts of the look that the panel bodies, the dialogs and the Settings panel share: the
+// The parts of the look that the panel bodies, the dialogs and the Settings window share: the
 // style values of a panel at the Interface scale (PanelStyle), the dialog button, the small icon
 // button, the stack tab, the error line with its close button, the icon of a button, the anchor
 // of a Bifrost tooltip in SwiftUI, and the hosting view and the table that never take the focus
@@ -6,7 +6,7 @@
 import AppKit
 import SwiftUI
 
-// The sizes, the fonts and the colours of a panel, a dialog and the Settings panel at the
+// The sizes, the fonts and the colours of a panel, a dialog and the Settings window at the
 // Interface scale and the Panel transparency.
 @MainActor
 package struct PanelStyle {
@@ -26,6 +26,11 @@ package struct PanelStyle {
         Font(Fonts.ui(points(size), weight: weight) as CTFont)
     }
 
+    // The font of a role of the look, for SwiftUI.
+    package func font(_ role: Look.Role, weight: NSFont.Weight? = nil) -> Font {
+        Font(Fonts.look(role, weight: weight, metrics: metrics) as CTFont)
+    }
+
     // The UI font at 12 units, for AppKit and for SwiftUI.
     package var nsFont: NSFont { Fonts.ui(points(12), weight: .regular) }
     package var font: Font { Font(nsFont as CTFont) }
@@ -40,7 +45,7 @@ package struct PanelStyle {
     package var focusEdge: Color { ThemeTokens.textStrong.opacity(0.3).color }
 }
 
-// A button of a dialog and of the Settings panel: a border of the edge colour, the panel colour
+// A button of a dialog and of the Settings window: a border of the edge colour, the panel colour
 // under the pointer, the cyan tint during a press. A disabled button is at 40 % opacity. strong
 // gives the strong text colour (the confirm button in its second step).
 package struct DialogButtonStyle: ButtonStyle {
@@ -202,6 +207,14 @@ package struct ErrorLink {
         self.title = title
         self.action = action
     }
+
+    // To the entry of the Event log, for a text that sends you there.
+    package static func why(_ action: @escaping @MainActor () -> Void) -> ErrorLink {
+        ErrorLink("See why", action: action)
+    }
+
+    // The texts that send you to the log all name it.
+    package static func namesLog(_ text: String) -> Bool { text.contains("Event log") }
 }
 
 // The error line of a panel or a row in SwiftUI: a line of the panel edge colour on top, then

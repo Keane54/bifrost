@@ -21,7 +21,7 @@ package enum GitHubLimitError: Error, Sendable, Equatable {
     // The text of the row of the panel.
     package var message: String {
         switch self {
-        case .noGH: "GitHub CLI isn't installed"
+        case .noGH: "Bifrost can't find GitHub CLI"
         case .loggedOut: "GitHub CLI isn't signed in"
         case .failed: "Couldn't read the GitHub limit"
         }

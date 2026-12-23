@@ -27,8 +27,14 @@ package enum RunArgs {
     static let noSession = "--no-session-persistence"
 
     // The prompt of the run: the skill, with the path of the input file.
-    package static func prompt(input: URL) -> String {
-        "/bifrost-daily-update bifrost-input=\(path(input))"
+    package static func prompt(input: URL, _ step: Step = .drafts) -> String {
+        "/bifrost-daily-update \(step.rawValue)=\(path(input))"
+    }
+
+    // What the skill does in a run: read everything and write the drafts, or only read the board.
+    package enum Step: String, Sendable {
+        case drafts = "bifrost-input"
+        case board = "bifrost-board"
     }
 
     // The tools that the run may call: the chosen tools that the source has now, with no tool
@@ -61,7 +67,8 @@ package enum RunArgs {
     // path has the form Read(//path/**). The order matters: each flag with a list ends at the next
     // flag, and the prompt comes last, after a flag with one value.
     package static func run(
-        input: URL, folder: URL, skills: URL, settings: DailySettings, inventory: MCPInventory
+        input: URL, folder: URL, skills: URL, settings: DailySettings, inventory: MCPInventory,
+        step: Step = .drafts
     ) -> [String] {
         let allowed = allowed(settings, inventory: inventory)
         let deny = denied(settings, inventory: inventory, allowed: allowed)
@@ -75,7 +82,7 @@ package enum RunArgs {
         if !deny.isEmpty { args += ["--disallowedTools"] + deny }
         args += ["--settings", #"{"disableAllHooks":true}"#]
         if settings.model != .standard { args += ["--model", settings.model.rawValue] }
-        args.append(prompt(input: input))
+        args.append(prompt(input: input, step))
         return args
     }
 

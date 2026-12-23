@@ -81,6 +81,66 @@ struct ReviewQueueTests {
         #expect(queue.waiting.isEmpty)
     }
 
+    // What you asked for starts before older automatic rounds, and a click on a PR whose automatic
+    // round waits moves that one up.
+    @Test func whatYouAskedForStartsFirst() async throws {
+        let rounds = Rounds()
+        let queue = ReviewQueue(maxSessions: 1) { await rounds.run($0) }
+        queue.add(try job(1, at: 1))
+        queue.add(try job(2, at: 2))
+        queue.add(try job(3, at: 3))
+        var click = try job(4, at: 9)
+        click.rank = .asked
+        queue.add(click)
+        #expect(queue.waiting == [try pr(4), try pr(2), try pr(3)])
+        var answer = try job(3, at: 8)
+        answer.rank = .asked
+        queue.add(answer)
+        #expect(queue.waiting == [try pr(3), try pr(4), try pr(2)])
+        await waitUntil { rounds.started.count == 1 }
+        queue.stop()
+        await queue.waitForEnd()
+    }
+
+    // A round that goes on after a restart is followed whatever the limit is, and it counts for the
+    // new ones.
+    @Test func aRoundThatGoesOnNeedsNoFreeSlot() async throws {
+        let rounds = Rounds()
+        let queue = ReviewQueue(maxSessions: 1) { await rounds.run($0) }
+        for number in 1...3 {
+            var running = try job(number, at: Double(number))
+            running.rank = .goesOn
+            queue.add(running)
+        }
+        queue.add(try job(4, at: 0))
+        await waitUntil { rounds.started.count == 3 }
+        #expect(queue.running == [try pr(1), try pr(2), try pr(3)])
+        #expect(queue.waiting == [try pr(4)])
+        rounds.end(try pr(1))
+        rounds.end(try pr(2))
+        await waitUntil { queue.running.count == 1 }
+        #expect(queue.waiting == [try pr(4)])
+        queue.stop()
+        await queue.waitForEnd()
+    }
+
+    // A waiting job says what holds its PR up, and each change of that is told once.
+    @Test func aWaitingJobSaysWhatHoldsItUp() throws {
+        let queue = ReviewQueue(maxSessions: 1) { _ in }
+        var told = 0
+        queue.isReady = { _ in false }
+        queue.isHeldUp = { _ in true }
+        queue.heldUpChanged = { told += 1 }
+        queue.add(try job(1, at: 1))
+        queue.updateHeldUp()
+        #expect(queue.heldUp == [try pr(1)])
+        #expect(told == 1)
+        queue.isHeldUp = { _ in false }
+        queue.updateHeldUp()
+        #expect(queue.heldUp.isEmpty && told == 2)
+        queue.stop()
+    }
+
     // A second add keeps the waiting job and its trigger, so a click that needs its own shape
     // gives the waiting job a new trigger instead, but only where its rule lets it.
     @Test func aWaitingJobTakesANewTriggerOnlyWhereItMay() throws {
@@ -177,5 +237,23 @@ struct ReviewQueueTests {
         queue.stop()
         #expect(queue.halt(of: second) == nil)
         await queue.waitForEnd()
+    }
+
+    // An Apply of the first PR stopped in its push after the click on its waiting job, so the job
+    // runs with no click. The job of another PR keeps its own.
+    @Test func aWaitingJobForgetsItsClick() async throws {
+        let clicks = Recorder<Bool>()
+        let queue = ReviewQueue(maxSessions: 1) { clicks.record($0.isClick) }
+        queue.isReady = { _ in false }
+        for number in 1...2 {
+            var clicked = try job(number, at: Double(number))
+            clicked.isClick = true
+            queue.add(clicked)
+        }
+        queue.forgetClick(of: try pr(1))
+        queue.isReady = { _ in true }
+        queue.wake()
+        await waitUntil { clicks.values.count == 2 }
+        #expect(clicks.values == [false, true])
     }
 }

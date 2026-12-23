@@ -194,6 +194,21 @@ struct ProposalCardsTests {
         #expect(ProposalCards.intro(cards) == "1 comment needs you, and there's a proposal for it.")
     }
 
+    // After a failure that no hint changes, the CI card has Try again in place of an answer, and
+    // only I'll handle it where that can't work either.
+    @Test func aCIFailureOfBifrostsOwnTakesNoAnswer() throws {
+        var ci = try Self.ci()
+        let steps: [(NextStep, [CardAction])] = [
+            (.again, [.tryAgain, .handleMyself]), (.later, [.tryAgain, .handleMyself]),
+            (.afterChange, [.tryAgain, .handleMyself]), (.byHand, [.handleMyself]),
+            (.onGitHub, [.handleMyself]),
+        ]
+        for (step, actions) in steps {
+            ci.question.step = step
+            #expect(ProposalCards.card(ci: ci).actions == actions, "\(step)")
+        }
+    }
+
     // An off-limits question says so under its summary, in place of the session's line, and only
     // takes an answer or I'll handle it. A question from before proposals shows only its text.
     @Test func anOffLimitsCardSaysSo() throws {
@@ -237,7 +252,8 @@ struct ProposalCardsTests {
     }
 
     // Without a board, or with the field not set up, a ticket card points at Settings and only
-    // offers I'll handle it, and so does one whose read failed. While its texts are on their way
+    // offers Discard. One whose read failed can be read again, unless its text is too long
+    // for that to help. While its texts are on their way
     // Apply waits, and once someone changed the ticket it offers Redo it.
     @Test func aTicketWithoutABoardOffersOnlyIllHandleIt() throws {
         func card(
@@ -263,9 +279,17 @@ struct ProposalCardsTests {
         #expect(
             read.phase
                 == .blocked(
-                    "Bifrost couldn't read PTF-0808 from Board-A, so you'll need to handle this "
-                        + "one yourself."))
-        #expect(read.actions == [.handleMyself])
+                    "Bifrost couldn't read PTF-0808 from Board-A, check the Event log for "
+                        + "details."))
+        #expect(read.actions == [.redo, .handleMyself] && read.canReadAgain)
+        failed.tooLong = true
+        let long = try card(failed)
+        #expect(
+            long.phase
+                == .blocked(
+                    "That text in PTF-0808 is too long for Bifrost to edit, so you'll need to "
+                        + "handle this one yourself."))
+        #expect(long.actions == [.handleMyself])
         // While the board reads the field, the card says so where Apply's line would go.
         var waiting = Self.ticket
         waiting.texts = nil
@@ -277,12 +301,34 @@ struct ProposalCardsTests {
                 && loading.after == ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"))
         let changed = try card(Self.ticket, outOfDate: true)
         #expect(changed.phase == .outOfDate("Someone changed PTF-0808 since this was written."))
-        #expect(changed.actions == [.redo, .handleMyself])
+        #expect(changed.actions == [.redo, .handleMyself] && !changed.canReadAgain)
         let reply = try #require(
             Self.cards(try Self.state([("PRRT_1", Self.question(.reply("No."), minutes: 60))]))
                 .first)
         #expect(reply.tag.text == "Reply" && reply.fold == "The reply")
         #expect(reply.after == "Apply posts this reply and resolves the thread.")
+    }
+
+    // After a write Bifrost couldn't confirm, the card says so and what's left is the reply, which
+    // needs no board. Once the conversation is resolved it doesn't claim the edit wasn't made.
+    @Test func aDoubtfulTicketSaysToCheckIt() throws {
+        let text =
+            "PTF-0808 may have been edited, but Bifrost couldn't confirm the text. Check the "
+            + "ticket, correct it if you need to, then choose Reply and resolve."
+        var edit = Self.ticket
+        edit.doubtful = true
+        var question = Self.question(.ticket(edit), line: "add it", minutes: 60)
+        for board in [Self.board, .none] {
+            let card = try #require(
+                Self.cards(try Self.state([("PRRT_1", question)]), board: board).first)
+            #expect(card.phase == .blocked(text) && card.onlyReplies)
+            #expect(card.actions == [.apply, .askForChanges, .handleMyself])
+        }
+        question.thread = .resolved
+        let quiet = try #require(Self.cards(try Self.state([("PRRT_1", question)])).first)
+        #expect(quiet.isQuiet && quiet.note == nil && quiet.phase == .blocked(text))
+        let plain = Self.cards(try Self.one(.ticket(Self.ticket))).first
+        #expect(plain?.onlyReplies == false)
     }
 
     // While the board can't read any ticket, a card with no texts yet says why in place of the
@@ -349,6 +395,7 @@ struct ProposalCardsTests {
         #expect(card.after == "Apply pushes this fix.")
         #expect(card.actions == [.apply, .askForChanges, .handleMyself])
         #expect(card.fold == ProposalTexts.changeFold && card.phase == .ready)
+        #expect(card.leftOut == nil && card.agentChecks?.text == "Unknown")
         #expect(
             ProposalCards.showing(card, patch: .missing, shows: true).phase
                 == .outOfDate(ProposalTexts.ciOutOfDate))
@@ -364,6 +411,73 @@ struct ProposalCardsTests {
             try ReviewData.node("PRRT_1"), question, board: Self.board, lacksWorkflowScope: false)
         #expect(comment.after == ProposalTexts.afterChange && !comment.isCI)
         #expect(comment.phase == .outOfDate(ProposalTexts.outOfDate))
+    }
+
+    private static func heldFix(_ why: CIHoldReason = .changesBehaviour) throws -> Question {
+        let held = HeldChange(
+            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.oldHex),
+            base: try ReviewData.commit(), message: "fix: the limit", paths: ["src/limit.ts"],
+            stat: DiffStat(files: 1, added: 5, removed: 2))
+        return CIHold.question(held, why: why, summary: "A test.", at: Rows.at(-5))
+    }
+
+    // The label says what the agent reported, and that's all it does: the card offers the same
+    // actions, and Apply all takes the same cards, whatever the report is.
+    @Test func theAgentsChecksAreALabelOnly() throws {
+        let labels: [(ChecksState?, String, RowTone)] = [
+            (.passed, "Passed", .green), (.failed, "Failed", .red),
+            (.blocked, "Incomplete", .amber), (ChecksState.none, "Not run", .amber),
+            (nil, "Unknown", .dim),
+        ]
+        var question = try Self.heldFix()
+        func card() -> ProposalCard {
+            ProposalCards.card(CIHold.item, question, board: Self.board, lacksWorkflowScope: false)
+        }
+        var plain = card()
+        plain.agentChecks = nil
+        for (checks, text, tone) in labels {
+            question.checks = checks
+            var dropped = DroppedFields()
+            #expect(Question(stored: question.stored, dropped: &dropped) == question)
+            var shown = card()
+            #expect(shown.agentChecks?.text == text && shown.agentChecks?.tone == tone)
+            #expect(shown.agentChecks?.tip?.isEmpty == false)
+            shown.agentChecks = nil
+            #expect(shown == plain)
+            var state = PRState()
+            state.questions[CIHold.item] = question
+            #expect(ProposalRules.applicable(state) { _ in true }.count == 1)
+        }
+        question.ask = .reply("It's needed.")
+        #expect(card().agentChecks == nil)
+    }
+
+    // Development builds of 2.0 kept what they had read from the session's record. That form reads
+    // as unknown, and as nothing lost.
+    @Test func theOldFormOfTheChecksIsUnknown() throws {
+        var dropped = DroppedFields()
+        let question = try Self.heldFix()
+        var fields = try #require(question.stored.object)
+        fields["checks"] = ["state": "passed", "names": ["npm test"], "together": true]
+        #expect(Question(stored: .object(fields), dropped: &dropped) == question)
+        #expect(dropped.sorted.isEmpty)
+    }
+
+    // The card says why Apply all leaves it out. The line says what it may hold when that's why it
+    // waits, so the note doesn't say it again.
+    @Test func aCardSaysWhyItIsLeftOut() throws {
+        func leftOut(_ why: CIHoldReason) throws -> String? {
+            var question = try Self.heldFix(why)
+            question.mayHold = .token
+            return ProposalCards.card(
+                CIHold.item, question, board: Self.board, lacksWorkflowScope: false
+            ).leftOut
+        }
+        #expect(try leftOut(.mayHold(.token)) == "Apply all leaves it out.")
+        #expect(
+            try leftOut(.changesBehaviour)
+                == "Check this before it's posted, as it may contain a token. Apply all leaves it "
+                + "out.")
     }
 
     // The intro counts a held CI fix the way Apply all does, as one more card that needs the
@@ -470,7 +584,6 @@ struct ProposalCardsTests {
             ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"),
             ProposalTexts.couldntUpdate("PTF-0808"),
             ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails),
-            ProposalTexts.heldNotKeptEvent(try ReviewData.pr(), "git failed."),
             ProposalTexts.showChange(DiffStat(files: 7, added: 56, removed: 56)),
             ProposalTexts.showFile, ProposalTexts.showFullLine, ProposalTexts.afterCIFix,
             ProposalTexts.applyAndPush, ProposalTexts.intro(comments: 2, ciFixes: 2),
@@ -502,8 +615,8 @@ struct ProposalCardsTests {
         #expect(
             lossy.phase
                 == .blocked(
-                    "Bifrost can't show you one of the files in this fix, so 'Apply' is "
-                        + "disabled. Ask for changes, or handle the comment yourself."))
+                    "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. "
+                        + "Revise it, or handle the comment yourself."))
         let overflow = ProposalCards.showing(card, patch: .overflow, shows: false)
         #expect(
             overflow.phase
@@ -524,7 +637,7 @@ struct ProposalCardsTests {
     }
 
     // A held change a round couldn't keep: the row's reason, with the rule the commit broke or a
-    // pointer to the Event log, and the Event log's line with git's reason.
+    // pointer to the Event log.
     @Test func aChangeBifrostCouldntHoldSaysSo() throws {
         let start =
             "Bifrost was unable to save a fix for one of the comments, so you'll need to handle "
@@ -535,10 +648,6 @@ struct ProposalCardsTests {
         #expect(
             ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails)
                 == start + "The Event log has the details.")
-        #expect(
-            ProposalTexts.heldNotKeptEvent(try ReviewData.pr(), "git said no.")
-                == "Reviews: Bifrost made a fix on Owner-A/Repo-A#7 but was unable to save it: git "
-                + "said no.")
     }
 }
 

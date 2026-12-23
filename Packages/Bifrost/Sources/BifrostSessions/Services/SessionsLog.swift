@@ -11,6 +11,8 @@ package enum SessionsLogEvent: Sendable, Hashable {
     case agentListFailed(AgentListError)
     // A save of the registry store failed. The next change saves again.
     case registryStoreSaveFailed(message: String)
+    // A save of it worked after one that failed.
+    case registryStoreSavedAgain
     // The hidden attach of a send or an Interrupt did not open.
     case hiddenAttachFailed(message: String)
     // The login shell of the start ended like this, and the app uses its own env. .exited(0)
@@ -32,6 +34,12 @@ package enum SessionsLogEvent: Sendable, Hashable {
 // events.
 package protocol SessionsLog: Sendable {
     func record(_ event: SessionsLogEvent)
+    // Something that can fail went well. The system log says nothing about it.
+    func worked(_ task: LogTask)
+}
+
+extension SessionsLog {
+    package func worked(_ task: LogTask) {}
 }
 
 // The log of the sessions in the unified log of macOS.
@@ -54,6 +62,8 @@ package struct SystemSessionsLog: SessionsLog {
                 """)
         case .registryStoreSaveFailed(let message):
             log.error("Bifrost cannot save the registry store. \(message, privacy: .private)")
+        case .registryStoreSavedAgain:
+            log.notice("Bifrost can save the registry store again.")
         case .hiddenAttachFailed(let message):
             log.error("The hidden attach did not open. \(message, privacy: .private)")
         case .loginShellFailed(let end, let took):

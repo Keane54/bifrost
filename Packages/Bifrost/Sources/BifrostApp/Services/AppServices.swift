@@ -108,7 +108,7 @@ public final class AppServices {
     // The mod folder of the app that the Live details control copies to the shared mod folder.
     private let modSource: URL
     // The skills folder of the app that the skills control copies to the shared skills folder.
-    // With no claude, Settings > Skills still lists its skills.
+    // With no claude, Skills in Settings still lists its skills.
     package let skillsSource: URL
     // The report of the one-time import of this start, after the import. nil when no import ran:
     // the plan has no Electron folder, the marker exists, or the check of the marker failed. The
@@ -127,6 +127,8 @@ public final class AppServices {
     // report to it. The Performance monitor of the shell is the one reader of the stream.
     package let health: HealthReporter
     package let healthEvents: AsyncStream<HealthEvent>
+    // The same events for the Event log.
+    private let healthHeard: AsyncStream<HealthEvent>
     // The check of the status pages of Claude, GitHub and Sentry, from step 1 until stop(). nil
     // when the plan checks none (a test home).
     package let serviceStatus: ServiceStatusMonitor?
@@ -146,16 +148,18 @@ public final class AppServices {
     package private(set) var reviews: ReviewsParts?
     @ObservationIgnored package var reviewsFocused: @MainActor () -> Bool = { false }
     @ObservationIgnored package var onReviewsClick: @MainActor () -> Void = {}
-    // Reviews stopped: the shell closes the trust panel (its claude ends), the Review panel and
-    // the Proposals panel.
+    // Reviews stopped: the shell closes the trust panel (its claude ends) and the Proposals
+    // panel.
     @ObservationIgnored package var onReviewsClose: @MainActor () -> Void = {}
 
     private let plan: StartPlan
+    // The folders that no git of the user's repositories runs in.
+    var skipRoots: [String] { plan.branchSkipRoots }
     // The resolved home of the app. Settings > General and the session actions find the
     // installed apps in it.
     package let home: URL
     private let environment: [String: String]
-    private let runner: any CommandRunner
+    let runner: any CommandRunner
     private let processes: any ProcessInspector
     // The spawner of the PTYs of the chats. A test records the signals with its own spawner.
     private let ptySpawner: any PTYSpawner
@@ -251,7 +255,27 @@ public final class AppServices {
         self.plan = plan
         self.home = home
         self.environment = environment
-        self.runner = runner
+        let eventLog = EventLogModel(clock: clock, now: now)
+        self.eventLog = eventLog
+        let records = eventLog.writer
+        let (heard, hear) = AsyncStream.makeStream(of: HealthEvent.self)
+        healthHeard = heard
+        self.runner =
+            plan.readsOnly
+            ? ReadOnlyRunner(
+                runner, in: home, testHome: Self.gitItems(plan),
+                writes: plan.trial.map(TrialWrites.init)
+            ) { command, why in
+                let name = (command.executable as NSString).lastPathComponent
+                Task { @MainActor in
+                    // Why is one of a few fixed sentences, with no name in it.
+                    Self.logger.error("Refused \(name, privacy: .public). \(why, privacy: .public)")
+                    records.record(
+                        LogRecord(
+                            LogTask(.bifrost, "Running a program"), .info, fault: .setting,
+                            "\(why) It didn't run \(name)."))
+                }
+            } : runner
         self.processes = processes
         self.ptySpawner = ptySpawner
         self.clock = clock
@@ -261,9 +285,8 @@ public final class AppServices {
         vimMode = VimModeReader(home: home)
         sharedState = SharedClaudeState(home: plan.sharedHome)
         self.notifier = notifier
-        eventLog = EventLogModel(clock: clock, now: now)
         self.poller = poller
-        self.health = health.reporter
+        self.health = health.reporter.telling { hear.yield($0) }
         healthEvents = health.events
         serviceStatus = statusFetcher.map {
             ServiceStatusMonitor(fetcher: $0, health: health.reporter, clock: clock, now: now)
@@ -272,7 +295,8 @@ public final class AppServices {
         self.releaseNotes = releaseNotes.map {
             ReleaseNotesService(
                 source: $0, whatsNewFile: plan.opensWhatsNew ? plan.releaseNotesFile : nil,
-                log: HealthStoreLog(health: health.reporter))
+                log: HealthStoreLog(
+                    base: RecordingStoreLog(log: records), health: health.reporter))
         }
         performancePlan = PerformancePlan(plan)
         self.modSource = modSource
@@ -321,6 +345,7 @@ public final class AppServices {
     // save.
     public func openUIStores() async {
         await importElectronData()
+        await eventLog.open(plan.healthLogFolder)
         if uiState == nil {
             uiState = await UIStateStore.open(file: plan.uiStateFile, clock: clock, log: storeLog)
         }
@@ -333,8 +358,11 @@ public final class AppServices {
         }
     }
 
-    // The log of the store files: the system log, and the health log for a failed save.
-    private var storeLog: HealthStoreLog { HealthStoreLog(health: health) }
+    // The log of the store files: the system log and the Event log, and the health log for a failed
+    // save.
+    package var storeLog: HealthStoreLog {
+        HealthStoreLog(base: RecordingStoreLog(log: eventLog.writer), health: health)
+    }
 
     // Start the services. A second call does nothing. After stop(), nothing more starts, also
     // when the call waits for a step. loginItem is the login item of a release app, or nil when
@@ -347,6 +375,7 @@ public final class AppServices {
         guard phase == .waiting else { return }
         phase = .starting
         self.loginItem = loginItem
+        followHealth()
         // The import of openUIStores() ends before a store opens, also when no caller called
         // openUIStores() first.
         await importElectronData()
@@ -357,6 +386,10 @@ public final class AppServices {
         guard phase == .starting else { return }
         // An edit during the fix save (release only) is in the first value and runs no effect.
         followEffects(of: settings, loginItem: loginItem, effects: effects)
+        if plan.readsOnly {
+            await startReading(settings)
+            return
+        }
         await startUsageAlerts(settings)
         guard phase == .starting else { return }
         if settings.settings.accountUsage { poller?.start() }
@@ -369,10 +402,31 @@ public final class AppServices {
             Self.logger.error("Bifrost cannot find claude, so it does not read the session list.")
             waitingForClaude = Opened(
                 settings: settings, store: store.store, saver: store.saver)
+            eventLog.record(Self.claudeMissing)
             sessions.claudeMissing()
             return
         }
         startSessions(claude, Opened(settings: settings, store: store.store, saver: store.saver))
+    }
+
+    // Bifrost Inside starts Reviews and nothing else. With no session list and no PTYs there's no
+    // session, round or chat for any part of the app to find.
+    private func startReading(_ settings: SettingsStore) async {
+        do throws(SettingsError) {
+            try await settings.edit { $0.reviewsWatch = true }
+        } catch {
+            let reason = error.message
+            Self.logger.error("Bifrost couldn't turn Reviews on. \(reason, privacy: .private)")
+            eventLog.record(
+                LogRecord(
+                    .startingReviews, fault: .bifrost,
+                    "Bifrost couldn't turn Reviews on.", detail: reason))
+        }
+        let tools = await findClaude()
+        guard phase == .starting, let tools else { return }
+        reviews = makeReviews(tools, settings: settings)
+        reviews?.start()
+        phase = .started
     }
 
     // Try again in Settings and in the Setup dialog: when the start found no claude, look for it
@@ -400,6 +454,7 @@ public final class AppServices {
     private func startSessions(_ claude: ClaudeRunner, _ opened: Opened) {
         let settings = opened.settings
         self.claude = claude
+        eventLog.worked(Self.claudeMissing.task)
         ptys = PTYManager(claude: claude, spawner: ptySpawner)
 
         // The values of the settings after the waits.
@@ -409,7 +464,8 @@ public final class AppServices {
             processes: processes)
         let registry = RegistryService(
             registry: SessionRegistry(store: opened.store, escalation: values.escalation),
-            deps: deps, clock: clock, now: now, timing: values.timing, health: health)
+            deps: deps, clock: clock, now: now, timing: values.timing,
+            log: RecordingSessionsLog(log: eventLog.writer), health: health)
         registry.setWindowVisible(windowVisible)
         sessions.read(from: registry)
         eventLog.read(registry.events)
@@ -480,6 +536,9 @@ public final class AppServices {
     // The claude runner, after start() found claude. nil before it, and when claude is missing.
     package var claudeRunner: ClaudeRunner? { claude }
 
+    // The home of ~/.claude.json, which the trust read of a New session reads.
+    package var sharedHome: URL { plan.sharedHome }
+
     // The files of the Daily update, in the Daily update folder of the shared home.
     package var dailyLayout: DailyLayout { DailyLayout(folder: sharedState.dailyUpdateFolder) }
 
@@ -495,7 +554,7 @@ public final class AppServices {
 
     // macOS refused a notification: the Event log keeps one line for it.
     package func notificationRefused() {
-        eventLog.notice(EventLog.notificationRefused)
+        eventLog.record(EventLog.notificationRefused)
     }
 
     // The run folder of Open in terminal, from the plan.
@@ -521,6 +580,55 @@ public final class AppServices {
         importReport = await task.value
     }
 
+    // What the polls and the start of Live details tell the health log, for the Event log too. The
+    // reason is on the part itself. The refresh of GitHub has its own record (ReviewsWatcher), and
+    // a store that couldn't save has one from its log.
+    private func followHealth() {
+        let events = healthHeard
+        follows.append(
+            Task { [weak self] in
+                for await event in events { self?.heard(event) }
+            })
+    }
+
+    private func heard(_ event: HealthEvent) {
+        switch event {
+        case .poll(.sessions, .ok): eventLog.worked(RecordingSessionsLog.list)
+        case .poll(.sessions, _):
+            if let error = registry?.error { eventLog.record(RecordingSessionsLog.list(error)) }
+        case .poll(let part, let result):
+            guard let (doing, text) = Self.pollWords(part) else { return }
+            let task = LogTask(.bifrost, doing)
+            if result == .ok { return eventLog.worked(task) }
+            let problem = part == .accountUsage ? poller?.problem : nil
+            eventLog.record(
+                LogRecord(
+                    task, result == .failed ? .warning : .info, fault: .outside, text,
+                    why: problem?.message,
+                    next: problem == nil ? "Bifrost tries again by itself." : nil,
+                    setting: problem == .notAllowed ? GeneralRow.accountUsage.rawValue : nil))
+        case .liveStart(nil): eventLog.worked(RecordingLiveLog.live)
+        case .liveStart(let reason?): eventLog.record(RecordingLiveLog.notStarted(reason))
+        case .stopped, .saveFailed, .moduleStopped: break
+        }
+    }
+
+    private static func pollWords(_ part: PollPart) -> (doing: String, text: String)? {
+        switch part {
+        case .accountUsage: ("Reading your usage", "Bifrost couldn't read your usage.")
+        case .serviceStatus:
+            ("Reading the service status", "Bifrost couldn't read the status of the services.")
+        case .updates: ("Looking for an update", "Bifrost couldn't look for an update.")
+        case .sessions, .reviews: nil
+        }
+    }
+
+    private static let claudeMissing = LogRecord(
+        LogTask(.sessions, "Finding Claude Code"), fault: .outside,
+        "Bifrost can't find Claude Code, so it shows no sessions.",
+        next: "Check that the claude command works in a terminal, then try again in Settings.")
+    private static let loginItemTask = LogTask(.bifrost, "Changing the login item")
+
     // Step 1: open usage-alerts.json after the settings store, then make the usage notification.
     // It reads the setting Notifications at each check, and it follows the session usage of the
     // registry (after step 5) and the account values of the poller.
@@ -530,7 +638,8 @@ public final class AppServices {
         guard phase == .starting else { return }
         let monitor = UsageAlertMonitor(
             store: store, home: plan.sharedHome, enabled: { settings.settings.notifications },
-            notify: { [weak self] in self?.notifyUsage($0) }, now: now)
+            notify: { [weak self] in self?.notifyUsage($0) }, now: now,
+            limitReached: { [weak self] in self?.poller?.limitReached(resetsAt: $0) })
         monitor.follow(
             session: { [weak self] in self?.registry?.usage },
             account: { [weak self] in self?.poller?.value })
@@ -577,6 +686,8 @@ public final class AppServices {
                 var old = first
                 for await new in changes {
                     guard !Task.isCancelled, let self else { return }
+                    // The settings only change once they're saved.
+                    eventLog.worked(RecordingStoreLog.saving(SettingsStore.what))
                     for effect in SettingsEffects.effects(old, new) {
                         runEffect(effect, loginItem: loginItem, effects: effects)
                     }
@@ -598,11 +709,18 @@ public final class AppServices {
             do throws(LoginItemError) {
                 try loginItem.set(on)
                 loginItemProblem = nil
+                eventLog.worked(Self.loginItemTask)
             } catch {
                 loginItemProblem = error
                 let reason = String(describing: error)
                 Self.logger.error(
                     "Bifrost cannot change the login item: \(reason, privacy: .public).")
+                eventLog.record(
+                    LogRecord(
+                        Self.loginItemTask, fault: .outside,
+                        "macOS didn't change whether Bifrost opens at login.",
+                        next: "Look at Login Items in System Settings.",
+                        setting: GeneralRow.startAtLogin.rawValue, detail: reason))
             }
         case .menu, .zoom, .updates:
             effects(effect)
@@ -653,31 +771,49 @@ public final class AppServices {
         return ReviewsParts(
             settings: settings, layout: layout,
             access: GHRunner(gh: Self.gh(claude, runner: runner, in: folder)),
-            notifier: notifier, health: health, storeLog: HealthStoreLog(health: health),
-            log: SystemReviewsLog(), clock: clock, now: now,
+            notifier: notifier, health: health, storeLog: storeLog,
+            log: RecordingReviewsLog(log: eventLog.writer), clock: clock, now: now,
             focused: { [weak self] in self?.reviewsFocused() ?? false },
             refused: { [weak self] in self?.notificationRefused() },
             openPanel: { [weak self] in self?.onReviewsClick() },
-            repos: makeRepoStore(claude, layout: layout), ptys: ptys, trustHome: plan.sharedHome,
+            repos: makeRepoStore(claude, layout: layout), readsOnly: plan.readsOnly,
+            isTrial: plan.trial != nil, ptys: ptys,
+            // With no home for the trust read, nothing gets cloned ahead of you opening it.
+            trustHome: plan.readsOnly ? nil : plan.sharedHome,
             sessions: sessions, closed: { [weak self] in self?.onReviewsClose() },
-            eventLine: { [weak self] in self?.eventLog.line($0) },
+            eventLine: { [weak self] in self?.eventLog.line($0, from: .github) },
+            records: eventLog.writer,
             board: BoardTickets(
                 runner: TicketJobRunner(claude: claude, layout: dailyLayout, clock: clock),
                 settings: { settings.settings.dailyUpdate ?? .defaults },
-                eventLine: { [weak self] in self?.eventLog.line($0) }))
+                log: eventLog.writer))
+    }
+
+    #if DEBUG
+    private static let testIdentity = CommitIdentity(
+        name: "Bifrost Test", email: "bifrost-test@example.invalid")
+    #endif
+
+    // What makeRepoStore puts before each git command: something only in a Debug test home.
+    private static func gitItems(_ plan: StartPlan) -> [String] {
+        #if DEBUG
+        if plan.reviewsRemotes != nil {
+            return RepoGit.testHomeConfig(testIdentity, localRemotes: true)
+        }
+        #endif
+        return []
     }
 
     // The repo store of Reviews. Each clone comes from https://github.com/<owner>/<repo>.git. A
     // Debug build with a test home takes it from <test home>/git-remotes/<owner>/<repo>.git, with
     // the closed test-home items of RepoGit (a commit identity and local remotes).
     private func makeRepoStore(_ claude: ClaudeRunner, layout: ReviewsLayout) -> RepoStore {
-        let (environment, clock, log) = (claude.environment, clock, SystemReviewsLog())
+        let (environment, clock) = (claude.environment, clock)
+        let log = RecordingReviewsLog(log: eventLog.writer)
         #if DEBUG
         if let remotes = plan.reviewsRemotes {
-            let identity = CommitIdentity(
-                name: "Bifrost Test", email: "bifrost-test@example.invalid")
             let git = RepoGit(
-                path: "git", environment: environment, layout: layout, identity: identity,
+                path: "git", environment: environment, layout: layout, identity: Self.testIdentity,
                 localRemotesForTestHome: true, runner: runner)
             let address: @Sendable (RepoName) -> URL = {
                 remotes.appendingPathComponent($0.key + ".git", isDirectory: true)
@@ -721,7 +857,8 @@ public final class AppServices {
             signals: SystemSignals(),
             worktrees: WorktreeChecker(
                 runner: runner, environment: environment, skipRoots: skipRoots, clock: clock),
-            projects: claudeProjects, clock: clock, log: SystemSessionsLog())
+            projects: claudeProjects, clock: clock,
+            log: RecordingSessionsLog(log: eventLog.writer))
     }
 
     // Step 6: the Live details control on the shared paths. The plugin commands get the env of
@@ -743,7 +880,8 @@ public final class AppServices {
                     onEvents: { registry.pushLive($0) })
             },
             registry: registry, modSource: modSource, lock: pluginLock,
-            forceListen: plan.forceListen, log: SystemLiveLog(), now: now, health: health)
+            forceListen: plan.forceListen, log: RecordingLiveLog(log: eventLog.writer), now: now,
+            health: health)
     }
 
     // Step 6: the skills control on the shared paths, with the lock of Live details. Its plugin
@@ -753,7 +891,7 @@ public final class AppServices {
         return SkillsControl(
             paths: sharedState,
             cli: { PluginCLI(claude: plugins, ids: .skills, clock: SuspendingClock()) },
-            source: skillsSource, lock: pluginLock, log: SystemLiveLog())
+            source: skillsSource, lock: pluginLock, log: RecordingLiveLog(log: eventLog.writer))
     }
 
     // The runner of the plugin commands: claude with the env of the plugin home of the plan (a
@@ -765,13 +903,21 @@ public final class AppServices {
             runner: runner)
     }
 
-    // The claude runner, or nil when the app cannot find claude. The base env of the runner is
+    // True for Bifrost Inside, which opens the review window in place of the main one.
+    public var readsOnly: Bool { plan.readsOnly }
+
+    // The one pull request the trial build may write to, and nil in every other build.
+    package var trial: PRKey? { plan.trial }
+
+    // The claude runner, or nil when the app cannot find claude. Bifrost Inside only wants its env,
+    // for gh and git, so there it needs no claude. The base env of the runner is
     // the env of the lookup, so each claude run gets the child env of that env.
     private func findClaude() async -> ClaudeRunner? {
+        let noClaude = plan.readsOnly ? "claude" : nil
         switch plan.claude {
         case .environmentPath:
             let path = ClaudeLocator.findOnPath("claude", path: environment["PATH"])
-            return path.map {
+            return (path ?? noClaude).map {
                 ClaudeRunner(path: $0, baseEnvironment: environment, runner: runner)
             }
         case .loginShell:
@@ -780,7 +926,12 @@ public final class AppServices {
             let login = await LoginShell.load(
                 runner: runner, shell: environment["SHELL"] ?? "/bin/zsh", fallback: environment,
                 home: home)
-            return login.claudePath.map {
+            if let end = login.failure {
+                eventLog.record(LoginShell.record(end))
+            } else {
+                eventLog.worked(LoginShell.logTask)
+            }
+            return (login.claudePath ?? noClaude).map {
                 ClaudeRunner(path: $0, baseEnvironment: login.environment, runner: runner)
             }
         }

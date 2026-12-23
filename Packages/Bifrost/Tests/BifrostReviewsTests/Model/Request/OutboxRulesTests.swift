@@ -260,6 +260,12 @@ struct OutboxRulesTests {
         var damaged = outbox.stored.object ?? [:]
         damaged["applying"] = "yes"
         #expect(Outbox(stored: .object(damaged), dropped: &dropped) == nil)
+        // The people the user confirmed are in the file, and so is that no names were shown.
+        for confirmed in [["user-b"], [], nil] as [[String]?] {
+            stopped.confirmed = confirmed
+            let read = Outbox(stored: stopped.stored, dropped: &dropped)
+            #expect(read == stopped && read?.confirmed == confirmed)
+        }
 
         // An answer that may be on GitHub from an earlier Apply starts as sending, and the outbox
         // from that Apply's start, so the writes look for it before they post.

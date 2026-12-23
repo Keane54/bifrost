@@ -175,7 +175,7 @@ struct RenameDialogView: View {
             }
         }
         .accessibilityLabel(model.title)
-        .onAppear { focused = true }
+        .focusOnAppear { focused = true }
         // While a save runs, the field is off and the layer holds the focus, so the focus state
         // is false then. At the end of a failed save the field takes the focus again
         // (focusReturns).

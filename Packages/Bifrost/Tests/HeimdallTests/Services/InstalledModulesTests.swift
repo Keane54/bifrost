@@ -74,7 +74,7 @@ final class InstallRig {
     convenience init(on hub: HubRig) throws {
         self.init(
             support: HubRig.support(of: hub.folder), core: try hub.core, steps: .system,
-            limits: .standard, inventory: .current, owned: nil, links: nil)
+            limits: .standard, inventory: .current, owned: nil, links: hub.links)
     }
 
     private init(
@@ -88,6 +88,7 @@ final class InstallRig {
         let (host, log, clock) = (FakeCodeHost(), Recorder<String>(), ManualClock())
         self.host = host
         self.log = log
+        links?.log = log
         self.clock = clock
         installed = InstalledModules(
             support: support,
@@ -117,7 +118,7 @@ final class InstallRig {
         installed.stopAll()
         return InstallRig(
             support: support, core: core, steps: .system, limits: .standard, inventory: inventory,
-            owned: nil, links: nil)
+            owned: nil, links: links)
     }
 
     // Starts the install, which waits for the user's answer.

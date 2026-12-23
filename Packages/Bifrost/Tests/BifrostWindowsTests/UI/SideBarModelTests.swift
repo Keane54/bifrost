@@ -201,15 +201,15 @@ struct SideBarModelTests {
             layout: p.model, store: p.store,
             dot: { panel in
                 panel == .usageHud
-                    ? SideBarDot(text: SideBarView.usageAttention, colour: ThemeTokens.usageRaised)
+                    ? SideBarDot(text: SideBarView.usageAttention, colour: Look.needsYou)
                     : nil
             })
         let view = SideBarView(model: sideBar, bodies: FakeBodies())
         let usage = try #require(view.panelButtons.first { $0.id == "usage-hud" })
         #expect(usage.label == "Usage HUD")
-        #expect(usage.tip == "Usage HUD - extra usage credits used recently")
+        #expect(usage.tip == "Usage HUD - extra credits used recently")
         #expect(usage.dot == usage.tip)
-        #expect(usage.dotColour == ThemeTokens.usageRaised)
+        #expect(usage.dotColour == Look.needsYou)
     }
 
     // The Daily update button shows its dot while the marker of the Daily update shows, with
@@ -342,13 +342,13 @@ struct SideBarModelTests {
     // other form of its accented letter.
     @Test func aSavedLayoutLoadsAndDeletes() async throws {
         let p = try await Parts()
-        let first = p.open("settings")
+        let first = p.open("event-log")
         p.model.apply(.setRect(first, rect(10, 20, 300, 200)))
         let saved = p.model.layout.snapshot
         #expect(p.sideBar.saveLayout("  Caf\u{E9}  ") == .saved)
         #expect(p.sideBar.layoutNames == ["Caf\u{E9}"])
         #expect(p.store.state.layouts.map(\.name) == ["Caf\u{E9}"])
-        p.model.apply(.close(panel("settings")))
+        p.model.apply(.close(panel("event-log")))
         _ = p.open("watchlist")
         p.sideBar.loadLayout("Cafe\u{301}")
         #expect(p.model.layout.snapshot.frames == saved.frames)

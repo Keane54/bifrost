@@ -54,7 +54,11 @@ struct DailySettingsTests {
         #expect(defaults.draftTime.text == "09:30")
         #expect(defaults.deadline.text == "10:00")
         #expect(defaults.model == .standard)
-        #expect(defaults.format.template.hasPrefix("**Daily update**"))
+        #expect(
+            DraftTemplate(defaults.format.template).headings == [
+                "What's moved", "What's blocked or at risk?",
+                "Does what I'm working on move us closer to the outcome?",
+            ])
         #expect(defaults.isValid)
         let saved = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(defaults))
         #expect(saved.fields?["source"] == ["server": .null, "tools": []])
@@ -69,6 +73,7 @@ struct DailySettingsTests {
         ])
         var expected = DailySettings.defaults
         expected.deadline = ClockTime(hour: 10, minute: 30)
+        expected.format.template = DailySettings.olderTemplate
         #expect(block == expected)
         // The good fields next to the bad ones stay.
         let mixed = read(["you": "me", "days": [], "model": "haiku", "draftTime": "07:00"])
@@ -76,6 +81,26 @@ struct DailySettingsTests {
         #expect(mixed.model == .haiku)
         #expect(mixed.days == DailySettings.defaults.days)
         #expect(mixed.draftTime == ClockTime(hour: 7, minute: 0))
+    }
+
+    // New users start with other headings than before. Somebody who saved settings has the format
+    // in them, and without one there they've been using the old default.
+    @Test func nobodysFormatChangesByItself() throws {
+        let old = DailySettings.olderTemplate
+        for kept in [old, "**Mine**\n**Done**"] {
+            let block = read(["format": ["template": .string(kept)], "you": "me"])
+            #expect(block.format.template == kept)
+            let again = try JSONDecoder().decode(
+                JSONValue.self, from: JSONEncoder().encode(block))
+            #expect(DailySettings(json: again)?.format.template == kept)
+        }
+        #expect(read(["areas": [["id": "a", "name": "Alpha"]]]).format.template == old)
+        #expect(read(["format": ["examples": ["One"]]]).format.template == old)
+        // Every save has the format, so a new user's is never taken for an old one.
+        var new = DailySettings.defaults
+        new.areas = [areaOne]
+        let saved = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(new))
+        #expect(DailySettings(json: saved)?.format.template == DailySettings.defaultTemplate)
     }
 
     @Test func aDeadlineTooNearTheDraftTimeGivesBothTheirDefaults() {
@@ -141,6 +166,38 @@ struct DailySettingsTests {
         var edit = DailySettings.defaults
         edit.format.examples = ["a", "b", "c", "d"]
         #expect(!edit.isValid)
+    }
+
+    // A block that never heard of repositories keeps its form, and one bad value costs only itself.
+    @Test func theRepositoriesAndTheStyleAreOptional() throws {
+        let plain = try JSONDecoder().decode(
+            JSONValue.self, from: JSONEncoder().encode(DailySettings.defaults))
+        for key in ["repos", "emails", "doneStates", "style", "moreExamples"] {
+            #expect(plain.object?[key] == nil)
+        }
+        let block = read([
+            "repos": [
+                ["path": "/work/shop", "area": "area-1"], ["path": "shop"], ["path": "/work/shop"],
+                ["path": "/work/api"],
+            ],
+            "emails": ["me@example.com", ""], "doneStates": ["Shipped"],
+            "style": "Short and friendly.", "moreExamples": ["Four", 5],
+            "format": ["template": "**Update**", "examples": ["One", "Two", "Three"]],
+        ])
+        #expect(
+            block.repos
+                == [DailyRepo(path: "/work/shop", area: "area-1"), DailyRepo(path: "/work/api")])
+        #expect(block.emails == ["me@example.com"] && block.doneStates == ["Shipped"])
+        #expect(block.allExamples == ["One", "Two", "Three", "Four"] && block.isValid)
+        let again = try JSONDecoder().decode(
+            DailySettings.self, from: JSONEncoder().encode(block))
+        #expect(again == block)
+        // The first three stay where an older Bifrost looks for them.
+        var fewer = block
+        fewer.allExamples.removeFirst()
+        #expect(fewer.format.examples == ["Two", "Three", "Four"] && fewer.moreExamples.isEmpty)
+        // A style that's too long isn't cut in half.
+        #expect(read(["style": .string(String(repeating: "a", count: 601))]).style.isEmpty)
     }
 
     @Test func aTimeIsTwoDigitsEach() {

@@ -1,0 +1,33 @@
+{
+  "name": "target-changed-and-back",
+  "what": "It was pointed at main and then back at the parent. Only now and the review are compared, so nothing has changed.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "parent"
+    ]
+  },
+  "now": {
+    "head": "reviewed",
+    "base": "parent",
+    "tip": "parent",
+    "merged": null
+  },
+  "step": 2,
+  "compare": "nothing",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [
+    "a.txt"
+  ],
+  "words": "No changes since your review",
+  "commits": {
+    "main": "79e95dac1187791defc8d93aee5f124ef9256cb1",
+    "parent": "327ee9a60d79b83f8125729b278b134188846b25",
+    "reviewed": "52288d869b5fdbb36f94c01d6a65d7c107e826bd",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

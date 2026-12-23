@@ -13,19 +13,50 @@ package enum LoginShell {
     // The login shell gets only these variables from the app.
     package static let shellKeys = ["HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR"]
 
+    // The limit of the first run, and of the one more that a shell gets when it ran out of time. A
+    // shell that starts on a busy Mac, or that waits for something once, answers the second time.
+    // The app waits for it, because the first claude call can start the background service, and
+    // every session would keep the short env.
     static let timeout = Duration.seconds(5)
+    static let secondTimeout = Duration.seconds(15)
 
-    // The path of claude, or nil when the app cannot find it, and the env of the claude runs.
+    // The path of claude, or nil when the app cannot find it, the env of the claude runs, and how
+    // the shell ended when the env isn't its own.
     package struct Result: Sendable, Equatable {
         package var claudePath: String?
         package var environment: [String: String]
+        package var failure: ExecEnd?
+    }
+
+    package static let logTask = LogTask(.bifrost, "Asking your login shell where your tools are")
+
+    // What the Event log says about a shell that gave no env, so a tool that seems to be missing
+    // has its real reason.
+    package static func record(_ end: ExecEnd) -> LogRecord {
+        let why =
+            switch end {
+            case .timedOut: "It didn't answer in time."
+            case .exited(0): "Its answer had no PATH that Bifrost can read."
+            default: "It ended with an error when it started."
+            }
+        return LogRecord(
+            logTask, .warning, fault: .outside,
+            "Your login shell didn't say where your tools are, so Bifrost only looks in the usual "
+                + "folders.",
+            why: why,
+            next: "If Bifrost can't find a tool like gh, check what your shell runs when it "
+                + "starts, then open Bifrost again.",
+            detail: SystemSessionsLog.word(end))
     }
 
     // Run the login shell. The shell is shell, else the SHELL of the fallback, else /bin/zsh.
     // When the shell gives no path, the path is the first claude on the PATH of the fallback (the
     // env of the app), else the first runnable known path. The shell gets a small env, so it can
     // miss a claude that only the PATH of the app has. When the shell gives no env, the env is
-    // the fallback, and one log line gives the reason and the time that the shell took.
+    // the fallback with the known folders on its PATH, and one log line gives the reason and the
+    // time that the shell took.
+    package static let arguments = ["-lic", LoginEnvironmentText.script]
+
     package static func load(
         runner: any CommandRunner, shell: String?, fallback: [String: String], home: URL,
         isRunnable: (String) -> Bool = ProgramLookup.isRunnable,
@@ -35,9 +66,11 @@ package enum LoginShell {
         let env = fallback.filter { key, _ in shellKeys.contains(key) }
         let clock = ContinuousClock()
         let start = clock.now
-        let result = await runner.run(
-            Command(
-                shell, ["-lic", LoginEnvironmentText.script], environment: env, timeout: timeout))
+        func ask(_ limit: Duration) async -> ExecResult {
+            await runner.run(Command(shell, Self.arguments, environment: env, timeout: limit))
+        }
+        var result = await ask(timeout)
+        if result.end == .timedOut { result = await ask(secondTimeout) }
         let took = clock.now - start
         let path =
             (result.succeeded ? LoginEnvironmentText.claudePath(result.stdout) : nil)
@@ -49,21 +82,24 @@ package enum LoginShell {
             return Result(claudePath: path, environment: parsed)
         }
         log.record(.loginShellFailed(result.end, took: took))
-        return Result(claudePath: path, environment: fallback)
+        var known = fallback
+        known["PATH"] = ([fallback["PATH"] ?? "/usr/bin:/bin"] + ClaudeLocator.folders(home: home))
+            .joined(separator: ":")
+        return Result(claudePath: path, environment: known, failure: result.end)
     }
 }
 
 // MARK: - The path of claude
 
 package enum ClaudeLocator {
+    // The folders that Claude Code's own installer and Homebrew use, for gh as well.
+    static func folders(home: URL) -> [String] {
+        [home.appendingPathComponent(".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin"]
+    }
+
     // The first runnable known path of claude, or nil.
     package static func knownPath(home: URL, isRunnable: (String) -> Bool) -> String? {
-        let paths = [
-            home.appendingPathComponent(".local/bin/claude").path,
-            "/opt/homebrew/bin/claude",
-            "/usr/local/bin/claude",
-        ]
-        return paths.first { isRunnable($0) }
+        folders(home: home).map { $0 + "/claude" }.first { isRunnable($0) }
     }
 
     // The first absolute folder of the PATH text that holds a runnable file with this name, or
@@ -78,8 +114,8 @@ package enum ClaudeLocator {
 
 // Runs claude. Each claude run gets the child env of the base env, the login-shell env. A claude
 // run has no TTY, so the env does not set TERM or COLORTERM. claude adds piped stdin to the
-// prompt, so a module job is the one run that gets input: its whole prompt comes on stdin rather
-// than as an argument, so nothing a module sends shows in the process list or lands in a file.
+// prompt, so only a module job and Explain get input: their whole prompt comes on stdin rather than
+// as an argument, so none of it shows in the process list or lands in a file.
 // A PTY of PTYManager gets this env with TERM and COLORTERM.
 package struct ClaudeRunner: Sendable {
     package let path: String
@@ -114,11 +150,11 @@ package struct ClaudeRunner: Sendable {
     // leave half done. A program that still runs at the end of terminateGrace then gets SIGKILL;
     // nil gives no SIGKILL, and the caller sets its own limit (KillSignal.terminate). waitsForEnd:
     // after a cancel the result comes when claude ended (Command.waitsForEnd). outputLimit caps
-    // stdout and stderr, input goes to stdin (only a module job sends any) and priority sets the
-    // QoS class claude starts at. extraEnvironment goes on top of the child env after its clean,
-    // so a run can set a CLAUDE_CODE_ variable the clean would otherwise take out. ownsGroup
-    // starts claude in a process group of its own, which every kill reaches, so nothing it starts
-    // outlives the run (Command.ownsGroup). started hears claude's pid once it runs
+    // stdout and stderr, input goes to stdin (only a module job and Explain send any) and priority
+    // sets the QoS class claude starts at. extraEnvironment goes on top of the child env after its
+    // clean, so a run can set a CLAUDE_CODE_ variable the clean would otherwise take out.
+    // ownsGroup starts claude in a process group of its own, which every kill reaches, so nothing
+    // it starts outlives the run (Command.ownsGroup). started hears claude's pid once it runs
     // (CommandRunner.run(_:started:)).
     package func run(
         _ arguments: [String], directory: String? = nil, timeout: Duration = .seconds(10),

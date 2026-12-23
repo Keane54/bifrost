@@ -10,11 +10,14 @@ import Testing
 
 private let head = "f7698d38614ba22b41f996fab73124361d2fe389"
 
-// The 8 mutations that Bifrost may send. Only the Merge button's write, with the click of the user,
-// merges.
+// The 12 mutations that Bifrost may send. Only the Merge button's write merges a PR and only Update
+// branch's updates one, each with the click of the user. So do Ready for review and the edit or
+// the delete of a comment of your own.
 private let allowed: Set<String> = [
     "addPullRequestReviewThreadReply", "resolveReviewThread", "addComment", "requestReviews",
     "createCommitOnBranch", "addPullRequestReview", "deletePullRequestReview", "mergePullRequest",
+    "updatePullRequestBranch", "markPullRequestReadyForReview", "updatePullRequestReviewComment",
+    "deletePullRequestReviewComment",
 ]
 
 // The mutations that Bifrost never sends: they merge in another way (auto-merge, the merge queue,
@@ -24,11 +27,11 @@ private let never: Set<String> = [
     "dismissPullRequestReview", "enablePullRequestAutoMerge", "enqueuePullRequest", "mergeBranch",
     "revertPullRequest",
     "unresolveReviewThread", "deleteIssueComment", "updateIssueComment", "minimizeComment",
-    "closePullRequest", "reopenPullRequest", "updatePullRequest", "updatePullRequestBranch",
-    "convertPullRequestToDraft", "markPullRequestReadyForReview", "requestReviewsByLogin",
+    "closePullRequest", "reopenPullRequest", "updatePullRequest",
+    "convertPullRequestToDraft", "requestReviewsByLogin",
     "createRef", "updateRef", "deleteRef",
     "addPullRequestReviewThread", "addPullRequestReviewComment", "updatePullRequestReview",
-    "submitPullRequestReview", "updatePullRequestReviewComment", "deletePullRequestReviewComment",
+    "submitPullRequestReview",
 ]
 
 private func node(_ text: String) throws -> NodeID { try #require(NodeID(text)) }
@@ -77,6 +80,10 @@ private func samples() throws -> [GitHubWrite] {
             threads: [], click: click),
         .rerunFailedJobs(try repo(), try #require(RunID(55)), consent: try consent()),
         .mergePR(pr: try node("PR_1"), head: try commit(), method: .squash, click: click),
+        .updateBranch(pr: try node("PR_1"), head: try commit(), click: click),
+        .readyForReview(pr: try node("PR_1"), click: click),
+        .editComment(try node("PRRC_1"), body: "Other words.", click: click),
+        .deleteComment(try node("PRRC_1"), click: click),
     ]
 }
 
@@ -94,6 +101,10 @@ private func caseName(_ write: GitHubWrite) -> String {
     case .reviewCommit: "reviewCommit"
     case .rerunFailedJobs: "rerunFailedJobs"
     case .mergePR: "mergePR"
+    case .updateBranch: "updateBranch"
+    case .readyForReview: "readyForReview"
+    case .editComment: "editComment"
+    case .deleteComment: "deleteComment"
     }
 }
 
@@ -119,9 +130,74 @@ private func names(_ text: String) -> [String] {
 
 @Suite("the GitHub writes", .testTimeLimit)
 struct GitHubWriteTests {
+    // Bifrost Inside can't write, whatever the rest of the app asks for: gh never starts, and the
+    // error says GitHub can't have changed.
+    @Test func noKindOfWriteLeavesBifrostInside() async throws {
+        let base = FakeRunner(ExecResult(.exited(0), stdout: "{}"))
+        let folder = URL(filePath: "/nonexistent-bifrost-test/reviews")
+        let gh = GHRunner(
+            gh: GHCommand(
+                path: "gh", environment: [:], folder: folder,
+                runner: ReadOnlyRunner(base, in: folder, refused: { _, _ in })))
+        for write in try samples() {
+            await #expect(throws: GitHubError.readOnly, "\(caseName(write))") {
+                _ = try await gh.write(write)
+            }
+        }
+        #expect(base.commands.isEmpty)
+        #expect(!GitHubError.readOnly.writeMayHaveHappened)
+    }
+
+    // Each kind of write, once to the trial's own pull request and once to another one, with the
+    // fake gh, which keeps what it gets. Only what the trial needs arrives, and only for its own.
+    @Test(.tags(.realProcess)) func theTrialBuildWritesToItsOnePullRequest() async throws {
+        let home = try TemporaryFolder()
+        defer { home.remove() }
+        func put(_ text: String, _ name: String) throws {
+            try text.write(toFile: home.appending(name), atomically: true, encoding: .utf8)
+        }
+        try put("{}", "fake-reviews-writes.json")
+        let trial = TrialWrites(try #require(PRKey(text: "Owner-A/Repo-A#7")))
+        let gh = GHRunner(
+            gh: GHCommand(
+                path: try Repo.fakeGh(),
+                environment: [
+                    "PATH": "/usr/bin:/bin", "HOME": home.path, "BIFROST_TEST_HOME": home.path,
+                ], folder: home.url,
+                runner: ReadOnlyRunner(
+                    ProcessRunner(), in: home.url, writes: trial, refused: { _, _ in })))
+        var arrived: [String] = []
+        for write in try samples() {
+            let (type, isAllowed) =
+                switch write {
+                case .replyToThread, .resolveThread: ("PullRequestReviewThread", true)
+                case .editComment, .deleteComment: ("PullRequestReviewComment", true)
+                case .updateBranch, .readyForReview: ("PullRequest", true)
+                case .reviewCommit(_, _, let event, _, _, _): ("PullRequest", event == .comment)
+                case .addPRComment, .requestReviews, .createSignedCommit, .approveCommit,
+                    .discardDraft, .rerunFailedJobs, .mergePR:
+                    ("PullRequest", false)
+                }
+            for number in [8, 7] {
+                let answer = TrialAnswer(type: type).with("number", .int(number))
+                try put(answer.text, "fake-trial-target.json")
+                let isSent = (try? await gh.write(write)) != nil
+                #expect(isSent == (isAllowed && number == 7), "\(caseName(write)) to \(number)")
+            }
+            if isAllowed { arrived.append(String(decoding: write.input, as: UTF8.self)) }
+        }
+        let kept = try String(contentsOfFile: home.appending("gh-writes.jsonl"), encoding: .utf8)
+        #expect(arrived.count == 7)
+        #expect(
+            kept.split(separator: "\n").map(String.init)
+                == arrived.map {
+                    #"{"args":["api","graphql","--input","-"],"input":"# + $0 + "}"
+                })
+    }
+
     @Test func eachWriteNamesOnlyItsOwnMutation() throws {
         let writes = try samples()
-        #expect(Set(writes.map(caseName)).count == 10)
+        #expect(Set(writes.map(caseName)).count == 14)
         for write in writes {
             guard let mutation = write.mutation else {
                 #expect(caseName(write) == "rerunFailedJobs")
@@ -136,6 +212,20 @@ struct GitHubWriteTests {
             #expect(named == [mutation], "\(caseName(write))")
         }
         #expect(Set(writes.compactMap(\.mutation)) == allowed)
+    }
+
+    // Each names one node and nothing else that GitHub could change.
+    @Test func theSmallChangesNameOneThing() throws {
+        let click = UserClick()
+        let ready = GitHubWrite.readyForReview(pr: try node("PR_1"), click: click)
+        #expect(try variables(ready) == ["pr": "PR_1"])
+        #expect(try query(ready).contains("(input: { pullRequestId: $pr })"))
+        let edit = GitHubWrite.editComment(try node("PRRC_1"), body: "\"Hi\"\n", click: click)
+        #expect(try variables(edit) == ["comment": "PRRC_1", "body": "\"Hi\"\n"])
+        #expect(try query(edit).contains("pullRequestReviewCommentId: $comment, body: $body"))
+        let delete = GitHubWrite.deleteComment(try node("PRRC_1"), click: click)
+        #expect(try variables(delete) == ["comment": "PRRC_1"])
+        #expect(try query(delete).contains("(input: { id: $comment })"))
     }
 
     @Test func onlyAConsentingStateMakesTheProof() throws {
@@ -187,6 +277,17 @@ struct GitHubWriteTests {
             #expect(!words.contains(method.rawValue))
         }
         #expect(MergeMethod.allCases.map(\.rawValue) == ["MERGE", "SQUASH", "REBASE"])
+    }
+
+    // Update branch sends the head that was on the screen, and the text itself says it's a merge.
+    // The same mutation can rebase, so no value can say how.
+    @Test func theUpdateIsAlwaysAMergeOfTheHeadOnTheScreen() throws {
+        let write = GitHubWrite.updateBranch(
+            pr: try node("PR_1"), head: try commit(), click: UserClick())
+        #expect(try variables(write) == ["pr": "PR_1", "head": .string(head)])
+        let text = try query(write)
+        #expect(text.contains("expectedHeadOid: $head, updateMethod: MERGE\n"))
+        #expect(!text.uppercased().contains("REBASE"))
     }
 
     // GitHub keeps a review with no event pending. So every review Bifrost makes says its event,

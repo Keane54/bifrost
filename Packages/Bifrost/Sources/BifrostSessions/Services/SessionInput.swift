@@ -208,7 +208,9 @@ public final class SessionInput {
                 try await start(job)
                 refusal = nil
             } catch {
-                refusal = error
+                // The text is in the prompt already, so the reason alone would have the user send
+                // it a second time. A session that no longer runs has no prompt.
+                refusal = job.typed && error != .notOwned ? .halfSent : error
             }
             queues[job.session]?.removeAll { $0 === job }
             if queues[job.session]?.isEmpty == true { queues[job.session] = nil }
@@ -324,6 +326,7 @@ public final class SessionInput {
             throw .endedBeforeReady
         }
         guard let attach = opened else { throw .endedBeforeReady }
+        log.worked(.typingIntoSession)
         let limit = timeline.now() + Self.readyLimit
         let watch = OutputWatch(shortId: checked.shortId)
         watches[view] = watch
@@ -417,6 +420,7 @@ public final class SessionInput {
             try job.checkCancel()
             job.committed = true
             guard write(Array(step.data.utf8)) else { throw gone }
+            job.typed = job.kind == .send
             if esc { lastEsc[job.session] = timeline.now() }
         }
     }
@@ -461,6 +465,8 @@ private final class Job {
     var task: Task<InputRefusal?, Never>?
     // True after the first write. An Interrupt cancels only a send that did not write yet.
     var committed = false
+    // True once the text of a send is in the prompt of the session.
+    var typed = false
 
     init(_ kind: Kind, _ session: String, _ steps: [InputStep]) {
         self.kind = kind

@@ -22,7 +22,7 @@ extension ProposalsLinks {
     // Links that take no click, for a test that only opens and closes the panel.
     static var idle: ProposalsLinks {
         ProposalsLinks(
-            apply: { _ in [:] }, rework: { _, _ in false }, redoTicket: { _ in false },
+            apply: { _, _ in [:] }, rework: { _, _ in false }, redoTicket: { _ in false },
             answer: { _ in false }, answerCI: { _ in false }, ciQuestion: { nil },
             applying: { [] }, lacksWorkflowScope: { false }, board: { .none },
             patch: { _ in .missing })
@@ -124,7 +124,7 @@ private final class ProposalsPanelFixture {
     func flow(_ pr: PRKey) -> ProposalsFlow {
         let (store, commit) = (store, commit)
         let links = ProposalsLinks(
-            apply: { [weak self] items in
+            apply: { [weak self] items, _ in
                 self?.applied.append(items)
                 return [:]
             },
@@ -219,7 +219,7 @@ struct ProposalsPanelTests {
         #expect(cards.map(\.tag) == [.workflow, .ticket, .reply])
         for card in cards {
             #expect(card.actions == [.apply, .askForChanges, .handleMyself])
-            #expect(f.labels(card) == ["Apply and resolve", "Ask for changes", "I'll handle it"])
+            #expect(f.labels(card) == ["Apply and resolve", "Revise\u{2026}", "Discard"])
         }
         #expect(
             cards.map(\.after) == [
@@ -235,6 +235,16 @@ struct ProposalsPanelTests {
             change.line
                 == "Changes ready - 1 file, +2 \u{2212}2. It's accurate, the plan job never "
                 + "writes.")
+        // What Apply and Redo are called when a ticket was written or couldn't be read.
+        var ticket = try f.card("PRRT_2")
+        guard case .ticket(var edit)? = ticket.ask else { throw CancellationError() }
+        ticket.canReadAgain = true
+        #expect(ProposalsPanels.label(.redo, on: ticket) == "Try again")
+        ticket.canReadAgain = false
+        #expect(ProposalsPanels.label(.redo, on: ticket) == "Redo")
+        edit.doubtful = true
+        ticket.ask = .ticket(edit)
+        #expect(ProposalsPanels.label(.apply, on: ticket) == "Reply and resolve")
         f.proposals.apply(change.id)
         await f.proposals.task?.value
         #expect(f.applied == [[try f.node("PRRT_1")]])
@@ -281,10 +291,10 @@ struct ProposalsPanelTests {
             held, why: .changesBehaviour, summary: "The test expects 20.", at: f.at)
         let card = ProposalCards.card(
             CIHold.item, question, board: .none, lacksWorkflowScope: false)
-        #expect(f.labels(card) == ["Apply and push", "Ask for changes", "I'll handle it"])
+        #expect(f.labels(card) == ["Apply and push", "Revise\u{2026}", "Discard"])
         let comment = ProposalCards.card(
             try f.node("PRRT_1"), question, board: .none, lacksWorkflowScope: false)
-        #expect(f.labels(comment) == ["Apply and resolve", "Ask for changes", "I'll handle it"])
+        #expect(f.labels(comment) == ["Apply and resolve", "Revise\u{2026}", "Discard"])
         await f.end()
     }
 
@@ -483,7 +493,7 @@ struct ProposalsPanelTests {
                 == .outOfDate(
                     "Someone pushed to the PR and this change doesn't apply cleanly any more."))
         #expect(try f.card("PRRT_7").actions == [.redo, .handleMyself])
-        #expect(f.labels(try f.card("PRRT_7")) == ["Redo it", "I'll handle it"])
+        #expect(f.labels(try f.card("PRRT_7")) == ["Redo", "Discard"])
         await f.end()
     }
 

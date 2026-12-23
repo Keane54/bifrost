@@ -1,7 +1,9 @@
 // The Fixed layout's chat header: the picked session's row with its subtitle and context use, its
 // Open in terminal and Hand over buttons through the runner, and the right column's fold toggle.
+import AppKit
 import BifrostFoundation
 import BifrostLayout
+import BifrostLook
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -9,19 +11,27 @@ import Testing
 
 @testable import BifrostWindows
 
+// The dot of the Usage HUD that a test sets.
+@MainActor
+private final class UsageDot {
+    var dot: SideBarDot?
+}
+
 // The header on the harness, with the Fixed layout's model on the harness's selection and store.
 @MainActor
 private final class Header {
     let h: ActionsHarness
     let fixed: FixedLayoutModel
     let model: FixedChatHeaderModel
+    let credits = UsageDot()
 
     init(_ h: ActionsHarness) {
         self.h = h
         fixed = FixedLayoutModel(selection: h.selection, store: h.store)
         let runner = h.runner
         model = FixedChatHeaderModel(
-            fixed: fixed, selection: h.selection, runner: { runner }, menu: { nil }, look: h.look)
+            fixed: fixed, selection: h.selection, runner: { runner }, menu: { nil },
+            usageDot: { [credits] in credits.dot }, look: h.look)
     }
 
     // A usage line of the mod for the session, as the registry gets it. Each line comes after
@@ -68,7 +78,7 @@ struct FixedChatHeaderModelTests {
         let p = Header(h)
         p.fixed.pick(s1)
         #expect(p.model.row?.sessionId == s1)
-        _ = p.fixed.route(.open(.settings))
+        _ = p.fixed.route(.open(.dailyUpdate))
         #expect(p.model.row == nil)
         #expect(p.model.buttons.isEmpty)
         p.fixed.showFront(.chat)
@@ -177,5 +187,52 @@ struct FixedChatHeaderModelTests {
         p.model.toggleRight()
         #expect(p.model.foldTip == FixedTexts.hideRight)
         #expect(!h.store.state.fixedRightFolded)
+    }
+
+    // With BIFROST_PICTURES=1, the header with the dot on its toggle, for a person to look at in
+    // .build/pictures.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BIFROST_PICTURES"] == "1"))
+    func picture() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        let p = Header(h)
+        p.fixed.pick(s1)
+        p.credits.dot = SideBarDot(
+            text: SideBarView.usageAttention, colour: Look.needsYou)
+        let host = FixedChatHeader.host(p.model)
+        host.frame = NSRect(x: 0, y: 0, width: 480, height: FixedLayoutRules.chatHeaderHeight)
+        host.layoutSubtreeIfNeeded()
+        let image = try #require(
+            Snapshot.image(of: host, background: NSColor(white: 0.05, alpha: 1)))
+        let folder = try Repo.root().appending(path: ".build/pictures")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Snapshot.png(image)?.write(to: folder.appending(path: "fixed-header-usage-dot.png"))
+    }
+
+    // While the column hides the Usage HUD, the toggle has its dot and tip when credits were used.
+    // An open column shows the HUD itself, so the dot goes, and with no credits used there's none.
+    // The name of the button stays what it does.
+    @Test func theFoldToggleHasTheUsageDotWhileTheColumnIsHidden() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        let p = Header(h)
+        p.fixed.setWidth(1440)
+        p.model.toggleRight()
+        #expect(!p.model.rightShows)
+        #expect(p.model.usageDot == nil)
+        #expect(p.model.foldTip == FixedTexts.showRight)
+        let used = SideBarDot(text: SideBarView.usageAttention, colour: Look.needsYou)
+        p.credits.dot = used
+        #expect(p.model.usageDot == used)
+        #expect(p.model.foldTip == "Usage HUD - extra credits used recently")
+        #expect(p.model.foldLabel == FixedTexts.showRight)
+        p.model.toggleRight()
+        #expect(p.model.rightShows)
+        #expect(p.model.usageDot == nil)
+        #expect(p.model.foldTip == FixedTexts.hideRight)
+        // A window that's too narrow hides the column by itself.
+        p.fixed.setWidth(900)
+        #expect(p.model.usageDot == used)
+        p.credits.dot = nil
+        #expect(p.model.usageDot == nil)
+        #expect(p.model.foldTip == FixedTexts.showRight)
     }
 }

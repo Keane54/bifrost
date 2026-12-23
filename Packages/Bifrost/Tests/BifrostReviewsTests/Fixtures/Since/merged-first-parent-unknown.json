@@ -1,0 +1,36 @@
+{
+  "name": "merged-first-parent-unknown",
+  "what": "The same, when nobody can say which commit merged it.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": "unknown"
+  },
+  "step": 3,
+  "compare": "all changes",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [],
+  "words": "Couldn't compare with your review. Showing all changes.",
+  "firstDesign": {
+    "shown": [],
+    "wrong": "shows nothing at all"
+  },
+  "commits": {
+    "head": "6d35bcc97eaeb9b278010ba695df3d727cf30dc0",
+    "main": "fff18c040519bcb91a435f15e47b52b0ecd1955f",
+    "main-before": "490c7d9b679feedb2c9330bdb3223877b0dcf81d",
+    "reviewed": "3a7c5f3e106b557f8e1254fd234df85a3360c79a",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

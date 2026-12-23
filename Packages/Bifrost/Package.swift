@@ -104,8 +104,8 @@ let package = Package(
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostModuleHostCore",
             ]),
-        // The Settings panel opens and closes in the layout. Settings > Live details and
-        // Settings > Skills use the controls of BifrostLive.
+        // Settings shows and changes the layout mode, and Live details and the skills in it use the
+        // controls of BifrostLive.
         module(
             "BifrostSettings",
             [

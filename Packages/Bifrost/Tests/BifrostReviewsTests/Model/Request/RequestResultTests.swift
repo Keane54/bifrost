@@ -330,7 +330,12 @@ struct RequestResultTests {
         let failed = RequestData.result { $0["checks"] = "failed" }
         #expect(
             RequestResult.check(failed, input: input).failure
-                == ResultRefusal("a commit with failed checks"))
+                == ResultRefusal("a commit with failed checks", isFinal: true))
+        // The same when the file breaks another rule first, and a slip alone can be corrected.
+        let both = RequestData.result { ($0["checks"], $0["round"]) = ("failed", "t0") }
+        #expect(RequestResult.check(both, input: input).failure?.isFinal == true)
+        let slip = RequestData.result { $0["checks"] = "green" }
+        #expect(RequestResult.check(slip, input: input).failure?.isFinal == false)
         let blocked = RequestData.result { $0["checks"] = "blocked" }
         #expect(try RequestResult.check(blocked, input: input).get().checks == .blocked)
     }

@@ -46,7 +46,8 @@ extension ReviewVerdict: Hashable {
 
 // A PR you've reviewed, as Bifrost keeps it. File: an entry of reviewed, with title, author,
 // verdict, reviewedAt, updatedAt, newCommits (the count, or -1 when it's unknown, and no key for
-// none), and closure ("merged" or "closed") and closedAt, which have no key while the PR is open.
+// none), dismissed (true, or no key), and closure ("merged" or "closed") and closedAt, which have
+// no key while the PR is open.
 package struct ReviewedMark: Sendable, Equatable, StoredValue {
     package var title: String, author: String
     package var verdict: ReviewVerdict
@@ -55,10 +56,14 @@ package struct ReviewedMark: Sendable, Equatable, StoredValue {
     package var reviewedAt: Date, updatedAt: Date
     package var since: CommitsSince
     package var closure: PRClosure?, closedAt: Date?
+    // Your approval or change request was dismissed (YourReview.isDismissed). The verdict is a
+    // comment then, as a Bifrost that doesn't know this field shows it.
+    package var isDismissed = false
 
     package init(
         title: String, author: String, verdict: ReviewVerdict, reviewedAt: Date, updatedAt: Date,
-        since: CommitsSince = .none, closure: PRClosure? = nil, closedAt: Date? = nil
+        since: CommitsSince = .none, closure: PRClosure? = nil, closedAt: Date? = nil,
+        isDismissed: Bool = false
     ) {
         self.title = title
         self.author = author
@@ -68,6 +73,7 @@ package struct ReviewedMark: Sendable, Equatable, StoredValue {
         self.since = since
         self.closure = closure
         self.closedAt = closedAt
+        self.isDismissed = isDismissed
     }
 
     // A mark with a field missing or in a form Bifrost can't read goes whole, so the map drops
@@ -98,7 +104,8 @@ package struct ReviewedMark: Sendable, Equatable, StoredValue {
         }
         self.init(
             title: title, author: author, verdict: verdict, reviewedAt: reviewedAt,
-            updatedAt: updatedAt, since: since, closure: closure, closedAt: closedAt)
+            updatedAt: updatedAt, since: since, closure: closure, closedAt: closedAt,
+            isDismissed: object["dismissed"] == .bool(true))
     }
 
     package var stored: JSONValue {
@@ -114,6 +121,7 @@ package struct ReviewedMark: Sendable, Equatable, StoredValue {
         }
         if let closure { fields["closure"] = .string(closure.rawValue) }
         if let closedAt { fields["closedAt"] = .time(closedAt) }
+        if isDismissed { fields["dismissed"] = .bool(true) }
         return .object(fields)
     }
 
@@ -142,6 +150,8 @@ extension ReviewsState {
     //   that never turns the verdict back. The same verdict is the review Bifrost wrote, so the
     //   mark takes GitHub's time for it, which is a moment before this computer's, and from then
     //   on counts the new commits.
+    // - While nobody knows yet whether the poll's review is one that counts (isUnsure), the mark or
+    //   the clear that's there stays. A PR with neither shows at once.
     // A PR with no review of yours in the lists (only a pending one, or more than
     // latestReviewsLimit reviewers) makes no mark, and only refreshes one that's there.
     package mutating func recordReviewed(_ answer: PollAnswer, now: Date) {
@@ -166,21 +176,20 @@ extension ReviewsState {
     }
 
     // A review you gave in Bifrost, once GitHub confirmed it, makes or replaces the PR's mark at
-    // once, as the reviewed search can take a while to list it. pr is the To review PR the review
+    // once, as the reviewed search can take a while to list it. pr is the For review PR the review
     // went on. It's a review of the head, so there are no commits since, and it brings a cleared
     // PR back. The verdict is the one the poll will read (YourReview): a comment keeps your
-    // earlier approval or change request, which the To review PR still has as your opinion, so
+    // earlier approval or change request, which the For review PR still has as your opinion, so
     // the mark doesn't stick on You commented once the poll lists the same review as an approval.
     // The mark takes GitHub's time for the review, so a clear right after it holds against the
     // poll that lists it even when this computer's clock is behind GitHub's, and now only when
     // GitHub didn't give one.
     package mutating func noteReview(_ pr: PullRequest, _ review: ConfirmedReview, now: Date) {
-        let verdict =
-            review.verdict == .comment
-            ? YourReview(pr.viewerReviews)?.verdict ?? .comment : review.verdict
+        let before = review.verdict == .comment ? YourReview(pr.viewerReviews) : nil
+        let verdict = before?.verdict ?? review.verdict
         reviewed[pr.key] = ReviewedMark(
             title: pr.title, author: pr.author, verdict: verdict, reviewedAt: review.at ?? now,
-            updatedAt: pr.updatedAt)
+            updatedAt: pr.updatedAt, isDismissed: before?.isDismissed ?? false)
         cleared[pr.key] = nil
         reviewed = Self.keepNewest(reviewed, Self.maxReviewed, \.reviewedAt)
     }
@@ -188,7 +197,8 @@ extension ReviewsState {
     // One PR of the reviewed or closed search, with the time of the first run.
     private mutating func record(_ pr: ReviewedPR, from: Date) {
         let known = reviewed[pr.key]
-        guard let yours = pr.yours else {
+        let keeps = pr.isUnsure && (known != nil || cleared[pr.key] != nil)
+        guard let yours = pr.yours, !keeps else {
             if var mark = known {
                 mark.refresh(pr)
                 reviewed[pr.key] = mark
@@ -201,11 +211,13 @@ extension ReviewsState {
             known
             ?? ReviewedMark(
                 title: pr.title, author: pr.author, verdict: yours.verdict,
-                reviewedAt: yours.at, updatedAt: pr.updatedAt, since: pr.since)
+                reviewedAt: yours.at, updatedAt: pr.updatedAt, since: pr.since,
+                isDismissed: yours.isDismissed)
         if yours.at >= mark.reviewedAt || yours.verdict == mark.verdict {
             mark.verdict = yours.verdict
             mark.reviewedAt = yours.at
             mark.since = pr.since
+            mark.isDismissed = yours.isDismissed
         }
         mark.refresh(pr)
         reviewed[pr.key] = mark

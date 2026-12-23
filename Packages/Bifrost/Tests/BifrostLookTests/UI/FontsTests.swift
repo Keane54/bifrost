@@ -136,4 +136,13 @@ struct FontsTests {
         #expect(Fonts.ui(14, weight: .bold) === Fonts.ui(14, weight: .semibold))
         #expect(Fonts.ui(12, weight: .regular) !== Fonts.ui(13, weight: .regular))
     }
+
+    // Names and controls are in the UI font, and sentences in the system font.
+    @Test(arguments: Look.Role.allCases)
+    func aRoleOfTheLookHasItsFont(_ role: Look.Role) {
+        let font = Fonts.look(role)
+        #expect(Double(font.pointSize) == role.size)
+        #expect(font.isFixedPitch == !role.isProse)
+        #expect(font.ascender - font.descender <= role.line)
+    }
 }

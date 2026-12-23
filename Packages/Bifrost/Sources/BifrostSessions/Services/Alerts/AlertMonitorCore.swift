@@ -15,8 +15,50 @@ package struct AlertMonitorCore: Sendable {
     // The time of the last sound.
     private var lastSound: Duration?
     private var effects: [AlertEffect] = []
+    // The sessions whose finished turn gave a notification that nobody answered yet, each with the
+    // newest prompt of a person at that time (SessionRow.personPrompt).
+    private var unanswered: [String: Int] = [:]
+    // The sessions whose box Bifrost can tell about since it started (needs).
+    private var known: Set<String> = []
 
     package init() {}
+
+    // The sessions that need the user, for the notifications that may stay. Call it before the
+    // update of the same rows.
+    //
+    // A session with a box needs the user. So does one whose finished turn gave a notification,
+    // until a person sends it a prompt: a background agent that reports back wakes the session, and
+    // the box goes, but the end of that turn is quiet, so nothing would come in place of the
+    // notification. A prompt or an error of its own, a park and the end of the session end that
+    // too. A row that isn't live doesn't know its prompts, and that's no answer.
+    //
+    // Bifrost doesn't save the boxes, so after a start a session that waits quietly can still have
+    // its answer to come: it's unsure until it had a box, worked or parked in this run.
+    package mutating func needs(
+        _ rows: [SessionRow]
+    ) -> (sessions: Set<String>, unsure: Set<String>) {
+        var sessions: Set<String> = []
+        var unsure: Set<String> = []
+        var still: [String: Int] = [:]
+        for row in rows {
+            let id = row.sessionId
+            if let prompt = unanswered[id], row.personPrompt ?? prompt == prompt,
+                row.state != .parked, !AlertRules.hasOwnCause(row.alert)
+            {
+                still[id] = prompt
+            }
+            if row.alert != .none || still[id] != nil { sessions.insert(id) }
+            if row.alert != .none || row.state == .working || row.state == .parked
+                || row.status == .busy
+            {
+                known.insert(id)
+            } else if !known.contains(id) {
+                unsure.insert(id)
+            }
+        }
+        unanswered = still
+        return (sessions, unsure)
+    }
 
     // An update of the rows. now is the time of the update on the clock of the service. The
     // notifications show only with the setting on and with no focus in the window: at most
@@ -34,6 +76,10 @@ package struct AlertMonitorCore: Sendable {
         tracks = found.tracks
         let added = found.added
         if notifications, !focused, !added.isEmpty {
+            for box in added where !AlertRules.hasOwnCause(box.alert) {
+                let row = rows.first { $0.sessionId == box.sessionId }
+                unanswered[box.sessionId] = row?.personPrompt
+            }
             if added.count <= AlertRules.maxNotifications {
                 for box in added { notify(AlertRules.text(box), .box(sessionId: box.sessionId)) }
             } else {

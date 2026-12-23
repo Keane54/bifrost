@@ -1,4 +1,4 @@
-// The rows of Settings > Updates (docs/behaviour/updates.md, "Settings > Updates"). This file is
+// The rows of Updates in Settings (docs/behaviour/updates.md, "Updates in Settings"). This file is
 // the one source of the labels: each row shows its label, and the search finds a row by it.
 import BifrostSessions
 import Foundation

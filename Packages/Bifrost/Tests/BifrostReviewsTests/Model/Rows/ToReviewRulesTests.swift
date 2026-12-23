@@ -4,7 +4,7 @@ import Testing
 
 @testable import BifrostReviews
 
-// The rules of the To review tab (docs/behaviour/reviews.md, "The rows"): the states, the
+// The rules of the For review tab (docs/behaviour/reviews.md, "The rows"): the states, the
 // flash, the order, the marks that a poll leaves in the state, the team filter and Remove.
 
 private typealias R = Rows
@@ -38,10 +38,11 @@ private func findingsMark(
 
 extension HeadChecks {
     // CI passed on the head.
-    fileprivate static let passed = HeadChecks(rollup: .passed, onHead: true)
+    fileprivate static let passed = HeadChecks(
+        rollup: .passed, onHead: true, testMerge: .made(.absent))
 }
 
-@Suite("the To review rows", .testTimeLimit)
+@Suite("the For review rows", .testTimeLimit)
 struct ToReviewRulesTests {
     // A team request shows its text in the light cyan accent.
     @Test func aTeamRequestShowsItsTextInTheAccent() throws {
@@ -179,7 +180,7 @@ struct ToReviewRulesTests {
         }
         let failing = try row(.failing)
         #expect(failing.toReviewState == .newRequest && !failing.flash)
-        #expect(failing.status.text == "CI failing" && failing.status.tone == .red)
+        #expect(failing.status.text == "Checks failed" && failing.status.tone == .red)
         #expect(!failing.reviewable && failing.ci == .failing)
         for ci: CIState? in [.running, .passed, nil] {
             #expect(try row(ci).flash)
@@ -483,6 +484,19 @@ struct ToReviewRulesTests {
         for (index, (checks, offer)) in offers.enumerated() {
             #expect(row(try R.pull(key.text, checks: checks))?.approve == offer, "\(index)")
         }
+        // The test merge decides on the row as it does at the click.
+        let merges: [(TestMerge, ApproveOffer?)] = [
+            (.none, .ready), (.made(.absent), .ready), (.made(.passed), .ready),
+            (.made(.failing), nil), (.made(.running), .waitsForCI), (.beingMade, .waitsForMerge),
+            (.unread, .checksUnread),
+        ]
+        for (merge, offer) in merges {
+            var checks = HeadChecks.passed
+            checks.testMerge = merge
+            let shown = row(try R.pull(key.text, checks: checks))?.approve
+            #expect(shown == offer, "\(merge)")
+            if let shown { #expect(shown.refusal == ApproveGuard.refusal(of: checks)) }
+        }
         #expect(row(try R.pull(key.text, ci: .failing))?.approve == nil)
         let approval = ViewerOpinion(state: .approved, commit: R.head, submittedAt: R.at(-1))
         #expect(row(try R.pull(key.text, viewerReviews: [approval]))?.approve == nil)
@@ -511,6 +525,27 @@ struct ToReviewRulesTests {
             value: .comment, why: "", headSHA: try R.commit("a"), reviewID: nil, at: R.at(-5),
             deleted: true)
         #expect(row(plain)?.approve == .ready && row(plain)?.draft == nil)
+    }
+
+    // Checks that began before the PR got its target show in the tip of the row and go to the
+    // button and the dialog. They stop nothing.
+    @Test func checksOfAnOlderTargetAreNamedAndStopNothing() throws {
+        let key = try R.key("owner-a/repo-a#1")
+        var state = seen(key)
+        state.prs[key, default: PRState()].recommendation = RecommendationMark(
+            value: .approve, why: "", headSHA: try R.commit("a"), reviewID: nil, at: R.at(-5))
+        var checks = HeadChecks.passed
+        checks.checks = [
+            HeadCheck(name: "lint", outcome: .passed, source: .status, began: R.at(-9))
+        ]
+        checks.targetChanged = R.at(-5)
+        let answer = R.answer(toReview: [try R.pull(key.text, base: "main", checks: checks)])
+        let row = try #require(R.toReview(answer, state).first)
+        let note =
+            "The only check started before the target changed to main. It may not have tested "
+            + "these changes against it."
+        #expect(row.checksNote == note && row.status.tip?.hasSuffix(note) == true)
+        #expect(row.approve == .ready)
     }
 
     // Approve opens the Review panel first only for a finding above a nit (Claude's findings) or
@@ -554,8 +589,8 @@ struct ToReviewRulesTests {
     // A Comment or Request changes result is on this Mac, so its row opens the findings form and
     // counts the findings. It has no Approve button: that's in the form, beside what it found.
     @Test(arguments: [
-        (Recommendation.comment, DraftEvent.comment, "Claude suggests: Comment."),
-        (.requestChanges, .requestChanges, "Claude suggests: Request changes."),
+        (Recommendation.comment, DraftEvent.comment, "The agent suggests: Comment."),
+        (.requestChanges, .requestChanges, "The agent suggests: Request changes."),
     ])
     func aLocalResultOpensTheFindingsForm(
         _ value: Recommendation, _ event: DraftEvent, _ tip: String
@@ -572,11 +607,11 @@ struct ToReviewRulesTests {
         #expect(shown.toReviewState == .draftReady && shown.draft == event)
         #expect(shown.findingsPanel && !shown.offersDraft && !shown.pendingOnGitHub)
         #expect(shown.approve == nil && shown.reviewable)
-        #expect(shown.notes == ["Claude found 1 bug and 1 nit."])
+        #expect(shown.notes == ["The agent found 1 bug and 1 nit."])
         #expect(shown.status.tip?.hasPrefix(tip) == true)
         // With no findings, only the summary is there.
         state.prs[key]?.recommendation = try findingsMark([], value: value)
-        #expect(try row(plain).notes == ["Claude drafted a summary."])
+        #expect(try row(plain).notes == ["The agent drafted a summary."])
         #expect(try row(plain).findingsPanel)
         // After a push, or when the next round fails, the form is still in reach.
         state.prs[key]?.recommendation = try findingsMark([.bug], value: value, head: "b")
@@ -605,7 +640,7 @@ struct ToReviewRulesTests {
         state.prs[key, default: PRState()].recommendation =
             try findingsMark([.bug], value: .requestChanges)
         shown = try row()
-        #expect(shown.notes == ["Claude found 1 bug.", "Pending review on GitHub"])
+        #expect(shown.notes == ["The agent found 1 bug.", "Pending review on GitHub"])
         #expect(shown.findingsPanel && shown.draft == .requestChanges && !shown.offersDraft)
         state.prs[key]?.recommendation = try findingsMark([.minor])
         shown = try row()
@@ -695,9 +730,9 @@ struct ToReviewRulesTests {
             try #require(R.toReview(R.answer(toReview: [try R.pull(key.text)]), state).first)
         }
         let cases: [([FindingKind], String, Int)] = [
-            ([], "Claude found nothing to change.", 0),
-            ([.nit, .nit], "Claude found only 2 nits.", 2),
-            ([.minor, .nit, .minor], "Claude found 2 minor points and 1 nit.", 1),
+            ([], "The agent found nothing to change.", 0),
+            ([.nit, .nit], "The agent found only 2 nits.", 2),
+            ([.minor, .nit, .minor], "The agent found 2 minor points and 1 nit.", 1),
         ]
         for (kinds, line, nits) in cases {
             state.prs[key, default: PRState()].recommendation = try findingsMark(kinds)
@@ -726,11 +761,11 @@ struct ToReviewRulesTests {
         #expect(row.toReviewState == .draftReady)
         #expect(row.approve == .ready && row.approveCheck == .draft)
         #expect(row.draft == nil && row.offersDraft && !row.findingsPanel && row.nits == 0)
-        #expect(row.notes == ["Claude drafted a summary.", "Pending review on GitHub"])
+        #expect(row.notes == ["The agent drafted a summary.", "Pending review on GitHub"])
         #expect(
             row.status.tip
-                == "Claude suggests: Approve - the change is small. Click Approve to check "
-                + "Claude's draft.")
+                == "The agent suggests: Approve - the change is small. Click Approve to check the "
+                + "agent's draft.")
     }
 
     @Test func eachStateFollowsItsRule() throws {
@@ -931,7 +966,7 @@ struct ToReviewRulesTests {
     }
 }
 
-// The rules of the To review state, in the order of ToReviewRules.state, each with the state that
+// The rules of the For review state, in the order of ToReviewRules.state, each with the state that
 // its input gives.
 enum StateRule: Int, CaseIterable, Sendable {
     case round, queue, pending, approval, error, looksGood, pause, othersApproved, team, baseline

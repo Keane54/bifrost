@@ -3,7 +3,8 @@
 
 package enum PollQuery {
     package static let name = "poll"
-    package static let toReviewSearch = "is:pr is:open review-requested:@me archived:false"
+    package static let toReviewSearch =
+        "is:pr is:open review-requested:@me -author:@me archived:false"
     package static let mineSearch = "is:pr is:open author:@me archived:false"
     // Someone else's PRs that you've reviewed, open and closed, newest update first. GitHub drops
     // a PR from the review-requested search once you review it, and these keep it in sight.
@@ -35,7 +36,7 @@ package enum PollQuery {
     private static let reviewer =
         "requestedReviewer { __typename ... on User { login } ... on Team { slug } }"
 
-    // The fields of both kinds of PR. A PR of the To review list reads no reviews, threads or
+    // The fields of both kinds of PR. A PR of the For review list reads no reviews, threads or
     // comments.
     private static let head = """
         number title isDraft additions deletions createdAt updatedAt
@@ -66,21 +67,34 @@ package enum PollQuery {
                     __typename
                     ... on CheckRun {
                       name status conclusion databaseId detailsUrl
-                      checkSuite { app { slug } workflowRun { databaseId } }
+                      startedAt
+                      checkSuite {
+                        createdAt app { slug } workflowRun { databaseId createdAt }
+                      }
                     }
-                    ... on StatusContext { context state targetUrl }
+                    ... on StatusContext { context state targetUrl createdAt }
                   }
                 }
               }
             }
           }
         }
+        mergeable
+        potentialMergeCommit { oid statusCheckRollup { state } }
+        retarget: timelineItems(
+          last: 1, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]
+        ) {
+          nodes {
+            ... on BaseRefChangedEvent { createdAt }
+            ... on AutomaticBaseChangeSucceededEvent { createdAt }
+          }
+        }
         headRefName headRefOid baseRefName isCrossRepository
         """
     }
 
-    // The merge state and the base commit: only a PR of the user reads them.
-    static let mergeState = "mergeable baseRefOid"
+    // The base commit: only a PR of the user reads it.
+    static let baseCommit = "baseRefOid"
 
     // What the Merge button needs (MergeRule): GitHub's merge status and the merge settings of
     // the base repository as the viewer sees them. Only a PR of the user reads them, and they're
@@ -92,7 +106,7 @@ package enum PollQuery {
         rebaseMergeAllowed }
         """
 
-    // The latest opinion of each reviewer. A To review row reads the opinion of the viewer and
+    // The latest opinion of each reviewer. A For review row reads the opinion of the viewer and
     // counts the approvals of the others.
     private static let opinions = """
         latestOpinionatedReviews(first: \(opinionsLimit)) {
@@ -101,17 +115,20 @@ package enum PollQuery {
         }
         """
 
+    // The newest of each list, as what's new is what matters. A second list with the first comment
+    // of each thread would tell who opened it, but costs ten points more a poll, so a long thread
+    // goes without (PRThread.lacksFirst).
     private static let conversation = """
-        reviews(first: \(reviewsLimit)) {
-          pageInfo { hasNextPage }
+        reviews(last: \(reviewsLimit)) {
+          pageInfo { hasPreviousPage }
           nodes { id databaseId \(author) state body submittedAt commit { oid } url }
         }
         reviewThreads(last: \(threadsLimit)) {
           pageInfo { hasPreviousPage }
           nodes {
             id isResolved path line
-            comments(first: \(threadCommentsLimit)) {
-              pageInfo { hasNextPage }
+            comments(last: \(threadCommentsLimit)) {
+              pageInfo { hasPreviousPage }
               nodes { id databaseId \(author) body createdAt url pullRequestReview { id } }
             }
           }
@@ -129,7 +146,7 @@ package enum PollQuery {
     // comment-only review never shows in latestOpinionatedReviews, and its newest commits, to
     // count the ones after your review.
     private static let reviewed = """
-        number title updatedAt state mergedAt closedAt headRefOid
+        number title updatedAt state mergedAt closedAt headRefOid baseRefName baseRefOid
         repository { name owner { login } }
         author { login }
         latestOpinionatedReviews(first: \(opinionsLimit)) { nodes { \(yourReview) } }
@@ -158,9 +175,11 @@ package enum PollQuery {
           }
         }
         fragment ReviewedFields on PullRequest { \(reviewed) }
-        fragment ToReviewFields on PullRequest { \(head) \(opinions) \(checks(checksLimit)) }
+        fragment ToReviewFields on PullRequest {
+          \(head) \(opinions) \(checks(checksLimit)) baseRefOid
+        }
         fragment MineFields on PullRequest {
-          \(head) \(opinions) \(conversation) \(checks(mineChecksLimit)) \(mergeState)
+          \(head) \(opinions) \(conversation) \(checks(mineChecksLimit)) \(baseCommit)
           \(mergeButton)
         }
         """

@@ -137,7 +137,7 @@ a PR's text asks of it.</p>
   <div class="box owner">
     <h3>GitHub</h3>
     <div class="where">reached only through <code>gh</code>, with your own login</div>
-    <div class="inner"><div class="t">Your review requests</div>the To review tab</div>
+    <div class="inner"><div class="t">Your review requests</div>the For review tab</div>
     <div class="inner"><div class="t">Your own PRs</div>the My PRs tab, with their threads and comments</div>
     <div class="inner"><div class="t">PRs you've reviewed</div>the Reviewed and Closed tabs</div>
     <div class="inner"><div class="t">Pending reviews, replies, fixes</div>only ever written by Bifrost</div>
@@ -203,8 +203,8 @@ turn-on never flashes: every request it sees is recorded as already there. A req
 after that, or when the author asks you again.</p>
 
 <div class="grid2">
-  <div class="card go"><h3>What the rows are for</h3><p>To review lists the PRs where someone asked for your
-  review, with Review, Pause, Approve or Claude's draft as the row allows. My PRs lists your own, with whether
+  <div class="card go"><h3>What the rows are for</h3><p>For review lists the PRs where someone asked for your
+  review, with Review, Snooze, Approve or Claude's draft as the row allows. My PRs lists your own, with whether
   Claude is waiting, working, needs your answer or failed. Reviewed keeps the PRs you've reviewed, grouped by
   your verdict, and Closed the ones of those that merged or closed, both until you clear them. A right-click
   opens the Bifrost menu with only the items that fit the row.</p></div>
@@ -226,7 +226,7 @@ read.</p>
   itself, and never on a PR whose CI is failing</td></tr>
   <tr><td>Handle now, Handle Copilot comments, or Try again</td><td>A request round on your PR</td><td>Takes the
   older and held items too</td></tr>
-  <tr><td>An answer or a pick in the Proposals panel, or Ask for changes or Redo it on a proposal</td><td>A
+  <tr><td>An answer or a pick in the Proposals panel, or Revise or Redo on a proposal</td><td>A
   request round on just the cards you sent back</td><td>Your answer or notes go into the round's input, and
   what comes back is a new proposal for you to check and apply</td></tr>
   <tr><td>A poll with new comments on your PR</td><td>A request round on the new work</td><td>Only while "Handle
@@ -272,8 +272,9 @@ flags it starts with, which Claude Code itself enforces.</p>
     tools Read, Glob, Grep, Write and Skill, no hooks. No shell, no web, so it can't run the PR's code or call
     <code>gh</code> or <code>git</code></div>
     <div class="inner"><div class="t">Request session</div><code>--restricted</code> too, with Bash inside Claude
-    Code's sandbox: no settings file loaded, network to package registries only, no writes to <code>.git</code>,
-    no reads of the other PRs' folders, <code>~/.bifrost</code> or your secret files, and a deny list that includes
+    Code's sandbox: no settings file loaded, no network, no writes to <code>.git</code>,
+    no reads of your home folder apart from the PR's own folders and your build tools, never your secret files,
+    and a deny list that includes
     <code>git push</code>, <code>git commit</code> and <code>gh</code></div>
     <div class="inner"><div class="t">Names</div><code>&lt;repo&gt;-&lt;number&gt;-review</code> or
     <code>-request</code>; in a test home each starts with <code>bifrost-test-</code></div>
@@ -346,8 +347,8 @@ leaves it alone, and nothing goes from Bifrost until you've submitted or deleted
 
 <div class="grid2">
   <div class="card win"><h3>After a review round</h3><p>The row shows Claude's suggestion: Draft ready, Changes
-  required or Approval recommended. In the Review panel you edit, dismiss and tick what it found, and sending it
-  or approving needs your click (a <a class="g" href="#g-userclick">user click</a>), and each one reads the PR again first, so a second
+  required or Approval recommended. In the review window you read what it found, add what you want to your draft or dismiss it, and
+  sending it or approving needs your click (a <a class="g" href="#g-userclick">user click</a>), and each one reads the PR again first, so a second
   click never does anything twice.</p></div>
   <div class="card win"><h3>After a request round</h3><p>Bifrost commits only the files the result lists, with
   your git identity, and pushes as a fast-forward, or as a merge when someone pushed meanwhile; never a force push,

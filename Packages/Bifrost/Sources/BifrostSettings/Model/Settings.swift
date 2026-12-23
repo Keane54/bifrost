@@ -81,10 +81,13 @@ public struct Settings: Sendable, Equatable {
     package var slashCommands = ["/compact", "/clear", "/context"]
     // Watch the code host for the review requests and the PRs of the user (Reviews).
     package var reviewsWatch = false
-    // Fix the review comments on the PRs of the user without a request.
-    package var reviewsAutoFix = true
+    // Fix the review comments on the PRs of the user without a request. It was on by default until
+    // 2.0, and Reviews turned it off at its first open since nobody had agreed to it. A saved value
+    // still wins, so whoever turned it on and agreed keeps it.
+    package var reviewsAutoFix = false
     // Resolve the merge conflicts of the PRs of the user without a request.
     package var reviewsResolveConflicts = false
+    package var reviewsPushMerges = false
     // Fix or run again the failed CI of the PRs of the user without a request.
     package var reviewsFixCI = false
     // Show the review requests that a team gets, and not only the direct ones.
@@ -101,6 +104,8 @@ public struct Settings: Sendable, Equatable {
     package var reviewsAICoAuthor = false
     // Entries of the form owner/repo or owner/*. The Reviews panel hides them.
     package var reviewsIgnore: [String] = []
+    // Folders of the user that the rounds of Reviews may read, such as "~/.foo".
+    package var reviewsFolders: [String] = []
     public var terminalFont = TerminalFont(family: "SF Mono", size: 13)
     // The settings of the Daily update. nil: no block in the file. A block that is not an object
     // is no block. In an object, a bad field gets its default (DailySettings).
@@ -139,10 +144,11 @@ extension Settings: Codable {
         case version, accountUsage, terminalApp, projectApp, escalationMinutes, rowFlash
         case notifications, redBoxSound, startAtLogin, pollSeconds, snapDistance
         case panelTransparency, interfaceScale, animatedBackground, autoUpdate, slashCommands
-        case reviewsWatch, reviewsAutoFix, reviewsResolveConflicts, reviewsFixCI
+        case reviewsWatch, reviewsAutoFix, reviewsResolveConflicts, reviewsPushMerges, reviewsFixCI
         case reviewsTeamRequests, reviewsMaxSessions, reviewsPauseMinutes, reviewsPollMinutes
         case reviewsRequestModel, reviewsReviewModel, reviewsSignedCommits, reviewsAICoAuthor
         case reviewsIgnore
+        case reviewsFolders
         case terminalFont, dailyUpdate, keys, setupDone, developerMode
     }
 
@@ -174,6 +180,7 @@ extension Settings: Codable {
         try container.encode(reviewsWatch, forKey: .reviewsWatch)
         try container.encode(reviewsAutoFix, forKey: .reviewsAutoFix)
         try container.encode(reviewsResolveConflicts, forKey: .reviewsResolveConflicts)
+        try container.encode(reviewsPushMerges, forKey: .reviewsPushMerges)
         try container.encode(reviewsFixCI, forKey: .reviewsFixCI)
         try container.encode(reviewsTeamRequests, forKey: .reviewsTeamRequests)
         try container.encode(reviewsMaxSessions, forKey: .reviewsMaxSessions)
@@ -184,6 +191,7 @@ extension Settings: Codable {
         try container.encode(reviewsSignedCommits, forKey: .reviewsSignedCommits)
         try container.encode(reviewsAICoAuthor, forKey: .reviewsAICoAuthor)
         try container.encode(reviewsIgnore, forKey: .reviewsIgnore)
+        try container.encode(reviewsFolders, forKey: .reviewsFolders)
         try container.encode(terminalFont, forKey: .terminalFont)
         try container.encodeIfPresent(dailyUpdate, forKey: .dailyUpdate)
         try container.encodeIfPresent(keys, forKey: .keys)
@@ -260,8 +268,12 @@ package struct StoredSettings: Sendable, Equatable, Decodable {
             }
         }
         fields.read(.reviewsWatch, \.reviewsWatch)
+        // A file with no value is from when it was on by default, and its reader may have agreed to
+        // it since. Without that consent Reviews turns it off, as it always has.
+        if !container.contains(.reviewsAutoFix) { fields.settings.reviewsAutoFix = true }
         fields.read(.reviewsAutoFix, \.reviewsAutoFix)
         fields.read(.reviewsResolveConflicts, \.reviewsResolveConflicts)
+        fields.read(.reviewsPushMerges, \.reviewsPushMerges)
         fields.read(.reviewsFixCI, \.reviewsFixCI)
         fields.read(.reviewsTeamRequests, \.reviewsTeamRequests)
         fields.read(
@@ -278,6 +290,9 @@ package struct StoredSettings: Sendable, Equatable, Decodable {
         fields.read(.reviewsAICoAuthor, \.reviewsAICoAuthor)
         fields.read(.reviewsIgnore, \.reviewsIgnore, as: [Lenient<String>].self) { items in
             kept(items, limit: SettingsText.maxReviewsIgnore, SettingsText.cleanReviewsIgnore)
+        }
+        fields.read(.reviewsFolders, \.reviewsFolders, as: [Lenient<String>].self) { items in
+            kept(items, limit: AddedFolder.maxEntries, AddedFolder.clean)
         }
         fields.read(.terminalFont, \.terminalFont, as: StoredFont.self) { $0.font }
         fields.settings.dailyUpdate = dailyUpdate.flatMap(DailySettings.init(json:))
@@ -389,6 +404,8 @@ extension Settings {
         try check(.reviewsPollMinutes, Self.reviewsPollChoices.contains(reviewsPollMinutes))
         try check(.reviewsIgnore, SettingsText.checkReviewsIgnore(reviewsIgnore))
         next.reviewsIgnore = reviewsIgnore.compactMap(SettingsText.cleanReviewsIgnore)
+        try check(.reviewsFolders, SettingsText.checkReviewsFolders(reviewsFolders))
+        next.reviewsFolders = reviewsFolders.compactMap(AddedFolder.clean)
         next.terminalFont = try Self.checkFont(terminalFont)
         try check(.dailyUpdate, dailyUpdate?.isValid ?? true)
         return next
@@ -500,6 +517,14 @@ package enum SettingsText {
             }
         }
         return true
+    }
+
+    // True when each folder is one the rule takes, none is there two times, and the list isn't
+    // longer than AddedFolder.maxEntries.
+    package static func checkReviewsFolders(_ list: [String]) -> Bool {
+        let clean = list.compactMap(AddedFolder.clean)
+        return list.count <= AddedFolder.maxEntries && clean.count == list.count
+            && Set(clean.map { $0.lowercased() }).count == list.count
     }
 
     // The clean form of an ignore entry (trimmed and lower case), or nil for a bad entry. The

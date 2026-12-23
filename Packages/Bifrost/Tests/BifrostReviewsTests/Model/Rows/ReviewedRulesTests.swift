@@ -52,7 +52,7 @@ private func label(_ text: String, _ tone: RowTone, _ tip: String? = nil) -> Row
 
 @Suite("the Reviewed and Closed rows", .testTimeLimit)
 struct ReviewedRulesTests {
-    // A re-requested PR shows on To review and not in Reviewed, so it's never in two tabs. The
+    // A re-requested PR shows on For review and not in Reviewed, so it's never in two tabs. The
     // same key leaves Closed too, and with nothing to exclude both PRs are back.
     @Test func aPRWithAToReviewRowStaysOutOfReviewed() throws {
         let marks = try [
@@ -111,6 +111,17 @@ struct ReviewedRulesTests {
         #expect(ReviewRows.groups(rows).map { numbers($0.rows) } == [[2, 3, 4, 1]])
     }
 
+    // A dismissed approval is no approval, and it isn't a comment either. It says so on Closed too.
+    @Test func aDismissedApprovalSaysDismissed() throws {
+        let status = label(
+            "Review dismissed", .amber, "Your review of this pull request was dismissed on GitHub.")
+        var mark = kept(.comment)
+        mark.isDismissed = true
+        #expect(try reviewedRows(keeping([key(1): mark])).map(\.status) == [status])
+        mark.closure = .merged
+        #expect(try closedRows(keeping([key(1): mark])).map(\.status) == [status])
+    }
+
     // The amber note after the notes counts the commits that landed after your review, with its
     // tip, says only "New commits" when the count is unknown, and is missing with none.
     @Test func theSinceNoteCountsTheNewCommits() throws {
@@ -126,8 +137,8 @@ struct ReviewedRulesTests {
         }
     }
 
-    // A Reviewed row has line 1 as To review, with the author and when you reviewed it on line 2,
-    // and shows your verdict in the words, colour and tip of the To review row that has it.
+    // A Reviewed row has line 1 as For review, with the author and when you reviewed it on line 2,
+    // and shows your verdict in the words, colour and tip of the For review row that has it.
     @Test func theRowShowsYourVerdictWithItsColourAndTip() throws {
         let expected: [(ReviewVerdict, ToReviewState, RowLabel)] = [
             (
@@ -196,7 +207,7 @@ struct ReviewedRulesTests {
         #expect(numbers(reviewedRows(keeping(marks))) == [4])
     }
 
-    // An ignored repository has no row in either tab, as on To review and My PRs.
+    // An ignored repository has no row in either tab, as on For review and My PRs.
     @Test func anIgnoredRepositoryHasNoRow() throws {
         let marks = try [
             key(1): kept(.approve), key(2): kept(.approve, closure: .merged, closed: -5),

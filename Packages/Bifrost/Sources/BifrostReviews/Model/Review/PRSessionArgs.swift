@@ -46,6 +46,14 @@ package enum PRSessionArgs {
         "/bifrost-resolve-comments bifrost-input=\(inputFile.path(percentEncoded: false))"
     }
 
+    // The one correction of a result that breaks a rule of its form. why is Bifrost's own text for
+    // the rule (ResultRefusal), so it never holds a word of the file.
+    package static func correction(_ why: ResultRefusal) -> String {
+        "Bifrost can't use the result file you wrote: \(why.message). Check it against the rules "
+            + "of your instructions, then write the whole file again in the same place. Only say "
+            + "what's true."
+    }
+
     // The prompt of a conflict round in the request session of the PR: the conflict skill and the
     // path of the input file.
     package static func conflictPrompt(_ inputFile: URL) -> String {

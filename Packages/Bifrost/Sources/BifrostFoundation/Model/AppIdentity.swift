@@ -27,6 +27,22 @@ public struct AppIdentity: Sendable, Equatable {
         bundleID.hasSuffix(Self.developmentSuffix) ? .development : .release
     }
 
+    /// True for Bifrost Inside, the development app under another name that you can try on your
+    /// real pull requests. It reads GitHub and can't write there (ReadOnlyRunner), and it keeps
+    /// everything in a folder of its own. Only the bundle ID of the build decides it. The trial
+    /// build is one too, in all but what it may write.
+    public var isInside: Bool {
+        isTrial || bundleID.hasSuffix(".inside" + Self.developmentSuffix)
+    }
+
+    /// True for the trial build, which may also write to the one pull request it was built for.
+    public var isTrial: Bool { bundleID.hasSuffix(".trial" + Self.developmentSuffix) }
+
+    /// The folder in your home that stands in for it, for a build that has one.
+    public var ownHome: String? {
+        isTrial ? HomeLocator.trialFolder : isInside ? HomeLocator.insideFolder : nil
+    }
+
     /// The bundle ID of the release app. It has no development suffix.
     package var releaseBundleID: String {
         guard variant == .development else { return bundleID }

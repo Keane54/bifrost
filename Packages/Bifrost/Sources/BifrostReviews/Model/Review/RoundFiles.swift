@@ -21,6 +21,24 @@ package struct RoundFiles: Sendable, Equatable {
     // result-<id>.json
     package var result: URL { file("result", "json") }
 
+    // True for the name of a file that Bifrost, or a round for its result or the output of its
+    // checks, puts in the input folder of a PR: each name with its own ending and all 12 digits of
+    // a round. Any other file there can be one that you asked for, such as input-2.json.
+    package static func isOwn(_ name: String) -> Bool {
+        if let match = name.wholeMatch(of: /([a-z]+|log-[0-9]+)-[0-9a-f]{12}\.([a-z]+)/) {
+            return switch match.2 {
+            case "json": ["input", "result", "access"].contains(match.1)
+            case "md": ["mode", "rules"].contains(match.1)
+            case "diff": ["full", "ours", "theirs"].contains(match.1)
+            case "txt": match.1 == "output" || match.1.hasPrefix("log-")
+            default: false
+            }
+        }
+        return [
+            "input.json", "result.json", "mode.md", "humanise-rules.md", "full.diff", "since.diff",
+        ].contains(name)
+    }
+
     // <stem>-<id>.<ext> in the round folder, for example mode-<id>.md or log-<job>-<id>.txt.
     package func file(_ stem: String, _ ext: String) -> URL {
         folder.appending(path: "\(stem)-\(id).\(ext)", directoryHint: .notDirectory)

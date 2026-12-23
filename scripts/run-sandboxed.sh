@@ -11,8 +11,8 @@
 #
 # The profile refuses these operations for the command and for each process that it starts:
 # - a read or a write under ~/.claude, ~/.bifrost, ~/.bifrost-native-dev,
-#   ~/Library/Application Support/Bifrost and ~/Library/Application Support/Bifrost Native Dev,
-#   and of the file ~/.claude.json;
+#   ~/.bifrost-inside, ~/.bifrost-trial, ~/Library/Application Support/Bifrost and
+#   ~/Library/Application Support/Bifrost Native Dev, and of the file ~/.claude.json;
 # - a write under ~/Library/Logs, and a write of the folders ~/Library and
 #   ~/Library/Application Support themselves (for example a rename);
 # - each outbound IP connection, and a connection to a Unix socket under the folders of the

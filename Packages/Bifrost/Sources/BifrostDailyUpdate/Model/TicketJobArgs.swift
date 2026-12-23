@@ -6,7 +6,8 @@ import Foundation
 // "Ticket edits"). Both are like the daily update's run: no saved session, no hooks, no built-in
 // tool, only the named board tools allowed and every other MCP tool the probe found denied by its
 // full name, and a fixed prompt. The prepare job gets only the board's read tools. The apply job
-// gets those plus the one write tool of its field, so it can read the field again before writing.
+// gets those plus the one write tool of its field, so it can read the field again before writing,
+// and it prints its steps as well, which say what was really written (TicketRecord).
 package enum TicketJobArgs {
     // The time limit of a job, from the start of its probe to the end of its claude run.
     package static let limit = Duration.seconds(180)
@@ -18,8 +19,9 @@ package enum TicketJobArgs {
         inventory: MCPInventory
     ) -> [String] {
         args(
-            allowed: RunArgs.allowed(settings, inventory: inventory), settings: settings,
-            inventory: inventory, prompt: preparePrompt(key: key, field: field, change: change))
+            output: ["json"], allowed: RunArgs.allowed(settings, inventory: inventory),
+            settings: settings, inventory: inventory,
+            prompt: preparePrompt(key: key, field: field, change: change))
     }
 
     // The apply job: read the field again, and write the new text only when the field still
@@ -34,6 +36,7 @@ package enum TicketJobArgs {
         guard !reads.isEmpty, let tool = writeTool(field, settings: settings, inventory: inventory)
         else { return nil }
         return args(
+            output: ["stream-json", "--verbose"],
             allowed: reads.contains(tool) ? reads : reads + [tool], settings: settings,
             inventory: inventory,
             prompt: applyPrompt(key: key, field: field, expected: expected, new: new))
@@ -121,15 +124,15 @@ package enum TicketJobArgs {
 
     // The flags of both jobs. The order matters: each flag with a list ends at the next flag, and
     // the prompt comes last, after a flag with one value. With no allowed tool, the job has no
-    // allow list and the permission mode refuses every call.
+    // allow list and the permission mode refuses every call. output: the format, with the flag that
+    // stream-json needs.
     private static func args(
-        allowed: [String], settings: DailySettings, inventory: MCPInventory, prompt: String
+        output: [String], allowed: [String], settings: DailySettings, inventory: MCPInventory,
+        prompt: String
     ) -> [String] {
         let deny = RunArgs.denied(settings, inventory: inventory, allowed: allowed)
-        var args = [
-            "-p", "--output-format", "json", RunArgs.noSession, "--tools", "",
-            "--permission-mode", "dontAsk",
-        ]
+        var args = ["-p", "--output-format"] + output
+        args += [RunArgs.noSession, "--tools", "", "--permission-mode", "dontAsk"]
         if !allowed.isEmpty { args += ["--allowedTools"] + allowed }
         if !deny.isEmpty { args += ["--disallowedTools"] + deny }
         args += ["--settings", settingsJSON]

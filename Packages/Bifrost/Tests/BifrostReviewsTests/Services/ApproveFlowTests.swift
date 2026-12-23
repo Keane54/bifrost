@@ -55,7 +55,7 @@ struct ApproveFlowTests {
         #expect(f.written.isEmpty && f.polls.values.isEmpty)
         #expect(
             ApproveRefusal.headMoved.message
-                == "This pull request changed after Claude's review, so Bifrost didn't approve "
+                == "This pull request changed after the agent's review, so Bifrost didn't approve "
                 + "it. It needs a new review.")
         await f.end()
     }
@@ -117,6 +117,34 @@ struct ApproveFlowTests {
         await f.setMark(suggestion)
         for panel in [nil, panel] { #expect(await approve(f, panel: panel) == kind.refusal) }
         #expect(f.written.isEmpty)
+        await f.end()
+    }
+
+    // Nothing about the test merge or a stack holds an approval back when it says nothing against
+    // it: a pass, no checks there, no test merge once GitHub has settled it, or a stack for the
+    // branch the PR is for.
+    @Test(arguments: ["passed", "no checks", "none", "stack"])
+    func aSettledTestMergeLetsAnApprovalGo(_ kind: String) async throws {
+        let f = try await FlowFixture()
+        await f.setMark(try f.mark(.approve, draft: false))
+        let fresh =
+            switch kind {
+            case "passed":
+                DraftAnswers.fresh(
+                    f.pr, head: f.head, testMerge: DraftAnswers.testMerge("SUCCESS"))
+            case "none":
+                DraftAnswers.fresh(
+                    f.pr, head: f.head, mergeable: "CONFLICTING", testMerge: .null)
+            case "stack":
+                DraftAnswers.fresh(f.pr, head: f.head, stack: ["baseRefName": "main"])
+            default: DraftAnswers.fresh(f.pr, head: f.head)
+            }
+        f.github.answers[DraftQueries.freshName] = .success(fresh)
+        let write = GitHubWrite.approveCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
+        f.answerWrite(write, state: "APPROVED")
+        #expect(await approve(f) == nil)
+        #expect(f.written == [write])
         await f.end()
     }
 
@@ -236,23 +264,28 @@ struct ApproveFlowTests {
     @Test func eachReasonOfTheChecksSaysWhy() {
         #expect(
             ApproveRefusal.noChecks.message
-                == "This commit has no CI results, and Bifrost only approves when CI has passed. "
-                + "If the repository has no CI, approve on GitHub.")
+                == "This commit has no check results, and Bifrost only approves when the checks "
+                + "have passed. If the repository has no checks, approve on GitHub.")
         #expect(
             ApproveRefusal.checksBehind.message
-                == "GitHub has no CI result for the latest commit yet. Approve when it has passed.")
+                == "The checks haven't reported on the latest commit yet. Approve when they've "
+                    + "passed.")
         #expect(
             ApproveRefusal.checksUnread.message
-                == "Bifrost can't read the CI result for this commit, so it can't approve it. Try "
+                == "Bifrost can't read the checks of this commit, so it can't approve it. Try "
                 + "again, or approve on GitHub.")
         #expect(
+            ApproveRefusal.mergeUnsettled.message
+                == "GitHub is still working out whether this pull request can be merged, and there "
+                + "may be checks on the result. Try again in a moment.")
+        #expect(
             ApproveRefusal.checksMissing(["deploy"]).message
-                == "CI has passed so far, but the required check deploy hasn't reported yet. "
-                + "Approve when it has passed.")
+                == "The checks have passed so far, but the required check deploy hasn't reported "
+                + "yet. Approve when it has passed.")
         #expect(
             ApproveRefusal.checksMissing(["deploy", "lint"]).message
-                == "CI has passed so far, but 2 required checks haven't reported yet. Approve "
-                + "when they have passed.")
+                == "The checks have passed so far, but 2 required checks haven't reported yet. "
+                + "Approve when they have passed.")
         #expect(ApproveRefusal.checksMissing(["deploy"]).linksToGitHub)
         for ci in CIAnswer.allCases { #expect(ci.refusal.linksToGitHub) }
         #expect(ApproveRefusal.pendingReview.linksToGitHub)
@@ -496,7 +529,7 @@ struct ApproveFlowTests {
         await f.end()
     }
 
-    // A confirmed review goes to confirmedReview with GitHub's time for it and the To review PR
+    // A confirmed review goes to confirmedReview with GitHub's time for it and the For review PR
     // from the start of its write, even when a poll drops the request while the write runs. A
     // write of a PR that the last answer didn't list makes no mark.
     @Test func aConfirmedReviewGoesOutWithThePRFromTheStartOfItsWrite() async throws {
@@ -853,6 +886,11 @@ struct ApproveFlowTests {
             f.store.files.type(f.pr) { $0.keep(run) }
             #expect(await approve(f) == (stops ? .hasMoreToSend : .ciFailing))
         }
+        // Nor does it leave out what's in your draft in the review window.
+        f.store.files.type(f.pr) { $0.draft.summary = "Mine." }
+        #expect(await approve(f) == .draftWaits && f.written.isEmpty)
+        f.store.files.type(f.pr) { $0.draft.summary = "" }
+        #expect(await approve(f) == .ciFailing)
         await f.end()
     }
 }

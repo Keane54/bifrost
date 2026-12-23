@@ -7,7 +7,8 @@
 // PTYView.chat, and the window owns the PTYAttach: it reads the output and the exit, and it writes,
 // resizes and closes. Each chunk and the end of the attach also go to the session input and to the
 // size watcher of the owner. Each end of the window writes one line (an exit, a failed write or a
-// failed open) and closes the attach. A window that ended does not attach again by itself. Each
+// failed open) and closes the attach. A window that ended does not attach again by itself: the
+// Reconnect button, a Resume or a Resume all does it, with one attach each time. Each
 // close only detaches: SIGHUP to the attach child, and the session continues.
 //
 // The agent view: 250 ms after the last chunk, and at least each 1 s during output, the window
@@ -111,6 +112,8 @@ public final class ChatTerminal {
     // The block of the input and the note, as the session input and the body got them.
     private var blocked = false
     private var note: String?
+    // The line of an end that nobody asked for, until the Event log has it (logEnd).
+    @ObservationIgnored private var unloggedEnd: String?
 
     // The owner gives the attach check, the PTY manager, the session input, the attach history,
     // the session size and the look of the frame. The parts that the chats share and that never
@@ -207,6 +210,7 @@ public final class ChatTerminal {
         attachIfReady()
         // The agent view waits for the row. When the row can attach, check the screen again.
         if case .attached(_, .waiting) = attachState, target.isReady { checkAgentView() }
+        logEnd()
         publish()
     }
 
@@ -249,7 +253,8 @@ public final class ChatTerminal {
     // The child of the PTY ended.
     func exited(code: Int32) {
         guard isAttached else { return }
-        end("[process ended: code \(code)]")
+        // Code 0 is an attach that you left yourself.
+        end("[process ended: code \(code)]", logs: code != 0)
     }
 
     // Use a new font. The cells change, so the fit and the screen size change. The frame goes to
@@ -263,13 +268,14 @@ public final class ChatTerminal {
         panelChanged()
     }
 
-    // Attach again after the end of the window (the Resume of phase 4). A window that did not
-    // end does nothing. The attach waits for a row that can attach and for the end of a Take
-    // control. The agent view guard starts again, so the next agent view stops the input again.
-    // The attach history of the session stays. The action runner calls it after Resume and Take
-    // control.
+    // Attach again after the end of the window. A window that did not end does nothing, so a
+    // second press of Reconnect gives no second attach. The attach waits for a row that can attach
+    // and for the end of a Take control. The agent view guard starts again, so the next agent view
+    // stops the input again. The attach history of the session stays. The Reconnect button calls
+    // it, and the action runner after Resume, Resume all and Take control.
     package func restart() {
         guard case .ended = attachState else { return }
+        unloggedEnd = nil
         move(to: .waiting)
         resetTerminal()
         attachIfReady()
@@ -543,6 +549,7 @@ public final class ChatTerminal {
         if let attach {
             pty = attach
             read(attach)
+            owner?.log.worked(logTask)
             // The typed text of an older attach is not in the prompt of this attach, so the
             // leading space of the next dictation reads only the text of this attach.
             dictation.clearTypedText()
@@ -555,8 +562,8 @@ public final class ChatTerminal {
         return attach != nil
     }
 
-    // The open failed. There is no new try: the user closes the window and opens it again. This
-    // stops a loop of errors.
+    // The open failed. There is no new try by itself, which stops a loop of errors: the user
+    // presses Reconnect.
     private func openFailed(_ message: String) {
         guard isOpening else { return }
         end("[open failed: \(message)]")
@@ -608,10 +615,29 @@ public final class ChatTerminal {
         if pty?.write(bytes) != true { end("[input failed: the attach ended]") }
     }
 
-    // Mark the window as ended and write one line. Each end closes the attach.
-    private func end(_ line: String) {
+    private var logTask: LogTask {
+        LogTask(.sessions, "Showing a session's chat", about: .session(sessionId))
+    }
+
+    // Write the end of the attach to the Event log once the session list shows that the session
+    // still runs. A session that you stopped ends its attach too, and that's no failure.
+    private func logEnd() {
+        guard let line = unloggedEnd, isEnded else { return }
+        unloggedEnd = nil
+        guard target.isReady, owner?.isActing(sessionId) != true else { return }
+        owner?.log.record(
+            LogRecord(
+                logTask, fault: .outside, "A chat lost the connection to its session.",
+                next: "Press Reconnect in the chat. The session itself goes on.",
+                detail: String(line.dropFirst().dropLast())))
+    }
+
+    // Mark the window as ended and write one line. Each end closes the attach. logs: false for
+    // an end that is no failure.
+    private func end(_ line: String, logs: Bool = true) {
         let gaveUp = if case .attached(_, .gaveUp) = attachState { true } else { false }
         stopTimers()
+        unloggedEnd = logs ? line : nil
         move(to: .ended(line: line, gaveUp: gaveUp))
         closePTY()
         // The PTY ended: a dictation stops, and types nothing more.
@@ -724,6 +750,8 @@ public final class ChatTerminal {
             case .ended(_, true), .attached(_, .gaveUp): Self.giveUpText
             case .readingSize, .opening, .reattaching, .attached(_, .watching), .closed: nil
             }
+        // A session that can't be attached to has its reason in the note instead.
+        body.showReconnect(isEnded && target.isReady)
         guard next != note, !isClosed else { return }
         note = next
         body.showNote(next)

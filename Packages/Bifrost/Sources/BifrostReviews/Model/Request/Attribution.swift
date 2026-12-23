@@ -13,6 +13,8 @@ import BifrostSessions
 package struct AIProvider: Sendable {
     // The name of the provider's models in the trailer Bifrost writes, for example "Claude".
     package var name: String
+    // The program that runs the agent, for a text that says where something goes or what to update.
+    package var program: String
     // The address of the trailer Bifrost writes.
     package var address: String
     // A co-author trailer is the provider's when its address is at one of these domains...
@@ -26,7 +28,8 @@ package struct AIProvider: Sendable {
     package var products: [String]
 
     package static let anthropic = AIProvider(
-        name: "Claude", address: "noreply@anthropic.com", domains: ["anthropic.com"],
+        name: "Claude", program: "Claude Code", address: "noreply@anthropic.com",
+        domains: ["anthropic.com"],
         families: ["opus", "sonnet", "haiku", "fable"], agents: ["claude code"],
         products: ["claude code", "claude"])
 }

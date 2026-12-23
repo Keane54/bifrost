@@ -650,18 +650,6 @@ struct SlotTableTests {
     func label(_ id: String, _ label: String) {
         #expect(keySlot(id).label == label)
     }
-
-    @Test(
-        "each group has a title",
-        arguments: [
-            (SlotGroup.always, "Shortcuts that work at all times"),
-            (.single, "Single keys (not in a chat window or a text box)"),
-            (.hold, "Hold a key and click a row"),
-            (.dictation, "Hold to dictate in a chat window"),
-        ])
-    func titles(_ group: SlotGroup, _ title: String) {
-        #expect(group.title == title)
-    }
 }
 
 // MARK: - The match of an event

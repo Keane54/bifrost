@@ -37,7 +37,7 @@ The rules of Reviews keep each GitHub write and each git command in closed types
 read the text of the string literals (not the code and not the comments) of the sources of
 Packages/Bifrost, the test support module included, with whole-word or whole-literal matches:
 github-write (a GraphQL mutation, or the word "mutation", outside GitHubWrite.swift and
-GitHubQuery.swift), github-never (a mutation that merges in another way than the Merge button,
+GitHubQuery.swift), github-never (a mutation that merges in another way than the two buttons,
 dismisses, unresolves, closes or edits, in each file) and git-push (in the Reviews module and the
 Reviews panels: the literal "push" outside GitCommand.swift, and a literal that starts with
 --force, --mirror or alias., or that is send-pack or http-push, in each file). Two rules read the
@@ -45,7 +45,10 @@ code: user-click (a UserClick made outside the Reviews panels, in each file that
 and reviews-process (a Command made in the Reviews module outside GHRunner.swift and
 RepoGit.swift). The trust-run rule reads the code too: a call of TrustRuns.check( outside the
 Reviews module, in each file that is not a test, so only Reviews (and the tests) can start claude
-in a review clone.
+in a review clone. The one exception is TrustRuns.check(refused:) in StartTrust.swift, for the
+folder of a New session that claude just refused. The comparison-shown rule does the same for a
+ComparisonShown, which an approval needs: only FilesPage.swift, which knows what's on the screen,
+makes one.
 """
 
 import os
@@ -251,13 +254,15 @@ REVIEWS_UI = os.path.join("Bifrost", "Sources", "BifrostWindows", "UI", "Reviews
 
 # github-write: the GraphQL mutations that Bifrost can send, and the word "mutation", as whole
 # words. Only the file of the closed set of writes and the file of the reads (its check of the
-# word "mutation") can hold them. mergePullRequest is the Merge button's write, which needs the
-# click of the user.
+# word "mutation") can hold them. mergePullRequest is the Merge button's write and
+# updatePullRequestBranch is Update branch's. Those, Ready for review and the edit or the delete
+# of a comment of your own each need the click of the user.
 GITHUB_MUTATIONS = (
     "addPullRequestReviewThread", "updatePullRequestReview", "addPullRequestReviewThreadReply",
     "resolveReviewThread", "addComment", "requestReviews", "createCommitOnBranch",
     "addPullRequestReview", "submitPullRequestReview", "updatePullRequestReviewComment",
     "deletePullRequestReviewComment", "deletePullRequestReview", "mergePullRequest",
+    "updatePullRequestBranch", "markPullRequestReadyForReview",
 )
 GITHUB_WRITE = re.compile(r"\b(?:mutation|" + "|".join(GITHUB_MUTATIONS) + r")\b")
 # github-write also refuses a flag of a write through gh api, as a whole literal, in the Reviews
@@ -276,14 +281,15 @@ GITHUB_WRITE_FILES = tuple(
 # github-never: the GraphQL mutations that merge in another way (auto-merge, the merge queue, a
 # branch merge or a revert), dismiss, unresolve, close, reopen or edit a PR, a ref or the comment
 # of another person, as whole words. No file of the sources holds them, also not the test support
-# module.
+# module. updateMethod can also have GitHub rebase a branch, so each use of it says MERGE.
 GITHUB_NEVER = re.compile(
     r"\b(?:dismissPullRequestReview|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch"
     r"|revertPullRequest"
     r"|unresolveReviewThread|deleteIssueComment|updateIssueComment|minimizeComment"
-    r"|closePullRequest|reopenPullRequest|updatePullRequest|updatePullRequestBranch"
-    r"|convertPullRequestToDraft|markPullRequestReadyForReview|requestReviewsByLogin"
+    r"|closePullRequest|reopenPullRequest|updatePullRequest"
+    r"|convertPullRequestToDraft|requestReviewsByLogin"
     r"|createRef|updateRef|deleteRef)\b"
+    r"|\bupdateMethod\b(?!\s*:\s*MERGE\b)"
 )
 
 # git-push: a whole string literal in the Reviews module and the Reviews panels. Only the file
@@ -325,11 +331,26 @@ REVIEWS_PROCESS_FILES = (
     os.path.join("Bifrost", "Sources", "BifrostReviews", "Services", "Git", "RepoGit.swift"),
 )
 
-# trust-run (code): the check of a trust run (claude with no arguments in a review clone, through
+# trust-run (code): the check of a trust run (claude with no prompt in a review clone, through
 # PTYManager.openTrust). Only the Reviews module and the tests call it, so no other part of the
 # app can start claude in a folder of its choice. The rule finds a call that spans lines. Limit of
 # the rule: it cannot find a call through a function value (let f = TrustRuns.check).
+# START_TRUST_FILE is the trust step of a New session. It may call TrustRuns.check(refused:), which
+# takes only the folder that claude --bg just refused, and no other form.
 TRUST_RUN = re.compile(r"\bTrustRuns\s*\.\s*check\s*\(")
+TRUST_RUN_FOLDER = re.compile(TRUST_RUN.pattern + r"(?!\s*refused\s*:)")
+START_TRUST_FILE = os.path.join(
+    "Bifrost", "Sources", "BifrostWindows", "UI", "Actions", "StartTrust.swift"
+)
+
+# comparison-shown (code): the value that says a comparison was on the screen, which an approval
+# needs. Only the Files page of the review window makes it, once the viewer has drawn the comparison
+# that's up, and the tests. Limit of the rule: it cannot find an init through a type alias.
+COMPARISON_SHOWN = re.compile(
+    r"\bComparisonShown\s*(?:\(|\.\s*(?:self\s*\.\s*)?init\b|\??\s*=\s*\.\s*init\b)"
+    r"|(?:->|:)\s*ComparisonShown\s*\??\s*\{\s*(?:return\s+)?\.\s*init\b"
+)
+COMPARISON_SHOWN_FILE = os.path.join(REVIEWS_UI, "Workspace", "FilesPage.swift")
 
 TYPE_NAME = re.compile(r"\b(?:struct|class|enum|actor|protocol|typealias)\s+(\w+)")
 
@@ -774,7 +795,11 @@ def main(roots):
                 if not (package and relative.startswith(REVIEWS_UI)):
                     findings += dict.fromkeys(check_spanning(text, ("user-click", USER_CLICK)))
                 if not (package and relative.startswith(REVIEWS_MODULE)):
-                    findings += check_spanning(text, ("trust-run", TRUST_RUN))
+                    own = package and relative == START_TRUST_FILE
+                    pattern = TRUST_RUN_FOLDER if own else TRUST_RUN
+                    findings += check_spanning(text, ("trust-run", pattern))
+                if not (package and relative == COMPARISON_SHOWN_FILE):
+                    findings += check_spanning(text, ("comparison-shown", COMPARISON_SHOWN))
             for number, rule, source in findings:
                 print(f"{path}:{number}: {rule}: {source}")
                 found += 1

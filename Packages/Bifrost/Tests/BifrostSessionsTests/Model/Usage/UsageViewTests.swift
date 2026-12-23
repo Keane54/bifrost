@@ -213,9 +213,10 @@ struct UsageViewAccountTests {
         #expect(v.source == "From bifrost-test-a, 2 min ago.")
     }
 
-    @Test func oldAccountValuesWithNoSessionValuesGiveNoUsageData() {
+    @Test func oldAccountValuesWithNoSessionValuesSayWhenTheyCame() {
         let v = view(nil, account: account(age: 20 * minute, sevenOnly))
-        #expect(v.source == "No usage data yet.")
+        #expect(v.bars.map(\.detail) == ["No data", "No data"])
+        #expect(v.source == "No usage data since 11:40.")
     }
 
     @Test func noAccountValuesGiveTheSessionValues() {

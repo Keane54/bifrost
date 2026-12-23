@@ -1,10 +1,10 @@
-// The Reviews panel (docs/behaviour/reviews.md, "The panel"): the To review, My PRs, Reviewed and
+// The Reviews panel (docs/behaviour/reviews.md, "The panel"): the For review, My PRs, Reviewed and
 // Closed tabs, each with its count, the rows of the tab, Refresh and "Last checked <time>", the
-// Trust needed strip (TrustStrip), the line of gh when a poll fails, the hint of the automatic
-// comment handling, and on Reviewed and Closed the strip with Clear all. Reviewed shows its rows
-// under the header of their group, which folds them. SwiftUI in one NSHostingView
-// (ReviewsPanels). The model (ReviewsPanelModel) gives each text and each state, so the view only
-// lays them out. The rows are not focusable, and the panel never takes the focus.
+// Trust needed strip (TrustStrip), the line of gh when a poll fails, the question about pushing
+// merges, the hint of the automatic comment handling, and on Reviewed and Closed the strip with
+// Clear all. Reviewed shows its rows under the header of their group, which folds them. SwiftUI in
+// one NSHostingView (ReviewsPanels). The model (ReviewsPanelModel) gives each text and each state,
+// so the view only lays them out. The rows are not focusable, and the panel never takes the focus.
 import AppKit
 import BifrostFoundation
 import BifrostLook
@@ -30,18 +30,25 @@ package struct ReviewsPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             if model.showsTabs { ReviewsTabBar(model: model, metrics: metrics) }
             if !model.trustRows.isEmpty { TrustStrip(model: model, metrics: metrics) }
+            if model.asksAboutPushes { pushQuestion(metrics) }
             if model.showsHint { hint(metrics) }
             if model.showsClearStrip { clearStrip(metrics) }
             content(metrics)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            // The gh line stays until a poll works, so it has no close button.
-            if let line = model.ghLine { ErrorLineView(text: line, metrics: metrics, close: nil) }
+            // The gh line stays until a poll works, and the line of a part answer until a whole one
+            // comes, so neither has a close button.
+            if let line = model.ghLine ?? model.gapLine {
+                ErrorLineView(text: line, metrics: metrics, close: nil)
+            }
             if let error = model.error {
                 ErrorLineView(
                     text: error, metrics: metrics,
                     link: model.errorPR.map { pr in
                         ErrorLink("Open on GitHub") { model.openOnGitHub(pr) }
                     }
+                        ?? model.errorLogPR.map { pr in
+                            ErrorLink.why { model.links.showInLog(pr) }
+                        }
                 ) { model.closeError() }
             }
         }
@@ -121,7 +128,7 @@ package struct ReviewsPanel: View {
             Button {
                 model.openKept(pr)
             } label: {
-                Text(ReviewsPanelModel.keptText(pr))
+                Text(model.keptText(pr))
                     .foregroundStyle(ThemeTokens.textDim.color)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -166,6 +173,24 @@ package struct ReviewsPanel: View {
         }
         .padding(.horizontal, metrics.points(12))
         .padding(.vertical, metrics.points(6))
+        .overlay(alignment: .bottom) { EdgeLineView(metrics: metrics) }
+    }
+
+    // Whether Bifrost goes on pushing merges by itself. Nothing's pushed until the answer is yes.
+    private func pushQuestion(_ metrics: CanvasMetrics) -> some View {
+        HStack(alignment: .center, spacing: metrics.points(8)) {
+            Text(MergeText.question)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach([true, false], id: \.self) { yes in
+                Button(yes ? "Yes" : "No") { model.answerPushes(yes) }
+                    .buttonStyle(RowButtonStyle(tone: .plain, style: model.style))
+                    .focusable(false)
+                    .tip(MergeText.answer(yes))
+            }
+        }
+        .padding(.horizontal, metrics.points(12))
+        .padding(.vertical, metrics.points(8))
         .overlay(alignment: .bottom) { EdgeLineView(metrics: metrics) }
     }
 
@@ -273,7 +298,7 @@ private struct ReviewsTabBar: View {
 
     static func title(_ tab: ReviewsTab) -> String {
         switch tab {
-        case .toReview: "To review"
+        case .toReview: "For review"
         case .mine: "My PRs"
         case .reviewed: "Reviewed"
         case .closed: "Closed"

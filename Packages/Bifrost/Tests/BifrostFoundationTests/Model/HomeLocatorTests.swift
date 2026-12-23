@@ -70,6 +70,7 @@ struct TestHomeTests {
         for bad in [
             "/Users/o/.claude", "/Users/o/.claude/t", "/Users/o/.claude.json",
             "/Users/o/.bifrost/x", "/Users/o/.bifrost-native-dev",
+            "/Users/o/.bifrost-inside/x", "/Users/o/.bifrost-trial",
             "/Users/o/Library/Application Support/Bifrost/t",
             "/Users/o/Library/Application Support/Bifrost Native Dev",
             "/USERS/O/.CLAUDE/t",
@@ -179,6 +180,20 @@ struct HomeChoiceTests {
 
     @Test func developmentWithoutATestHomeUsesTheRealHome() {
         #expect(choose(.development, [:]) == .home(real, isTest: false))
+    }
+
+    // Bifrost Inside never gets the real home, and a test home still wins.
+    @Test func insideHasAFolderOfItsOwn() {
+        func inside(_ environment: [String: String]) -> HomeChoice {
+            HomeLocator.choose(
+                variant: .development, own: ".bifrost-inside", environment: environment,
+                realHome: real, check: macOS)
+        }
+        let own = URL(fileURLWithPath: "/Users/o/.bifrost-inside", isDirectory: true)
+        #expect(inside([:]) == .home(own, isTest: false))
+        let test = URL(fileURLWithPath: "/tmp/h", isDirectory: true)
+        #expect(inside([key: "/tmp/h"]) == .home(test, isTest: true))
+        #expect(inside([key: "/Users/o"]) == .refused("/Users/o"))
     }
 
     // A refused value never falls back to the real home.

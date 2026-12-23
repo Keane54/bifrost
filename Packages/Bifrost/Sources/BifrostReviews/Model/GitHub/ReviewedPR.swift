@@ -22,6 +22,8 @@ package struct YourReview: Sendable, Equatable {
     package var at: Date
     // That review's commit.
     package var commit: String?
+    // True when your newest approval or change request was dismissed, so none of them stands.
+    package var isDismissed = false
 }
 
 package struct ReviewedPR: Sendable, Equatable {
@@ -35,21 +37,64 @@ package struct ReviewedPR: Sendable, Equatable {
     // nil when neither list holds a submitted review of yours.
     package var yours: YourReview?
     package var since: CommitsSince
+    // nil when GitHub gave none.
+    package var target: PRTarget?
+    // The head and the newest commits, oldest first, to count again from another review.
+    var head: String?
+    var recentCommits: [String?]?
+    // True while yours may only be a reply or a single remark (OutsideReviews.told).
+    var isUnsure = false
+}
+
+extension ReviewedPR {
+    // The same with the review you really gave last, as the poll's was only a reply or a single
+    // remark. The verdict stays, as neither gives one.
+    func with(_ last: ReviewedVersion) -> ReviewedPR {
+        guard let yours else { return self }
+        var pr = self
+        let real = YourReview(
+            verdict: yours.verdict, at: last.at, commit: last.commit.hex,
+            isDismissed: yours.isDismissed)
+        pr.yours = real
+        pr.since = CommitsSince(after: real, head: head, commits: recentCommits)
+        return pr
+    }
+}
+
+// The branch a PR goes into, and the commit it was on.
+package struct PRTarget: Sendable, Equatable {
+    package var name: BranchName
+    package var tip: CommitID
+
+    package init(name: BranchName, tip: CommitID) {
+        self.name = name
+        self.tip = tip
+    }
+
+    init?(_ name: String?, _ tip: String?) {
+        guard let name = name.flatMap(BranchName.init), let tip = tip.flatMap(CommitID.init) else {
+            return nil
+        }
+        self.init(name: name, tip: tip)
+    }
+}
+
+extension PullRequest {
+    var target: PRTarget? { PRTarget(baseRef, baseSHA) }
 }
 
 extension YourReview {
     // Your review from your reviews in both lists: your opinion (latestOpinionatedReviews) and
     // your latest review (latestReviews). A comment-only review only shows in the second, and a
     // comment after an approval hides the approval there, so it takes both. The verdict is your
-    // newest approval or change request, and any other review of yours, a comment or a dismissed
-    // review, reads as a comment. So a comment after an approval keeps the approval, as on To
-    // review, while the time and the commit are the comment's, so the commits since count from
+    // newest approval or change request. When that was dismissed, or there's none, it's a comment,
+    // and isDismissed tells the two apart. So a comment after an approval keeps the approval, as on
+    // For review, while the time and the commit are the comment's, so the commits since count from
     // the last time you looked. A pending review isn't submitted, so it doesn't count.
     init?(_ reviews: [ViewerOpinion]) {
         let submitted = reviews.filter { $0.state != .pending && $0.submittedAt != nil }
         guard let newest = Self.newest(submitted), let at = newest.submittedAt else { return nil }
-        let decided = Self.newest(
-            submitted.filter { $0.state == .approved || $0.state == .changesRequested })
+        let decided = Self.newest(submitted.filter { $0.state != .commented })
         verdict =
             switch decided?.state {
             case .approved: .approve
@@ -58,6 +103,7 @@ extension YourReview {
             }
         self.at = at
         commit = newest.commit
+        isDismissed = decided?.state == .dismissed
     }
 
     private static func newest(_ reviews: [ViewerOpinion]) -> ViewerOpinion? {

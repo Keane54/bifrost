@@ -12,8 +12,8 @@ matching, the focus zones and the rules of the key editor in Settings, and its `
 AppKit events into key events (`KeyEvents.swift`) and reads where the focus is
 (`FocusTargets.swift`). The window side is in `BifrostWindows/UI`: the window key filter
 (`WindowKeyFilter`), the commands each shortcut runs (`KeyCommands`) and the main menu. The key
-recorder of Settings > Keys is `BifrostSettings/UI/KeyRecorderView.swift`, and the dictation hold
-key belongs to the chat input, in `BifrostDictation/Services/ChatInput.swift`.
+recorder of Settings > Keyboard is `BifrostSettings/UI/KeyRecorderView.swift`, and the dictation
+hold key belongs to the chat input, in `BifrostDictation/Services/ChatInput.swift`.
 
 ## Slots and bindings
 
@@ -63,20 +63,32 @@ comes first in the standard slot order keeps it.
 
 ## Changing a key
 
-Settings > Keys lists every slot under its group, in the order of the table above, with its current
-key, or "No key" when it's Off, and a mark on each slot you've changed (`KeyEditor.groups`). A key
-shows the symbols of its modifiers in the order the macOS menus use, ⌃ ⌥ ⇧ ⌘, then the key, with a
-space between the parts, such as `⇧ ⌘ T` or `⌘ ↑`. The arrows, Enter (↵), Backspace (⌫), Delete (⌦),
-Tab (⇥) and Space (␣) are symbols too, Escape is "Esc", and every other key keeps its name, such as
-F5 or PageDown (`Chord.shown`). The search of Settings reads the same form, so you can search for a
-key exactly as the list shows it.
+Settings > Keyboard shows every slot in one table, with a line for each thing you can do and its
+keys side by side under Anywhere, Single key and Hold and click (`KeyTable`, drawn by
+`KeyTableView`). The lines are in four groups, Sessions, Moving around, Panels and layouts, and
+Dictation, and the three runs that only differ by their number, such as Select row 1 to 9, are one
+line that opens. A line with a key you've changed has a mark, and a slot that's Off says "No key". A
+key shows the symbols of its modifiers in the order the macOS menus use, ⌃ ⌥ ⇧ ⌘, then the key, such
+as `⇧⌘T` or `⌘↑`. The arrows, Enter (↵), Backspace (⌫), Delete (⌦), Tab (⇥) and Space (␣) are
+symbols too, Escape is "Esc", and every other key keeps its name, such as F5 or PageDown
+(`Chord.shown`). The search of Settings reads the same form, so you can search for a key as the
+table shows it.
 
-Each row has Change, Clear and Reset. Clear turns the slot Off, and Reset gives it its default key
-again, and both save only that slot. A slot whose saved key this version can't read shows its
-default key and isn't marked as changed, so its Reset is off and its entry stays in the file.
-To change a key you record it: Change starts the key recorder on that row, under the prompt "Press
-the new shortcut. Esc cancels.", and you press the shortcut you want. Change on another row moves
-the recorder there and ends the first recording.
+To change a key you record it: a click on the key starts the key recorder under its line, with
+"Press the new shortcut. Esc or Backspace cancels.", and you press the shortcut you want. Beside it
+are Remove the key, which turns the slot Off, and Reset, which gives it its default key again, and
+both save only that slot. A click on another key moves the recorder there and ends the first
+recording. A slot whose saved key this version can't read shows its default key and isn't marked as
+changed, so it has no Reset and its entry stays in the file. Reset all keys, at the top, asks first
+with "This puts every key back to its Bifrost default." and keeps the keys that a later version of
+Bifrost saved. If a key can't be saved, the reason shows on its line, and the reason of a failed
+Reset all keys shows at the top.
+
+A key that another action has is refused with the name of that action and a button that goes to it.
+When the settings file already has two actions on one key, both lines name the other one, so you can
+change either.
+
+### Recording a key
 
 While the key recorder records, it gets every key you press before anything else in Bifrost can
 act on it. The window gives it each key event and each key equivalent first (`WindowKeyFilter`),
@@ -108,9 +120,7 @@ The recording also stops when the focus moves somewhere else, when the recorder 
 Settings that holds it is hidden, when the window stops being the active window or closes, and when
 Settings closes. A click on the prompt doesn't stop it, because the prompt can't take the focus.
 When it stops, the recorder lets go of the focus, so the shortcuts work again straight away. The
-prompt goes away with it, and the focus moves to the Settings panel, or to the search field while a
-search is on, rather than to the window, so Enter, Space, the arrows and the hold keys still don't
-act (the Control zone below).
+prompt goes away with it.
 
 Each recorded key is checked against your current keys (`KeyEditor.checkRecorded`) before anything
 is saved. A refused key leaves the recording running and shows its reason, so you can press
@@ -248,8 +258,8 @@ Escape follows the Esc rule (user decision, 2026-11-06):
 
 - In the send box, Esc leaves the send box. The window takes the focus, so the plain keys and
   the next Esc work as they do anywhere else, and the draft stays in the box.
-- In the other zone or on a control, Esc closes Settings when Settings is the active panel of the
-  top frame, and otherwise opens Settings and brings it to the front. It waits until every view
+- In the other zone or on a control, Esc opens Settings, and Esc in the Settings window closes it
+  again (`docs/behaviour/settings.md`, "The window"). It waits until every view
   has had the key, and acts only if nothing else took it first, such as a popover or a drag.
 - A chat, a text field, a dialog, a menu and the key recorder keep their own Esc. A click on the
   empty background of the canvas takes the focus out of a chat, a text field or the key recorder
@@ -273,7 +283,10 @@ Every slot runs a command now:
   to the tab after or before its active one and wrap around at the ends.
 - Select row 1 to 9, and the previous and next row, which stop at the ends. With no row selected,
   next picks the first row and previous picks the last. These keys work on the rows of the
-  focused Overview's active tab, in the order you see them, so its filters and its sort count.
+  focused Overview's active tab, in the order you see them, so its filters and its sort count. In
+  the Fixed layout, Select row 1 to 9 picks a session of the sessions column instead, counted from
+  the top through all its groups, and shows its chat as a click does. The previous and next row
+  keys do nothing there.
 - Open, which opens the chat of the selected row when it's an owned session that isn't parked,
   and the O hold click, which does the same for the row you click.
 - The session keys: Send message, Run slash command, Interrupt, Rename, Show Info, Copy session

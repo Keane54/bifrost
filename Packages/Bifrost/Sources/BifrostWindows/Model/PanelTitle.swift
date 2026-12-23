@@ -24,9 +24,8 @@ package enum PanelTitle {
         case .reviews: return "Reviews"
         case .performance: return "Performance"
         case .dailyUpdate: return "Daily update"
-        case .trust: return "Trust a repository"
+        case .trust: return "Trust a folder"
         case .answer: return ProposalTexts.title
-        case .reviewDraft: return "Review"
         case .showInfo(let session):
             return name(of: session, in: rows).map { "Show Info: \($0)" } ?? "Show Info"
         case .module: return "Module"

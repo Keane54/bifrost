@@ -16,6 +16,8 @@ package final class FakeTicketBoard: TicketBoard {
     package var fields = Set(TicketField.allCases)
     // The texts of each ticket by key. A key with none fails its prepare.
     package var texts: [String: TicketTexts] = [:]
+    // The tickets whose field is too long to edit.
+    package var tooLong: Set<String> = []
     // Why no prepare can run for now, whatever its texts are.
     package var wait: TicketWait?
     // The answer of each apply. nil fails it.
@@ -40,16 +42,19 @@ package final class FakeTicketBoard: TicketBoard {
         name != nil && fields.contains(field)
     }
 
-    package func prepare(key: String, field: TicketField, change: String) async -> TicketRead {
+    package func prepare(_ pr: PRKey, key: String, field: TicketField, change: String) async
+        -> TicketRead
+    {
         calls.append(.prepare(key: key, field: field, change: change))
         await job()
         if wait != nil { return .later }
+        if tooLong.contains(key) { return .tooLong }
         return texts[key].map(TicketRead.texts) ?? .failed
     }
 
-    package func apply(key: String, field: TicketField, expected: String, new: String) async
-        -> TicketWrite?
-    {
+    package func apply(
+        _ pr: PRKey, key: String, field: TicketField, expected: String, new: String
+    ) async -> TicketWrite? {
         calls.append(.apply(key: key, field: field, expected: expected, new: new))
         await job()
         guard let held = fieldTexts[key] else { return write }

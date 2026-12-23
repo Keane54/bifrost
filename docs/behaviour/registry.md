@@ -111,9 +111,10 @@ which row each session belongs to and what the row is called.
 - Each owned row that isn't parked gets the terminal app of its newest client that has one: the
   latest start time wins, then the higher process ID. The newest attach is the window you opened
   last. A client with no app, such as one inside tmux, doesn't hide an older client in a terminal
-  app. Every scan replaces the previous one, so closing a terminal drops its app at the next poll,
-  and the rows only change when an app changes. Clients that Bifrost started itself are
-  left out, because the Overview takes those from the chats.
+  app, and the row still counts as open in a terminal (`inTerminal`), which Reviews uses. Every
+  scan replaces the previous one, so closing a terminal drops its app at the next poll, and the
+  rows only change when an app changes. Clients that Bifrost started itself are left out, because
+  the Overview takes those from the chats.
 
 ## Forgetting a session
 
@@ -190,6 +191,8 @@ The registry saves what it needs to remember between runs in `registry.json`.
 - In memory, the registry keeps the stored values of a row together in one record. The file keeps
   one map or list for each value, in the format of the Electron app, so a file of an earlier
   version loads to the same values, and a save of those values gives the same bytes.
+- A change saves at once, and a quit waits for that save within its 2 s, so a session that you
+  rename and then quit Bifrost keeps its new name.
 
 ## Branches
 

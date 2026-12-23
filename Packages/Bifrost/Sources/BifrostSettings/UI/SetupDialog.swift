@@ -298,7 +298,7 @@ package final class SetupDialog {
     // True while the dialog of the start is due but another dialog shows. A test waits for it.
     package private(set) var waitsForDialog = false
 
-    // settings: the model of the Settings panel, with its live model and its state of the
+    // settings: the model of the Settings window, with its live model and its state of the
     // dialogs (SettingsLinks.dialogShows), which the shell gives at its init. The dialog links
     // itself to the model for the Introduction row. atStart: the dialog can open by itself at
     // this start (opensAtStart). seen: the note that the dialog has shown. show: show the dialog

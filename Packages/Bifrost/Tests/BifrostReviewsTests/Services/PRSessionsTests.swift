@@ -69,10 +69,12 @@ struct SessionsFixture {
     }
 
     // The entry of the session in the lists.
-    static func entry(_ status: AgentStatus, waitingFor: String? = nil) -> AgentEntry {
+    static func entry(
+        _ status: AgentStatus, waitingFor: String? = nil, jobState: AgentJobState? = nil
+    ) -> AgentEntry {
         AgentEntry(
             sessionId: id, cwd: "/w", isBackground: true, startedAt: 1, name: name,
-            status: status, pid: 4242, id: shortID, waitingFor: waitingFor)
+            status: status, pid: 4242, id: shortID, waitingFor: waitingFor, jobState: jobState)
     }
 
     // Show the entry, as a PR session, and give its row.
@@ -87,10 +89,15 @@ struct SessionsFixture {
     // checks records each text that the wait checked, and accepted the value of an end.
     func waitForTurnEnd(
         _ row: SessionRow, checks: Recorder<String> = Recorder(),
-        accepted: Recorder<String?> = Recorder(), begun: SessionRow? = nil
+        accepted: Recorder<String?> = Recorder(), begun: SessionRow? = nil,
+        ago: Duration = .zero, corrects: Bool = false,
+        isFinal: Bool = false
     ) -> Task<RoundFailure?, Never> {
         let (sessions, result) = (sessions, result)
-        let start = sessions.time
+        let start = sessions.time - ago
+        let refusal: @Sendable (Data) -> ResultRefusal? = { _ in
+            ResultRefusal("the why field is empty", isFinal: isFinal)
+        }
         return Task {
             do throws(RoundFailure) {
                 let end = try await sessions.waitForTurnEnd(
@@ -100,7 +107,8 @@ struct SessionsFixture {
                         let text = String(decoding: data, as: UTF8.self)
                         checks.record(text)
                         return text == "good" ? text : nil
-                    })
+                    },
+                    refusal: corrects ? refusal : nil)
                 switch end {
                 case .ended(let value):
                     accepted.record(value)
@@ -113,6 +121,18 @@ struct SessionsFixture {
                 return error
             }
         }
+    }
+
+    // The session stops working with this text in its result file (nil: no file), and the settle
+    // time and one more session list confirm the end.
+    func turnEndsBadly(_ text: String?, jobState: AgentJobState? = nil) async throws {
+        if let text { try Data(text.utf8).write(to: result) }
+        let settled = deps.clock.now.offset + RoundEnd.settle
+        _ = try await show(Self.entry(.idle, jobState: jobState))
+        await waitUntil { self.deadline == settled }
+        deps.clock.advance(by: RoundEnd.settle)
+        await waitUntil { self.deadline == .seconds(1800) }
+        await deps.poll()
     }
 
     // The deadline of the timer of the wait: the earliest sleeper of the clock (the registry
@@ -255,6 +275,11 @@ struct SessionsFixture {
     // The claude --bg runs, in order.
     var bgRuns: [[String]] { deps.calls.claudeRuns.filter { $0.first == "--bg" } }
 
+    // The runs that stop or delete a session, in order.
+    var touched: [[String]] {
+        deps.calls.claudeRuns.filter { ["stop", "rm"].contains($0.first) }
+    }
+
     // The folder of the first claude --bg run.
     var firstBgFolder: String? {
         deps.calls.all.lazy.compactMap { call -> String? in
@@ -299,6 +324,22 @@ final class RecordingPromptInput: PromptInput {
         sends.append(Send(session: session, text: text))
         onSend()
         if !refusals.isEmpty { throw refusals.removeFirst() }
+    }
+}
+
+extension FakeActionDeps {
+    // The session of a round that works goes away with no result: its process has gone, so its row
+    // is parked. The turn then ends after the settle time, at the next session list.
+    func sessionGoes(_ id: String) async {
+        let limit = clock.nextDeadline?.offset
+        await show([]) { rows in
+            rows.contains { $0.sessionId == id && $0.pid == nil && !$0.listedActive }
+        }
+        let due = clock.now.offset + RoundEnd.settle
+        await waitUntil { self.clock.nextDeadline?.offset == due }
+        clock.advance(by: RoundEnd.settle)
+        await waitUntil { self.clock.nextDeadline?.offset == limit }
+        await poll()
     }
 }
 
@@ -352,6 +393,65 @@ struct PRSessionsTests {
         #expect(f.deps.clock.now.offset == .zero)
         // The file did not change, so the end at the idle row read it no more.
         #expect(checks.values == ["good"])
+        await f.end()
+    }
+
+    // A bad result gets one correction, which names the rule and holds nothing of the file. A good
+    // file then ends the turn.
+    @Test func aBadResultGetsOneCorrection() async throws {
+        let f = try await SessionsFixture()
+        await f.deps.start()
+        let row = try await f.show(SessionsFixture.entry(.busy))
+        let accepted = Recorder<String?>()
+        let wait = f.waitForTurnEnd(row, accepted: accepted, corrects: true)
+        await waitUntil { f.deadline == .seconds(1800) }
+        try await f.turnEndsBadly("secret words of the file")
+        await waitUntil { f.prompts.sends.count == 1 }
+        let text = try #require(f.prompts.sends.first?.text)
+        #expect(f.prompts.sends.first?.session == F.id)
+        #expect(text.contains("the why field is empty") && !text.contains("secret"))
+        await waitUntil { f.deadline == .seconds(130) }
+        _ = try await f.show(SessionsFixture.entry(.busy))
+        try Data("good".utf8).write(to: f.result)
+        _ = try await f.show(SessionsFixture.entry(.idle))
+        #expect(await ended(wait) == nil)
+        #expect(accepted.values == ["good"] && f.prompts.sends.count == 1)
+        await f.end()
+    }
+
+    // The second bad result ends the turn: there's never a third prompt.
+    @Test func aSecondBadResultEndsTheTurn() async throws {
+        let f = try await SessionsFixture()
+        await f.deps.start()
+        let row = try await f.show(SessionsFixture.entry(.busy))
+        let accepted = Recorder<String?>()
+        let wait = f.waitForTurnEnd(row, accepted: accepted, corrects: true)
+        await waitUntil { f.deadline == .seconds(1800) }
+        try await f.turnEndsBadly("bad")
+        await waitUntil { f.prompts.sends.count == 1 && f.deadline == .seconds(130) }
+        _ = try await f.show(SessionsFixture.entry(.busy))
+        await waitUntil { f.deadline == .seconds(1800) }
+        try await f.turnEndsBadly("bad again")
+        #expect(await ended(wait) == nil)
+        #expect(accepted.values == [nil] && f.prompts.sends.count == 1)
+        await f.end()
+    }
+
+    // Nothing is typed for a missing file, for a fix whose checks failed, into a session that needs
+    // the user, or for a round that went on after a restart. A text that didn't go ends the turn as
+    // it is.
+    @Test(arguments: ["no file", "blocked", "restart", "refused", "final"])
+    func noCorrectionWhereItCantHelp(_ reason: String) async throws {
+        let f = try await SessionsFixture()
+        await f.deps.start()
+        let row = try await f.show(SessionsFixture.entry(.busy))
+        if reason == "refused" { f.prompts.refusals = [.prompt] }
+        let wait = f.waitForTurnEnd(row, corrects: reason != "restart", isFinal: reason == "final")
+        await waitUntil { f.deadline == .seconds(1800) }
+        try await f.turnEndsBadly(
+            reason == "no file" ? nil : "bad", jobState: reason == "blocked" ? .blocked : nil)
+        #expect(await ended(wait) == nil)
+        #expect(f.prompts.sends.count == (reason == "refused" ? 1 : 0))
         await f.end()
     }
 
@@ -490,6 +590,42 @@ struct PRSessionsTests {
         await f.end()
     }
 
+    // An idle session with no result says why when Claude Code does. A state that says nothing of
+    // it, and a bad result, keep their own reason.
+    @Test func aSessionWithNoResultSaysWhyWhenItCan() async throws {
+        let f = try await SessionsFixture()
+        await f.deps.start()
+        let reasons: [(AgentJobState?, RoundFailure)] = [
+            (.blocked, .sessionNeedsYou), (.failed, .sessionFailed), (.done, .noResult),
+            (nil, .noResult),
+        ]
+        for (state, reason) in reasons {
+            await f.deps.show([SessionsFixture.entry(.idle, jobState: state)]) { rows in
+                rows.contains { $0.sessionId == F.id && $0.jobState == state }
+            }
+            #expect(f.sessions.noResult(.noResult, of: F.id) == reason)
+        }
+        let bad = RoundFailure.badResult(ResultRefusal("the why field is empty"))
+        #expect(f.sessions.noResult(bad, of: F.id) == bad)
+        #expect(f.sessions.noResult(.noResult, of: "gone") == .sessionEnded)
+        await f.end()
+    }
+
+    // Bifrost opens again an hour into a turn. A session that's stopped by then went away, and only
+    // one that still runs took too long.
+    @Test func aStoppedSessionPastTheLimitEnded() async throws {
+        let f = try await SessionsFixture()
+        await f.startParked()
+        let stopped = try #require(f.deps.row(F.requestID))
+        #expect(await ended(f.waitForTurnEnd(stopped, ago: .seconds(3600))) == .sessionEnded)
+        await f.end()
+        let g = try await SessionsFixture()
+        await g.deps.start()
+        let running = try await g.show(SessionsFixture.entry(.busy))
+        #expect(await ended(g.waitForTurnEnd(running, ago: .seconds(3600))) == .timeout)
+        await g.end()
+    }
+
     // The wait sleeps once, until the next deadline of the rule, and wakes there: a session that
     // worked and went idle ends 10 s later, at the next session list, with no tick in between.
     @Test func theWaitWakesAtTheDeadlineWithNoTick() async throws {
@@ -594,6 +730,7 @@ struct PRSessionsTests {
                 at: Rows.at(-30), seenUntil: Rows.at(-30))
             state.prs[pr] = prState
         }
+        await waitUntil { f.deps.registry.knowsTerminals }
         let wall = Wall(Date(timeIntervalSince1970: Double(row.lastActivity) / 1000 + 3600))
         let sessions = PRSessions(
             store: f.store, registry: f.deps.registry, actions: f.deps.makeActions(),
@@ -640,7 +777,9 @@ struct PRSessionsTests {
         // session of the user, gets no PR rule.
         f.deps.calls.answerClaude { _ in ExecResult(.exited(1), stderr: "No such model.") }
         let failed = try ReviewData.pr("Owner-A/Repo-A#9")
-        await #expect(throws: RoundFailure.startFailed) {
+        await #expect(
+            throws: RoundFailure.startFailed(StepReason(.claudeReported("No such model.")))
+        ) {
             try await f.sessions.start(
                 failed, .review, args: ["--bg", "--name", "bifrost-test-y", "p"], in: f.input)
         }
@@ -679,7 +818,10 @@ struct PRSessionsTests {
                     stderr: "The session stopped.")
                 : ExecResult(.exited(0))
         }
-        await #expect(throws: RoundFailure.startFailed) {
+        await #expect(
+            throws: RoundFailure.startFailed(
+                StepReason(.claudeReported("The session stopped.")))
+        ) {
             try await f.sessions.start(pr, .review, args: args, in: f.input)
         }
         await f.sessions.waitForEnd()
@@ -827,7 +969,12 @@ struct PRSessionsTests {
         await f.keep(rounds: 1, profile: f.profile(turn))
         let fewer = F.resumed(F.requestShort, options: "--restricted, --tools, --name, --model")
         f.answer(resume: ExecResult(.exited(0), stdout: fewer))
-        #expect(await f.failure(f.begin(turn)) == .startFailed)
+        let failure = await f.failure(f.begin(turn))
+        guard case .startFailed(let why)? = failure else {
+            Issue.record("the turn ended with \(String(describing: failure))")
+            return
+        }
+        #expect(why.log.contains("came back without its limits") && why.words == nil)
         await f.sessions.waitForEnd()
         #expect(
             f.deps.calls.claudeRuns == [
@@ -988,11 +1135,165 @@ struct PRSessionsTests {
         await waitUntil { f.deadline == PRSessions.busyWait }
         #expect(f.deps.registry.setAlias(F.requestID, "bifrost-test-mine"))
         await f.deps.show([f.requestEntry(.idle)])
-        await f.showAfterRun([f.newEntry()])
+        await f.showAfterRun([f.requestEntry(.idle), f.newEntry()])
         let begun = try await f.result(begin).get()
         #expect(begun.how == .started)
         #expect(f.prompts.sends.isEmpty)
         #expect(f.ref?.sessionID.text == F.newID)
+        #expect(f.touched.isEmpty && f.deps.row(F.requestID)?.prSession == false)
+        await f.end()
+    }
+
+    // A session that the user renamed before the round is theirs: it isn't stopped or deleted, it
+    // follows the rules of any other session, and the round starts one of its own.
+    @Test(arguments: [false, true])
+    func aRenamedSessionStays(parked: Bool) async throws {
+        let f = try await SessionsFixture()
+        if parked { await f.startParked() } else { await f.startLive(f.requestEntry(.idle)) }
+        #expect(f.deps.registry.setAlias(F.requestID, "bifrost-test-mine"))
+        let turn = f.turn()
+        await f.keep(rounds: 1, profile: f.profile(turn))
+        f.answer(start: ExecResult(.exited(0), stdout: F.started(F.newShort)))
+        let begin = f.begin(turn)
+        await f.showAfterRun([f.newEntry()] + (parked ? [] : [f.requestEntry(.idle)]))
+        #expect(try await f.result(begin).get().how == .started)
+        #expect(f.touched.isEmpty && f.prompts.sends.isEmpty)
+        #expect(f.ref?.sessionID.text == F.newID)
+        let row = try #require(f.deps.row(F.requestID))
+        #expect(row.name == "bifrost-test-mine" && !row.prSession)
+        // The old session still has its first name in Claude Code.
+        #expect(f.bgRuns == [f.startArgs(turn, name: "bifrost-test-Owner-A-Repo-A-7-request")])
+        await f.end()
+    }
+
+    // Two agents never write in one copy: while the user's own session works there, no other one
+    // starts, whether Bifrost still knows it as the session of the PR or not.
+    @Test(arguments: [false, true])
+    func aRoundWaitsForTheUsersOwnSession(isKnown: Bool) async throws {
+        let f = try await SessionsFixture()
+        await f.startLive(f.requestEntry(.busy))
+        #expect(f.deps.registry.setAlias(F.requestID, "bifrost-test-mine"))
+        let turn = f.turn()
+        if isKnown { await f.keep(rounds: 1, profile: f.profile(turn)) }
+        let preparations = Recorder<Bool>()
+        let begin = f.begin(turn, preparations: preparations)
+        if isKnown {
+            await waitUntil { f.deadline == PRSessions.busyWait }
+            f.deps.clock.advance(by: PRSessions.busyWait)
+        }
+        #expect(await f.failure(begin) == .sessionBusy)
+        #expect(preparations.values.isEmpty && f.deps.calls.claudeRuns.isEmpty)
+        #expect(f.deps.row(F.requestID) != nil)
+        await f.end()
+    }
+
+    // A session that's open in a terminal still takes the prompt of a round, but Bifrost doesn't
+    // delete it when a round needs other flags, and doesn't stop it unless the user says so.
+    @Test func aSessionInATerminalIsNotStoppedOrDeleted() async throws {
+        let f = try await SessionsFixture()
+        await f.startLive(f.requestEntry(.idle))
+        await f.deps.openInTerminal(F.requestShort)
+        let turn = f.turn()
+        await f.keep(rounds: 1, profile: f.profile(turn))
+        #expect(try await f.beginTurn(turn).how == .typed)
+        await f.sessions.stop(id: F.requestID)
+        #expect(await f.sessions.end(f.pr, .request) == false)
+        #expect(f.touched.isEmpty)
+        f.answer(start: ExecResult(.exited(0), stdout: F.started(F.newShort)))
+        let begin = f.begin(f.turn(model: .opus))
+        await f.showAfterRun([f.requestEntry(.idle), f.newEntry()])
+        #expect(try await f.result(begin).get().how == .started)
+        #expect(f.touched.isEmpty && f.deps.row(F.requestID) != nil)
+        #expect(f.ref?.sessionID.text == F.newID)
+        await f.end()
+    }
+
+    // A session holds the copy once it's the user's: renamed, running or stopped, or no longer the
+    // PR's at all. One that's still Bifrost's doesn't.
+    @Test(arguments: [false, true])
+    func aSessionOfTheUsersHoldsTheCopy(isStopped: Bool) async throws {
+        let f = try await SessionsFixture()
+        await f.startLive(f.requestEntry(.idle), parks: isStopped)
+        await f.keep(rounds: 1, profile: nil)
+        if isStopped { await f.deps.show([]) { $0.contains { $0.state == .parked } } }
+        #expect(f.deps.row(F.requestID)?.prSession == true)
+        #expect(await !f.sessions.isUsersPlace(f.pr, f.worktree))
+        #expect(f.deps.registry.setAlias(F.requestID, "bifrost-test-mine"))
+        #expect(await f.sessions.isUsersPlace(f.pr, f.worktree))
+        #expect(await !f.sessions.isUsersPlace(f.pr, f.otherFolder))
+        await f.sessions.remove(f.pr, .request)
+        #expect(f.ref == nil && f.touched.isEmpty)
+        #expect(await f.sessions.isUsersPlace(f.pr, f.worktree))
+        await f.end()
+    }
+
+    // The user's own Stop session also stops a session that's open in a terminal.
+    @Test func theUserCanStopASessionInATerminal() async throws {
+        let f = try await SessionsFixture()
+        await f.startLive(f.requestEntry(.busy))
+        await f.deps.openInTerminal(F.requestShort)
+        await f.keep(rounds: 1, profile: nil)
+        let (sessions, pr) = (f.sessions, f.pr)
+        let stop = Task { await sessions.stop(pr, .request, byUser: true) }
+        await waitUntil { f.touched == [["stop", "dc56b1af"]] }
+        // The stop waits for the park of the row. A clock that moves before that wait has started
+        // never ends it.
+        let limit = f.deps.clock.now.offset + SessionActions.parkWait
+        await waitUntil { f.deadline == limit }
+        f.deps.clock.advance(by: SessionActions.parkWait)
+        await ended(stop)
+        await f.end()
+    }
+
+    // After a restart of Bifrost a session looks idle since its start, and its row can't say yet
+    // that a terminal has it open. The idle stop waits for the first look for terminals. That look
+    // finds nothing here, so no row changes, and the stop still has to come.
+    @Test func theIdleStopWaitsForTheFirstLookForTerminals() async throws {
+        let f = try await SessionsFixture()
+        let gate = TestGate()
+        f.deps.lists.holdAttached(gate)
+        await f.startLive(f.requestEntry(.idle))
+        await f.keep(rounds: 1, profile: nil)
+        let row = try #require(f.deps.row(F.requestID))
+        let wall = Wall(Date(timeIntervalSince1970: Double(row.lastActivity) / 1000 + 3600))
+        let sessions = PRSessions(
+            store: f.store, registry: f.deps.registry, actions: f.deps.makeActions(),
+            claude: f.deps.claudeRunner(), clock: f.deps.clock, now: { wall.date },
+            testPrefix: true)
+        sessions.start()
+        await waitUntil { sessions.sawFree(row) }
+        await sessions.waitForEnd()
+        #expect(f.touched.isEmpty && !f.deps.registry.knowsTerminals)
+        gate.openAll()
+        await waitUntil { f.touched == [["stop", "dc56b1af"]] }
+        sessions.stop()
+        await f.end()
+    }
+
+    // The idle stop leaves a session alone that the user renamed or has open in a terminal. The 10
+    // idle minutes are long gone, as in aHeldChangeKeepsTheSessionFromTheIdleStop.
+    @Test(arguments: [false, true])
+    func theIdleStopLeavesTheUsersOwnSession(inTerminal: Bool) async throws {
+        let f = try await SessionsFixture()
+        await f.startLive(f.requestEntry(.idle))
+        if inTerminal {
+            await f.deps.openInTerminal(F.requestShort)
+        } else {
+            #expect(f.deps.registry.setAlias(F.requestID, "bifrost-test-mine"))
+        }
+        await waitUntil { f.deps.registry.knowsTerminals }
+        await f.keep(rounds: 1, profile: nil)
+        let row = try #require(f.deps.row(F.requestID))
+        let wall = Wall(Date(timeIntervalSince1970: Double(row.lastActivity) / 1000 + 3600))
+        let sessions = PRSessions(
+            store: f.store, registry: f.deps.registry, actions: f.deps.makeActions(),
+            claude: f.deps.claudeRunner(), clock: f.deps.clock, now: { wall.date },
+            testPrefix: true)
+        sessions.start()
+        await waitUntil { sessions.sawFree(row) }
+        await sessions.waitForEnd()
+        #expect(f.touched.isEmpty && sessions.idleTimerTask == nil)
+        sessions.stop()
         await f.end()
     }
 

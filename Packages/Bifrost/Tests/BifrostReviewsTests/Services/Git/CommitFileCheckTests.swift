@@ -38,7 +38,7 @@ struct CommitFileCheckTests {
         #expect(await repo.check(["a.txt"]) == .hardLink)
 
         // A link that the head holds is a plain file in the worktree (core.symlinks=false).
-        let hashed = await repo.git.run(.hashObject("real/b.txt"), in: .worktree(repo.pr))
+        let hashed = await repo.git.run(.hashObjects(["real/b.txt"]), in: .worktree(repo.pr))
         let blob = try #require(CommitID(hashed.stdout.trimmed()), "\(hashed.stderr)")
         try await repo.setup(
             ["update-index", "--add", "--cacheinfo", "120000,\(blob.hex),was-link"], in: tree)

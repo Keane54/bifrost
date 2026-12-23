@@ -21,6 +21,10 @@ package enum ActionRefusal: Error, Sendable, Hashable {
     // claude does not trust the folder yet. The text shows the folder without the hidden
     // characters of a name (withoutHiddenCharacters).
     case trust(dir: String)
+    // The same for the home folder, which Claude Code never trusts for good.
+    case homeFolder
+    // A New session needs the trust window, and that window already asks about a folder.
+    case trustOpen
     // claude ended with an exit code and wrote this text, with no control characters and no
     // hidden characters (ClaudeOutput.claudeFailure).
     case claudeReported(String)
@@ -118,6 +122,11 @@ package enum ActionRefusal: Error, Sendable, Hashable {
         case .noResumeId:
             "Bifrost doesn't know which ID resumes this session yet. Try again in 30 seconds."
         case .trust(let dir): ClaudeOutput.trustMessage(withoutHiddenCharacters(dir))
+        case .homeFolder:
+            "Claude Code only trusts your home folder for one session at a time. Choose a project "
+                + "folder instead."
+        case .trustOpen:
+            "Bifrost is already asking if you trust a folder. Answer that first, then try again."
         case .claudeReported(let text): "Claude Code reported a problem: \(text)"
         case .claudeExited(let code):
             "Claude Code stopped before it finished (code \(code)). Try again in a moment."

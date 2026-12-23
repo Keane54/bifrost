@@ -86,12 +86,14 @@ private struct FakeJobCLI {
 
     func jobRun(
         limits: CallLimits = .standard, clock: any Clock<Duration> = ContinuousClock(),
-        log: @escaping @Sendable (String) -> Void = { _ in }
+        log: Recorder<String>? = nil
     ) -> JobRun {
         let environment = ["PATH": "/usr/bin:/bin", "HOME": temp.appending("home")]
         let runner = ClaudeRunner(
             path: claude, baseEnvironment: environment, runner: ProcessRunner(clock: clock))
-        return JobRun(claude: runner, root: root, limits: limits, log: log)
+        return JobRun(
+            claude: runner, root: root, limits: limits,
+            records: log.map(LogWriter.reasons) ?? .none, log: { _ in })
     }
 
     func folderIsEmptyAndPrivate() throws -> Bool {
@@ -177,8 +179,8 @@ struct JobRunTests {
         let cases = [
             (
                 "2.1.298 (Claude Code)",
-                "Module jobs need Claude Code 2.1.299 or later, and this Mac has 2.1.298. Please "
-                    + "update Claude Code."
+                "Module jobs need Claude Code 2.1.299 or later, and this Mac has 2.1.298. Update "
+                    + "Claude Code."
             ),
             (
                 "hello",
@@ -190,7 +192,7 @@ struct JobRunTests {
             let fake = try FakeJobCLI(version: version)
             defer { fake.temp.remove() }
             let lines = Recorder<String>()
-            let answer = await fake.jobRun(log: { lines.record($0) }).run(
+            let answer = await fake.jobRun(log: lines).run(
                 request, module: module, model: .standard, secrets: [])
             #expect(answer == .failure(.jobFailed))
             #expect(lines.values == [line])
@@ -283,7 +285,9 @@ struct JobRunTests {
             path: temp.appending("bin/claude"), baseEnvironment: [:], runner: refusing)
         let root = temp.url.appending(path: "jobs", directoryHint: .isDirectory)
         let lines = Recorder<String>()
-        let job = JobRun(claude: claude, root: root, limits: .standard, log: { lines.record($0) })
+        let job = JobRun(
+            claude: claude, root: root, limits: .standard, records: .reasons(lines),
+            log: { _ in })
         let request = JobRequest(prompt: "Go.", input: "", json: false)
         let answer = await job.run(request, module: module, model: .standard, secrets: [])
         #expect(answer == .failure(.jobFailed))
@@ -297,12 +301,12 @@ struct JobRunTests {
             tail: "echo 'it broke: \(token) \(filler)' >&2; echo 'second line' >&2; exit 1")
         defer { fake.temp.remove() }
         let lines = Recorder<String>()
-        let job = fake.jobRun(log: { lines.record($0) })
+        let job = fake.jobRun(log: lines)
         let request = JobRequest(prompt: "Go.", input: "", json: false)
         let answer = await job.run(request, module: module, model: .standard, secrets: [])
         #expect(answer == .failure(.jobFailed))
         let detail = "it broke: *** " + String(repeating: "x", count: 200 - 14)
-        #expect(lines.values == ["A module job failed: \(detail)."])
+        #expect(lines.values == [detail])
         #expect(try fake.folderIsEmptyAndPrivate())
     }
 
@@ -310,11 +314,11 @@ struct JobRunTests {
         let fake = try FakeJobCLI(tail: "printf 'not the result object'")
         defer { fake.temp.remove() }
         let lines = Recorder<String>()
-        let job = fake.jobRun(log: { lines.record($0) })
+        let job = fake.jobRun(log: lines)
         let request = JobRequest(prompt: "Go.", input: "", json: false)
         let answer = await job.run(request, module: module, model: .standard, secrets: [])
         #expect(answer == .failure(.jobFailed))
-        #expect(lines.values == ["A module job failed: the job's answer couldn't be read."])
+        #expect(lines.values == ["the job's answer couldn't be read."])
     }
 
     @Test func theJobAsksForUtilityPriority() async throws {

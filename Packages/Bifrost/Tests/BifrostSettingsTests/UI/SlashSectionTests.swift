@@ -6,19 +6,18 @@ import Testing
 @testable import BifrostKeyboard
 @testable import BifrostSettings
 
-// Settings > Slash commands (docs/behaviour/settings.md, "The slash list"): the field for a new
-// command, Move up, Move down and Remove, the refusal reasons of the list and the empty list. The
-// tests that show views use a window that is never ordered front.
+// The slash commands in Settings (docs/behaviour/settings.md, "The slash list"): the field for a
+// new command, Move up, Move down and Remove, the refusal reasons of the list and the empty list.
+// The tests that show views use a window that is never ordered front.
 @MainActor
-@Suite("Settings > Slash commands", .serialized, .testTimeLimit, .tags(.window))
+@Suite("Slash commands in Settings", .serialized, .testTimeLimit, .tags(.window))
 struct SlashSectionTests {
     // Enter in the field adds the trimmed command at the end of the list, and the field is empty
     // again. Move up, Move down and Remove change the list, and the rows show the new order. The
     // first command does not move up, and the last one does not move down.
     @Test func addMovesAndRemovesACommand() async throws {
-        let s = try await ShownSettings()
+        let s = try await ShownSettings(.sessions)
         defer { s.close() }
-        s.model.showTab(.slash)
         let field = try #require(await s.field(SlashSection.fieldLabel))
         let editor = try #require(s.type(" /review ", into: field))
         #expect(s.model.draftText(SlashSection.draftID) == " /review ")
@@ -30,7 +29,7 @@ struct SlashSectionTests {
         #expect(await waitUntil { s.model.draftText(SlashSection.draftID).isEmpty })
         #expect(await waitUntil { editor.string.isEmpty })
         #expect(s.model.error(of: SlashSection.newRow) == nil)
-        let section = SlashSection(model: s.model, hit: nil)
+        let section = SlashSection(model: s.model)
         #expect(await shownLabels(section) == added)
         #expect(await section.move("/review", by: -1).value)
         #expect(s.store.settings.slashCommands == ["/compact", "/clear", "/review", "/context"])
@@ -47,12 +46,11 @@ struct SlashSectionTests {
 
     // A command that is already in the list is refused with its reason on the row of the field,
     // before a save starts, and the field keeps its text. A good save of the list does not clear
-    // that reason, because the field is a row of its own. Save keeps Settings open while the
+    // that reason, because the field is a row of its own. Closing keeps Settings open while the
     // field has the refused text. A full list gives its own reason.
     @Test func aCopyIsRefusedWithItsReason() async throws {
         let p = try await SettingsParts()
-        p.model.showTab(.slash)
-        let section = SlashSection(model: p.model, hit: nil)
+        let section = SlashSection(model: p.model)
         section.edit(" /compact ")
         #expect(section.add() == nil)
         #expect(p.model.error(of: SlashSection.newRow) == SettingsRefusal.slashCopy.message)
@@ -81,8 +79,7 @@ struct SlashSectionTests {
         let gate = WriteGate()
         defer { gate.openAll() }
         let p = try await SettingsParts(steps: gate.steps)
-        p.model.showTab(.slash)
-        let section = SlashSection(model: p.model, hit: nil)
+        let section = SlashSection(model: p.model)
         let earlier = p.model.save(SlashSection.listRow) { $0.slashCommands.append("/review") }
         try #require(await gate.waitUntilWriting())
         section.edit("/review")
@@ -102,8 +99,7 @@ struct SlashSectionTests {
         let gate = WriteGate()
         defer { gate.openAll() }
         let p = try await SettingsParts(steps: gate.steps)
-        p.model.showTab(.slash)
-        let section = SlashSection(model: p.model, hit: nil)
+        let section = SlashSection(model: p.model)
         let earlier = section.remove("/clear")
         try #require(await gate.waitUntilWriting())
         #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context"])
@@ -118,40 +114,14 @@ struct SlashSectionTests {
         #expect(p.model.error(of: SlashSection.listRow) == nil)
     }
 
-    // An empty list shows "No commands yet." with the whole section. A search shows only the
-    // commands that match, with no field and no empty line.
-    @Test func theEmptyListShowsItsText() async throws {
-        let p = try await SettingsParts()
-        p.model.showTab(.slash)
-        let section = SlashSection(model: p.model, hit: nil)
-        #expect(SlashSection.emptyText == "No commands yet.")
-        #expect(!section.showsEmptyText)
+    @Test func anEmptyListStillHasItsField() async throws {
+        let s = try await ShownSettings(.sessions)
+        defer { s.close() }
+        let section = SlashSection(model: s.model)
         for command in ["/compact", "/clear", "/context"] {
             #expect(await section.remove(command).value)
         }
-        #expect(p.store.settings.slashCommands.isEmpty)
-        #expect(section.showsEmptyText)
-        #expect(section.shown.isEmpty)
-        // The title of the section still finds the empty list.
-        p.model.query = "slash"
-        guard case .hits(let hits) = p.model.content, let hit = hits.first else {
-            Issue.record("The title did not find the section.")
-            return
-        }
-        #expect(hit.whole)
-        #expect(SlashSection(model: p.model, hit: hit).showsEmptyText)
-        // A search for a command shows that command only.
-        p.model.query = ""
-        #expect(await p.model.save(SlashSection.listRow) { $0.slashCommands = ["/a", "/b"] }.value)
-        p.model.query = "/b"
-        guard case .hits(let found) = p.model.content, let match = found.first else {
-            Issue.record("The search did not find /b.")
-            return
-        }
-        let shown = SlashSection(model: p.model, hit: match)
-        #expect(shown.shown == ["/b"])
-        #expect(!shown.showsEmptyText)
-        #expect(!p.model.isShown(SlashSection.newRow))
-        #expect(await shownLabels(shown) == ["/b"])
+        #expect(s.store.settings.slashCommands.isEmpty)
+        #expect(await s.field(SlashSection.fieldLabel) != nil)
     }
 }

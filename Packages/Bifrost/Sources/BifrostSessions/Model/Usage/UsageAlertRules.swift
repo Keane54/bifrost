@@ -150,24 +150,32 @@ package enum UsageAlertRules {
     }
 
     // The title and the body of the notification. With extra usage on, the text warns that real
-    // money can be spent. The percent is the rounded percent, kept between 0 and 100 (a due
-    // alert is never below 89.5). The reset time is the clock on the day of now, else the day
-    // and the clock.
+    // money can be spent. When Bifrost doesn't know (nil), it says what happens either way, as a
+    // promise that Claude Code stops could cost money. The percent is the rounded percent, kept
+    // between 0 and 100 (a due alert is never below 89.5). The reset time is the clock on the day
+    // of now, else the day and the clock.
     package static func text(
-        _ alert: UsageAlert, extraUsage: Bool, now: Int, zone: TimeZone = .current
+        _ alert: UsageAlert, extraUsage: Bool?, now: Int, zone: TimeZone = .current
     ) -> (title: String, body: String) {
         let name = alert.limit.name
         let percent = Int(min(100, max(0, alert.usedPercent)).rounded())
         let clock = TimeText.clockOrDay(alert.resetsAt, now: now, zone: zone)
-        if extraUsage {
+        switch extraUsage {
+        case true?:
             return (
                 title: "Warning: extra usage is on",
                 body: "Your \(name) is at \(percent)%. After 100%, Claude Code spends your extra "
                     + "usage credits, which costs real money. It resets at \(clock).")
+        case false?:
+            return (
+                title: "\(name) at \(percent)%",
+                body: "Claude Code stops at 100% until the limit resets at \(clock).")
+        case nil:
+            return (
+                title: "\(name) at \(percent)%",
+                body: "After 100%, Claude Code stops, or spends your extra usage credits if extra "
+                    + "usage is on. The limit resets at \(clock).")
         }
-        return (
-            title: "\(name) at \(percent)%",
-            body: "Claude Code stops at 100% until the limit resets at \(clock).")
     }
 
     // The notified periods of the content of usage-alerts.json, or no period for a value that is

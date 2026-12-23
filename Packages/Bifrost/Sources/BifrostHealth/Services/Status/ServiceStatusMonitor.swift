@@ -3,10 +3,12 @@ import Foundation
 import Observation
 
 // Checks the status pages of the services that Claude Code depends on (docs/behaviour/health.md,
-// "Service status"): one check at the start, then one check 60 s after the end of the last check.
-// One check reads the three pages, and serves all panels. A check never starts while another
-// check runs. A check tells the health log: failed when no page answered, else ok. A stop tells
-// it that the poll stopped.
+// "Service status") while somebody wants to know: once when the panel shows, then 60 s after the
+// end of the last check for as long as it shows, and at a module's call. None of them checks within
+// 60 s of the last check. One check reads the three pages, and serves everybody who waits. A check
+// never starts while another check runs. While the panel shows, a check tells the health log how it
+// went: failed when no page answered, else ok. The end of the show and a stop tell it that the poll
+// stopped, so an old failure doesn't stay a reason.
 //
 // A check runs as one task. A stop cancels it, so an old check changes nothing.
 @MainActor
@@ -19,7 +21,7 @@ package final class ServiceStatusMonitor {
 
     private enum Phase {
         case stopped
-        // On, and no check runs. The timer waits for the next check.
+        // On, and no check runs. The timer waits for the next check while the panel shows.
         case waiting
         // On, and this check runs.
         case checking(Task<Void, Never>)
@@ -28,8 +30,13 @@ package final class ServiceStatusMonitor {
     @ObservationIgnored private let fetcher: any StatusFetcher
     @ObservationIgnored private let health: HealthReporter
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let timeline: Timeline
     @ObservationIgnored private let timer: TimerSlot
     @ObservationIgnored private var phase = Phase.stopped
+    // True while somebody can see the panel.
+    @ObservationIgnored private var shows = false
+    // The end of the last check on the timeline.
+    @ObservationIgnored private var checkedAt: Duration?
 
     package init(
         fetcher: any StatusFetcher, health: HealthReporter, clock: any Clock<Duration>,
@@ -38,6 +45,7 @@ package final class ServiceStatusMonitor {
         self.fetcher = fetcher
         self.health = health
         self.now = now
+        timeline = Timeline(clock)
         timer = TimerSlot(clock: clock)
     }
 
@@ -49,11 +57,33 @@ package final class ServiceStatusMonitor {
     // The task of the timer of the next check, or nil. A test waits for it.
     package var timerTask: Task<Void, Never>? { timer.task }
 
-    // Check now, then each minute. A second call does nothing.
+    // Allow the checks. A panel that shows already gets one now. A second call does nothing.
     package func start() {
         guard case .stopped = phase else { return }
         phase = .waiting
-        check()
+        next()
+    }
+
+    // The panel shows, or nobody can see it any more. The list keeps its values, so a panel that
+    // shows again has something to show until the check ends.
+    package func panelShown(_ shows: Bool) {
+        guard shows != self.shows else { return }
+        self.shows = shows
+        guard shows else {
+            timer.stop()
+            health.record(.stopped(.serviceStatus))
+            return
+        }
+        next()
+    }
+
+    // The services for a module: the values of the last check when that ended less than a minute
+    // ago, else of a new check. All the calls that come during a check wait for that one. A service
+    // that gave no answer is unknown, as in the panel.
+    package func fresh() async -> [ServiceStatus] {
+        if untilDue == .zero { check() }
+        await checkTask?.value
+        return services
     }
 
     // End the checks. A check that runs changes nothing more. The list keeps its last values.
@@ -65,8 +95,25 @@ package final class ServiceStatusMonitor {
         health.record(.stopped(.serviceStatus))
     }
 
+    // The time until the next check may start.
+    private var untilDue: Duration {
+        checkedAt.map { max(.zero, $0 + Self.interval - timeline.now()) } ?? .zero
+    }
+
+    // While the panel shows: check now, or a minute after the last check.
+    private func next() {
+        guard case .waiting = phase, shows else { return }
+        let wait = untilDue
+        if wait == .zero {
+            check()
+        } else {
+            timer.start(after: wait) { [weak self] in self?.check() }
+        }
+    }
+
     private func check() {
         guard case .waiting = phase else { return }
+        timer.stop()
         phase = .checking(Task { [weak self] in await self?.run() })
     }
 
@@ -77,9 +124,10 @@ package final class ServiceStatusMonitor {
         services = list
         // A check fails only when no page answered.
         let answered = list.contains { $0.level != .unknown }
-        health.record(.poll(.serviceStatus, answered ? .ok : .failed))
+        if shows { health.record(.poll(.serviceStatus, answered ? .ok : .failed)) }
+        checkedAt = timeline.now()
         phase = .waiting
-        timer.start(after: Self.interval) { [weak self] in self?.check() }
+        next()
     }
 
     // The three services at once, in the order of ServiceID.allCases.

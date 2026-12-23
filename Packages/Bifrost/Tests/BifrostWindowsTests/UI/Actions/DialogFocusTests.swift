@@ -51,6 +51,11 @@ private final class Parts {
     func close() { fixture.close() }
 }
 
+// The dialogs that open with the focus in a text field.
+enum FieldDialog: CaseIterable {
+    case rename, newSession, installModule
+}
+
 // The fields of the dialogs are SwiftUI text fields, so the suite takes its turn with the other
 // tests of SwiftUI text fields (SharedFieldEditor).
 @Suite(
@@ -89,6 +94,25 @@ struct DialogFocusTests {
         #expect(p.window.firstResponder === p.body)
         #expect(p.zone != .modal)
         await p.h.settle()
+    }
+
+    // A layout of AppKit can draw a dialog before the run loop does, and in a dialog SwiftUI drops
+    // a request for the focus made during that layout, so a dialog now and then opened without the
+    // focus in its field.
+    @Test(arguments: FieldDialog.allCases)
+    func aDialogThatALayoutDrawsFirstHasTheFocusInItsField(_ dialog: FieldDialog) async throws {
+        let p = try await Parts(active: [Entry.running(s1)])
+        defer { p.close() }
+        switch dialog {
+        case .rename: p.h.runner.run(.rename, s1)
+        case .newSession: p.h.runner.runGlobal(.newSession)
+        case .installModule: p.h.dialogs.openInstallModule(fetch: { _, _ in nil }, done: {})
+        }
+        #expect(p.window.dialogIsOpen)
+        p.h.dialogs.view.layoutSubtreeIfNeeded()
+        await waitUntil { p.fieldHasFocus() }
+        p.h.dialogs.escape()
+        #expect(p.window.firstResponder === p.body)
     }
 
     // The name field has the focus before the save, as after the open. The save turns the field

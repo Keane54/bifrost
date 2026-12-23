@@ -52,6 +52,11 @@ package protocol Notifier: AnyObject {
     // app. Then onFailed runs.
     func show(
         _ note: AlertNote, onClick: @escaping (String?) -> Void, onFailed: @escaping () -> Void)
+    // The sessions that need the user now, and those that Bifrost can't tell about yet since it
+    // started. The notification of each other session goes, also one of an earlier run.
+    func needYou(_ sessions: Set<String>, unsure: Set<String>)
+    // A click on the notification of a session from an earlier run, which has no onClick any more.
+    var onOldClick: ((_ sessionId: String) -> Void)? { get set }
 }
 
 // The notifier of a test home: it records each notification and shows none, so a test run never
@@ -59,6 +64,7 @@ package protocol Notifier: AnyObject {
 @MainActor
 package final class RecordingNotifier: Notifier {
     package private(set) var recorded: [AlertNote] = []
+    package var onOldClick: ((String) -> Void)?
     private let log: any NotifierLog
 
     package init(log: any NotifierLog = SystemNotifierLog()) {
@@ -71,6 +77,8 @@ package final class RecordingNotifier: Notifier {
         recorded.append(note)
         log.record(.recorded(note.source))
     }
+
+    package func needYou(_ sessions: Set<String>, unsure: Set<String>) {}
 }
 
 // The notifier of the app for its home. A test home gets the recorder, so it never makes the
@@ -95,6 +103,7 @@ package struct OpenNotifications<Action> {
     package var ids: [String] { actions.map(\.id) }
 
     package mutating func add(_ id: String, _ action: Action) {
+        actions.removeAll { $0.id == id }
         actions.append((id, action))
         if actions.count > Self.limit { actions.removeFirst(actions.count - Self.limit) }
     }

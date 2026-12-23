@@ -84,7 +84,7 @@ private final class Bed {
         account = SlackAccount(
             variant: .development, support: folder.url, store: store, web: web,
             openInBrowser: { browser.open($0) }, clock: clock, now: { now.date },
-            log: { lines.record($0) })
+            log: { lines.record($0) }, records: .reasons(lines))
         account.onConnect = { [unowned self] in connects += 1 }
         await account.waitForOpen()
     }
@@ -334,8 +334,8 @@ struct SlackAccountTests {
         #expect(bed.web.calls(.authRevoke).isEmpty)
         #expect(
             bed.lines.values == [
-                "Slack: oauth.v2.access failed (offline).",
-                "Slack: oauth.v2.access failed (invalid_code).",
+                "Bifrost couldn't reach Slack.",
+                "Slack's answer was invalid_code.",
             ])
     }
 
@@ -447,7 +447,7 @@ struct SlackAccountTests {
         let account = SlackAccount(
             variant: .development, support: bed.folder.url, store: store, web: bed.web,
             openInBrowser: { _ in true }, clock: bed.clock, now: { bed.now.date },
-            log: { bed.lines.record($0) })
+            log: { bed.lines.record($0) }, records: .reasons(bed.lines))
         await account.waitForOpen()
         #expect(await account.token() == .failure(.needsConnect))
         #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
@@ -542,9 +542,9 @@ struct SlackAccountTests {
         #expect(await bed.account.token() == .failure(.offline))
         #expect(
             bed.lines.values == [
-                "Slack: oauth.v2.access failed (ratelimited).",
-                "Slack: oauth.v2.access failed (internal_error).",
-                "Slack: oauth.v2.access failed (offline).",
+                "Slack's answer was ratelimited.",
+                "Slack's answer was internal_error.",
+                "Bifrost couldn't reach Slack.",
             ])
     }
 
@@ -625,7 +625,7 @@ struct SlackAccountTests {
         #expect(bed.account.state == .notConnected(nil))
         #expect(
             bed.lines.values.suffix(3) == [
-                "Slack: auth.revoke failed (offline).", "Slack: auth.revoke failed (invalid_auth).",
+                "Bifrost couldn't reach Slack.", "Slack's answer was invalid_auth.",
                 SlackAccount.disconnectedLine,
             ])
     }
@@ -763,7 +763,7 @@ struct SlackAccountTests {
         #expect(try await bed.account.token().get() == SlackFixtures.access[0])
         #expect(bed.revoked == [SlackFixtures.refresh[1], SlackFixtures.access[1]])
         #expect(bed.storedPair == [SlackFixtures.access[0], SlackFixtures.refresh[0]])
-        #expect(bed.lines.values == ["Slack: oauth.v2.access failed (bad_answer)."])
+        #expect(bed.lines.values == ["Slack's answer was bad_answer."])
     }
 
     // A grant belongs to the app that made it, so a refresh names the connection's client ID,

@@ -40,7 +40,7 @@ package final class HeimdallCore {
     // Goes up on every change to a record, so a view that reads one redraws when it changes.
     private var changes = 0
 
-    @ObservationIgnored private let links: HeimdallLinks
+    @ObservationIgnored let links: HeimdallLinks
     // The caps on every module's calls, which a sample mode run's router keeps as well.
     @ObservationIgnored let limits: CallLimits
     @ObservationIgnored private let clock: any Clock<Duration>
@@ -941,17 +941,27 @@ package final class HeimdallCore {
         case .unsaved, .stuck:
             saidUnsaved.insert(id)
             let text = TakenText.unsaved(on: on, afterRestart: now?.state == .stuck)
-            log("\(id): \(text)")
+            noteUnsaved(id, text)
         case .stuckUntilQuit:
             saidUnsaved.insert(id)
-            log("\(id): \(TakenText.unsaved(on: on, afterRestart: true, trying: false))")
+            noteUnsaved(id, TakenText.unsaved(on: on, afterRestart: true, trying: false))
         case .untilQuit:
             saidUnsaved.insert(id)
-            log("\(id): \(TakenText.untilQuit)")
+            noteUnsaved(id, TakenText.untilQuit)
         case .saving: break
         case nil:
-            if saidUnsaved.remove(id) != nil { log("\(id): \(TakenText.saved(on: on))") }
+            guard saidUnsaved.remove(id) != nil else { return }
+            links.records.worked(.savingPermissions(of: id))
+            log("\(id): \(TakenText.saved(on: on))")
         }
+    }
+
+    private func noteUnsaved(_ id: String, _ text: String) {
+        let name = modules[id]?.manifest.name ?? id
+        links.records.record(
+            LogRecord(
+                .savingPermissions(of: id), fault: .bifrost,
+                "Bifrost couldn't save the permissions of \(name).", why: text))
     }
 
     // The jobs every module together started on the day and the cap on them, the standard until

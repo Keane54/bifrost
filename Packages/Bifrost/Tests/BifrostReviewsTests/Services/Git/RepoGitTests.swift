@@ -70,7 +70,7 @@ struct RepoGitTests {
         let pinned = ["--git-dir=\(clone)/.git/worktrees/7", "--work-tree=\(worktree)"]
         let runs: [(GitCommand, GitPlace, [String], String)] = [
             (.status, .worktree(try pr()), pinned, worktree),
-            (.resetHard(try commit()), .worktree(try pr()), pinned, worktree),
+            (.checkout(try commit()), .worktree(try pr()), pinned, worktree),
             (.commit(message: "Fix"), .worktree(try pr()), pinned, worktree),
             (.push(GitPush(commit: try commit(), branch: branch)), .clone(repo),
              ["--git-dir=\(clone)/.git"], String(clone)),
@@ -112,13 +112,15 @@ struct RepoGitTests {
             #expect(run.waitsForEnd)
             #expect(run.input == nil)
         }
-        // The clone and the checkout of a worktree download files, so they get the long limit.
+        // The checkout of a worktree downloads files, so it gets a long limit, and a clone the
+        // longest.
         #expect(
             commands.map(\.timeout) == [
-                .seconds(120), .seconds(120), .seconds(120), .seconds(120), .seconds(900),
+                .seconds(120), .seconds(120), .seconds(120), .seconds(120), .seconds(3600),
                 .seconds(900),
             ])
-        #expect(RepoGit.timeout == .seconds(120) && RepoGit.cloneTimeout == .seconds(900))
+        #expect(RepoGit.timeout == .seconds(120) && RepoGit.checkoutTimeout == .seconds(900))
+        #expect(RepoGit.cloneTimeout == .seconds(3600))
     }
 
     // A proof of the one submodule check stands in for the listings of an add, and the commit
@@ -201,11 +203,11 @@ struct RepoGitTests {
         let local = RepoGit(
             path: "git", environment: [:], layout: layout, localRemotesForTestHome: true,
             runner: runner)
-        let args = local.arguments(for: .worktreePrune, in: .clone(try pr().repo))
+        let args = local.arguments(for: .heldRefs(number: 7), in: .clone(try pr().repo))
         #expect(args.prefix(2) == ["-c", "protocol.file.allow=always"])
         #expect(Array(args.dropFirst(2).prefix(RepoGit.config.count)) == RepoGit.config)
         let app = RepoGit(path: "git", environment: [:], layout: layout, runner: runner)
-        let appArgs = app.arguments(for: .worktreePrune, in: .clone(try pr().repo))
+        let appArgs = app.arguments(for: .heldRefs(number: 7), in: .clone(try pr().repo))
         #expect(!appArgs.contains { $0.hasPrefix("protocol.file") })
         #expect(appArgs.prefix(RepoGit.config.count) == RepoGit.config[...])
         // An identity is one closed value: no control or hidden character, no "<" or ">", no
@@ -259,7 +261,7 @@ struct RepoGitTests {
         #expect(!result.stderr.isEmpty)
         _ = await git.run(.add([".claude/settings.json"]), in: .worktree(try pr()))
         _ = await git.run(.commitTree(tree: "-x", parents: [], message: "M"), in: .clone(repo))
-        for command in [GitCommand.status, .clean, .resetHard(try commit()), .add(["a"])] {
+        for command in [GitCommand.status, .checkout(try commit()), .add(["a"])] {
             #expect(await git.run(command, in: .clone(repo)).end == .notStarted)
         }
         let url = try #require(URL(string: "https://github.com/o/r.git"))
@@ -374,7 +376,7 @@ struct RepoGitTests {
 struct RepoGitPinTests {
     // A session rewrites the .git file of its worktree: it names a git folder of the session,
     // whose config sets core.worktree to a checkout of the user and a filter that runs a program.
-    // status, reset and clean still act on the worktree of the PR, with the clone's own index.
+    // status and checkout still act on the worktree of the PR, with the clone's own index.
     @Test func aRewrittenGitFileCannotChangeTheRepository() async throws {
         let repo = try await GitTestRepo.make()
         defer { repo.folder.remove() }
@@ -400,12 +402,11 @@ struct RepoGitPinTests {
         #expect(entries.contains("?? new.txt"))
         #expect(!status.stdout.contains("keep.txt"))
 
-        #expect(await repo.git.run(.resetHard(repo.head), in: .worktree(repo.pr)).succeeded)
-        #expect(await repo.git.run(.clean, in: .worktree(repo.pr)).succeeded)
+        let place = GitPlace.worktree(repo.pr)
+        #expect(await repo.git.run(.checkoutPaths(repo.head, ["a.txt"]), in: place).succeeded)
+        #expect(await repo.git.run(.checkout(repo.head), in: place).succeeded)
         let text = try String(contentsOfFile: repo.worktree + "/a.txt", encoding: .utf8)
         #expect(text == "one\n")
-        #expect(!repo.exists(repo.worktree + "/new.txt"))
-        #expect(!repo.exists(repo.worktree + "/.gitattributes"))
         // The checkout of the user is as it was, and no filter ran.
         #expect(try String(contentsOfFile: mine + "/keep.txt", encoding: .utf8) == "mine\n")
         #expect(!repo.exists(marker))
@@ -424,8 +425,10 @@ struct RepoGitPinTests {
         let status = await repo.git.run(.status, in: .worktree(repo.pr))
         #expect(status.succeeded, "\(status.stderr)")
         #expect(status.stdout == "?? new.txt\0")
-        #expect(await repo.git.run(.clean, in: .worktree(repo.pr)).succeeded)
-        #expect(!repo.exists(repo.worktree + "/new.txt"))
+        try repo.write("a.txt", "changed\n", in: repo.worktree)
+        #expect(
+            await repo.git.run(.checkoutPaths(repo.head, ["a.txt"]), in: .worktree(repo.pr))
+                .succeeded)
         #expect(repo.exists(input + "/input.json"))
         #expect(repo.exists(repo.worktree + "/a.txt"))
     }
@@ -474,9 +477,8 @@ struct RepoGitPinTests {
         try FileManager.default.setAttributes(
             [.modificationDate: Date().addingTimeInterval(20)], ofItemAtPath: sub + "/f")
 
-        // The reset and the clean of a round do not go into the submodule either.
-        #expect(await repo.git.run(.resetHard(repo.head), in: place).succeeded)
-        #expect(await repo.git.run(.clean, in: place).succeeded)
+        // The checkout of a round does not go into the submodule either.
+        #expect(await repo.git.run(.checkout(repo.head), in: place).succeeded)
         #expect(await repo.git.run(.status, in: place).succeeded)
         #expect(!repo.exists(marker))
     }

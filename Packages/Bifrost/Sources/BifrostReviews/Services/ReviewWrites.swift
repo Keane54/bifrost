@@ -1,4 +1,4 @@
-// The progress and the result of the review writes of the To review rows
+// The progress and the result of the review writes of the For review rows
 // (docs/behaviour/reviews.md, "Approve" and "The Review panel"): an approval (ApproveFlow) and a
 // send of a review from the Review panel (FindingsFlow). One object serves the open store, so the
 // flows, the rows and the Review panel read one model of a write on a row.
@@ -9,11 +9,11 @@
 //   confirmed it. A refusal ends the progress at once. While a PR has a progress, its row stays
 //   when a poll drops the PR (held, ReviewRows.holding). At the end of a progress, progressEnded
 //   builds the rows again, so such a row goes.
-// - After GitHub confirmed a write, the To review row says You approved, You requested changes or
+// - After GitHub confirmed a write, the For review row says You approved, You requested changes or
 //   You commented until a poll shows that review on the head (reviewedHere). GitHub can take a
 //   moment to list a new review, and the row must not offer the same write again in that time.
 //   A new review round of the PR also ends it (forget): the user acts on the request again.
-//   Each review that GitHub confirmed also goes to confirmedReview with the To review PR from the
+//   Each review that GitHub confirmed also goes to confirmedReview with the For review PR from the
 //   start of its write and GitHub's time for it, so the PR gets its Reviewed mark at once
 //   (ReviewsWatcher.noteReview), even when a poll has dropped the request by then.
 // - A review of the panel has its record on disk before it goes (willSend), with all that's in it.
@@ -65,17 +65,17 @@ package final class ReviewWrites {
     // poll shows it. Only in memory: after a start, the polls decide.
     @ObservationIgnored private var reviewedHeads: [PRKey: ConfirmedReview] = [:]
 
-    // Called with each review that GitHub confirmed, beside reviewedHeads, and the To review PR
+    // Called with each review that GitHub confirmed, beside reviewedHeads, and the For review PR
     // it went on, so the PR gets its Reviewed mark at once (ReviewsWatcher.noteReview). A review
     // of a PR that the last answer didn't list when its write started doesn't come here. The
     // default does nothing.
     @ObservationIgnored package var confirmedReview:
         @MainActor (PullRequest, ConfirmedReview) -> Void = { _, _ in }
 
-    // The To review PR of the last good answer, or nil. The default gives nil.
+    // The For review PR of the last good answer, or nil. The default gives nil.
     @ObservationIgnored package var requested: @MainActor (PRKey) -> PullRequest? = { _ in nil }
 
-    // The To review PR of each write as it was when the write started. A poll can drop the
+    // The For review PR of each write as it was when the write started. A poll can drop the
     // request before GitHub confirms the write, or before a check finds an unsure Comment, and
     // the mark still needs the PR's title and author. Only in memory, and the entry goes when the
     // write ends, however it ends, unless an unsure Comment takes it along (mayHaveGone).
@@ -88,7 +88,7 @@ package final class ReviewWrites {
     // The record of each review that may have reached GitHub, or that differs there from what was
     // sent (SavedReview.submission).
     @ObservationIgnored package let files: ReviewFiles
-    // The To review PR of each unsettled review. Only in memory: after a start, the last good
+    // The For review PR of each unsettled review. Only in memory: after a start, the last good
     // answer gives it.
     @ObservationIgnored private var unsureRequests: [PRKey: PullRequest] = [:]
     // When a good read first didn't find the unsettled review of the PR. Only in memory, so a
@@ -244,7 +244,7 @@ package final class ReviewWrites {
     }
 
     // The review that willSend recorded may have reached GitHub, so the PR waits until a read of
-    // your own reviews settles it (checkReviews). It keeps the To review PR from the start of the
+    // your own reviews settles it (checkReviews). It keeps the For review PR from the start of the
     // send, or from the last good answer when no send of the PR started here.
     package func mayHaveGone(_ pr: PRKey) {
         unsureRequests[pr] = requests.removeValue(forKey: pr) ?? requested(pr)
@@ -292,7 +292,13 @@ package final class ReviewWrites {
                 seen?.sent(submission.commit, pr)
             }
             guard let same = review.matches(sent, on: submission.commit) else { return }
-            files.type(pr) { if same { $0.submitted() } else { $0.submission?.differs(id) } }
+            files.type(pr) {
+                if same {
+                    $0.submitted(at: review.submittedAt)
+                } else {
+                    $0.submission?.differs(id)
+                }
+            }
             return
         }
         let new = reviews.filter { !submission.before.contains($0.id) }
@@ -320,7 +326,7 @@ package final class ReviewWrites {
         let review = new[found]
         files.type(pr) {
             $0.submission?.answered(review.id)
-            $0.submitted()
+            $0.submitted(at: review.submittedAt)
         }
         seen?.sent(submission.commit, pr)
         if let verdict = review.verdict {
@@ -329,6 +335,19 @@ package final class ReviewWrites {
                 ConfirmedReview(verdict, head: submission.commit.hex, at: review.submittedAt))
         }
         unsureRequests[pr] = nil
+        progressEnded()
+    }
+
+    // A review of your draft may go to GitHub (Submitter). Its For review PR is kept now, as a poll
+    // drops the request once GitHub has the review.
+    package func mayBeReviewed(_ pr: PRKey) {
+        if let request = requested(pr) { unsureRequests[pr] = request }
+    }
+
+    // GitHub has a review of your draft, on the commit.
+    package func reviewedFromDraft(_ pr: PRKey, _ review: ConfirmedReview, on commit: CommitID) {
+        seen?.sent(commit, pr)
+        reviewed(pr, review)
         progressEnded()
     }
 
@@ -390,7 +409,7 @@ package final class ReviewWrites {
     // head commit that the review is on, with GitHub's time for it. A write of the PR that runs
     // refuses the send with busy, and nothing is sent. The progress starts before the first
     // suspension, so the click that calls this shows it at once. A failure goes to failed once
-    // the progress has ended, while the write's To review PR is still kept, so an unsure Comment
+    // the progress has ended, while the write's For review PR is still kept, so an unsure Comment
     // can take it along. Then the PR goes.
     func send<Failure: Error>(
         _ pr: PRKey, _ event: DraftEvent, busy: Failure,

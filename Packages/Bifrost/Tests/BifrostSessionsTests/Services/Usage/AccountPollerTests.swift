@@ -231,7 +231,7 @@ struct AccountPollerTests {
         #expect(fixture.poller.value?.credits?.used == 100)
         #expect(fixture.poller.value?.rise == nil)
         await fixture.nextPoll(after: .seconds(300))
-        let rise = CreditsRise(from: nowMs, to: nowMs + 300_000)
+        let rise = CreditsRise(from: nowMs, to: nowMs + 300_000, amount: 50)
         #expect(fixture.poller.value?.rise == rise)
         for _ in 0..<3 {
             await fixture.nextPoll(after: .seconds(300))
@@ -241,6 +241,20 @@ struct AccountPollerTests {
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value?.rise == nil)
         #expect(fixture.poller.value?.credits?.used == 150)
+    }
+
+    // Three rate limits in a row leave 50 minutes between two answers. The spend of that time still
+    // counts, or the fresh values would read as if nothing was spent.
+    @Test func theSpendDuringRateLimitsCountsAtTheNextAnswer() async {
+        let limited = UsageResponse(status: 429, body: nil)
+        let fixture = PollerFixture(
+            [spent(100), limited, limited, limited, spent(150)], timeRuns: true)
+        await fixture.start()
+        await fixture.nextPoll(after: .seconds(300))
+        for _ in 0..<3 { await fixture.nextPoll(after: .seconds(900)) }
+        #expect(
+            fixture.poller.value?.rise
+                == CreditsRise(from: nowMs, to: nowMs + 3_000_000, amount: 50))
     }
 
     // An expired login clears the values, as the next one can be of another account. So the next
@@ -268,6 +282,84 @@ struct AccountPollerTests {
         #expect(fixture.poller.problem == .notAllowed)
         #expect(fixture.poller.value?.credits?.used == 150)
         #expect(fixture.poller.value?.rise == nil)
+    }
+
+    // The status outlives the values after an expired login, and shows with its time. A no to the
+    // Keychain question and a stop forget it, and so does an answer that doesn't say.
+    @Test func theLastKnownStatusOutlivesTheValues() async {
+        let expired = UsageResponse(status: 401, body: nil)
+        let silent = UsageResponse(
+            status: 200,
+            body: Data(
+                #"{"five_hour":{"utilization":3,"resets_at":"2026-11-07T05:00:00+00:00"}}"#.utf8))
+        let fixture = PollerFixture(
+            [spent(0), expired, nil, ok(37), silent, ok(37)], timeRuns: true)
+        let on = ExtraUsageStatus(on: true, at: nowMs)
+        #expect(fixture.poller.extraUsage == nil)
+        await fixture.start()
+        #expect(fixture.poller.extraUsage == on)
+        for _ in 0..<2 {
+            await fixture.nextPoll(after: .seconds(300))
+            #expect(fixture.poller.value == nil)
+            #expect(fixture.poller.extraUsage == on)
+        }
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.extraUsage == ExtraUsageStatus(on: false, at: nowMs + 900_000))
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.extraUsage == nil)
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.extraUsage != nil)
+        fixture.keychain.set(ExecResult(.exited(128)))
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.extraUsage == nil)
+    }
+
+    // A full limit brings the next poll forward to a minute later, one time in each period, and
+    // the polls then go back to every 5 minutes.
+    @Test func aFullLimitBringsOnePollForward() async {
+        let fixture = PollerFixture([spent(100), spent(150)], timeRuns: true)
+        let reset = nowMs + 3_600_000
+        // Nothing is known about extra usage yet.
+        fixture.poller.limitReached(resetsAt: reset)
+        await fixture.start()
+        #expect(await fixture.nextTimer() == .seconds(300))
+        fixture.clock.advance(by: .seconds(100))
+        for _ in 0..<3 { fixture.poller.limitReached(resetsAt: reset) }
+        #expect(await fixture.nextTimer() == .seconds(160))
+        await fixture.nextPoll(after: .seconds(60))
+        #expect(fixture.fetches == 2)
+        #expect(fixture.poller.value?.rise?.amount == 50)
+        // The same period again, and a reset time that moved a little.
+        fixture.poller.limitReached(resetsAt: reset + 60_000)
+        #expect(await fixture.nextTimer() == .seconds(460))
+        // The next period.
+        fixture.poller.limitReached(resetsAt: reset + 18_000_000)
+        #expect(await fixture.nextTimer() == .seconds(220))
+    }
+
+    // A limit that fills up while a poll runs gets its own poll a minute after it.
+    @Test func aFullLimitDuringAPollWaitsForItsEnd() async {
+        let fixture = PollerFixture([spent(100)])
+        await fixture.start()
+        fixture.clock.advance(by: .seconds(61))
+        fixture.poller.hudOpened()
+        fixture.poller.limitReached(resetsAt: nowMs + 3_600_000)
+        await fixture.poller.pollTask?.value
+        #expect(await fixture.nextTimer() == .seconds(121))
+    }
+
+    // The wait after a 429 comes first, and with extra usage off there's nothing to look for.
+    @Test func aFullLimitNeverShortensTheWaitAfterARateLimit() async {
+        let limited = UsageResponse(status: 429, body: nil)
+        let fixture = PollerFixture([spent(100), limited], timeRuns: true)
+        await fixture.start()
+        await fixture.nextPoll(after: .seconds(300))
+        fixture.poller.limitReached(resetsAt: nowMs + 3_600_000)
+        #expect(await fixture.nextTimer() == .seconds(1200))
+        let off = PollerFixture([ok(100)])
+        await off.start()
+        off.poller.limitReached(resetsAt: nowMs + 3_600_000)
+        #expect(await off.nextTimer() == .seconds(300))
     }
 
     @Test func aSecondStartDoesNothing() async {

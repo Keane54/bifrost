@@ -486,6 +486,10 @@ struct TestPortMessageTests {
             ),
             (#"{"op":"slack","action":"connect"}"#, .slack(.connect)),
             (#"{"op":"slack","action":"disconnect"}"#, .slack(.disconnect)),
+            (
+                #"{"op":"review-window","pr":"Owner/Repo#7","tab":"files"}"#,
+                .reviewWindow(pr: "Owner/Repo#7", tab: "files")
+            ),
         ]
         for (line, request) in good {
             #expect(TestPortMessage.request(line) == request, "\(line)")
@@ -499,10 +503,14 @@ struct TestPortMessageTests {
             #"{"op":"frame","x":0,"y":0,"w":10,"h":10}"#, #"{"op":"module-install"}"#,
             #"{"op":"heimdall"}"#, #"{"op":"heimdall","names":["team-chat"]}"#,
             #"{"op":"heimdall","action":"tick"}"#, #"{"op":"slack"}"#,
+            #"{"op":"review-window","tab":"files"}"#,
+            #"{"op":"review-window","pr":"Owner/Repo#7"}"#,
         ]
         let names = (1...21).map { #""c\#($0)""# }.joined(separator: ",")
         let long = String(repeating: "c", count: 81)
         let bad = [
+            #"{"op":"review-window","pr":"Owner/Repo","tab":"files"}"#,
+            #"{"op":"review-window","pr":"Owner/Repo#7","tab":"Files"}"#,
             #"{"op":"settings-section","section":"Modules"}"#,
             #"{"op":"settings-section","section":"heimdall"}"#,
             #"{"op":"settings-section","section":null}"#,
@@ -657,7 +665,7 @@ struct TestPortMessageTests {
             .settingsSection("modules"), .windowSize(width: 1440, height: 900),
             .frame(module, LayoutRect(x: 0, y: 0, w: 10, h: 10)), .moduleInstall("/tmp/x"),
             .heimdall(.allow), .heimdall(.tick(["team-chat"])), .slack(.connect),
-            .slack(.disconnect),
+            .slack(.disconnect), .reviewWindow(pr: "Owner/Repo#7", tab: "overview"),
         ]
         for request in screenshots {
             #expect(request.needsTestHome, "\(request)")
@@ -725,13 +733,13 @@ struct TestPortMessageTests {
             LogEntry(seq: n, at: n, sessionId: "s1", name: .preToolUse, tool: "Tool\(n)")
         }
         entries.append(
-            LogEntry(seq: 7, at: 7, notice: EventLog.notificationRefused))
+            LogEntry(seq: 7, at: 7, notice: "The drafts are ready."))
         #expect(
             TestPortMessage.events(entries) == [
                 "count": 7,
                 "last": [
                     "PreToolUse (Tool3)", "PreToolUse (Tool4)", "PreToolUse (Tool5)",
-                    "PreToolUse (Tool6)", .string(EventLog.notificationRefused),
+                    "PreToolUse (Tool6)", "The drafts are ready.",
                 ],
             ])
     }

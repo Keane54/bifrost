@@ -65,7 +65,7 @@ enum Rows {
             submittedAt: time, commit: head, url: nil)
     }
 
-    // A PR of the To review tab or of the My PRs tab. A direct request names the viewer, and a
+    // A PR of the For review tab or of the My PRs tab. A direct request names the viewer, and a
     // team request names only a team. A PR of the user can have a merge state, a base commit,
     // the checks of its head, and what the Merge button reads: GitHub's merge status and the merge
     // settings of its repository.
@@ -126,13 +126,13 @@ enum Rows {
 }
 
 extension ReviewRow {
-    // The state of a To review row, or nil for a My PRs row.
+    // The state of a For review row, or nil for a My PRs row.
     var toReviewState: ToReviewState? {
         if case .toReview(let state) = state { return state }
         return nil
     }
 
-    // The status and the Claude state of a My PRs row, or nil for a To review row.
+    // The status and the Claude state of a My PRs row, or nil for a For review row.
     var mineState: (status: ReviewStatus, claude: ClaudeState)? {
         if case .mine(let status, let claude) = state { return (status, claude) }
         return nil

@@ -36,16 +36,23 @@ package struct MergeTreeOutput: Sendable, Equatable {
 
 // The start of a conflict round (ConflictMerge.start): the commit of the merge with the conflict
 // markers ("auto"), whose parents are the head and the base, and the paths that have a conflict.
-// Claude resolves the conflicts in the worktree at auto.
+// Claude resolves the conflicts in the worktree at auto. With none left, auto has the files of the
+// finished merge.
 package struct MergeStart: Sendable, Equatable {
     // The most conflicted files of a round. A merge with more never goes to Claude.
     package static let maxFiles = 50
 
     package var auto: CommitID
     package var conflicted: [String]
+    // The files whose conflict git settled itself, as their merge=union attribute says.
+    package var joined: [String]
 
-    package init(auto: CommitID, conflicted: [String]) {
+    package init(auto: CommitID, conflicted: [String], joined: [String] = []) {
         self.auto = auto
         self.conflicted = conflicted
+        self.joined = joined
     }
+
+    // Every file that both sides changed in the same place.
+    package var files: [String] { (conflicted + joined).sorted() }
 }

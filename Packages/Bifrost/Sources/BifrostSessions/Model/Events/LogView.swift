@@ -1,5 +1,5 @@
-// The rules of the Event log panel (docs/behaviour/panels.md, The Event log panel): the filter,
-// the texts of a row, the session labels and the session options.
+// The texts of the Event log panel (docs/behaviour/panels.md, The Event log panel): a row, the
+// labels of the sessions and what the menu of one session or pull request holds.
 //
 // The panel reads only the names of the session rows (names(_:known:)), not the rows. A row
 // changes at each event of its session, and its name changes seldom, so the panel does no work
@@ -7,27 +7,36 @@
 // (EventLog.safe), so a label never shows a hidden character or a token.
 import Foundation
 
-// The texts of one row of the panel. A notice has no session: its text also takes the session
-// column, and its title holds the whole text, because a narrow panel cuts the text.
+// The mark at the start of a row. An entry that's only information has none.
+package enum LogMark: Sendable, Equatable {
+    case none, warning, error
+    // It went wrong and has worked again since.
+    case over
+}
+
+// The texts of one row of the panel. A row with no session gives its text the session column too.
 package struct LogRow: Sendable, Equatable {
+    package var mark: LogMark
     package var session: String?
     package var text: String
-    package var title: String?
+    // How often it happened, as in "7×", or nil for once.
+    package var count: String?
 
-    package init(session: String?, text: String, title: String?) {
+    package init(mark: LogMark = .none, session: String?, text: String, count: String? = nil) {
+        self.mark = mark
         self.session = session
         self.text = text
-        self.title = title
+        self.count = count
     }
 }
 
-// One choice of the Session filter: the row ID and its label.
-package struct SessionOption: Sendable, Equatable {
-    package var id: String
+// One choice of the menu of sessions and pull requests.
+package struct LogOption: Sendable, Equatable {
+    package var about: LogSubject
     package var label: String
 
-    package init(id: String, label: String) {
-        self.id = id
+    package init(_ about: LogSubject, label: String) {
+        self.about = about
         self.label = label
     }
 }
@@ -39,27 +48,40 @@ package enum LogView {
     // letters.
     private static let english = Locale(identifier: "en")
 
-    // The entries of one session, or all entries for nil.
-    package static func filter(_ entries: [LogEntry], session: String?) -> [LogEntry] {
-        guard let session else { return entries }
-        return entries.filter { $0.sessionId == session }
+    // The line as text for the clipboard: the time, the session when there is one, and the text.
+    package static func copied(_ entry: LogEntry, names: [String: String]) -> String {
+        let row = row(entry, names: names)
+        return [TimeText.clockMs(entry.at), row.session, row.text, row.count].compactMap { $0 }
+            .joined(separator: "  ")
     }
 
     // The name of the event, then the tool in brackets. A notice gives its own text.
     package static func text(_ entry: LogEntry) -> String {
         switch entry.kind {
         case .notice(let text): text
+        case .record(let record, _): record.text
         case .event(_, let name, nil): name.rawValue
         case .event(_, let name, let tool?): "\(name.rawValue) (\(tool))"
         }
     }
 
     package static func row(_ entry: LogEntry, names: [String: String]) -> LogRow {
-        let text = text(entry)
-        guard let sessionId = entry.sessionId else {
-            return LogRow(session: nil, text: text, title: text)
-        }
-        return LogRow(session: sessionLabel(sessionId, names: names), text: text, title: nil)
+        var session: String?
+        if case .session(let id)? = entry.about { session = sessionLabel(id, names: names) }
+        let mark: LogMark =
+            switch entry.severity {
+            case .info: .none
+            case .warning: entry.run?.worked == nil ? .warning : .over
+            case .error: entry.run?.worked == nil ? .error : .over
+            }
+        let count = entry.run.flatMap { $0.count > 1 ? "\($0.count)×" : nil }
+        return LogRow(mark: mark, session: session, text: text(entry), count: count)
+    }
+
+    // The time of a row: to the millisecond today, and with its day before that.
+    package static func time(_ ms: Int, now: Int, zone: TimeZone = .current) -> String {
+        TimeText.sameDay(ms, now, zone: zone)
+            ? TimeText.clockMs(ms, zone: zone) : TimeText.dayClock(ms, zone: zone)
     }
 
     // The safe name of each session row by row ID (EventLog.safe). The first row of an ID gives
@@ -86,20 +108,38 @@ package enum LogView {
         return name.isEmpty ? String(EventLog.safe(id).prefix(shortID)) : name
     }
 
-    // Each session of the entries one time, in the order of the labels. Two equal labels keep
-    // the order of their first entry. A notice has no session.
-    package static func sessionOptions(_ entries: [LogEntry], names: [String: String])
-        -> [SessionOption]
-    {
-        var seen: Set<String> = []
-        var options: [SessionOption] = []
-        for case let sessionId? in entries.map(\.sessionId) {
-            guard seen.insert(sessionId).inserted else { continue }
-            let label = sessionLabel(sessionId, names: names)
-            options.append(SessionOption(id: sessionId, label: label))
+    package static func label(_ about: LogSubject, names: [String: String]) -> String {
+        switch about {
+        case .session(let id): sessionLabel(id, names: names)
+        case .pr(let text): EventLog.safe(text)
+        case .module(let id): EventLog.safe(id)
+        }
+    }
+
+    // Everything the entries are about, one time each: the sessions, then the pull requests, then
+    // the modules, each in the order of the labels. Two equal labels keep the order of their first
+    // entry.
+    package static func options(_ entries: [LogEntry], names: [String: String]) -> [LogOption] {
+        var seen: Set<LogSubject> = []
+        var options: [LogOption] = []
+        for case let about? in entries.map(\.about) where seen.insert(about).inserted {
+            options.append(LogOption(about, label: label(about, names: names)))
         }
         return options.sorted {
-            $0.label.compare($1.label, range: nil, locale: english) == .orderedAscending
+            let (one, other) = ($0.about.place, $1.about.place)
+            guard one == other else { return one < other }
+            return $0.label.compare($1.label, range: nil, locale: english) == .orderedAscending
+        }
+    }
+}
+
+extension LogSubject {
+    // Its part of the menu.
+    var place: Int {
+        switch self {
+        case .session: 0
+        case .pr: 1
+        case .module: 2
         }
     }
 }

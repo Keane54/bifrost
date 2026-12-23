@@ -23,7 +23,8 @@ private func dailyEnvironment(_ clock: ManualClock) -> DailyEnvironment {
     return DailyEnvironment(
         health: .none, eventLog: EventLogModel(clock: clock, now: Date.init),
         notifier: RecordingNotifier(), skills: URL(filePath: "/nonexistent-bifrost-test"),
-        clock: clock, now: { saturday }, bouncesDock: false)
+        clock: clock, now: { saturday }, bouncesDock: false,
+        writerFolder: URL(filePath: "/nonexistent-bifrost-test/writer"))
 }
 
 // The skill export of the Daily update follows the settings (docs/behaviour/daily-update.md,
@@ -88,7 +89,8 @@ struct DailyUpdateStartTests {
             environment = DailyEnvironment(
                 health: .none, eventLog: EventLogModel(clock: clock, now: Date.init),
                 notifier: RecordingNotifier(), skills: folder.url, clock: clock,
-                now: { saturday }, bouncesDock: false)
+                now: { saturday }, bouncesDock: false,
+                writerFolder: folder.url.appending(path: "writer"))
         }
 
         // The services found claude. Both claude and gh are fakes that run no program.

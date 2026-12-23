@@ -1,7 +1,7 @@
 import BifrostSessions
 
-// The state of the Bifrost skills for the user, with the texts and the rules of Settings > Skills
-// and of the skills row of the Setup dialog (docs/behaviour/skills.md, "Settings > Skills"). The
+// The state of the Bifrost skills for the user, with the texts and the rules of Skills in Settings
+// and of the skills row of the Setup dialog (docs/behaviour/skills.md, "Skills in Settings"). The
 // rules are pure, so the tests can check each one. A status that Bifrost has not read yet is
 // loading.
 package enum SkillsNotice: Sendable, Equatable {
@@ -43,7 +43,7 @@ package enum SkillsNotice: Sendable, Equatable {
             + #""bifrost" for your user with claude plugin."#,
     ]
     package static let withoutSkills =
-        "You can install the skills later in Settings > Skills. The Hand over button works "
+        "You can install the skills later in Settings > Sessions. The Hand over button works "
         + "without them."
     package static let removeConfirm = ConfirmText(
         title: "Remove skills",

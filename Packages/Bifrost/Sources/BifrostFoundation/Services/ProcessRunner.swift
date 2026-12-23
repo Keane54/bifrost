@@ -53,8 +53,8 @@ package struct Command: Sendable, Equatable {
     package var terminateGrace: Duration?
     // The limit in bytes, for stdout and for stderr: 1 MiB by default.
     package var outputLimit: Int
-    // nil: an empty, closed stdin. claude adds piped stdin to the prompt, so the only claude run
-    // that gets input is a module job, which sends its whole prompt that way.
+    // nil: an empty, closed stdin. claude adds piped stdin to the prompt, so the only claude runs
+    // that get input are module jobs and Explain, which send their whole prompt that way.
     package var input: Data?
     // false: after a cancel the result comes at once. true: after a cancel the result comes when
     // the program ended, so the caller knows that the program no longer runs. Such a command
@@ -75,9 +75,8 @@ package struct Command: Sendable, Equatable {
     package var ownsGroup: Bool
 
     // The stderr of a command that owns its group when the program didn't start in one of its
-    // own. Only a module job asks for its own group, so the text names it, and its Event log line
-    // is exactly this.
-    package static let groupRefusedText = "Couldn't start the module job in its own process group."
+    // own.
+    package static let groupRefusedText = "Couldn't start the program in its own process group."
 
     package init(
         _ executable: String, _ arguments: [String] = [], directory: String? = nil,
@@ -132,6 +131,9 @@ package protocol CommandRunner: Sendable {
     // requirement so the real runner's own form is the one a caller holding any CommandRunner
     // reaches.
     func run(_ command: Command, started: @escaping @Sendable (pid_t) -> Void) async -> ExecResult
+    // The same run, with onStderr hearing each piece of stderr as it comes, as that's where git
+    // says how far it is. The result has all of it too.
+    func run(_ command: Command, onStderr: @escaping @Sendable (Data) -> Void) async -> ExecResult
 }
 
 extension CommandRunner {
@@ -145,6 +147,15 @@ extension CommandRunner {
         -> ExecResult
     {
         await run(command)
+    }
+
+    // It hears everything at the end.
+    package func run(_ command: Command, onStderr: @escaping @Sendable (Data) -> Void) async
+        -> ExecResult
+    {
+        let result = await run(command)
+        onStderr(Data(result.stderr.utf8))
+        return result
     }
 }
 
@@ -200,10 +211,17 @@ package struct ProcessRunner: CommandRunner {
         await execute(command, started: started)
     }
 
-    @concurrent private func execute(
-        _ command: Command, started: (@Sendable (pid_t) -> Void)?
+    @concurrent package func run(
+        _ command: Command, onStderr: @escaping @Sendable (Data) -> Void
     ) async -> ExecResult {
-        let execution = Execution(command, clock: clock, started: started)
+        await execute(command, onStderr: onStderr, started: nil)
+    }
+
+    @concurrent private func execute(
+        _ command: Command, onStderr: (@Sendable (Data) -> Void)? = nil,
+        started: (@Sendable (pid_t) -> Void)?
+    ) async -> ExecResult {
+        let execution = Execution(command, clock: clock, onStderr: onStderr, started: started)
         return await withTaskExecutorPreference(BlockingExecutor.shared) {
             await withTaskCancellationHandler {
                 await execution.run()
@@ -287,6 +305,7 @@ final class Execution: Sendable {
     private let command: Command
     private let clock: any Clock<Duration>
     private let onStdout: (@Sendable (Data) -> Void)?
+    private let onStderr: (@Sendable (Data) -> Void)?
     private let started: (@Sendable (pid_t) -> Void)?
     // Whether the program leads a group of its own once it's spawned. Foundation always starts it
     // in one, so only a test hands in a check that says no, to reach the refusal.
@@ -299,13 +318,15 @@ final class Execution: Sendable {
 
     init(
         _ command: Command, clock: any Clock<Duration>,
-        onStdout: (@Sendable (Data) -> Void)? = nil, started: (@Sendable (pid_t) -> Void)? = nil,
+        onStdout: (@Sendable (Data) -> Void)? = nil,
+        onStderr: (@Sendable (Data) -> Void)? = nil, started: (@Sendable (pid_t) -> Void)? = nil,
         groupCheck: (@Sendable (pid_t) -> Bool)? = nil,
         groupSignal: (@Sendable (Int32) -> Void)? = nil
     ) {
         self.command = command
         self.clock = clock
         self.onStdout = onStdout
+        self.onStderr = onStderr
         self.started = started
         self.groupCheck = groupCheck ?? { Execution.leadsGroup($0) }
         self.groupSignal = groupSignal
@@ -589,11 +610,12 @@ final class Execution: Sendable {
                 if onStdout == nil { s.stdout.append(kept) } else { hooked = Data(kept) }
             case .stderr:
                 s.stderr.append(kept)
+                if onStderr != nil { hooked = Data(kept) }
             }
             return (bytes.count > room, hooked)
         }
         // The read handlers run on one serial queue, so the chunks reach the hook in order.
-        if let hooked, !hooked.isEmpty { onStdout?(hooked) }
+        if let hooked, !hooked.isEmpty { (stream == .stdout ? onStdout : onStderr)?(hooked) }
         if overflow { stop(.overflow) }
     }
 

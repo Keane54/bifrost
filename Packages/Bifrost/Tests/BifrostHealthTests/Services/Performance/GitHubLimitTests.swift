@@ -36,7 +36,7 @@ struct GitHubLimitTests {
     @Test func noGHIsNotInstalled() async {
         let (github, _) = limit(ExecResult(.notStarted))
         #expect(await github.read() == .failure(.noGH))
-        #expect(GitHubLimitError.noGH.message == "GitHub CLI isn't installed")
+        #expect(GitHubLimitError.noGH.message == "Bifrost can't find GitHub CLI")
     }
 
     // Before the app knows the env of gh, the read starts no gh and gives noGH. The next read

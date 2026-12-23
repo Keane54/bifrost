@@ -56,15 +56,18 @@ package enum DraftAnswers {
     // of, the head unless a test says so. own are the IDs of the viewer's reviews on the PR. suites
     // are the check suites of the commit, a finished one of GitHub Actions unless a test says so,
     // and required the checks the base branch asks for, by its branch protection and by its
-    // rulesets.
+    // rulesets. mergeable and testMerge are what GitHub says about its test merge, which has no
+    // checks unless a test says so, and stack is the stack the PR is in.
+    // tip is the newest commit of the base branch.
     package static func fresh(
         _ pr: PRKey, viewer: String = "viewer-a", id: String = "PR_node7", url: String? = nil,
         state: String = "OPEN", author: String = "user-a", head: CommitID,
-        target: String = "main",
+        target: String = "main", tip: String? = nil,
         ci: String? = "SUCCESS", checks: [JSONValue] = [], checked: CommitID? = nil,
         pending: Pending? = nil, opinions: [Opinion] = [], own: [String] = [],
         suites: JSONValue = suites([suite("github-actions", "COMPLETED")]),
-        required: JSONValue = required()
+        required: JSONValue = required(), mergeable: String = "MERGEABLE",
+        testMerge: JSONValue = testMerge(nil), stack: JSONValue = .null
     ) -> Data {
         let contexts: JSONValue = [
             "pageInfo": ["hasNextPage": false], "nodes": .array(checks),
@@ -88,6 +91,8 @@ package enum DraftAnswers {
                 "commit": ["oid": .string($0.commit.hex)],
             ]
         }
+        var base = required.object ?? [:]
+        if let tip { base["target"] = ["oid": .string(tip)] }
         return json([
             "data": [
                 "viewer": ["login": .string(viewer)],
@@ -111,11 +116,20 @@ package enum DraftAnswers {
                                 ]
                             ]
                         ],
-                        "baseRef": required,
+                        "baseRef": .object(base), "mergeable": .string(mergeable),
+                        "potentialMergeCommit": testMerge, "stack": stack,
                     ]
                 ]
             ]
         ])
+    }
+
+    // GitHub's test merge, with its combined result, or nil for one with no checks.
+    package static func testMerge(_ state: String?) -> JSONValue {
+        [
+            "oid": .string(String(repeating: "c", count: 40)),
+            "statusCheckRollup": state.map { ["state": .string($0)] } ?? .null,
+        ]
     }
 
     // A check suite of the app with the slug, or of an app GitHub doesn't name.

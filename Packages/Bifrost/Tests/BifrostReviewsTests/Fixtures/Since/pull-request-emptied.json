@@ -1,0 +1,31 @@
+{
+  "name": "pull-request-emptied",
+  "what": "The author dropped every commit, so the head is a commit of main and the pull request is empty. It wasn't merged.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "main",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 3,
+  "compare": "all changes",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [],
+  "words": "This pull request has no changes now.",
+  "allChanges": [],
+  "commits": {
+    "main": "9634be890f31ec338d984ec0b8b37a50303d7b03",
+    "reviewed": "3a7c5f3e106b557f8e1254fd234df85a3360c79a",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

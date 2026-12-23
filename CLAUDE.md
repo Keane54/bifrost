@@ -8,6 +8,7 @@ AppKit way, never as a copy of the TypeScript code.
   the code does and why, the way you'd explain it to a colleague. No em dash. Lines of 100
   characters or less.
 - In-app text is friendly, plain English.
+- Build it, verify it, ship it, and let everyday use show what's next (see "How a release happens").
 - Run tests through `scripts/run-sandboxed.sh`; the full gate is `scripts/check.sh`.
 - In `modules/`, `pnpm test` is the only full check of the TypeScript workspace. The commands in the
   README's "Build and test" for one test, one file, one package or a change, and `test:changed`,
@@ -39,6 +40,31 @@ AppKit way, never as a copy of the TypeScript code.
   where that can't hide a defect, and work out what each case expects from something other than the
   code under test, such as comparing two revisions; where the code under test reads the same source,
   write the cases by hand.
+
+## How a release happens
+
+Bifrost is a personal productivity app with very few users, a large automated test suite and
+corrections that ship quickly. The engineering is rigorous and the release process is light.
+
+- **Finished means switched on.** A finished feature goes into the app everybody gets. No demo
+  build,
+  single-PR trial, acceptance period, "first" anything, checklist or separate yes for each switch
+  stands before that. That nobody has used it by hand yet doesn't block a release, and neither does
+  a risk that's only a theory.
+- **What it does have to pass:** regression and integration tests, an independent review where it's
+  warranted, realistic runs with fixtures and temporary repositories, and Debug and Release builds.
+  Data loss, sending something twice, the wrong target, writes nobody asked for, leaked credentials
+  and wider permissions get the full care every time. The app's own questions and consents stay.
+- **If it's broken, fix it.** If a real correctness or security problem can't be solved now, say so
+  and recommend something proportionate. What can wait goes in the backlog.
+- **Decide the routine things yourself** and write down the larger ones, with the reason and the
+  alternatives. Ask about real product decisions, risks that stay, anything destructive, and
+  anything that needs the owner's credentials.
+- **Building a feature that writes isn't leave to use it.** Agents never review, approve, push or
+  change anything in somebody's real repositories while they test.
+- **The owner says yes to merging and publishing,** unless they've already said so for that release.
+- The report at the end is short: what's in and on, what was tested, the real risks left, what's put
+  off, and what's still needed to publish.
 
 ## The module system
 

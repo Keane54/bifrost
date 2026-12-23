@@ -67,33 +67,114 @@ private struct Fixture {
 @MainActor
 @Suite("service status monitor")
 struct ServiceStatusMonitorTests {
-    @Test func oneCheckEachMinuteServesAllPanels() async throws {
+    // Wait for the end of the check that runs.
+    private func checked(_ f: Fixture) async { await f.monitor.checkTask?.value }
+
+    @Test func thePanelGetsACheckAtOnceAndThenOneEachMinute() async throws {
         let f = Fixture()
-        // Two panels read the one monitor.
-        let metrics: @MainActor () -> CanvasMetrics = { CanvasMetrics(interfaceScale: 100) }
-        let first = ServiceStatusPanels(
-            monitor: f.monitor, metrics: metrics, clock: f.clock, now: { start })
-        let second = ServiceStatusPanels(
-            monitor: f.monitor, metrics: metrics, clock: f.clock, now: { start })
+        let one = Fixture.requestsOfOneCheck
+        let panels = ServiceStatusPanels(
+            monitor: f.monitor, metrics: { CanvasMetrics(interfaceScale: 100) }, clock: f.clock,
+            now: { start })
         #expect(f.monitor.services.allSatisfy { $0.level == .unknown && $0.checkedAt == nil })
         f.monitor.start()
         f.monitor.start()
-        await f.monitor.checkTask?.value
-        #expect(f.fetcher.requests.count == Fixture.requestsOfOneCheck)
+        // Nobody can see the panel, so nothing is read, whatever the time.
+        #expect(f.monitor.checkTask == nil && f.monitor.timerTask == nil)
+        f.monitor.panelShown(true)
+        f.monitor.panelShown(true)
+        await checked(f)
+        #expect(f.fetcher.requests.count == one)
         #expect(f.monitor.services.map(\.id) == ServiceID.allCases)
         // The components of Claude and GitHub are fine, so they replace the minor indicator.
         #expect(f.monitor.services.map(\.level) == [.none, .none, .minor])
         #expect(f.monitor.services.allSatisfy { $0.checkedAt == start })
-        #expect(first.model.services == second.model.services)
-        #expect(first.model.checkedAt == start)
+        #expect(panels.model.services == f.monitor.services)
+        #expect(panels.model.checkedAt == start)
         // The next check comes 60 s after the end of this check, not before.
         await f.clock.waitForSleepers(exactly: 1)
         f.clock.advance(by: .seconds(59))
-        #expect(f.fetcher.requests.count == Fixture.requestsOfOneCheck)
+        #expect(f.fetcher.requests.count == one)
         f.clock.advance(by: .seconds(1))
         await f.monitor.timerTask?.value
-        await f.monitor.checkTask?.value
-        #expect(f.fetcher.requests.count == 2 * Fixture.requestsOfOneCheck)
+        await checked(f)
+        #expect(f.fetcher.requests.count == 2 * one)
+        f.monitor.stop()
+    }
+
+    // A panel that shows before the start gets its check at the start.
+    @Test func aPanelThatShowsBeforeTheStartIsCheckedAtTheStart() async {
+        let f = Fixture()
+        f.monitor.panelShown(true)
+        #expect(f.monitor.checkTask == nil)
+        f.monitor.start()
+        await checked(f)
+        #expect(f.fetcher.requests.count == Fixture.requestsOfOneCheck)
+        f.monitor.stop()
+    }
+
+    // A panel that nobody can see is read no more and keeps its values. Showing it again within a
+    // minute waits for the rest of that minute, and later it checks at once.
+    @Test func aHiddenPanelReadsNothingAndKeepsItsValues() async {
+        let f = Fixture()
+        let one = Fixture.requestsOfOneCheck
+        f.monitor.start()
+        f.monitor.panelShown(true)
+        await checked(f)
+        let values = f.monitor.services
+        f.monitor.panelShown(false)
+        #expect(f.monitor.timerTask == nil)
+        f.clock.advance(by: .seconds(20))
+        f.monitor.panelShown(true)
+        #expect(f.monitor.checkTask == nil)
+        await f.clock.waitForSleepers(exactly: 1)
+        #expect(f.clock.nextDeadline?.offset == .seconds(60))
+        f.monitor.panelShown(false)
+        f.clock.advance(by: .seconds(3600))
+        #expect(f.fetcher.requests.count == one)
+        #expect(f.monitor.services == values)
+        f.monitor.panelShown(true)
+        #expect(f.monitor.services == values)
+        await checked(f)
+        #expect(f.fetcher.requests.count == 2 * one)
+        f.monitor.stop()
+    }
+
+    // Calls of modules at the same time share one check, and calls within a minute of it start
+    // none. With no panel, no timer follows and the health log hears nothing.
+    @Test func theCallsOfModulesShareOneCheckAMinute() async {
+        let f = Fixture()
+        let one = Fixture.requestsOfOneCheck
+        f.monitor.start()
+        async let first = f.monitor.fresh()
+        async let second = f.monitor.fresh()
+        let both = await [first, second]
+        #expect(both.allSatisfy { $0.map(\.level) == [.none, .none, .minor] })
+        for _ in 1...5 { _ = await f.monitor.fresh() }
+        #expect(f.fetcher.requests.count == one)
+        #expect(f.monitor.timerTask == nil)
+        f.clock.advance(by: .seconds(60))
+        _ = await f.monitor.fresh()
+        #expect(f.fetcher.requests.count == 2 * one)
+        var events = f.events.makeAsyncIterator()
+        f.monitor.stop()
+        #expect(await events.next() == .stopped(.serviceStatus))
+    }
+
+    // A page that doesn't answer makes its service unknown for a module, as the panel says "No
+    // data", also when an earlier check had an answer. Asking again gives no second check.
+    @Test func aFailedCheckGivesAModuleUnknown() async {
+        let f = Fixture()
+        f.monitor.start()
+        #expect(await f.monitor.fresh().map(\.level) == [.none, .none, .minor])
+        f.fetcher.setAnswering(false)
+        f.clock.advance(by: .seconds(60))
+        let failed = await f.monitor.fresh()
+        #expect(failed.allSatisfy { $0.level == .unknown })
+        #expect(failed == f.monitor.services)
+        let requests = f.fetcher.requests.count
+        _ = await f.monitor.fresh()
+        #expect(f.fetcher.requests.count == requests)
         f.monitor.stop()
     }
 
@@ -101,6 +182,7 @@ struct ServiceStatusMonitorTests {
         let f = Fixture()
         var events = f.events.makeAsyncIterator()
         f.fetcher.setAnswering(false)
+        f.monitor.panelShown(true)
         f.monitor.start()
         await f.monitor.checkTask?.value
         #expect(await events.next() == .poll(.serviceStatus, .failed))
@@ -113,12 +195,16 @@ struct ServiceStatusMonitorTests {
         await f.monitor.timerTask?.value
         await f.monitor.checkTask?.value
         #expect(await events.next() == .poll(.serviceStatus, .ok))
+        // Nobody can see the panel any more, so an old failure is no reason in Performance.
+        f.monitor.panelShown(false)
+        #expect(await events.next() == .stopped(.serviceStatus))
         f.monitor.stop()
     }
 
     @Test func aStopEndsTheChecks() async {
         let f = Fixture()
         var events = f.events.makeAsyncIterator()
+        f.monitor.panelShown(true)
         f.monitor.start()
         await f.monitor.checkTask?.value
         #expect(await events.next() == .poll(.serviceStatus, .ok))
@@ -142,6 +228,7 @@ struct ServiceStatusMonitorTests {
         let fetchClock = ManualClock()
         let f = Fixture(fetcher: HangingFetcher(clock: fetchClock))
         var events = f.events.makeAsyncIterator()
+        f.monitor.panelShown(true)
         f.monitor.start()
         await fetchClock.waitForSleepers(3)
         let task = f.monitor.checkTask

@@ -42,16 +42,23 @@ that command or skip the checks before it.
 
 ## The trust run
 
-Reviews needs one other kind of PTY: a terminal in which you trust a review clone (see "Clones and
-trust" in `docs/behaviour/reviews.md`). It runs `claude` with no arguments in the clone, so the
-real workspace trust prompt of Claude Code shows up and you answer it yourself. It goes through the
-same spawner, environment and order rules as an attach, with its own checks:
+There's one other kind of PTY: a terminal in which you trust a folder. Reviews needs it for its
+clones (see "Clones and trust" in `docs/behaviour/reviews.md`), and New session for a folder that
+Claude Code refused (see "A folder Claude Code doesn't trust" in `docs/behaviour/actions.md`). It
+runs `claude` with no prompt in the folder, so the real workspace trust prompt of Claude Code
+shows up and you answer it yourself. Once you've accepted, Claude Code goes on as a whole session
+until Bifrost closes it, so the run gets the same `--settings` as a New session and your own
+statusline never runs in it. It goes through the same spawner, environment and order rules as an
+attach, with its own checks:
 
 - `PTYManager.openTrust` only takes a `CheckedTrustRun`, and only `TrustRuns.check` can make one.
-  The check gives a run only for a real folder strictly below the real path of the folder of the
-  review clones: the folder itself, a sibling, a path with `..`, a link that leads out of it, a
-  file and a missing folder all give nothing. The forbidden rule `trust-run` lets only Reviews
-  and the tests call the check, so nothing else can start `claude` in a folder of its choice.
+  For Reviews, the check gives a run only for a real folder strictly below the real path of the
+  folder of the review clones: the folder itself, a sibling, a path with `..`, a link that leads
+  out of it, a file and a missing folder all give nothing. For a New session,
+  `TrustRuns.check(refused:)` takes a `RefusedFolder`, which only the session commands make, when
+  `claude --bg` has just refused that folder. The forbidden rule `trust-run` lets only Reviews and
+  the tests call the first check, and only `StartTrust.swift` the second, so nothing else can start
+  `claude` in a folder of its choice.
 - The manager keeps at most one trust run, and a new one closes the old one first. It gives back a
   `PTYRun`, which works like an attach (output, writes, resize, close and exit) but has no
   session and no view, so the list of attaches, the attach of a view and the session input never

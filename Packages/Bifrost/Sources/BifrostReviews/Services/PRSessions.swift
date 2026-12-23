@@ -37,7 +37,8 @@
 //   rows. The last activity changes with each change of state, so a change of the rows that the
 //   follow did not see (Observations can join changes) does not lose the end of a turn.
 // - remove stops and deletes the session through the session commands, then the registry forgets
-//   its name.
+//   its name. A session that is the user's own (isYours: they renamed it, or have it open in a
+//   terminal) stays as it is, and only Bifrost's hold on it goes.
 // - The idle stops and the clean-up of a start that failed run in tasks of PRSessions. stop() ends
 //   the follow of the rows and the timer, and waitForEnd() waits for those tasks, so no claude
 //   command of PRSessions outlives Reviews.
@@ -63,6 +64,8 @@ package final class PRSessions {
     package static let maxRounds = 10
 
     private static let logger = Logger(bifrost: "reviews")
+    private static let neverListed = StepReason(
+        "The session started, but Claude Code's list never showed it.")
 
     private let store: ReviewsStore
     private let registry: RegistryService
@@ -119,6 +122,50 @@ package final class PRSessions {
     // The time on the clock of the sessions, for the start of a round.
     package var time: Duration { timeline.now() }
 
+    // The environment that claude starts with, and so the one that the commands of a session get.
+    package var environment: [String: String] { claude.environment }
+
+    // The folders that the user added in Settings for rounds to read (ReviewsConfig.folders).
+    package var addedFolders: [String] = []
+
+    // The check on what a round is about to send, with the variables that its commands didn't get
+    // and the home of the user by each of its paths.
+    func outgoing(home: URL) -> OutgoingCheck {
+        let home = home.plainPath
+        return OutgoingCheck(environment: environment, homes: [home, RealPath.of(home) ?? home])
+    }
+
+    // The places that the earlier rounds of the PR were refused, for the next one.
+    func refusedBefore(_ pr: PRKey) -> [RefusedPlace] {
+        store.state.prs[pr]?.checksNote?.refused ?? []
+    }
+
+    // True when the turn's settings or another flag differ from those of the PR's session, so the
+    // turn starts a new one.
+    func hasOtherFlags(_ turn: MineTurn) -> Bool {
+        ref(turn.pr, .request).map { $0.profile != Self.profile(turn) } ?? false
+    }
+
+    // Empty the list of refused places and keep what the row says.
+    func forgetRefused(_ pr: PRKey) async {
+        guard let note = store.state.prs[pr]?.checksNote, !note.refused.isEmpty else { return }
+        await keepNote(note.tip.map { ChecksNote(tip: $0, refused: []) }, for: pr)
+    }
+
+    // What the user should know about the checks of the turn that ended, or nil for nothing.
+    func keepNote(_ note: ChecksNote?, for pr: PRKey) async {
+        guard store.state.prs[pr]?.checksNote != note else { return }
+        await store.update { state in
+            guard state.prs[pr] != nil else { return }
+            state.prs[pr]?.checksNote = note
+        }
+    }
+
+    // The row of a session by its ID, also of one that stopped.
+    func anyRow(id: String) -> SessionRow? {
+        registry.rows.first { $0.sessionId == id }
+    }
+
     // The text input that a turn gets now. A test reads it.
     package var currentInput: (any PromptInput)? { input() }
 
@@ -128,9 +175,10 @@ package final class PRSessions {
     package func start() {
         guard idleFollow == nil else { return }
         let registry = registry
-        let changes = Observations { registry.rows }
+        // The end of the first look for terminals counts as a change, as checkIdle waits for it.
+        let changes = Observations { (registry.rows, registry.knowsTerminals) }
         idleFollow = Task { [weak self] in
-            for await rows in changes {
+            for await (rows, _) in changes {
                 self?.checkIdle(rows)
                 self?.checkTurns(rows)
             }
@@ -184,8 +232,11 @@ package final class PRSessions {
     package var idleTimerTask: Task<Void, Never>? { idleTimer.task }
 
     // Stop each PR session with no round that is idle with no box for idleStop, one time. Then
-    // plan the check at the earliest next end of the idle time.
+    // plan the check at the earliest next end of the idle time. After a restart of Bifrost a
+    // session counts as idle since its start, so nothing stops before the first look for terminals
+    // is done.
     private func checkIdle(_ rows: [SessionRow]) {
+        guard registry.knowsTerminals else { return }
         let time = now()
         var next: Date?
         for (pr, state) in store.state.prs where state.round == nil && state.questions.isEmpty {
@@ -194,7 +245,7 @@ package final class PRSessions {
                     continue
                 }
                 if row.state == .working { idleStopped.remove(row.sessionId) }
-                guard row.state == .idle, row.alert == .none,
+                guard row.state == .idle, row.alert == .none, !Self.isYours(row, ref),
                     !idleStopped.contains(row.sessionId)
                 else { continue }
                 let end = Date(timeIntervalSince1970: Double(row.lastActivity) / 1000)
@@ -231,8 +282,8 @@ package final class PRSessions {
 
     // Start the session of the round in the folder, after the remove of the earlier session of
     // the PR and kind. args hold the name after --name. The result is the row of the new
-    // session. A trust error gives notTrusted; each other failure gives startFailed, and the log
-    // keeps the text of claude.
+    // session. A trust error gives notTrusted; each other failure gives startFailed with the text
+    // of claude.
     // The start waits for the end of claude also after a stop, so its output is complete. A
     // start that failed, timed out or stopped after claude gave the short ID of a session still
     // made that session, so the session goes (removeLater): no session of a round runs with no
@@ -241,7 +292,7 @@ package final class PRSessions {
         _ pr: PRKey, _ kind: PRSessionKind, args: [String], in folder: URL
     ) async throws(RoundFailure) -> SessionRow {
         guard let at = args.firstIndex(of: "--name"), args.indices.contains(at + 1) else {
-            throw .startFailed
+            throw .startFailed(.unknown)
         }
         let name = args[at + 1]
         await remove(pr, kind)
@@ -269,7 +320,7 @@ package final class PRSessions {
                     """)
             }
             failedStart(started, name: name)
-            throw .startFailed
+            throw .startFailed(StepReason(ClaudeOutput.claudeFailure(result)))
         }
         let row: SessionRow
         do throws(RowWaitError) {
@@ -280,7 +331,7 @@ package final class PRSessions {
         } catch {
             // The session can still run: it goes, so no session of a round runs with no round.
             removeLater(shortID, name: name)
-            throw error == .timeout ? .startFailed : .stopped
+            throw error == .timeout ? .startFailed(Self.neverListed) : .stopped
         }
         registry.markPrSession(row.sessionId)
         registry.markStarted(row.sessionId)
@@ -340,8 +391,10 @@ package final class PRSessions {
     // session, so the turn runs it only when no person can use the session: the session is free
     // (idle with no box), stopped or gone, or the row is not the session of the PR. A session
     // that stays busy never sees a change of its folders. The first rule that holds:
+    // 0. Another session that works in the worktree (isCopyInUse) gives sessionBusy at once.
     // 1. A new session (the old one goes, then prepare): no session, no row of the session, or a
-    //    row that is not the session of the PR in the worktree (isSession).
+    //    row that is not the session of the PR in the worktree (isSession). A renamed session is
+    //    the user's own, so it stays, and the new one starts after the wait of 2.
     // 2. The wait (waitForTurn), busyWait at most from the start of the turn, else sessionBusy.
     //    A working row and a row with a box wait: a person can work in the session or answer
     //    its box. A parked row that a list still shows as active waits too.
@@ -362,14 +415,16 @@ package final class PRSessions {
         _ pr: PRKey, worktree: URL, prepare: () async throws(RoundFailure) -> MineTurn,
         recheck: () async throws(RoundFailure) -> Void = {}
     ) async throws(RoundFailure) -> BegunTurn {
-        guard let ref = ref(pr, .request) else {
-            return try await startFresh(pr, prepare, recheck)
-        }
+        let known = ref(pr, .request)
+        if await isCopyInUse(worktree, besides: known) { throw .sessionBusy }
+        guard let ref = known else { return try await startFresh(pr, prepare, recheck) }
         let id = ref.sessionID.text
         guard let row = registry.rows.first(where: { $0.sessionId == id }) else {
             return try await startFresh(pr, prepare, recheck, because: "no row")
         }
-        guard await isSession(row, of: ref, in: worktree) else {
+        // A renamed session stays, so the new one waits below until nobody works in it.
+        let isRenamed = row.name != ref.name
+        guard await isSession(row, of: ref, in: worktree) || isRenamed else {
             return try await startFresh(pr, prepare, recheck, because: "another session")
         }
         var deadline = timeline.now() + Self.busyWait
@@ -414,7 +469,7 @@ package final class PRSessions {
                     }
                     free = now
                 }
-                guard let turn = prepared?.turn else { throw .startFailed }
+                guard let turn = prepared?.turn else { throw .startFailed(.unknown) }
                 switch try await type(turn, ref: ref, into: free) {
                 case .begun(let begun): return begun
                 case .prompt: last = free
@@ -443,7 +498,7 @@ package final class PRSessions {
                     }
                     prepared = (made.turn, made.profile)
                 }
-                guard let ready = prepared else { throw .startFailed }
+                guard let ready = prepared else { throw .startFailed(.unknown) }
                 if let begun = try await resume(ready.turn, ref: ref, profile: ready.profile) {
                     return begun
                 }
@@ -573,6 +628,68 @@ package final class PRSessions {
         throw .sessionBusy
     }
 
+    // True when another session works in the worktree or shows a box there, such as one that the
+    // user made their own. Two agents would write in the same files.
+    private func isCopyInUse(_ worktree: URL, besides ref: SessionRef?) async -> Bool {
+        await Self.isAny(
+            registry.rows.filter {
+                SessionSignal($0) != .idle && $0.sessionId != ref?.sessionID.text
+            }, in: worktree)
+    }
+
+    // True once the stopped sessions have been read. Before that one can be anywhere.
+    package var knowsStopped: Bool { registry.knowsStopped }
+
+    // True when a session of the user's has its folder in the worktree, running or stopped: the
+    // PR's own when they made it theirs, or any other one that Bifrost didn't start for a PR.
+    // Without the worktree that session couldn't go on. Only sure once knowsStopped is true.
+    package func isUsersPlace(_ pr: PRKey, _ worktree: URL) async -> Bool {
+        let state = store.state.prs[pr]
+        let refs = [state?.reviewSession, state?.requestSession].compactMap { $0 }
+        return await Self.isAny(
+            registry.rows.filter { row in
+                guard let ref = refs.first(where: { $0.sessionID.text == row.sessionId }) else {
+                    return !row.prSession || row.inTerminal
+                }
+                return Self.isYours(row, ref)
+            }, in: worktree)
+    }
+
+    // True when one of the rows has its folder in the worktree.
+    private static func isAny(_ rows: [SessionRow], in worktree: URL) async -> Bool {
+        let folders = rows.map(\.cwd)
+        guard !folders.isEmpty else { return false }
+        let tree = worktree.plainPath
+        return await BlockingExecutor.run {
+            guard let tree = RealPath.of(tree) else { return false }
+            return folders.contains { folder in
+                RealPath.of(folder).map { FolderRule.isInside($0, tree) } ?? false
+            }
+        }
+    }
+
+    // True when the session is the user's own now: they gave it another name, or a terminal has it
+    // open. Bifrost doesn't stop or delete it, and a round that can't go on in it starts another.
+    private static func isYours(_ row: SessionRow, _ ref: SessionRef) -> Bool {
+        row.name != ref.name || row.inTerminal
+    }
+
+    // True when the session of the PR and kind is the user's own.
+    func isYours(_ pr: PRKey, _ kind: PRSessionKind) -> Bool {
+        guard let ref = ref(pr, kind), let row = anyRow(id: ref.sessionID.text) else {
+            return false
+        }
+        return Self.isYours(row, ref)
+    }
+
+    // True while a terminal has the session open.
+    func isInTerminal(id: String) -> Bool { anyRow(id: id)?.inTerminal ?? false }
+
+    // isInTerminal for the session of the PR and kind.
+    func isInTerminal(_ pr: PRKey, _ kind: PRSessionKind) -> Bool {
+        ref(pr, kind).map { isInTerminal(id: $0.sessionID.text) } ?? false
+    }
+
     // True when a person can use the session now: its row runs, and it works or shows a box.
     // Then Bifrost does not reset the worktree of the session.
     package func inUse(id: String) -> Bool {
@@ -586,12 +703,13 @@ package final class PRSessions {
         ref(pr, .request).map { inUse(id: $0.sessionID.text) } ?? false
     }
 
-    // requestInUse after a fresh poll of the active list, for a step that deletes the worktree.
+    // inUse after a fresh poll of the active list, for a step that moves the worktree away.
     // The registry polls only each few seconds, so a turn that a person just started can be
     // missing in its rows. A poll that fails counts as in use.
-    package func requestInUseNow(_ pr: PRKey) async -> Bool {
+    package func inUseNow(_ pr: PRKey, _ kind: PRSessionKind) async -> Bool {
+        guard let ref = ref(pr, kind) else { return false }
         guard case .applied = await registry.checkActive() else { return true }
-        return requestInUse(pr)
+        return inUse(id: ref.sessionID.text)
     }
 
     // True when the row is the session of the ref in the worktree: the same session ID, an owned
@@ -756,7 +874,8 @@ package final class PRSessions {
                 so Bifrost removes it. \(note.message, privacy: .private)
                 """)
             await dropResumed(turn.pr, ref, woken: shortID, old: old)
-            throw .startFailed
+            throw .startFailed(
+                StepReason("The old session came back without its limits. \(note.message)"))
         }
         let resumed: SessionRow
         do throws(RowWaitError) {
@@ -826,9 +945,13 @@ package final class PRSessions {
     // begun: the row of the session when the turn began (BegunTurn.row), or nil after a restart.
     // An idle row with a later busy sample (lastBusyAt) worked in the turn, also when the wait
     // did not see it work. With no begun row, the first row of the wait gives the start.
+    // refusal: why the bytes of a file that check refused break the form. The session then gets
+    // that text one time and the turn goes on, within the same time limit. nil for a round that
+    // went on after a restart, as nothing says whether it had its correction.
     package func waitForTurnEnd<Accepted: Sendable>(
         id: String, startedAt: Duration, resultFile: URL, limit: Duration,
-        begun: SessionRow? = nil, check: @escaping @Sendable (Data) -> Accepted?
+        begun: SessionRow? = nil, check: @escaping @Sendable (Data) -> Accepted?,
+        refusal: (@Sendable (Data) -> ResultRefusal?)? = nil
     ) async throws(RoundFailure) -> TurnEnd<Accepted> {
         let (wakes, wake) = AsyncStream.makeStream(
             of: Void.self, bufferingPolicy: .bufferingNewest(1))
@@ -861,6 +984,7 @@ package final class PRSessions {
         // The count of the started session lists when the rule first ended the turn with no
         // result, in this idle time. Only a list that started later can confirm that end.
         var confirmAfter: Int?
+        var mayCorrect = refusal != nil
         var result = ResultProbe(path: resultFile.path(percentEncoded: false), check: check)
         wake.yield()
         for await _ in wakes {
@@ -903,13 +1027,22 @@ package final class PRSessions {
                 // now must still show the row idle; until it comes, only the time limit can end
                 // the turn.
                 if let after = confirmAfter, registry.appliedListTurn > after {
-                    return .ended(accepted: nil)
+                    guard mayCorrect, let refusal,
+                        await correct(id, resultFile, refusal)
+                    else { return .ended(accepted: nil) }
+                    // A new turn in the same session, so it has to work and go idle again.
+                    mayCorrect = false
+                    (seenWorking, idleSince, confirmAfter) = (false, nil, nil)
+                    wake.yield()
+                    continue
                 }
                 if confirmAfter == nil { confirmAfter = registry.startedLists }
                 timer.start(after: max(startedAt + limit - now, .zero)) { wake.yield() }
             case .ended: return .ended(accepted: accepted)
             case .blocked: return .blocked(accepted: accepted)
-            case .timeout: throw .timeout
+            // A session that's stopped by now ended before the limit did, as after a restart of the
+            // Mac. It has to be asked here, as the round stops the session itself after a timeout.
+            case .timeout: throw row.map(Self.isStopped) == true ? .sessionEnded : .timeout
             case .gone: throw .sessionEnded
             case .wait(let next?): timer.start(after: next - now) { wake.yield() }
             case .wait(nil): timer.stop()
@@ -918,6 +1051,51 @@ package final class PRSessions {
         throw .stopped
     }
 
+    // Type the one correction into the session of a turn that ended with a file that breaks the
+    // form. The result is true when the text went: with no file, a fix whose checks failed
+    // (ResultRefusal.isFinal), a session that a person uses or that needs one, and a text that
+    // didn't go, the turn ends as it is.
+    private func correct(
+        _ id: String, _ file: URL, _ refusal: @Sendable @escaping (Data) -> ResultRefusal?
+    ) async -> Bool {
+        let path = file.plainPath
+        let why = await BlockingExecutor.run { () -> ResultRefusal? in
+            guard
+                case .data(let data) = RepoFolders.readRegular(path, limit: ReviewResult.maxBytes)
+            else { return nil }
+            return refusal(data)
+        }
+        guard let why, !why.isFinal, !Task.isCancelled, let input = input(),
+            let row = registry.rows.first(where: { $0.sessionId == id }), Self.isFree(row),
+            row.pid != nil, row.jobState != .blocked, row.jobState != .failed
+        else { return false }
+        do throws(InputRefusal) {
+            try await input.send(id, PRSessionArgs.correction(why))
+        } catch {
+            Self.logger.notice(
+                """
+                Bifrost couldn't ask a session to correct its result. \
+                \(error.message, privacy: .public)
+                """)
+            return false
+        }
+        Self.logger.notice(
+            "A result broke a rule (\(why.message, privacy: .public)), so Bifrost asked once more.")
+        return true
+    }
+
+    // Why a turn ended with no result: a session that finished without one still has its process,
+    // and Claude Code can say what it waits for or that it failed. One that a crash or a stop
+    // somewhere else ended is parked with none, or has no row.
+    func noResult(_ failure: RoundFailure, of id: String) -> RoundFailure {
+        guard failure == .noResult else { return failure }
+        guard let row = registry.rows.first(where: { $0.sessionId == id }), !Self.isStopped(row)
+        else { return .sessionEnded }
+        if row.jobState == .blocked { return .sessionNeedsYou }
+        if row.jobState == .failed { return .sessionFailed }
+        if case .red(.error, _) = row.alert { return .sessionFailed }
+        return failure
+    }
 
     // MARK: - Stop and remove
 
@@ -928,14 +1106,18 @@ package final class PRSessions {
     }
 
     // Stop the session of the PR and kind when it runs. The session stays, so the user can open
-    // its chat.
-    package func stop(_ pr: PRKey, _ kind: PRSessionKind) async {
+    // its chat. byUser: the user chose Stop session, so it stops in a terminal too.
+    package func stop(_ pr: PRKey, _ kind: PRSessionKind, byUser: Bool = false) async {
         guard let row = row(pr, kind) else { return }
-        await stop(id: row.sessionId)
+        await stop(id: row.sessionId, byUser: byUser)
     }
 
-    // Stop the session with this row ID when it runs and is not parked.
-    func stop(id: String) async {
+    // Stop the session with this row ID when it runs, is not parked, and no terminal has it open.
+    func stop(id: String, byUser: Bool = false) async {
+        if !byUser, isInTerminal(id: id) {
+            Self.logger.notice("A PR session is open in a terminal, so Bifrost doesn't stop it.")
+            return
+        }
         guard registry.rows.contains(where: { $0.sessionId == id && $0.state != .parked }) else {
             return
         }
@@ -947,11 +1129,38 @@ package final class PRSessions {
         }
     }
 
+    // Stop the session of the PR and prove that its process went. False when the stop failed or
+    // took too long: the agent may still write in the copy then. With no row, or a stopped one, a
+    // fresh poll of the active list has to show that no session runs. False too for a session that
+    // a terminal has open, or may have before the first look for terminals: it runs on.
+    package func end(_ pr: PRKey, _ kind: PRSessionKind) async -> Bool {
+        guard ref(pr, kind) != nil else { return true }
+        if row(pr, kind).map(Self.isStopped) ?? true {
+            guard case .applied = await registry.checkActive() else { return false }
+        }
+        guard let row = row(pr, kind), !Self.isStopped(row) else { return true }
+        guard registry.knowsTerminals, !row.inTerminal else { return false }
+        do throws(ActionRefusal) {
+            _ = try await actions.run(.end(row.sessionId))
+        } catch {
+            Self.logger.error(
+                """
+                Bifrost couldn't prove that the PR session of \(pr.text, privacy: .private) \
+                stopped. \(error.message, privacy: .private)
+                """)
+            return false
+        }
+        return true
+    }
+
     // Stop and delete the session of the PR and kind, then the registry forgets its name and
-    // the state forgets the session. A session with no row has nothing to delete.
+    // the state forgets the session. A session with no row has nothing to delete. The user's own
+    // session (isYours) runs on, and becomes a session like any other.
     package func remove(_ pr: PRKey, _ kind: PRSessionKind) async {
         guard let ref = ref(pr, kind) else { return }
-        if registry.rows.contains(where: { $0.sessionId == ref.sessionID.text }) {
+        let row = anyRow(id: ref.sessionID.text)
+        let isKept = row.map { Self.isYours($0, ref) } ?? false
+        if row != nil, !isKept {
             do throws(ActionRefusal) {
                 _ = try await actions.run(.remove(ref.sessionID.text, confirmed: true, seen: nil))
             } catch {
@@ -964,6 +1173,7 @@ package final class PRSessions {
             }
         }
         registry.releasePrSession(ref.name)
+        if isKept { registry.unmarkPrSession(ref.sessionID.text) }
         idleStopped.remove(ref.sessionID.text)
         await forget(pr, kind, ref)
     }

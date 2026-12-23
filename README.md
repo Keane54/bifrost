@@ -50,6 +50,10 @@ resize, snap and stack them, then save the layout by name.
 - Hands a session's work over to a fresh session.
 - Watches your GitHub pull requests. Claude drafts reviews, answers comments on your own PRs and
   resolves merge conflicts, and you decide what goes out.
+- Lets you review a pull request in a window of its own: read what changed, write comments and
+  private notes, apply fixes and submit it all together. Select some code and press E to have it
+  explained.
+- Runs modules, which are extra panels you install, each with only the permissions you give it.
 - Drafts your daily team update.
 - Lets you dictate into a chat: hold Space and talk.
 
@@ -67,8 +71,8 @@ resize, snap and stack them, then save the layout by name.
 2. Open the DMG and drag Bifrost to Applications.
 3. Open Bifrost. A panel offers the optional features, and you can change them later in Settings.
 
-Bifrost updates itself after that, and you can turn automatic checks off in Settings > Updates. If
-you used the Electron version, it updates to this one by itself and keeps your layouts and
+Bifrost updates itself after that, and you can turn automatic checks off under Updates in Settings.
+If you used the Electron version, it updates to this one by itself and keeps your layouts and
 settings.
 
 ## Build and test
@@ -133,6 +137,17 @@ Run only the Debug app. Open `Bifrost.xcodeproj` and build the `Bifrost` scheme,
 `Bifrost Dev.app`. It keeps its data apart from the released app. Never start the Release build:
 CI builds releases, as [`docs/release.md`](docs/release.md) explains.
 
+To try the review window on your real pull requests next to the Bifrost you use, build Bifrost
+Inside, which can read GitHub but not write there, and keeps everything in `~/.bifrost-inside`:
+
+    scripts/inside.sh build
+    scripts/inside.sh open
+    scripts/inside.sh remove
+
+`scripts/inside.sh trial build OWNER/REPO NUMBER` makes a third app, Bifrost Trial, for trying what
+Bifrost sends on the real GitHub. It may only write to that one pull request, as
+[`docs/behaviour/shell.md`](docs/behaviour/shell.md) says under "The trial build".
+
 The session actions run the real `claude` on your real sessions, so try them on sessions named
 `bifrost-test-...` first.
 
@@ -164,7 +179,7 @@ and the sign-in times out.
 | --- | --- |
 | `App/Bifrost/` | The app target. `Resources/` holds the Live details mod and the skills that the app bundles |
 | `Packages/Bifrost/` | The Swift package, with one module for each area of the app |
-| `Config/` | Build settings and the Debug app's Info.plist |
+| `Config/` | Build settings, those of Bifrost Inside and the trial build too, and the Debug app's Info.plist |
 | `scripts/` | The check script, the test sandbox, the smoke test and the fake `claude` and `gh` |
 | `tools/bench/` | The performance bench |
 | `modules/` | The module workspace: `protocol`, the specs that the calls on both sides are generated from, the framework and the scaffold that go to npm, and the host check's test modules. The map in [`CLAUDE.md`](CLAUDE.md) says where each part is and what to run when you change it |

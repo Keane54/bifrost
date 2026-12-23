@@ -1,31 +1,25 @@
-// Settings > Slash commands (docs/behaviour/settings.md, "The slash list"): the list of the slash
+// Slash commands in Settings (docs/behaviour/settings.md, "The slash list"): the list of the slash
 // commands that the Slash commands menu of a session shows, with Move up, Move down and Remove for
 // each command, and the field for a new command. Each change saves through the model
 // (SettingsModel.save), so the save tracker counts it and a refusal shows on its row.
 //
 // The list and the field are two rows of the save tracker. The field holds a draft: Enter and Add
-// save it at once, and Save saves it too. A refused command shows its reason on the row of the
-// field, so a good save of the list, for example Move up, does not clear that reason.
-//
-// During a search the section shows only the commands that match. The text above the list, the
-// empty line and the field show only with the whole section.
+// save it at once, and closing Settings saves it too. A refused command shows its reason on the row
+// of the field, so a good save of the list, for example Move up, does not clear that reason.
 import BifrostLook
 import SwiftUI
 
 package struct SlashSection: View {
     let model: SettingsModel
-    // The match of the section during a search, or nil.
-    let hit: SearchHit?
 
-    package init(model: SettingsModel, hit: SearchHit?) {
+    package init(model: SettingsModel) {
         self.model = model
-        self.hit = hit
     }
 
-    // The row of the list. It shows with each match of the section.
-    nonisolated package static let listRow = SettingsRowID(.slash, .withHit("list"))
-    // The row of the field for a new command. It shows only with the whole section.
-    nonisolated package static let newRow = SettingsRowID(.slash, .wholeSection("new"))
+    // The row of the list.
+    nonisolated package static let listRow = SettingsRowID(.slash, "list")
+    // The row of the field for a new command.
+    nonisolated package static let newRow = SettingsRowID(.slash, "new")
     // The ID of the draft of the field.
     nonisolated package static let draftID = 1
 
@@ -35,21 +29,6 @@ package struct SlashSection: View {
     nonisolated package static let emptyText = "No commands yet."
     nonisolated package static let fieldLabel = "New slash command"
     nonisolated package static let placeholder = "/command"
-
-    // True when the whole section shows: with no search, or when the query matches its title.
-    private var whole: Bool { hit?.whole ?? true }
-
-    // The commands that show, in the order of the list. The search finds a command by its text.
-    package var shown: [String] {
-        let list = model.store.settings.slashCommands
-        guard let hit, !hit.whole else { return list }
-        return list.filter { hit.rows.contains($0) }
-    }
-
-    // True when the line "No commands yet." shows.
-    package var showsEmptyText: Bool {
-        whole && model.store.settings.slashCommands.isEmpty
-    }
 
     // MARK: - The changes
 
@@ -105,27 +84,19 @@ package struct SlashSection: View {
         let style = PanelStyle(model)
         let list = model.store.settings.slashCommands
         VStack(alignment: .leading, spacing: 0) {
-            if whole {
-                Text(Self.intro)
-                    .foregroundStyle(style.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, style.points(12))
-                    .padding(.vertical, style.points(8))
-            }
-            ForEach(shown, id: \.self) { command in
+            Text(Self.intro).pageNote(style)
+            ForEach(list, id: \.self) { command in
                 commandRow(command, list: list, style)
             }
-            if showsEmptyText {
+            if list.isEmpty {
                 Text(Self.emptyText)
-                    .foregroundStyle(style.dim)
-                    .padding(.horizontal, style.points(12))
+                    .noteText(style)
+                    .pageSides(style)
                     .padding(.vertical, style.points(4))
             }
             ErrorLine(model: model, row: Self.listRow)
-            if model.isShown(Self.newRow) {
-                field(full: list.count >= SettingsText.maxSlashCommands, style)
-                ErrorLine(model: model, row: Self.newRow)
-            }
+            field(full: list.count >= SettingsText.maxSlashCommands, style)
+            ErrorLine(model: model, row: Self.newRow)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -141,54 +112,53 @@ package struct SlashSection: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            iconButton("chevron.up", "Move up", disabled: index == list.startIndex, style) {
-                move(command, by: -1)
-            }
-            iconButton("chevron.down", "Move down", disabled: index == list.endIndex - 1, style) {
-                move(command, by: 1)
-            }
-            iconButton("xmark", "Remove", disabled: false, style) { remove(command) }
+            moveButton("chevron.up", "Move up", style) { move(command, by: -1) }
+                .disabled(index == list.startIndex)
+            moveButton("chevron.down", "Move down", style) { move(command, by: 1) }
+                .disabled(index == list.endIndex - 1)
+            SettingsIconButton(style: style, icon: .x, label: "Remove") { remove(command) }
         }
-        .padding(.horizontal, style.points(12))
-        .frame(minHeight: style.points(28))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(style.edge).frame(height: style.points(1)).accessibilityHidden(true)
-        }
+        .pageSides(style)
+        .frame(minHeight: style.points(SettingsLook.keyRow))
+        .rowShape(style)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(command)
         .preference(key: SettingRowLabels.self, value: [command])
+        .arrival(.slash, item: command)
     }
 
-    private func iconButton(
-        _ symbol: String, _ label: String, disabled: Bool, _ style: PanelStyle,
-        action: @escaping () -> Void
+    // There's no arrow up among the icons of Bifrost, so both are the system's.
+    private func moveButton(
+        _ symbol: String, _ label: String, _ style: PanelStyle, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: style.points(10), weight: .semibold))
-                .frame(width: style.points(20), height: style.points(20))
+                .frame(width: style.points(24), height: style.points(24))
         }
-        .buttonStyle(IconButtonStyle(style: style))
-        .disabled(disabled)
+        .buttonStyle(
+            IconButtonStyle(
+                style: style, colour: SettingsLook.second, hoverColour: SettingsLook.title,
+                hoverFill: Look.hover.color)
+        )
         .accessibilityLabel(label)
-        .help(label)
+        .background(TipAnchor(text: label, side: .top))
     }
 
-    // The field for a new command, with Add. Enter adds too. While Save runs the field and Add
-    // are off. Add is off when the list is full.
+    // The field for a new command, with Add. Enter adds too. While the close waits, the field and
+    // Add are off. Add is off when the list is full.
     private func field(full: Bool, _ style: PanelStyle) -> some View {
         HStack(spacing: style.points(8)) {
             SettingsTextField(
-                text: { model.draftText(Self.draftID) }, label: Self.fieldLabel,
-                placeholder: Self.placeholder, enabled: !model.isSaving, font: style.nsFont,
-                onChange: { edit($0) }, onEnter: { add() }
-            )
-            .fieldLook(style, width: nil)
+                style: style, width: 280, text: { model.draftText(Self.draftID) },
+                label: Self.fieldLabel, placeholder: Self.placeholder,
+                isWrong: model.error(of: Self.newRow) != nil, enabled: !model.isSaving,
+                onChange: { edit($0) }, onEnter: { add() })
             Button("Add") { add() }
-                .buttonStyle(DialogButtonStyle(style: style))
+                .buttonStyle(SettingsLook.button(style))
                 .disabled(model.isSaving || full)
         }
-        .padding(.horizontal, style.points(12))
+        .pageSides(style)
         .padding(.vertical, style.points(8))
     }
 }

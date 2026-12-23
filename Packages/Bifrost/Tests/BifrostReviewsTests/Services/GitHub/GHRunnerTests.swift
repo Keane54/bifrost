@@ -70,8 +70,8 @@ struct GHRunnerTests {
     @Test func theLoginTextsAskForTheWorkflowScope() {
         #expect(
             GitHubError.notInstalled.message
-                == "GitHub CLI (gh) isn't installed. Install it with Homebrew (brew install gh), "
-                + "log in with gh auth login -s workflow, then click Refresh.")
+                == "Bifrost can't find GitHub CLI (gh). Install it with Homebrew (brew install "
+                + "gh), log in with gh auth login -s workflow, then click Refresh.")
         #expect(
             GitHubError.notLoggedIn.message
                 == "GitHub CLI (gh) isn't logged in. Run gh auth login -s workflow in a terminal, "

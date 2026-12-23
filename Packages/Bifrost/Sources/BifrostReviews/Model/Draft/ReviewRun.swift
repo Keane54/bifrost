@@ -19,12 +19,15 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
         case included
         // It went with a review.
         case submitted
+        // You made a comment of it in your draft, and it only goes as that. It stays this once the
+        // comment is sent, and only deleting the comment opens it again.
+        case drafted
         // A state of a later Bifrost. It's never sent.
         case other(String)
 
         private static let names: [(State, String)] = [
             (.open, "open"), (.dismissed, "dismissed"), (.included, "included"),
-            (.submitted, "submitted"),
+            (.submitted, "submitted"), (.drafted, "drafted"),
         ]
 
         init(_ name: String) {
@@ -53,6 +56,15 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
         self.finding = finding
         self.lines = lines
         state = finding.kind == .nit ? .open : .included
+    }
+
+    // Its text went, or it's in your draft, so nothing here is left to send.
+    var isTaken: Bool { state == .submitted || state == .drafted }
+
+    // What goes into your draft's summary of one about the whole pull request. nil with no text.
+    package var summaryText: String? {
+        let text = Attribution.strip(current.body).trimmed()
+        return text.isEmpty ? nil : text
     }
 
     // The finding with your text, which is what a review sends.
@@ -135,7 +147,8 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
 
     // True when nobody would miss the run once its PR has gone. Until a review of it went, anything
     // you did to it counts: a text, a tick, a dismissal. After that only a text does. A part that
-    // only a later Bifrost can read always counts.
+    // only a later Bifrost can read always counts. A finding you added to your draft doesn't,
+    // as the draft has it.
     package var isSpent: Bool {
         var untouched = self
         untouched.unknown = UnknownFields()
@@ -145,21 +158,19 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
             untouched.findings[index] = SavedFinding(
                 id: finding.id, finding.finding, lines: finding.lines)
             if case .other = finding.state { return false }
-            if sent {
+            if sent || finding.state == .drafted {
                 untouched.findings[index].state = finding.state
-                if finding.state == .submitted {
-                    untouched.findings[index].edited = finding.edited
-                }
+                if finding.isTaken { untouched.findings[index].edited = finding.edited }
             }
         }
         return self == untouched && typedTexts.isEmpty
     }
 
-    // The texts you typed that no review has taken: your summary, then each finding you changed,
-    // with its place above it.
+    // The texts you typed that neither a review nor your draft has taken: your summary, then each
+    // finding you changed, with its place above it.
     package var typedTexts: [String] {
         var texts = [editedSummary].compactMap { $0 }
-        for finding in findings where finding.state != .submitted {
+        for finding in findings where !finding.isTaken {
             guard let edited = finding.edited else { continue }
             texts.append("\(finding.finding.placeText)\n\(edited)")
         }
@@ -175,7 +186,7 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
     // Drop the texts you typed.
     package mutating func deleteTyped() {
         editedSummary = nil
-        for index in findings.indices where findings[index].state != .submitted {
+        for index in findings.indices where !findings[index].isTaken {
             findings[index].edited = nil
         }
     }

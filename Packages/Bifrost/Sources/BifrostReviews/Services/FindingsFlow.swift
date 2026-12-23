@@ -27,6 +27,7 @@
 //   and the row shows You approved or You commented until a poll shows the review
 //   (ReviewWrites.reviewedHere).
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 import Observation
 
@@ -56,15 +57,14 @@ package final class FindingsFlow {
     @ObservationIgnored private let writes: ReviewWrites
     @ObservationIgnored private let viewer: @MainActor () -> String?
     @ObservationIgnored private let ended: @MainActor () -> Void
-    @ObservationIgnored private let eventLine: @MainActor (String) -> Void
+    @ObservationIgnored private let log: LogWriter
 
     // approver approves with the post. writes keeps the progress of a send on its row. viewer
-    // gives the login of the last good poll. ended asks for a poll. eventLine adds a line to the
-    // Event log.
+    // gives the login of the last good poll. ended asks for a poll. log is the Event log.
     package init(
         store: ReviewsStore, github: GitHubClient, approver: ApproveFlow, writes: ReviewWrites,
         viewer: @escaping @MainActor () -> String?, ended: @escaping @MainActor () -> Void = {},
-        eventLine: @escaping @MainActor (String) -> Void = { _ in }
+        log: LogWriter = .none
     ) {
         self.store = store
         self.github = github
@@ -72,7 +72,7 @@ package final class FindingsFlow {
         self.writes = writes
         self.viewer = viewer
         self.ended = ended
-        self.eventLine = eventLine
+        self.log = log
     }
 
     // True while the row still offers the mark that the open showed. False before a good open,
@@ -108,7 +108,7 @@ package final class FindingsFlow {
                     switch run.findings[index].state {
                     case .open where on: run.findings[index].state = .included
                     case .included where !on: run.findings[index].state = .open
-                    case .open, .included, .dismissed, .submitted, .other: break
+                    case .open, .included, .dismissed, .submitted, .drafted, .other: break
                     }
                 }
             }
@@ -129,7 +129,7 @@ package final class FindingsFlow {
             case .open, .included, .dismissed:
                 let original = run.findings[index].finding.body
                 run.findings[index].edited = text == original ? nil : text
-            case .submitted, .other: break
+            case .submitted, .drafted, .other: break
             }
         }
     }
@@ -141,7 +141,7 @@ package final class FindingsFlow {
             switch run.findings[index].state {
             case .open, .included, .dismissed:
                 run.findings[index].state = dismissed ? .dismissed : .open
-            case .submitted, .other: break
+            case .submitted, .drafted, .other: break
             }
         }
     }
@@ -222,7 +222,7 @@ package final class FindingsFlow {
 
     // The one review write of Comment or Request changes, with the progress on the row
     // (ReviewWrites.send): the fresh read, the checks, the guard, the record and the write. The
-    // record stays when the write may have gone, and takes the To review PR of the send along for
+    // record stays when the write may have gone, and takes the For review PR of the send along for
     // its mark.
     private func sendReview(
         _ pr: PRKey, _ event: DraftEvent, mark: RecommendationMark, run: ReviewRun,
@@ -251,6 +251,9 @@ package final class FindingsFlow {
                     fresh, pr: pr, mark: mark, run: run, event: event, click: click)
             else { throw .guardRefused }
             let review = FindingsPlan.review(run, event)
+            // You can have added a finding of it to your draft during the read, and it would go
+            // twice.
+            guard store.files[pr].stillMakes(review, of: mark) else { throw .changed }
             guard await writes.willSend(review, of: run, pr, fresh, on: run.commit) else {
                 throw .notSaved
             }
@@ -266,6 +269,7 @@ package final class FindingsFlow {
             // An answer with no review asks for the poll in act.
             guard let id = FindingsPlan.reviewID(answer, of: write) else { throw .unknown }
             writes.answered(pr, id: id)
+            log.worked(.on(pr, Self.posting))
             ended()
             // The review is on the reviewed commit, which is the head of the PR
             // (FindingsPlan.refusal).
@@ -321,9 +325,11 @@ package final class FindingsFlow {
     // The PR as GitHub gives it now.
     private func readFresh(_ pr: PRKey, viewer: String) async throws(FindingsRefusal) -> FreshPR {
         do throws(GitHubError) {
-            return try await DraftQueries.fresh(pr, viewer: viewer, on: github)
+            let fresh = try await DraftQueries.fresh(pr, viewer: viewer, on: github)
+            log.worked(.reading(pr))
+            return fresh
         } catch {
-            event("Reviews: GitHub couldn't load \(pr.text). It said: \(error.message)")
+            log.record(.notRead(pr, error))
             throw .readFailed(error)
         }
     }
@@ -334,19 +340,14 @@ package final class FindingsFlow {
         let refusal = FindingsPlan.failure(error)
         switch (refusal, error) {
         case (.unknown, _):
-            event(
-                "Reviews: Bifrost can't tell whether GitHub saved the review of \(pr.text): "
-                    + error.message)
-        case (.refusedByGitHub, .refused(let line)):
-            event("Reviews: GitHub rejected the review of \(pr.text): \(line)")
+            log.record(.notSent(.on(pr, Self.posting), "the review", pr, error))
+        case (.refusedByGitHub, .refused):
+            log.record(.notSent(.on(pr, Self.posting), "the review", pr, error))
         default:
             break
         }
         return refusal
     }
 
-    // A line for the Event log, with each secret hidden.
-    private func event(_ text: String) {
-        eventLine(TokenMask.mask(text, token: nil))
-    }
+    private static let posting = "Posting the review"
 }

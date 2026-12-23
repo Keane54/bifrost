@@ -47,6 +47,8 @@ package struct TableInput: Equatable, Sendable {
     package var starting: [StartingSession]
     // True when the session list has rows. The empty text tells whether the filters hide them.
     package var listHasRows: Bool
+    // True until the session list has loaded.
+    package var listStarts: Bool
     package var selected: String?
     package var openChats: Set<SessionID>
     package var rowFlash: Bool
@@ -67,6 +69,7 @@ package struct TableInput: Equatable, Sendable {
         rows = OverviewRows.view(all, tab: tab)
         starting = model.startingRows
         listHasRows = !all.isEmpty
+        listStarts = model.sessions.status == .starting
         selected = model.selection.selectedId
         openChats = model.openChats
         rowFlash = model.rowFlash
@@ -88,7 +91,9 @@ package struct TableInput: Equatable, Sendable {
 package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     SessionRowsPointer
 {
-    // The texts of an empty table: no session at all, or no row that the filters of the tab show.
+    // The texts of an empty table: the list hasn't loaded yet, no session at all, or no row that
+    // the filters of the tab show.
+    package static let looking = "Looking for your sessions…"
     package static let noSessions = "No sessions."
     package static let noMatch = "No sessions match the filters of this tab."
     private static let rowViewID = NSUserInterfaceItemIdentifier("overview-row")
@@ -231,7 +236,8 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
             table.scrollRowToVisible(index)
         }
         emptyText.isHidden = !new.rows.isEmpty || !new.starting.isEmpty
-        emptyText.stringValue = new.listHasRows ? Self.noMatch : Self.noSessions
+        emptyText.stringValue =
+            new.listHasRows ? Self.noMatch : new.listStarts ? Self.looking : Self.noSessions
         needsLayout = true
         scheduleAge()
     }

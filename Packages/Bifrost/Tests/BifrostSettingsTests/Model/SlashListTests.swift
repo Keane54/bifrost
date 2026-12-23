@@ -1,4 +1,4 @@
-// The edits of the list of slash commands in Settings > Slash commands
+// The edits of the list of slash commands in Settings
 // (docs/behaviour/settings.md, "The slash list").
 import Testing
 

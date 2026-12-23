@@ -45,6 +45,27 @@ private struct TrustHome {
 @MainActor
 @Suite("the trust check of Reviews", .testTimeLimit)
 struct TrustCheckTests {
+    // The entries that trust a folder: none with no file, its own and those above it, and no
+    // answer for a file that can't be read.
+    @Test func theEntriesOfAFolderTellANewTrustFromAnOldOne() async throws {
+        let t = try TrustHome()
+        defer { t.folder.remove() }
+        func entries() async -> Set<String>? {
+            await TrustCheck.entries(for: t.clone, home: t.home)
+        }
+        #expect(await entries() == [])
+        let parent = (t.clonePath as NSString).deletingLastPathComponent
+        try t.write(TrustHome.entry(parent))
+        #expect(await entries() == [parent])
+        try t.write(
+            "{\"projects\": {\"\(parent)\": {\"hasTrustDialogAccepted\": true}, "
+                + "\"\(t.clonePath)\": {\"hasTrustDialogAccepted\": true}, "
+                + "\"/other\": {\"hasTrustDialogAccepted\": true}}}")
+        #expect(await entries() == [parent, t.clonePath])
+        try t.write("not JSON")
+        #expect(await entries() == nil)
+    }
+
     // A folder is trusted when its entry, or the entry of a folder above it, has the value true
     // at hasTrustDialogAccepted. Another value, another folder and a missing file give false.
     @Test func aTrustedFolderIsTrusted() async throws {

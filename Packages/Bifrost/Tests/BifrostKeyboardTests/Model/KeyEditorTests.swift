@@ -1,5 +1,5 @@
-// The key editor of Settings > Keys (docs/behaviour/keys.md, "Changing a key"): the rows of the
-// key list, the check of a recorded key, the key edit and Reset all keys.
+// The key editor of Settings > Keyboard (docs/behaviour/keys.md, "Changing a key"): the check of a
+// recorded key, the key edit and Reset all keys.
 import BifrostTestSupport
 import Testing
 
@@ -48,43 +48,6 @@ private func editRefusal(_ patch: JSONValue, old: JSONValue? = nil) -> KeyEditRe
 
 @Suite("the key editor")
 struct KeyEditorTests {
-    @Test func theGroupsAreInOrderWithTheDictationGroupLast() {
-        let groups = KeyEditor.groups(KeyChanges())
-        #expect(groups.map(\.group) == [.always, .single, .hold, .dictation])
-        #expect(groups.map(\.rows.count) == [49, 24, 10, 1])
-        #expect(groups.map(\.title) == SlotGroup.allCases.map(\.title))
-        let first = groups[0].rows[0]
-        #expect(first.slot == keySlot("new-session:mod"))
-        #expect(first.label == "New session")
-        #expect(first.binding == .chord(chord("Mod+N")))
-        #expect(!first.changed)
-        // The rows keep the slot order.
-        #expect(groups.flatMap(\.rows).map(\.slot) == KeySlot.all)
-        let dictation = groups[3]
-        #expect(dictation.title == "Hold to dictate in a chat window")
-        #expect(dictation.rows.map(\.label) == ["Dictation key"])
-        #expect(dictation.rows.map(\.binding) == [.chord(chord("Space"))])
-    }
-
-    // A changed slot is marked, and Off shows as no key. Only the changed slot is marked.
-    @Test func aChangedRowIsMarkedAndOffIsNoKey() {
-        let rows = KeyEditor.groups(keyChanges(["copy-id:key": nil])).flatMap(\.rows)
-        let row = rows.first { $0.slot == keySlot("copy-id:key") }
-        #expect(row?.binding == .off)
-        #expect(row?.changed == true)
-        #expect(rows.filter(\.changed).count == 1)
-        let off = KeyEditor.groups(keyChanges(["dictation:hold": nil]))
-        #expect(off.last?.rows.first?.binding == .off)
-    }
-
-    @Test func aRowShowsTheChangedKey() {
-        let rows = KeyEditor.groups(keyChanges(["open:mod": "Mod+K"])).flatMap(\.rows)
-        let open = rows.first { $0.slot == keySlot("open:mod") }
-        #expect(open?.binding == .chord(chord("Mod+K")))
-        #expect(open?.changed == true)
-        #expect(rows.first { $0.slot == keySlot("take-control:mod") }?.label == "Take control")
-    }
-
     // The key list shows a key as the macOS menus do: the modifier symbols in the order Control,
     // Option, Shift, Cmd, then the key, each part apart. The search finds a key by this form.
     @Test(

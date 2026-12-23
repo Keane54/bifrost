@@ -109,7 +109,7 @@ private struct Bed {
         let (lines, updates) = (lines, updates)
         reader = SlackReader(
             tokens: tokens, web: web, clock: clock, now: { now }, log: { lines.record($0) },
-            threadsKept: threadsKept, usersKept: usersKept)
+            records: .reasons(lines), threadsKept: threadsKept, usersKept: usersKept)
         await reader.setOnUpdate { updates.record($0) }
     }
 
@@ -459,7 +459,9 @@ struct SlackReaderTests {
         bed.clock.advance(by: .seconds(1))
         #expect(numbers(page(await bed.history())) == [3, 2, 1])
         #expect(bed.times() == [0, 60, 120, 180])
-        #expect(bed.lines.values == ["Slack: conversations.history failed (internal_error)."])
+        await eventually("the record") {
+            bed.lines.values == ["Slack's answer was internal_error."]
+        }
     }
 
     // I1 for threads: a thread asked for behind another thread's replies call is answered
@@ -492,7 +494,9 @@ struct SlackReaderTests {
         bed.clock.advance(by: .seconds(1))
         #expect(numbers(page(await thread(1))) == [1, 3])
         #expect(bed.times(.conversationsReplies) == [0, 60, 120])
-        #expect(bed.lines.values == ["Slack: conversations.replies failed (internal_error)."])
+        await eventually("the record") {
+            bed.lines.values == ["Slack's answer was internal_error."]
+        }
     }
 
     // I1: a module that asks every second, and again on every update, can't make a failing
@@ -549,7 +553,9 @@ struct SlackReaderTests {
         #expect(bed.tokens.failed == Array(SlackFixtures.access.prefix(2)))
         #expect(
             bed.calls().map { $0.token ?? "" } == [0, 1, 1, 2].map { SlackFixtures.access[$0] })
-        #expect(bed.lines.values == ["Slack: conversations.history failed (invalid_auth)."])
+        await eventually("the record") {
+            bed.lines.values == ["Slack's answer was invalid_auth."]
+        }
     }
 
     // MARK: Caps and drops
@@ -1167,8 +1173,9 @@ struct SlackReaderTests {
         #expect(numbers(answer) == [100, 99, 98, 97, 96, 5, 4, 3, 2, 1])
         #expect(answer?.pending == false)
         #expect(bed.calls().count == 3)
-        #expect(
-            bed.lines.values == ["Slack: conversations.history failed (invalid_cursor)."])
+        await eventually("the record") {
+            bed.lines.values == ["Slack's answer was invalid_cursor."]
+        }
     }
 
     // What Slack says of a channel it doesn't call public, and the line that goes with it.

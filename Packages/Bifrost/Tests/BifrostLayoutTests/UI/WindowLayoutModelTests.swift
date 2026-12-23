@@ -53,12 +53,12 @@ struct WindowLayoutModelTests {
         model.applyStartLayout(nil)
         #expect(model.layout.frames.count == 2)
         let other = WindowLayoutModel(layout: WindowLayout(bounds: LayoutSize(w: 1200, h: 800)))
-        _ = open(other, "settings", rect(100, 120, 400, 300))
+        _ = open(other, "reviews", rect(100, 120, 400, 300))
         let saved = other.layout.snapshot
         let (loaded, _) = make()
         loaded.applyStartLayout(saved)
         #expect(loaded.layout.snapshot == saved)
-        #expect(loaded.layout.frames.map(\.panels) == [[panel("settings")]])
+        #expect(loaded.layout.frames.map(\.panels) == [[panel("reviews")]])
     }
 
     // The chat of a row opens only for a session ID of the UUID form (row W1). The panel holds
@@ -123,6 +123,18 @@ struct WindowLayoutModelTests {
         #expect(model.layout.frames.map(\.panels) == [[panel("watchlist")]])
         #expect(changes.list == [.layout])
         #expect(router.seen == [.open(panel("watchlist"))])
+    }
+
+    // Settings with its own window takes its open before Fixed can.
+    @Test func whatIsInterceptedReachesNeitherTheRouterNorTheLayout() {
+        let (model, changes) = make()
+        let router = FakeLayoutRouter(takes: false)
+        model.router = router
+        model.intercept = { $0 == .open(panel("settings")) }
+        model.apply(.open(panel("settings")))
+        #expect(model.layout.frames.isEmpty && router.seen.isEmpty && changes.list.isEmpty)
+        model.apply(.open(panel("watchlist")))
+        #expect(model.layout.frames.map(\.panels) == [[panel("watchlist")]])
     }
 
     // Row W7: a drag ends at once when its frame closes, goes to the side bar or becomes locked.

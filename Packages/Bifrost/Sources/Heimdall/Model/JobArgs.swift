@@ -3,23 +3,15 @@ import BifrostModuleHostCore
 import BifrostSessions
 import Foundation
 
-// What a module job hands the CLI and how its answer comes back. The arguments are pinned: print
-// mode in safe mode with no saved session, no slash commands, no tools, no MCP servers, no
-// settings files, no CLAUDE.md, no git details, no hooks, memory or skill shell commands, every
-// file read denied, and a permission mode that turns down anything it would have asked about.
-// There's no prompt argument and no input file, as the whole text goes on stdin.
+// What a module job hands the CLI and how its answer comes back. It's a sealed run
+// (BifrostSessions, SealedRun), with no tools, servers, settings or files, and the whole text goes
+// on stdin.
 package enum JobArgs {
     package static let header = "This is a Bifrost module job."
     package static let jsonRule = "Answer with only one JSON value and no other text."
 
-    // The CLI reads any file an @path in the prompt names and attaches it, tools or not, so a
-    // module could have the model hand back the user's tokens in a form the filter can't see.
-    // The first variable turns those mentions off, and the Read deny rule in the settings backs
-    // it up. The CLI also runs git in its folder and adds the status, recent commits, branch and
-    // git user name to the job, so the second variable and includeGitInstructions keep that out.
-    package static let environment = [
-        "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
-    ]
+    // The Event log's line for a CLI that didn't start in a process group of its own.
+    package static let groupRefused = "Couldn't start the module job in its own process group."
 
     // The Event log's line for a CLI that's too old to turn mentions off, or whose version
     // couldn't be read (nil).
@@ -30,26 +22,11 @@ package enum JobArgs {
                 + "\(minimum) or later."
         }
         return "Module jobs need Claude Code \(minimum) or later, and this Mac has \(found). "
-            + "Please update Claude Code."
+            + "Update Claude Code."
     }
 
-    private static let settings =
-        #"{"autoMemoryEnabled":false,"disableAllHooks":true,"disableSkillShellExecution":true,"#
-        + #""includeGitInstructions":false,"permissions":{"deny":["Read(//**)"]}}"#
-
-    // Each "" is an empty argument, so --tools gets no tools and --setting-sources no sources.
-    // The model flag only comes for a model someone picked, so the standard choice runs the
-    // CLI's own default. Managed (policy) hooks still run under --safe-mode, by design, as
-    // they're an administrator's.
     package static func arguments(model: ModelChoice) -> [String] {
-        var args = [
-            "-p", "--safe-mode", "--no-session-persistence", "--disable-slash-commands",
-            "--output-format", "json", "--tools", "", "--strict-mcp-config", "--mcp-config",
-            #"{"mcpServers":{}}"#, "--setting-sources", "", "--settings", settings,
-            "--permission-mode", "dontAsk",
-        ]
-        if model != .standard { args += ["--model", model.rawValue] }
-        return args
+        SealedRun.arguments(.result, model: model)
     }
 
     // The header, the prompt, the input in its own block when there is one and the JSON rule for

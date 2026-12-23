@@ -14,7 +14,8 @@ import Testing
 private let s1 = "f3a9c2d1-4b5e-4c6d-8e7f-0a1b2c3d4e5f"
 private let s2 = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
 
-private let settings = #"{"statusLine":{"type":"command","command":"true"}}"#
+private let settings =
+    #"{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}"#
 
 // The terminal process of the external session, and the process of the resumed session.
 private let terminalPid: pid_t = 4242

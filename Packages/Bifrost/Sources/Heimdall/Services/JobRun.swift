@@ -15,15 +15,17 @@ package struct JobRun: Sendable {
     private let root: URL
     private let limits: CallLimits
     private let log: @Sendable (String) -> Void
+    private let records: LogWriter
 
     package init(
-        claude: ClaudeRunner, root: URL, limits: CallLimits,
+        claude: ClaudeRunner, root: URL, limits: CallLimits, records: LogWriter = .none,
         log: @escaping @Sendable (String) -> Void
     ) {
         self.claude = claude
         self.root = root
         self.limits = limits
         self.log = log
+        self.records = records
     }
 
     // A cancel ends the run with SIGKILL to the CLI's whole process group, and the answer waits
@@ -38,18 +40,21 @@ package struct JobRun: Sendable {
         do throws(FileError) {
             try await empty(folder)
         } catch {
-            fail(error.message, secrets: secrets)
+            await fail(error.message, of: module, .bifrost, secrets: secrets)
             return .failure(.jobFailed)
         }
         // The module's text is somebody else's, and an older CLI ignores the switch that keeps an
         // @path in it from being read, so the job doesn't start on one, or on one whose version
-        // can't be read. The text says it all, so it's the whole line.
+        // can't be read.
         let version = await ClaudeVersion.check(
             claude, minimum: ClaudeVersionCheck.mentionsMinimum,
             directory: folder.path(percentEncoded: false))
         guard !Task.isCancelled else { return .failure(.jobCancelled) }
         guard version.ok else {
-            log(JobArgs.tooOld(version.version))
+            await records.record(
+                LogRecord(
+                    .job(of: module), fault: .outside, "A module job didn't start.",
+                    why: JobArgs.tooOld(version.version)))
             return .failure(.jobFailed)
         }
         // An administrator's managed hooks and plugins still run under safe mode and can start
@@ -63,7 +68,7 @@ package struct JobRun: Sendable {
             timeout: limits.jobRun, killSignal: .kill, waitsForEnd: true,
             outputLimit: limits.jobOutputBytes,
             input: Data(JobArgs.text(request, secrets: secrets).utf8), priority: .utility,
-            extraEnvironment: JobArgs.environment, ownsGroup: true, started: started)
+            extraEnvironment: SealedRun.environment, ownsGroup: true, started: started)
         // The answer still counts if the folder won't empty now, and the next job empties it
         // again before it starts.
         do throws(FileError) {
@@ -79,14 +84,20 @@ package struct JobRun: Sendable {
         case .exited(0):
             let answer = JobArgs.answer(
                 stdout: result.stdout, json: request.json, secrets: secrets)
-            if answer == .failure(.jobFailed) { fail(Self.detail(of: result), secrets: secrets) }
+            if answer == .failure(.jobFailed) {
+                await fail(Self.detail(of: result), of: module, .agent, secrets: secrets)
+            } else {
+                await records.worked(.job(of: module))
+            }
             return answer
         case .notStarted where result.stderr == Command.groupRefusedText:
-            // The text says it all, so it's the whole line rather than a job failure's detail.
-            log(Command.groupRefusedText)
+            await records.record(
+                LogRecord(
+                    .job(of: module), fault: .outside, "A module job didn't start.",
+                    why: JobArgs.groupRefused))
             return .failure(.jobFailed)
         default:
-            fail(Self.detail(of: result), secrets: secrets)
+            await fail(Self.detail(of: result), of: module, .agent, secrets: secrets)
             return .failure(.jobFailed)
         }
     }
@@ -130,14 +141,17 @@ package struct JobRun: Sendable {
         return ErrorText.ended("the job", result.end)
     }
 
-    // One Event log line with the detail's first line, masked before it's cut so a cut can never
-    // leave part of a token showing.
-    private func fail(_ detail: String, secrets: [String]) {
+    // The Event log gets the detail's first line, in memory only, as it can be the agent's. It's
+    // masked before it's cut, so a cut can never leave part of a token showing.
+    private func fail(
+        _ detail: String, of module: String, _ fault: LogFault, secrets: [String]
+    ) async {
         let masked = SecretFilter.filter(detail, secrets: secrets)
         let line =
             masked.split(whereSeparator: \.isNewline).lazy.map { cleanText($0.trimmed()) }
             .first { !$0.isEmpty } ?? ""
         let cut = FieldText.cut(line[...], to: Self.detailLength)
-        log("A module job failed: \(cut.hasSuffix(".") ? String(cut.dropLast()) : cut).")
+        await records.record(
+            LogRecord(.job(of: module), fault: fault, "A module job failed.", said: String(cut)))
     }
 }

@@ -1,0 +1,44 @@
+{
+  "name": "seed-559-parent-rebased-child-merged-main",
+  "what": "Seed 559 in its shortest form. Before the review: nothing. After it: main prebase cmain. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "parent",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "seven mixed"
+  ],
+  "step": 6,
+  "shown": [],
+  "couldNotSeparate": [],
+  "target": {
+    "name": false,
+    "diff": "changed",
+    "files": [
+      "f0"
+    ]
+  },
+  "commits": {
+    "reviewed": "fe2e7f3c4ec32d7b863d372d93a02a030053e95d",
+    "head": "87d76a9fa7d9afaf7374b0ff352c6ce139da666a",
+    "target": "4a39c514b66b23470fc3888f96c733abd258d4fb",
+    "merge-base-then-1": "db314061061042885de29c99f00d57bb63be848c"
+  },
+  "withoutSecondReplay": {
+    "shown": [
+      "f0"
+    ],
+    "couldNotSeparate": [],
+    "target": null
+  }
+}

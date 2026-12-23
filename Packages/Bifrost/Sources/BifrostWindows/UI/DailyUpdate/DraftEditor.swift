@@ -10,7 +10,12 @@
 // service (Redo, Use new draft) only when it differs from the Markdown of its own text
 // (DailyUpdatePanelModel.showsDraftAgain), so a change of the user never moves the caret. The
 // editor has its own undo manager, and a new draft clears it, so an undo never acts on the text
-// of an earlier draft.
+// of an earlier draft. A refresh can put new sentences into a draft while the user types in it, so
+// the caret stays where they were.
+//
+// The text is prose, in lines of 20 that stop at 620, and the edge has the accent while the
+// keyboard is in it. The space above a heading and the indent of a list item are paragraph styles
+// (DraftEditor.setSpaces), so they're in no text that's saved, copied or sent.
 import AppKit
 import BifrostDailyUpdate
 import BifrostLook
@@ -23,6 +28,8 @@ struct DraftEditor: NSViewRepresentable {
     var boldFont: NSFont
     // A change of the user, as Markdown.
     var edit: @MainActor (String) -> Void
+    // The user moved the caret: how many characters are before it, and the text as it's shown.
+    var caret: @MainActor (Int, String) -> Void = { _, _ in }
 
     // The attribute of a bold part.
     static let boldKey = NSAttributedString.Key("bifrost.draftBold")
@@ -33,17 +40,57 @@ struct DraftEditor: NSViewRepresentable {
     ) -> NSAttributedString {
         let parts = DailyMarkup.attributed(markdown)
         let result = NSMutableAttributedString()
-        let colour = ThemeTokens.text.nsColor
         for run in parts.runs {
             let text = String(parts[run.range].characters)
             let bold = run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
             var attributes: [NSAttributedString.Key: Any] = [
-                .font: bold ? boldFont : font, .foregroundColor: colour,
+                .font: bold ? boldFont : font,
+                .foregroundColor: (bold ? Look.strong : Look.text).nsColor,
             ]
             if bold { attributes[boldKey] = true }
             result.append(NSAttributedString(string: text, attributes: attributes))
         }
+        setSpaces(in: result, font)
         return result
+    }
+
+    // The space between two lines that the look gives prose, at the size of the font.
+    static func spacing(_ font: NSFont) -> NSMutableParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = max(0, line(font) - (font.ascender - font.descender + font.leading))
+        return style
+    }
+
+    private static func line(_ font: NSFont) -> CGFloat {
+        CGFloat(Look.Role.prose.line / Look.Role.prose.size) * font.pointSize
+    }
+
+    // A paragraph that starts bold is a heading, with half a line above it unless it's the first or
+    // comes after an empty line. The next lines of a list item start under its words.
+    static func setSpaces(in text: NSMutableAttributedString, _ font: NSFont) {
+        let words = text.string as NSString
+        var isAfterText = false
+        var start = 0
+        while start < words.length {
+            let range = words.paragraphRange(for: NSRange(location: start, length: 0))
+            let paragraph = words.substring(with: range)
+            let style = spacing(font)
+            if isAfterText, text.attribute(boldKey, at: start, effectiveRange: nil) != nil {
+                style.paragraphSpacingBefore = line(font) / 2
+            }
+            if let mark = ["- ", "\u{2022} "].first(where: paragraph.hasPrefix) {
+                style.headIndent = (mark as NSString).size(withAttributes: [.font: font]).width
+            }
+            // Only what differs, so the text view lays out no more than it has to.
+            var set = NSRange()
+            let old = text.attribute(
+                .paragraphStyle, at: start, longestEffectiveRange: &set, in: range)
+            if old as? NSParagraphStyle != style || set != range {
+                text.addAttribute(.paragraphStyle, value: style, range: range)
+            }
+            isAfterText = !paragraph.allSatisfy(\.isWhitespace)
+            start = NSMaxRange(range)
+        }
     }
 
     // The text as Markdown: each run with the bold attribute is a bold part (DailyMarkup.markdown).
@@ -69,11 +116,11 @@ struct DraftEditor: NSViewRepresentable {
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = false
         view.autoresizingMask = [.width]
-        view.textContainer?.widthTracksTextView = true
-        view.textContainerInset = NSSize(width: 4, height: 4)
+        view.textContainer?.widthTracksTextView = false
+        view.textContainer?.lineFragmentPadding = 0
         let most = CGFloat.greatestFiniteMagnitude
         view.maxSize = NSSize(width: most, height: most)
-        view.insertionPointColor = ThemeTokens.textStrong.nsColor
+        view.insertionPointColor = Look.accent.nsColor
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
@@ -124,6 +171,17 @@ struct DraftEditor: NSViewRepresentable {
             parent.edit(DraftEditor.markdown(of: view.attributedString()))
         }
 
+        // Only the user's own move counts. A new draft places the caret by itself.
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? DraftTextView, !view.isShowing,
+                view.window?.firstResponder === view
+            else { return }
+            let text = view.string
+            let place = Range(NSRange(location: 0, length: view.selectedRange().location), in: text)
+            guard let place else { return }
+            parent.caret(text[place].count, text)
+        }
+
         func undoManager(for view: NSTextView) -> UndoManager? {
             (view as? DraftTextView)?.undo
         }
@@ -135,18 +193,105 @@ struct DraftEditor: NSViewRepresentable {
 // undo manager.
 final class DraftTextView: NSTextView {
     private(set) var shownFont: NSFont?
+    // True while a draft of the service goes in.
+    private(set) var isShowing = false
     let undo = UndoManager()
+
+    // The space round the text and the width where a line stops, at the size of the font.
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        let prose = CGFloat(Look.Role.prose.size)
+        let unit = (shownFont?.pointSize ?? prose) / prose
+        let inset = NSSize(width: 12 * unit, height: 12 * unit)
+        if textContainerInset != inset { textContainerInset = inset }
+        let width = min(620 * unit, max(1, frame.width - 24 * unit))
+        guard let textContainer, textContainer.size.width != width else { return }
+        textContainer.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+    }
+
+    // Each change of the user, an undo too, can make a heading or a list item, or end one.
+    override func didChangeText() {
+        if let textStorage, let shownFont {
+            textStorage.beginEditing()
+            DraftEditor.setSpaces(in: textStorage, shownFont)
+            textStorage.endEditing()
+        }
+        super.didChangeText()
+    }
+
+    // The edge of the draft has the accent while the keyboard is in it.
+    override func becomeFirstResponder() -> Bool {
+        let isIn = super.becomeFirstResponder()
+        if isIn { showEdge(true) }
+        return isIn
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let isOut = super.resignFirstResponder()
+        if isOut { showEdge(false) }
+        return isOut
+    }
+
+    private func showEdge(_ isOn: Bool) {
+        guard let scroll = enclosingScrollView else { return }
+        scroll.wantsLayer = true
+        scroll.layer?.borderColor = Look.accent.cgColor
+        scroll.layer?.borderWidth = isOn ? 1 : 0
+    }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
 
-    // Show a draft of the service, with the caret at its end. The change is not a change of the
-    // user, so it gives no undo, and the undo of the earlier text goes.
+    // Where the caret goes in the new text: after the same words as before, or else in front of the
+    // same ones. The nearest place wins when they're there twice, and the end when they're gone.
+    static func caret(_ place: Int, from old: String, to new: String) -> Int {
+        let (old, new) = (old as NSString, new as NSString)
+        let place = min(max(place, 0), old.length)
+        if place == 0 { return 0 }
+        func nearest(_ words: String) -> NSRange? {
+            var found: NSRange?
+            var start = 0
+            while start < new.length {
+                let rest = NSRange(location: start, length: new.length - start)
+                let range = new.range(of: words, options: .literal, range: rest)
+                guard range.location != NSNotFound else { break }
+                if found.map({ abs(range.location - place) < abs($0.location - place) }) ?? true {
+                    found = range
+                }
+                start = range.location + 1
+            }
+            return found
+        }
+        for length in [place, 80, 40, 20] where length <= place {
+            let before = NSRange(location: place - length, length: length)
+            if let range = nearest(old.substring(with: before)) { return NSMaxRange(range) }
+        }
+        for length in [40, 20] where place + length <= old.length {
+            let after = NSRange(location: place, length: length)
+            if let range = nearest(old.substring(with: after)) { return range.location }
+        }
+        let length = min(place, 8)
+        let before = NSRange(location: place - length, length: length)
+        return nearest(old.substring(with: before)).map(NSMaxRange) ?? new.length
+    }
+
+    // Show a draft of the service. The caret goes to its end, or stays with the words it was at
+    // while the user is in the text. The change isn't one of the user's, so it gives no undo, and
+    // the undo of the earlier text goes.
     func show(_ text: NSAttributedString, font: NSFont) {
+        isShowing = true
+        defer { isShowing = false }
         breakUndoCoalescing()
+        let isUsed = window?.firstResponder === self
+        let place = isUsed
+            ? Self.caret(selectedRange().location, from: string, to: text.string) : text.length
         textStorage?.setAttributedString(text)
-        typingAttributes = [.font: font, .foregroundColor: ThemeTokens.text.nsColor]
-        setSelectedRange(NSRange(location: text.length, length: 0))
+        typingAttributes = [
+            .font: font, .foregroundColor: Look.text.nsColor,
+            .paragraphStyle: DraftEditor.spacing(font),
+        ]
+        setSelectedRange(NSRange(location: place, length: 0))
         shownFont = font
+        setFrameSize(frame.size)
         undo.removeAllActions()
     }
 }

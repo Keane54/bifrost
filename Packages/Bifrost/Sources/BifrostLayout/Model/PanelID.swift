@@ -3,12 +3,12 @@ import BifrostFoundation
 // The IDs of the panels and the frames, and the kinds of panels. docs/behaviour/windows.md has
 // the forms of the IDs and the default sizes.
 
-// The 18 kinds of panels. The raw value is the name of the kind in a panel ID.
+// The 17 kinds of panels. The raw value is the name of the kind in a panel ID.
 public enum PanelKind: String, Sendable, CaseIterable {
     case overview, overviewSettings = "overview-settings", selectedItem = "selected-item"
     case settings, watchlist, chat, showInfo = "show-info", eventLog = "event-log"
     case usageHud = "usage-hud", serviceStatus = "service-status", reviews, performance, trust
-    case answer, reviewDraft = "review-draft", dailyUpdate = "daily-update", module, heimdall
+    case answer, dailyUpdate = "daily-update", module, heimdall
 
     // The size of a new frame of this kind when the memory has no rect for its panel.
     package var defaultSize: LayoutSize {
@@ -23,8 +23,6 @@ public enum PanelKind: String, Sendable, CaseIterable {
         case .overview: LayoutSize(w: 760, h: 360)
         case .overviewSettings: LayoutSize(w: 360, h: 420)
         case .performance: LayoutSize(w: 520, h: 460)
-        // Wide enough for the draft form's footer on one line, send slot and all.
-        case .reviewDraft: LayoutSize(w: 700, h: 560)
         case .reviews: LayoutSize(w: 480, h: 420)
         case .selectedItem: LayoutSize(w: 360, h: 300)
         case .serviceStatus: LayoutSize(w: 420, h: 240)
@@ -32,7 +30,8 @@ public enum PanelKind: String, Sendable, CaseIterable {
         case .settings: LayoutSize(w: 720, h: 540)
         case .showInfo: LayoutSize(w: 460, h: 560)
         case .trust: LayoutSize(w: 640, h: 380)
-        case .usageHud: LayoutSize(w: 360, h: 180)
+        // High enough for the notice of extra credits, both limits and the two lines at the foot.
+        case .usageHud: LayoutSize(w: 360, h: 243)
         case .watchlist: LayoutSize(w: 320, h: 280)
         }
     }
@@ -55,7 +54,7 @@ public enum PanelID: Hashable, Sendable {
     case module(id: String, panel: String)
     // The kinds whose panel ID is the name of the kind only.
     case selectedItem, settings, watchlist, eventLog, usageHud, serviceStatus, reviews
-    case performance, trust, answer, reviewDraft, dailyUpdate, heimdall
+    case performance, trust, answer, dailyUpdate, heimdall
 
     public var kind: PanelKind {
         switch self {
@@ -74,7 +73,6 @@ public enum PanelID: Hashable, Sendable {
         case .performance: .performance
         case .trust: .trust
         case .answer: .answer
-        case .reviewDraft: .reviewDraft
         case .dailyUpdate: .dailyUpdate
         case .heimdall: .heimdall
         }
@@ -152,7 +150,6 @@ public enum PanelID: Hashable, Sendable {
         case .performance: self = .performance
         case .trust: self = .trust
         case .answer: self = .answer
-        case .reviewDraft: self = .reviewDraft
         case .dailyUpdate: self = .dailyUpdate
         case .heimdall: self = .heimdall
         case .overview, .overviewSettings, .chat, .showInfo, .module: return nil
@@ -193,7 +190,7 @@ extension PanelID: CustomStringConvertible {
         case .showInfo(let session): "show-info:\(session.text)"
         case .module(let id, let panel): "module:\(id):\(panel)"
         case .selectedItem, .settings, .watchlist, .eventLog, .usageHud, .serviceStatus,
-            .reviews, .performance, .trust, .answer, .reviewDraft, .dailyUpdate, .heimdall:
+            .reviews, .performance, .trust, .answer, .dailyUpdate, .heimdall:
             kind.rawValue
         }
     }

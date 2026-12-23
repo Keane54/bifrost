@@ -16,6 +16,7 @@ struct Session {
     var cwd = ""
     var status = AgentStatus.unknown
     var waitingFor: String?
+    var jobState: AgentJobState?
     var startedAt = 0
     // The time and the seq of the last applied state event, nil when no event came.
     var lastEventAt: Int?
@@ -40,6 +41,7 @@ struct Session {
         cwd = entry.cwd
         status = entry.status
         waitingFor = entry.waitingFor
+        jobState = entry.jobState
         startedAt = entry.startedAt
     }
 }
@@ -177,6 +179,8 @@ package struct SessionRegistry: Sendable {
     // The terminal app of each owned row that a "claude attach" client in a terminal shows, by
     // row ID, from the last scan of the attach clients (applyAttachClients).
     var attachApps: [String: TerminalApp] = [:]
+    // The owned rows that an attach client has open, with or without an app.
+    var attached: Set<String> = []
     var sessions: [String: Session] = [:]
     // The row IDs of the last active list.
     var active: Set<String> = []
@@ -774,6 +778,12 @@ package struct SessionRegistry: Sendable {
         resumable.remove(sessionId)
     }
 
+    // The session belongs to the user from now on, so it follows the rules of any other session.
+    package mutating func unmarkPrSession(_ sessionId: String) {
+        guard stored[row: sessionId].prSession else { return }
+        stored[row: sessionId].prSession = false
+    }
+
     // Call this before the start of a PR session. A row with this name gets the PR rule.
     package mutating func expectPrSession(_ name: String) { stored.prNames.insert(name) }
 
@@ -817,23 +827,27 @@ package struct SessionRegistry: Sendable {
     // Apply a scan of the "claude attach" clients. Each owned row gets the app of its newest
     // client that has an app: the client with the latest start time, and with the higher PID
     // when two start at the same time. The newest client is the window that the user opened
-    // last. A client with no app (tmux, ssh) does not count, so an older client in a terminal
-    // app still shows. A client whose argument matches no owned row, or more than one, does not
-    // count (attachRow). True when the app of a row changed.
+    // last. A client with no app (tmux, ssh) gives no app, so an older client in a terminal
+    // app still shows, but the row still counts as open in a terminal. A client whose argument
+    // matches no owned row, or more than one, does not count (attachRow). True when a row changed.
     @discardableResult
     package mutating func applyAttachClients(_ clients: [AttachClient]) -> Bool {
         let owned = sorted().filter { $0.kind == .owned }
         var newest: [String: AttachClient] = [:]
-        for client in clients where client.app != nil {
+        var open: Set<String> = []
+        for client in clients {
             guard let rowId = attachRow(client.argument, owned) else { continue }
+            open.insert(rowId)
+            guard client.app != nil else { continue }
             if let best = newest[rowId], (best.started, best.pid) >= (client.started, client.pid) {
                 continue
             }
             newest[rowId] = client
         }
         let apps = newest.compactMapValues(\.app)
-        guard apps != attachApps else { return false }
+        guard apps != attachApps || open != attached else { return false }
         attachApps = apps
+        attached = open
         return true
     }
 
@@ -1206,6 +1220,7 @@ package struct SessionRegistry: Sendable {
         s.pid = nil
         s.status = .unknown
         s.waitingFor = nil
+        s.jobState = nil
         sessions[rowId] = s
     }
 
@@ -1254,7 +1269,7 @@ package struct SessionRegistry: Sendable {
             status: s.status,
             listing: active.contains(s.sessionId)
                 ? .listed : unconfirmed[s.sessionId] == nil ? .notListed : .unconfirmed,
-            waitingFor: s.waitingFor, state: m.state, alert: m.box.alert,
+            waitingFor: s.waitingFor, jobState: s.jobState, state: m.state, alert: m.box.alert,
             lastMessage: m.lastMessage,
             // A usage line is not activity (D8).
             lastActivity: [s.startedAt, s.lastEventAt, s.statusChangedAt].compactMap(\.self).max()
@@ -1266,6 +1281,7 @@ package struct SessionRegistry: Sendable {
             prSession: record.prSession)
         row.resumable = m.state == .parked && resumable.contains(s.sessionId) && !row.prSession
         row.terminalApp = terminalOf(s.sessionId)?.name
+        row.inTerminal = attached.contains(s.sessionId)
         return row
     }
 }

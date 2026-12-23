@@ -57,7 +57,6 @@ struct PushPlanTests {
         #expect(throws: PushRefusal.rewritten) { try need(false, false, false) }
         #expect(try need(false, true, true) == .fastForward)
         #expect(try need(false, true, false) == .merge)
-        #expect(PushRefusal.conflict.keepsOtherWrites && !PushRefusal.target.keepsOtherWrites)
     }
 
     // The answer of git push: a new branch shows a deleted branch, and only a refusal of a push
@@ -102,12 +101,11 @@ struct PushPlanTests {
         let other = "Updates a workflow file"
         #expect(PushRefusal.server(other) == .refused(other))
         #expect(PushRefusal.workflowScope(push).detail == push)
-        #expect(!PushRefusal.workflowScope(push).keepsOtherWrites)
         #expect(
             PushRefusal.workflowScope("x").message
-                == "GitHub refused Claude's fix because it changes a workflow file and your GitHub "
-                + "login can't push workflow changes, so run gh auth refresh -h github.com -s "
-                + "workflow in a terminal and then try again.")
+                == "GitHub refused the agent's fix because it changes a workflow file and your "
+                + "GitHub login can't push workflow changes, so run gh auth refresh -h github.com "
+                + "-s workflow in a terminal and then try again.")
     }
 
     // The words of the workflow scope are read before the reason is cut to 200 characters, so a

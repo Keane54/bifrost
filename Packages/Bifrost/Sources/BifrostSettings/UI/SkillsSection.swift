@@ -1,4 +1,4 @@
-// Settings > Skills (docs/behaviour/skills.md, "Settings > Skills"): the state line, the buttons,
+// Skills in Settings (docs/behaviour/skills.md, "Skills in Settings"): the state line, the buttons,
 // the steps before Install, the reload note after a change, the error of the last action, and the
 // skills of the app with their group labels. The values come from the live model
 // (SettingsModel.live), and each button acts through it. Remove asks first with the confirm
@@ -65,14 +65,13 @@ package struct SkillsSection: View {
             if let groupHint {
                 VStack(alignment: .leading, spacing: style.points(8)) {
                     Text(groupHint)
-                        .foregroundStyle(style.dim)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .noteText(style)
                         .textSelection(.enabled)
                     ForEach(skills, id: \.name) { skill in
                         SkillRow(skill: skill, style: style)
                     }
                 }
-                .padding(.horizontal, style.points(12))
+                .pageSides(style)
                 .padding(.vertical, style.points(8))
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -83,7 +82,6 @@ package struct SkillsSection: View {
 }
 
 // One skill of the list: its name as the user types it, its group label, and its description.
-// A listed skill has its label in the text colour, a skill called by name in the dim colour.
 private struct SkillRow: View {
     let skill: SkillInfo
     let style: PanelStyle
@@ -92,16 +90,17 @@ private struct SkillRow: View {
         VStack(alignment: .leading, spacing: style.points(2)) {
             HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
                 Text("/\(skill.name)")
-                    .fontWeight(.medium)
-                    .foregroundStyle(ThemeTokens.textStrong.color)
+                    .foregroundStyle(SettingsLook.label)
                     .textSelection(.enabled)
                 Text(SkillsNotice.groupLabel(skill.group))
-                    .foregroundStyle(skill.group == .listed ? ThemeTokens.text.color : style.dim)
+                    .font(style.font(.second))
+                    .foregroundStyle(SettingsLook.second)
             }
             Text(skill.description)
-                .fixedSize(horizontal: false, vertical: true)
+                .noteText(style)
                 .textSelection(.enabled)
         }
         .accessibilityElement(children: .combine)
+        .arrival(.skills, item: skill.name)
     }
 }

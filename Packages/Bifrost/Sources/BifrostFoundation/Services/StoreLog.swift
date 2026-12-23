@@ -16,15 +16,30 @@ package enum StoreEvent: Sendable, Equatable {
     case tooLarge(file: String, what: String, limit: Int)
     // A write failed. The next save tries again.
     case saveFailed(what: String, error: FileError)
+    // A save worked after one that failed (SaveQueue).
+    case savedAgain(what: String)
     // These keys of the file had values that the store cannot use, so they got their defaults
     // (docs/behaviour/stores.md, settings.json). The keys are known field names, or for the dev
     // module list the entries it dropped, as modules[<index>] with the id in printable ASCII.
     case defaulted(file: String, keys: [String])
 }
 
+// Something of a store that went well, so a log that says what's still wrong can stop saying it.
+package enum StoreWork: Sendable, Equatable {
+    // The file made sense, or it isn't there.
+    case read(file: String)
+    // The first save of a run, and one after a save that failed. what is the name of the data.
+    case saved(what: String)
+}
+
 // Where a store sends its events. The app uses SystemStoreLog. A test records the events.
 package protocol StoreLog: Sendable {
     func record(_ event: StoreEvent)
+    func worked(_ work: StoreWork)
+}
+
+extension StoreLog {
+    package func worked(_ work: StoreWork) {}
 }
 
 // The log of the stores in the unified log of macOS.
@@ -64,6 +79,8 @@ package struct SystemStoreLog: StoreLog {
             log.error(
                 "Bifrost cannot save \(what, privacy: .public). \(error.message, privacy: .private)"
             )
+        case .savedAgain(let what):
+            log.notice("Bifrost can save \(what, privacy: .public) again.")
         case .defaulted(let file, let keys):
             log.notice(
                 """

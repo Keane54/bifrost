@@ -106,20 +106,51 @@ package enum HeldPatch {
         }
     }
 
-    // MARK: - The scan
+    // True when another change to this one file left more places that look like where a hunk goes.
+    // Git may then have put the hunk in the new one, and the patch looks the same in both. A copy
+    // right next to the lines changes what's above or below them, so the context of one side is
+    // enough, unless it's cut short by the end of the file and says too little.
+    static func isCopied(_ patch: String, before: Data, after: Data) -> Bool {
+        let hunks = (scan(patch) ?? []).flatMap(\.hunks)
+        let (before, after) = (lines(before), lines(after))
+        return hunks.contains { hunk in
+            let shown = hunk.lines.filter { $0.first != Byte.backslash }
+            let isContext = { (line: Line) in line.first == nil || line.first == Byte.space }
+            let above = shown.prefix(while: isContext).count
+            let below = shown.reversed().prefix(while: isContext).count
+            let old = shown.filter { $0.first != Byte.plus }.map { ArraySlice($0.dropFirst()) }
+            var parts = [old]
+            if above >= 3 { parts.append(Array(old.dropLast(below))) }
+            if below >= 3 { parts.append(Array(old.dropFirst(above))) }
+            return parts.contains { places(of: $0, in: after) > places(of: $0, in: before) }
+        }
+    }
+
+    private static func lines(_ file: Data) -> [ArraySlice<UInt8>] {
+        Array(file).split(separator: Byte.newline, omittingEmptySubsequences: false)
+    }
+
+    private static func places(of part: [ArraySlice<UInt8>], in file: [ArraySlice<UInt8>]) -> Int {
+        guard let first = part.first, file.count >= part.count else { return 0 }
+        return (0...(file.count - part.count)).count { at in
+            file[at] == first && file[at..<(at + part.count)].elementsEqual(part)
+        }
+    }
+
+    // MARK: - The scan, which the review's own diff reads too (PatchSection)
 
     // One line of the text: its bytes up to the newline.
-    private typealias Line = Substring.UTF8View
+    typealias Line = Substring.UTF8View
 
     // A file as the scan finds it, with slices of the text's lines, so nothing is copied until
     // files needs the strings.
-    private struct ScannedFile {
+    struct ScannedFile {
         var header: ArraySlice<Line>
         var binary: Bool
         var hunks: [ScannedHunk]
     }
 
-    private struct ScannedHunk {
+    struct ScannedHunk {
         var oldStart: Int
         var oldCount: Int
         var newStart: Int
@@ -128,7 +159,7 @@ package enum HeldPatch {
         var lines: ArraySlice<Line>
     }
 
-    private enum Byte {
+    enum Byte {
         static let newline = UInt8(ascii: "\n")
         static let space = UInt8(ascii: " ")
         static let plus = UInt8(ascii: "+")
@@ -151,7 +182,7 @@ package enum HeldPatch {
     // doesn't end in a newline or start with "diff --git", a header line git doesn't write, a bad
     // @@ line, or a hunk whose lines don't add up to its counts. The scan only walks the lines
     // there are, so absurd counts can't make it loop.
-    private static func scan(_ patch: String) -> [ScannedFile]? {
+    static func scan(_ patch: String) -> [ScannedFile]? {
         guard patch.utf8.last == Byte.newline else { return nil }
         var lines = patch.utf8.split(separator: Byte.newline, omittingEmptySubsequences: false)
         lines.removeLast()
@@ -289,7 +320,7 @@ package enum HeldPatch {
         text.unicodeScalars.contains("\u{FFFD}")
     }
 
-    private static func text(_ line: Line) -> String {
+    static func text(_ line: Line) -> String {
         String(decoding: line, as: UTF8.self)
     }
 }

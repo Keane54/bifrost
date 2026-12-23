@@ -31,20 +31,20 @@ package enum FixedRouting {
     }
 
     // The switch names every case, so a new panel kind can't land anywhere without a decision.
-    // Settings, Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance,
+    // Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance,
     // Heimdall's approval panel and a module's panels open as tabs in the middle, and the front
     // module tab shows its badges and actions at the end of the tab strip, as a tab has no title
     // bar (user decision, 2026-12-07). The Overview, its settings and the Watchlist are hidden in
-    // Fixed.
+    // Fixed, and Settings has a window of its own.
     private static func open(_ panel: PanelID) -> FixedRoute {
         switch panel {
         case .chat(let session): .pick(session)
         case .selectedItem: .pickSelected
         case .reviews, .usageHud, .serviceStatus: .showRight
-        case .settings, .showInfo, .eventLog, .reviewDraft, .answer, .trust, .dailyUpdate,
+        case .showInfo, .eventLog, .answer, .trust, .dailyUpdate,
             .performance, .heimdall, .module:
             .openInMiddle(panel)
-        case .overview, .overviewSettings, .watchlist: .drop
+        case .overview, .overviewSettings, .watchlist, .settings: .drop
         }
     }
 }

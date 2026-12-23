@@ -3,15 +3,15 @@
 // only lays them out.
 //
 // - Line 1: the dot of Claude's result, the repository, the PR number (a link to the PR on
-//   GitHub), the title, then the team tag (To review) or the cross of the failed checks (My PRs).
-// - Line 2 of To review: the notes (the author, the size and the age, or the line of Claude's
+//   GitHub), the title, then the team tag (For review) or the cross of the failed checks (My PRs).
+// - Line 2 of For review: the notes (the author, the size and the age, or the line of Claude's
 //   result), then at the right the state text with its tip ("Review failed" with the reason of a
 //   failed round) and the buttons of the row (ReviewsMenu.buttons): Approve (green) while the row
 //   offers it, Comment (amber) or Request changes (red) for Claude's draft, Remove for a row that
 //   others approved, Review (Try again on a failed row) while a round can start, and Pause for a
 //   new request. Review on a new request has the strong text colour. Approve makes the click of
 //   the user in its action, and waits while CI runs. While a review write of the PR has a
-//   progress (an approval, or a send of the Review panel), the progress takes the place of the
+//   progress (an approval, or a send of a review), the progress takes the place of the
 //   state text and the buttons (WriteProgressLabel). That place keeps one width while the write
 //   runs (ReviewRowActions), so nothing to its left moves (user decision, 2026-11-25).
 // - Line 2 of My PRs: the review status with its square, the reviewers in the colours of their
@@ -24,10 +24,12 @@
 //   that landed since, with its tip, and your verdict at the right with its tip. Closed has Merged
 //   or Closed with its square first, as My PRs has the review status. On both, an x at the end of
 //   line 1 clears the row while the pointer is on it.
-// - The left part of line 2 shrinks first, so the text at the right always shows.
+// - Line 2 has its two parts side by side while both fit in full. In a narrower panel, such as the
+//   300-unit column of the Fixed layout, the right part gets a line of its own, and only its text
+//   shortens there (lineTwo).
 // - A new request flashes while the Row flash setting is on: a red layer behind the row whose
 //   opacity goes from 1 to 0.25 and back in 1 s, as the brackets of the red box of the Overview.
-//   The red box of a My PRs row flashes the same way.
+//   The red box of a My PRs row flashes the same way. With Reduce Motion on, both stay still.
 // - A plain click on the row goes to the model. The host gives Cmd+click and the menu, and a
 //   Cmd+click on the x still only clears. No part of the row takes the focus.
 import BifrostFoundation
@@ -117,9 +119,9 @@ struct ReviewRowView: View {
         .onDisappear { clears.itemLeft(id) }
     }
 
-    // The team tag of a To review row has a border. The mark of a My PRs row is the red cross of
+    // The team tag of a For review row has a border. The mark of a My PRs row is the red cross of
     // failed checks, the green tick of passed CI or the amber loader of running CI, each with its
-    // tip. A Reviewed or Closed row has no tag.
+    // tip. From before a failed poll it's dim and keeps still. A Reviewed or Closed row has no tag.
     @ViewBuilder
     private func tagView(_ tag: RowLabel) -> some View {
         switch row.tab {
@@ -134,45 +136,81 @@ struct ReviewRowView: View {
                 }
                 .fixedSize()
         case .mine:
+            let isOld = model.marksAreOld
+            let colour = isOld ? ThemeTokens.textDim.color : tag.tone.colour
             if tag.loader {
                 // The loader takes the slot of the cross and turns with the same rule as the
                 // other loaders, so it keeps still with Reduce Motion on.
                 TurningIcon(
-                    turning: true, icon: ButtonIcon(icon: .loader, size: style.points(10))
+                    turning: !isOld, icon: ButtonIcon(icon: .loader, size: style.points(10))
                 )
-                .foregroundStyle(tag.tone.colour)
+                .foregroundStyle(colour)
                 .fixedSize()
-                .tip(tag.tip)
+                .tip(model.markTip(row))
             } else {
                 Text(tag.text)
-                    .foregroundStyle(tag.tone.colour)
+                    .foregroundStyle(colour)
                     .fixedSize()
-                    .tip(tag.tip)
+                    .tip(model.markTip(row))
             }
         }
     }
 
     // MARK: - Line 2
 
-    private var toReviewLine: some View {
-        HStack(alignment: .center, spacing: style.points(10)) {
-            notes
-            Spacer(minLength: 0)
-            ReviewRowActions(model: model, row: row, style: style)
+    // The two parts of line 2: side by side while both fit in full, else the right part on a line
+    // of its own. The row picks by the width it keeps room for, so it doesn't change its height
+    // while its text changes: room is the longest text the right part gets while work runs, and
+    // the notes keep room for the longest age. The first line of the narrow form shortens its long
+    // texts and leaves the short ones whole, and the second only its text, never a button.
+    private func lineTwo(
+        room: String? = nil, @ViewBuilder left: () -> some View,
+        @ViewBuilder right: () -> some View
+    ) -> some View {
+        let left = HStack(alignment: .center, spacing: style.points(10)) { left() }
+        let right = right()
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: style.points(10)) {
+                left
+                Spacer(minLength: 0)
+                ZStack(alignment: .trailing) {
+                    if let room { kept(room) }
+                    right
+                }
+                .fixedSize()
+            }
+            VStack(alignment: .trailing, spacing: style.points(2)) {
+                left.frame(maxWidth: .infinity, alignment: .leading)
+                right
+            }
         }
         .foregroundStyle(ThemeTokens.textDim.color)
     }
 
+    // A hidden text that only holds its width.
+    private func kept(_ text: String) -> some View {
+        Text(text).lineLimit(1).hidden().accessibilityHidden(true)
+    }
+
+    private var toReviewLine: some View {
+        lineTwo {
+            notes
+        } right: {
+            ReviewRowActions(model: model, row: row, style: style)
+        }
+    }
+
     private var myPRLine: some View {
-        HStack(alignment: .center, spacing: style.points(10)) {
+        lineTwo(room: RowText.claude(.resolvingConflicts).text) {
             if let review = row.review { squared(review) }
             if !row.reviewers.isEmpty {
                 Text(reviewerNames).lineLimit(1).truncationMode(.tail)
             }
             ForEach(row.notes, id: \.self) { note in
-                Text(note).lineLimit(1).fixedSize().tip(row.tip(ofNote: note))
+                Text(note).lineLimit(1).tip(row.tip(ofNote: note))
             }
-            Spacer(minLength: 0)
+            if let checks = row.checks { amberNote(checks) }
+        } right: {
             HStack(spacing: style.points(6)) {
                 if case .mine(_, let claude) = row.state, claude.needsTheUser {
                     Flashing(on: rowFlash) {
@@ -196,29 +234,27 @@ struct ReviewRowView: View {
                     .focusable(false)
                 }
             }
-            .fixedSize()
         }
-        .foregroundStyle(ThemeTokens.textDim.color)
     }
 
     // Line 2 of a Reviewed or Closed row: Merged or Closed with its square on a Closed row, the
     // notes, the amber note of the commits since your review on a Reviewed row, then your verdict
     // at the right.
     private var keptLine: some View {
-        HStack(alignment: .center, spacing: style.points(10)) {
+        lineTwo {
             if let review = row.review { squared(review) }
             notes
-            if let since = row.since {
-                Text(since.text)
-                    .foregroundStyle(since.tone.colour)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .tip(since.tip)
-            }
-            Spacer(minLength: 0)
-            label(row.status).fixedSize()
+            if let since = row.since { amberNote(since) }
+        } right: {
+            label(row.status)
         }
-        .foregroundStyle(ThemeTokens.textDim.color)
+    }
+
+    private func amberNote(_ note: RowLabel) -> some View {
+        Text(note.text)
+            .foregroundStyle(note.tone.colour)
+            .lineLimit(1)
+            .tip(note.tip)
     }
 
     // A label with the square of its colour before it: the review status of a My PRs row, or
@@ -235,19 +271,29 @@ struct ReviewRowView: View {
         .tip(label.tip)
     }
 
-    // The notes of a To review row: the author, the size and the age, or the line of Claude's
-    // result. The first note shrinks first. A Reviewed or Closed row has the same two kinds: the
-    // author, and when you reviewed it or when it closed.
+    // The notes of a For review row: the author, the size and the age, or the line of Claude's
+    // result. A Reviewed or Closed row has the same two kinds: the author, and when you reviewed it
+    // or when it closed. An age at the end of the line keeps room for the longest one.
     private var notes: some View {
-        HStack(spacing: style.points(10)) {
-            ForEach(Array(row.notes.enumerated()), id: \.offset) { index, note in
-                if index == 0 {
-                    Text(note).lineLimit(1).truncationMode(.tail)
-                } else {
-                    Text(note).lineLimit(1).fixedSize()
+        ForEach(Array(row.notes.enumerated()), id: \.offset) { index, note in
+            ZStack(alignment: .leading) {
+                if index == row.notes.count - 1, row.since == nil {
+                    kept(RowText.longestAge(in: note))
                 }
+                Text(Self.coloured(note)).lineLimit(1)
             }
         }
+    }
+
+    // A size has what's added in green and what's removed in red, as in the review window.
+    static func coloured(_ note: String) -> AttributedString {
+        guard let size = RowText.sizeParts(note) else { return AttributedString(note) }
+        var added = AttributedString(size.added ?? "")
+        added.foregroundColor = Look.added.color
+        var removed = AttributedString(size.removed ?? "")
+        removed.foregroundColor = Look.removed.color
+        let space = size.added != nil && size.removed != nil ? " " : ""
+        return added + AttributedString(space) + removed
     }
 
     // A text of the row in its colour, with its tip.
@@ -311,10 +357,10 @@ private struct MergeButton: View {
     }
 }
 
-// The place of the state text and the buttons of a To review row (user decision, 2026-11-25). While
-// a review write of the PR has a progress, the progress shows there in place of them. The place
-// keeps one width while the write runs, so nothing to its left moves when the progress starts or
-// ends: hidden copies of the state text with the buttons and of the widest progress
+// The place of the state text and the buttons of a For review row (user decision, 2026-11-25).
+// While a review write of the PR has a progress, the progress shows there in place of them. The
+// place keeps one width while the write runs, so nothing to its left moves when the progress starts
+// or ends: hidden copies of the state text with the buttons and of the widest progress
 // ("Requesting changes…") lie under the shown content, so the place is as wide as the wider of the
 // two. A hidden copy keeps its size, but it shows nothing, takes no click and has no tip.
 struct ReviewRowActions: View {
@@ -340,7 +386,6 @@ struct ReviewRowActions: View {
                 idle(model.shownStatus(row), live: true)
             }
         }
-        .fixedSize()
     }
 
     // The state text and the buttons of the row. Only the live copy has the tips and the clicks.
@@ -407,7 +452,7 @@ extension RowTone {
 extension View {
     // The Bifrost tooltip of the view, or none for no text.
     @ViewBuilder
-    fileprivate func tip(_ text: String?) -> some View {
+    func tip(_ text: String?) -> some View {
         if let text {
             background(TipAnchor(text: text, side: .top))
         } else {
@@ -417,15 +462,16 @@ extension View {
 }
 
 // The flash of the red box of the Overview: the opacity of the content goes from 1 to 0.25 and
-// back in 1 s, ease in and out, with no end. With on false, the content does not flash. The flash
-// takes no pointer input.
+// back in 1 s, ease in and out, with no end. With on false, or with Reduce Motion on, the content
+// shows and does not flash. The flash takes no pointer input.
 private struct Flashing<Content: View>: View {
     var on = true
     @ViewBuilder let content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
-            if on {
+            if on && !reduceMotion {
                 content().phaseAnimator([1.0, 0.25]) { view, opacity in
                     view.opacity(opacity)
                 } animation: { _ in
@@ -440,8 +486,8 @@ private struct Flashing<Content: View>: View {
     }
 }
 
-// The progress of a review write in the place of the buttons of its row, and of Send review in
-// the Review panel (RowText.progress): the lucide loader that turns one time each second, linear
+// The progress of a review write in the place of the buttons of its row
+// (RowText.progress): the lucide loader that turns one time each second, linear
 // and with no end, with "Approving…", "Commenting…" or "Requesting changes…" in the text colour,
 // then the lucide check with "Approved", "Commented" or "Changes requested" in the colour of the
 // review. With Reduce Motion on, the loader does not turn. The label has the height and the side

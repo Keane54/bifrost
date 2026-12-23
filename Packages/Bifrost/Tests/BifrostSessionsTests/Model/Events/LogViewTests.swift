@@ -1,9 +1,10 @@
 import BifrostSessions
 import BifrostTestSupport
+import Foundation
 import Testing
 
 // The rules of the Event log panel (docs/behaviour/panels.md, The Event log panel): the filter,
-// the texts of a row, the session labels and the session options.
+// the texts of a row and its details, the session labels and the options of the last menu.
 
 private func entry(
     _ seq: Int, _ session: String = "s1", name: HookEventName = .stop, tool: String? = nil
@@ -15,16 +16,96 @@ private func notice(_ seq: Int, _ text: String) -> LogEntry {
     LogEntry(seq: seq, at: seq, notice: text)
 }
 
-private let notificationText =
-    "macOS didn't show a notification. Allow notifications for Bifrost in System Settings."
-
 @Suite("event log view")
 struct LogViewTests {
-    @Test func theFilterKeepsOneSession() {
-        let all = [entry(1, "a"), entry(2, "b"), entry(3, "a")]
-        #expect(LogView.filter(all, session: "a").map(\.seq) == [1, 3])
-        #expect(LogView.filter(all, session: "c").isEmpty)
-        #expect(LogView.filter(all, session: nil) == all)
+    // One of each: an event, a line, a warning from GitHub, an error from GitHub about a pull
+    // request and an error of a session.
+    private static let all: [LogEntry] = {
+        var log = EventLog()
+        _ = log.append([HookEvent(.preToolUse, "s1", at: 1, toolName: "Bash")])
+        _ = log.line("Merged.", at: 2, from: .github)
+        let refresh = LogTask(.github, "Checking GitHub")
+        _ = log.record(
+            LogRecord(
+                refresh, .warning, fault: .outside, "Bifrost couldn't check GitHub.",
+                why: "GitHub didn't answer in time."), at: 3)
+        _ = log.record(
+            LogRecord(
+                LogTask(.github, "Approving", about: .pr("a/b#7")), fault: .outside,
+                "GitHub didn't take the approval of a/b#7.", detail: "Resource not accessible"),
+            at: 4)
+        _ = log.append([HookEvent(.stopFailure, "s1", at: 5, reason: "rate_limit")])
+        return log.entries
+    }()
+
+    // How bad, where from, what about and the search all have to fit.
+    @Test(arguments: [
+        (LogFilter(level: .everything), [1, 2, 3, 4, 5]),
+        (LogFilter(), [3, 4, 5]),
+        (LogFilter(level: .errors), [4, 5]),
+        (LogFilter(level: .errors, source: .github), [4]),
+        (LogFilter(level: .everything, source: .github), [2, 3, 4]),
+        (LogFilter(level: .everything, about: .session("s1")), [1, 5]),
+        (LogFilter(level: .everything, about: .pr("a/b#7")), [4]),
+        (LogFilter(level: .everything, search: "ANSWER github"), [3]),
+        (LogFilter(level: .everything, search: "accessible"), [4]),
+        (LogFilter(level: .everything, search: "alpha"), [1, 5]),
+        (LogFilter(level: .errors, search: "merged"), []),
+    ])
+    func theFilterKeepsWhatFitsAllOfIt(_ filter: LogFilter, _ kept: [Int]) {
+        #expect(filter.apply(to: Self.all, names: ["s1": "alpha"]).map(\.seq) == kept)
+    }
+
+    // A row says how bad it is, how often it happened, and when it's over.
+    @Test func theRowOfARecordHasItsMarkAndItsCount() {
+        var log = EventLog()
+        let task = LogTask(.github, "Checking GitHub")
+        let record = LogRecord(task, .warning, fault: .outside, "Bifrost couldn't check GitHub.")
+        #expect(LogView.row(log.record(record, at: 1), names: [:]).count == nil)
+        let twice = LogView.row(log.record(record, at: 2), names: [:])
+        #expect(twice.mark == .warning && twice.count == "2×")
+        let over = log.worked(task, at: 3)
+        #expect(over.map { LogView.row($0, names: [:]).mark } == [.over])
+    }
+
+    // The details and their copy have all that Bifrost knows, and nothing for what it doesn't.
+    @Test func theDetailsSayWhatIsKnown() throws {
+        var log = EventLog()
+        let zone = try #require(TimeZone(identifier: "Europe/London"))
+        let task = LogTask(.github, "Approving", about: .pr("a/b#7"))
+        let record = LogRecord(
+            task, fault: .outside, "GitHub didn't take the approval of a/b#7.",
+            why: "You can't approve it.", next: "Ask somebody else.", detail: "gh: 422")
+        // 14:00 and 14:05 on 1 July 2026, in London.
+        let first = 1_782_910_800_000
+        _ = log.record(record, at: first)
+        let twice = log.record(record, at: first + 300_000)
+        #expect(
+            LogDetail(twice, names: [:], now: first, zone: zone).copied == """
+                GitHub didn't take the approval of a/b#7.
+                Why: You can't approve it.
+                What to do: Ask somebody else.
+                What failed: Something outside Bifrost
+                While: Approving
+                When: 2 times, first 14:00, last 14:05
+                From: GitHub and pull requests, a/b#7
+                It said: gh: 422
+                """)
+        let over = try #require(log.worked(task, at: first + 600_000).first)
+        let lines = LogDetail(over, names: [:], now: first, zone: zone).lines
+        #expect(lines.contains { $0.text.hasSuffix("last 14:05. Worked again 14:10") })
+        let event = entry(1, name: .postToolUse, tool: "Bash")
+        #expect(
+            LogDetail(event, names: ["s1": "alpha"], now: 1, zone: zone).lines.map(\.label)
+                == [nil, "When", "From"])
+    }
+
+    @Test func aCopiedLineHasItsTimeItsSessionAndItsText() {
+        let time = TimeText.clockMs(7)
+        #expect(
+            LogView.copied(entry(7, name: .postToolUse, tool: "Bash"), names: ["s1": "alpha"])
+                == "\(time)  alpha  PostToolUse (Bash)")
+        #expect(LogView.copied(notice(7, "Hello."), names: [:]) == "\(time)  Hello.")
     }
 
     @Test func theTextOfAnEventIsItsNameThenItsToolInBrackets() {
@@ -38,17 +119,14 @@ struct LogViewTests {
         #expect(LogView.text(notice(1, "Allow it.")) == "Allow it.")
     }
 
-    // A narrow panel cuts the text, so the title holds the whole text.
-    @Test func aNoticeRowSpansTheSessionAndTheEventWithItsWholeTextAsTitle() {
-        let row = LogView.row(notice(1, notificationText), names: [:])
-        #expect(row == LogRow(session: nil, text: notificationText, title: notificationText))
-    }
-
-    @Test func anEventRowHasItsSessionLabelAndItsTextAndNoTitle() {
+    @Test func aRowHasItsSessionAndItsText() {
         let names = ["aaaaaaaa-1111": "zeta"]
-        let row = LogView.row(
-            entry(1, "aaaaaaaa-1111", name: .postToolUse, tool: "Bash"), names: names)
-        #expect(row == LogRow(session: "zeta", text: "PostToolUse (Bash)", title: nil))
+        #expect(
+            LogView.row(entry(1, "aaaaaaaa-1111", name: .postToolUse, tool: "Bash"), names: names)
+                == LogRow(session: "zeta", text: "PostToolUse (Bash)"))
+        #expect(
+            LogView.row(notice(1, "Merged."), names: names)
+                == LogRow(session: nil, text: "Merged."))
     }
 
     @Test func theSessionLabelIsTheRowNameElseTheFirst8CharactersOfTheID() {
@@ -109,30 +187,33 @@ struct LogViewTests {
         #expect(known == ["alpha": "kept"])
     }
 
-    @Test func theSessionOptionsUseTheRowNameAndTheShortFormOfAGoneSession() {
+    @Test func theOptionsAreTheSessionsThenThePullRequests() {
         let names = ["aaaaaaaa-1111": "zeta"]
-        let options = LogView.sessionOptions(
+        let options = LogView.options(
             [
-                entry(1, "aaaaaaaa-1111"), entry(2, "gone1234-5678"), entry(3, "aaaaaaaa-1111"),
-                notice(4, "A notice."),
+                LogEntry(seq: 1, at: 1, notice: "Merged.", from: .github, about: .pr("a/b#7")),
+                entry(2, "aaaaaaaa-1111"), entry(3, "gone1234-5678"), entry(4, "aaaaaaaa-1111"),
+                notice(5, "A notice."),
             ], names: names)
         #expect(
             options == [
-                SessionOption(id: "gone1234-5678", label: "gone1234"),
-                SessionOption(id: "aaaaaaaa-1111", label: "zeta"),
+                LogOption(.session("gone1234-5678"), label: "gone1234"),
+                LogOption(.session("aaaaaaaa-1111"), label: "zeta"),
+                LogOption(.pr("a/b#7"), label: "a/b#7"),
             ])
     }
 
     // The order is the English order of the labels: case and accents count less than letters.
-    @Test func theSessionOptionsAreInTheOrderOfTheirLabels() {
+    @Test func theOptionsAreInTheOrderOfTheirLabels() {
         let names = [
             "1": "beta", "2": "Alpha", "3": "émile", "4": "Gamma", "5": "beta", "6": "zeta",
         ]
-        let options = LogView.sessionOptions(
+        let options = LogView.options(
             ["5", "4", "3", "2", "1", "6"].enumerated().map { entry($0.offset, $0.element) },
             names: names)
         #expect(options.map(\.label) == ["Alpha", "beta", "beta", "émile", "Gamma", "zeta"])
         // Two equal labels keep the order of their first entry.
-        #expect(options.map(\.id) == ["2", "5", "1", "3", "4", "6"])
+        #expect(
+            options.map(\.about) == ["2", "5", "1", "3", "4", "6"].map { LogSubject.session($0) })
     }
 }

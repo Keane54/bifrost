@@ -14,7 +14,7 @@ CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
 // keys to it. That file also registers the bifrost URL scheme, which Slack's sign-in comes back to
 // as bifrost://slack-auth.
 INFOPLIST_FILE = Config/Release-Info.plist
-EXCLUDED_SOURCE_FILE_NAMES = AppIconDev.icns
+EXCLUDED_SOURCE_FILE_NAMES = AppIconDev.icns AppIconInside.icns AppIconTrial.icns
 
 // Sparkle updates the release app from the appcast of the latest release on GitHub
 // (docs/release.md). Config/Release-Info.plist gives these two values as SUFeedURL and

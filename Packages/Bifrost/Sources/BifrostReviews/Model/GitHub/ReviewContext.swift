@@ -18,12 +18,15 @@ package struct ViewerReview: Sendable, Equatable {
     package var submittedAt: Date?
     package var url: String
     package var commit: CommitID?
-    // A COMMENTED review with no body and only replies.
+    // Not a review you wrote, but the one GitHub makes for a reply (ReviewAnswer.isReply).
     package var replyOnly: Bool
+    // A single comment and not a review of the whole PR (ReviewAnswer.isRemark).
+    package var isRemark: Bool
 
     package init(
         state: ReviewState, body: String = "", submittedAt: Date? = nil, url: String = "",
-        commit: CommitID? = nil, replyOnly: Bool = false
+        commit: CommitID? = nil, replyOnly: Bool = false,
+        isRemark: Bool = false
     ) {
         self.state = state
         self.body = body
@@ -31,6 +34,7 @@ package struct ViewerReview: Sendable, Equatable {
         self.url = url
         self.commit = commit
         self.replyOnly = replyOnly
+        self.isRemark = isRemark
     }
 
     // A submitted review that is not a reply-only review. A pending review does not count.
@@ -146,11 +150,12 @@ package struct ReviewContext: Sendable, Equatable {
         self.truncated = truncated
     }
 
-    // The newest review of the viewer that counts as a baseline: submitted, and not reply-only.
+    // The newest review of the viewer that counts as a baseline: submitted, and neither a reply
+    // nor a single remark.
     // Two reviews at the same time give the later one in the list.
     package var lastSubmittedReview: ViewerReview? {
         var best: ViewerReview?
-        for review in reviews where review.isReal {
+        for review in reviews where review.isReal && !review.isRemark {
             let time = review.submittedAt ?? .distantPast
             if best == nil || time >= best?.submittedAt ?? .distantPast { best = review }
         }
@@ -294,14 +299,29 @@ package enum ReviewAnswer {
             return nil
         }
         let body = item["body"]?.string ?? ""
-        let comments = item["comments"].nodes
         return ViewerReview(
             state: state, body: body,
             submittedAt: item["submittedAt"]?.string.flatMap { try? Date($0, strategy: .iso8601) },
             url: item["url"]?.string ?? "",
             commit: item["commit"]?.object?["oid"]?.string.flatMap(CommitID.init),
-            replyOnly: state == .commented && body.trimmed().isEmpty && !comments.isEmpty
-                && comments.allSatisfy { ($0["replyTo"] ?? .null) != .null })
+            replyOnly: isReply(item),
+            isRemark: isRemark(state, body, comments: item["comments"].nodes.count))
+    }
+
+    // GitHub files "Add single comment" as a review of the newest commit, with no text and that one
+    // comment. It says nothing about the rest of a push, so it doesn't count as reviewing it. One
+    // that Bifrost sent looks the same, and that does count.
+    static func isRemark(_ state: ReviewState, _ body: String, comments: Int?) -> Bool {
+        state == .commented && body.trimmed().isEmpty && comments == 1
+    }
+
+    // GitHub makes a review of its own for each reply, a comment with no text and nothing but
+    // answers in threads. It can be on a newer commit, and it doesn't mean you looked at that.
+    static func isReply(_ review: [String: JSONValue]) -> Bool {
+        let comments = review["comments"].nodes
+        return review["state"]?.string == ReviewState.commented.rawValue
+            && (review["body"]?.string ?? "").trimmed().isEmpty && !comments.isEmpty
+            && comments.allSatisfy { ($0["replyTo"] ?? .null) != .null }
     }
 
     // The cursor of the next page, or nil when the list ends.

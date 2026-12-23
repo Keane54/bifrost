@@ -278,6 +278,7 @@ struct LiveControlTests {
                                 .plugin, end: .exited(1),
                                 stderr: "fake claude: the plugin list failed"))
                     ])
+            #expect(!h.log.work.contains(.checkingLive))
         }
     }
 

@@ -51,13 +51,19 @@ package struct CellContent: Equatable {
 
     // The state text of a Starting row.
     package static let startingText = "Starting…"
+    // The same while the start waits for the user to trust its folder, and its tooltip.
+    package static let trustText = "Trust needed"
+    package static let trustTip = "Waiting for you to trust the folder of this session."
 
     // The content of the cell of a Starting row in the column: the name, the state text in the
     // dim colour and the project. The other cells are empty.
     package static func of(_ start: StartingSession, _ column: OverviewColumn) -> CellContent {
         switch column {
         case .name: CellContent(start.name)
-        case .state: CellContent(startingText, .tone(.dim))
+        case .state:
+            start.refused == nil
+                ? CellContent(startingText, .tone(.dim))
+                : CellContent(trustText, .tone(.red), tooltip: trustTip)
         case .project: CellContent(OverviewFormat.projectLabel(start.cwd), tooltip: start.cwd)
         case .kind, .priority, .branch, .model, .context, .cost, .activity: CellContent("")
         }

@@ -97,6 +97,14 @@ private func blockedCopy(_ folder: URL) throws -> (file: URL, copy: URL) {
     return (file, copy)
 }
 
+// What a log heard that went well.
+private final class WorkLog: StoreLog {
+    let work = Recorder<StoreWork>()
+
+    func record(_ event: StoreEvent) {}
+    func worked(_ work: StoreWork) { self.work.record(work) }
+}
+
 // The one save task of a store file: the generation of each save and the result of its write.
 @MainActor
 @Suite("the save queue of a store file", .testTimeLimit)
@@ -121,6 +129,42 @@ struct SaveQueueTests {
         #expect(await queue.saved(2))
         #expect(!queue.lastWriteFailed)
         #expect(try readSaved(file) == ["number": 2])
+    }
+
+    // The log hears of the first save of a run, as the last run can have ended while it failed, and
+    // of the first one after a failure, but not of each one.
+    @Test func theLogHearsOfTheFirstSaveThatWorks() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "probe.json")
+        let fails = Mutex(false)
+        let steps = WriteSteps(
+            sync: { handle in
+                if fails.withLock({ $0 }) { throw POSIXError(.ENOSPC) }
+                try WriteSteps.system.sync(handle)
+            }, rename: WriteSteps.system.rename)
+        let log = WorkLog()
+        let opened = await FileSaver.open(
+            file, default: Probe(), what: "the probe", steps: steps, log: log)
+        #expect(log.work.values == [.read(file: path(file))])
+        let queue = SaveQueue<Probe>(try #require(opened.saver))
+        let saved = StoreWork.saved(what: "the probe")
+        for (failing, count) in [(false, 1), (false, 1), (true, 1), (false, 2)] {
+            fails.withLock { $0 = failing }
+            await queue.save(Probe()).value
+            #expect(log.work.values.count { $0 == saved } == count)
+        }
+    }
+
+    // A file that makes no sense isn't one that could be read.
+    @Test func theLogDoesNotHearThatABrokenFileWasRead() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "probe.json")
+        try Data("{".utf8).write(to: file)
+        let log = WorkLog()
+        _ = await FileSaver.open(file, default: Probe(), what: "the probe", log: log)
+        #expect(log.work.values.isEmpty)
     }
 
     // A failed write gives false, logs one line, and stays the last failure until the next save.

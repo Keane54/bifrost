@@ -77,4 +77,29 @@ struct TakeControlChatTests {
         #expect(chat.screen(s3).contains("FAKE ATTACH 1c2d3e4f"))
         await chat.close()
     }
+
+    // Resume all attaches an open chat whose attach ended, as Resume does, and opens no other.
+    @Test func resumeAllBringsAnOpenChatBack() async throws {
+        let chat = try ChatFixture(
+            rows: { [FakeSession.row(s2, folder: $0)] }, fakePTY: true)
+        let h = try await ActionsHarness(
+            store: RegistryStore(lastActive: [s2]), all: [Entry.stopped(s2)], chats: chat.chats,
+            layout: chat.model)
+        chat.open(s2)
+        try #require(await chat.waitForAttach(s2))
+        try #require(chat.fakeChild(s2)).emitExit(1)
+        let terminal = try chat.terminal(s2)
+        await waitUntil { terminal.state.ended }
+        h.runner.runGlobal(.resumeAll)
+        await waitUntil { h.calls.claudeRuns.count == 1 }
+        #expect(terminal.state.ended)
+        await h.deps.show([Entry.running(s2, pid: 7171)]) { rows in
+            rows.contains { $0.sessionId == s2 && $0.kind == .owned && $0.pid == 7171 }
+        }
+        await h.settle()
+        #expect(h.runner.notice == "Resumed 1 session.")
+        try #require(await chat.waitForAttach(s2))
+        #expect(chat.fakes.spawns.count == 2)
+        await chat.close()
+    }
 }

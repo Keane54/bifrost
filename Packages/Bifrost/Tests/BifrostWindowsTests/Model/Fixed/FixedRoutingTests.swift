@@ -13,7 +13,7 @@ private let other: SessionID = "0d5b7c2e-1f3a-4b6c-8d9e-0a1b2c3d4e5f"
 private let oneOfEachKind: [PanelID] = [
     .overview(1), .overviewSettings(2), .selectedItem, .settings, .watchlist, .chat(session),
     .showInfo(session), .eventLog, .usageHud, .serviceStatus, .reviews, .performance, .trust,
-    .answer, .reviewDraft, .dailyUpdate, .module(id: "ab", panel: "p"), .heimdall,
+    .answer, .dailyUpdate, .module(id: "ab", panel: "p"), .heimdall,
 ]
 
 private func route(_ action: WindowAction, opened: [PanelID] = []) -> FixedRoute {
@@ -32,11 +32,15 @@ struct FixedRoutingTests {
         // Heimdall's approval panel and a module's panel open in the middle too, so an approval
         // and a module show in Fixed.
         let middle: [PanelID] = [
-            .settings, .showInfo(session), .eventLog, .reviewDraft, .answer, .trust, .dailyUpdate,
+            .showInfo(session), .eventLog, .answer, .trust, .dailyUpdate,
             .performance, .heimdall, .module(id: "ab", panel: "p"),
         ]
         for panel in middle { #expect(route(.open(panel)) == .openInMiddle(panel)) }
-        for panel in [PanelID.overview(1), .overview(4), .overviewSettings(2), .watchlist] {
+        // Settings has a window of its own.
+        let nowhere: [PanelID] = [
+            .overview(1), .overview(4), .overviewSettings(2), .watchlist, .settings,
+        ]
+        for panel in nowhere {
             #expect(route(.open(panel)) == .drop)
         }
         // The middle takes a panel exactly when its kind is one of those above.
@@ -48,12 +52,12 @@ struct FixedRoutingTests {
     }
 
     @Test func aCloseStaysInTheMiddleOnlyForAPanelOpenThere() {
-        let opened: [PanelID] = [.settings, .showInfo(session)]
-        #expect(route(.close(.settings), opened: opened) == .closeInMiddle(.settings))
+        let opened: [PanelID] = [.dailyUpdate, .showInfo(session)]
+        #expect(route(.close(.dailyUpdate), opened: opened) == .closeInMiddle(.dailyUpdate))
         #expect(
             route(.close(.showInfo(session)), opened: opened) == .closeInMiddle(.showInfo(session)))
         #expect(route(.close(.showInfo(other)), opened: opened) == .passThrough)
-        #expect(route(.close(.settings)) == .passThrough)
+        #expect(route(.close(.dailyUpdate)) == .passThrough)
         #expect(route(.close(.chat(session)), opened: opened) == .passThrough)
         #expect(route(.close(.module(id: "ab", panel: "p")), opened: opened) == .passThrough)
         #expect(route(.closeActive, opened: opened) == .closeFront)
@@ -69,10 +73,10 @@ struct FixedRoutingTests {
         #expect(route(.open(main)) == .openInMiddle(main))
         #expect(route(.open(inbox), opened: [main]) == .openInMiddle(inbox))
         #expect(route(.open(main), opened: [main, inbox]) == .openInMiddle(main))
-        let opened: [PanelID] = [.settings, main, inbox]
+        let opened: [PanelID] = [.dailyUpdate, main, inbox]
         #expect(route(.close(main), opened: opened) == .closeInMiddle(main))
         #expect(route(.close(inbox), opened: opened) == .closeInMiddle(inbox))
-        #expect(route(.close(inbox), opened: [.settings, main]) == .passThrough)
+        #expect(route(.close(inbox), opened: [.dailyUpdate, main]) == .passThrough)
     }
 
     @Test func layoutEditsAreDroppedAndBoundsPass() {
@@ -80,19 +84,19 @@ struct FixedRoutingTests {
         let edits: [WindowAction] = [
             .load(LayoutSnapshot(frames: [], memory: [:])), .focus(frame),
             .setRect(frame, rect(0, 0, 100, 100)), .stack(frame, onto: frameID(2)),
-            .unstack(.settings, rect(0, 0, 100, 100)), .activate(.settings), .minimise(frame),
+            .unstack(.dailyUpdate, rect(0, 0, 100, 100)), .activate(.dailyUpdate), .minimise(frame),
             .restore(frame), .lock(frame, true), .lock(frame, false), .dropFocus,
         ]
         for action in edits {
-            #expect(route(action, opened: [.settings]) == .drop, "\(action)")
+            #expect(route(action, opened: [.dailyUpdate]) == .drop, "\(action)")
         }
         #expect(route(.bounds(size(h: 900, w: 1440))) == .passThrough)
     }
 
     @Test func aReplaceOfAChatPasses() {
         #expect(route(.replace(.chat(session), with: .chat(other))) == .passThrough)
-        let opened: [PanelID] = [.chat(session), .settings]
+        let opened: [PanelID] = [.chat(session), .dailyUpdate]
         #expect(route(.replace(.chat(session), with: .chat(other)), opened: opened) == .passThrough)
-        #expect(route(.replace(.settings, with: .eventLog), opened: opened) == .passThrough)
+        #expect(route(.replace(.dailyUpdate, with: .eventLog), opened: opened) == .passThrough)
     }
 }

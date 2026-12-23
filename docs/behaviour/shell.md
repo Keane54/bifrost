@@ -30,6 +30,72 @@ never share data. These checks run before anything else so that a wrong build st
 - The release app ignores `BIFROST_TEST_HOME`. In the development app, a test home that the app
   refuses (for example the real home or one of its parents) stops the app with a message.
 
+## Bifrost Inside
+
+Bifrost Inside is the development app built a second time under another name, to try the review
+window on your real pull requests while the Bifrost you use keeps running. `scripts/inside.sh build`
+makes it, `open` opens it, and `remove` takes it away with everything it made. An app with another
+bundle ID than it should have is never opened.
+
+- Only the bundle ID decides it, which ends in `.inside.native-dev`. No setting and no variable of
+  the environment turns any of this on or off.
+- It keeps its settings, its state, its clones and its log in `~/.bifrost-inside`, which stands in
+  for your home, so it never reads `~/.claude` or the data of another Bifrost. A test home still
+  works, and then everything goes there. macOS keeps its preferences and the window's place under
+  its own bundle ID.
+- `gh` and `git` get the environment of your login shell, as in any other Bifrost, so they use the
+  sign-in you have.
+- It can't write to GitHub. Every program it starts goes through one filter (`ReadOnlyRunner`),
+  which lets through a GraphQL call with no mutation in it, a plain GET, the git commands that
+  reading, cloning and comparing need, and the login shell that reads the environment. It refuses
+  everything else, so a push, an agent or a call to the background service never starts either. It
+  also refuses `gh` and `git` in any folder outside its own.
+- A git command only gets by with the settings in front that Bifrost always gives it, and with the
+  settings and options that Bifrost itself writes, as others can name a program for git to start. So
+  when reading gains a git command or an option, it has to go in the filter's list as well.
+- Something it refuses leaves a line in its Event log and in the system log, and where a button
+  asked for it, the error says "This build of Bifrost can't do that on GitHub."
+  "Review with agent" in the menu of a row is off and says "(off in this version)".
+- What you write is a draft like any other, kept in its own folder. Submit opens the sheet, and
+  sending says "Submitting is off in this version."
+- Open on GitHub opens your browser, where everything is real.
+- It starts Reviews, which is always on in it, and nothing else: no session list, automatic round,
+  chat, module, update, notification, usage or status check. The review window is its only window.
+- It clones a repository only when you open a pull request, never ahead of that.
+- It reads your pull requests as often as any other Bifrost, so with both running they share
+  GitHub's limit for your account. Quitting it stops that.
+
+## The trial build
+
+Bifrost Trial is Bifrost Inside once more, for seeing how the real GitHub answers what Bifrost
+sends. You make it for one real pull request, and it can't write to anything else.
+`scripts/inside.sh trial build OWNER/REPO NUMBER` makes it, and `trial open` and `trial remove` do
+what they do for Bifrost Inside. Everything above goes for it too, with these differences:
+
+- Its bundle ID ends in `.trial.native-dev`, its icon says "trial" and its folder is
+  `~/.bifrost-trial`.
+- The pull request is fixed when it's built. The script takes exactly one repository and one number,
+  with no default for either, and shows the title, the author and the state from GitHub before it
+  builds, so a wrong number shows. If it can't read them, it builds nothing. Then it checks that the
+  app came out for that one. A trial app that somehow has none only reads. No setting and no
+  variable of the environment changes any of it.
+- Submitting your draft, the small changes of your own and Update branch work in it, and pushing a
+  fix or a merge doesn't. Its filter lets through a review that only comments, a reply, a resolve,
+  the edit and the delete of a comment of yours, Ready for review and Update branch. It refuses an
+  approval, a request for changes, a merge, a request for reviews and every other write, and like
+  Bifrost Inside it starts no agent and pushes nothing with git.
+- Those writes name an ID and not a pull request. So right before each one the filter asks GitHub
+  itself which pull request the ID belongs to (`TrialWrites`), which is one more read a write. If
+  GitHub doesn't say so clearly, or says something else, nothing goes. A comment has to be yours as
+  well, since in some repositories you can change anybody's.
+- Submit only offers Comment. Approve and Request changes are off, and the sheet says "Off in this
+  build. Approve on GitHub for now." The filter alone would stop them too late, as your replies go
+  before the review.
+- What it refuses never got to GitHub, and the line in the system log says why, such as "This build
+  only writes to one pull request, and that was for something else." It never names the repository.
+- Its list only has that pull request in it, once it's in your lists at all: it has to be yours, or
+  you've been asked for a review or gave one.
+
 ## The start order
 
 The app makes the services before its launch ends. They create the notifier, the Event log and
@@ -79,9 +145,10 @@ The window's Settings sections for Live details and the skills, the warning dot 
 Settings button and the Setup dialog all read one live model (`LiveModel`), which the shell makes
 with the window, before the side bar first draws. Once the services have found claude, the model
 gets the two controls and a check of the Claude Code version against Bifrost's own minimum. With no
-claude it gets no controls, only the app's bundled skills folder, so Settings > Skills can still
-list the skills. When the settings store opens, the shell hands the same model to the Settings
-panel, gives Settings > General the version notice, and sets up the Setup dialog. With a test home
+claude it gets no controls, only the app's bundled skills folder, so Skills in Settings can still
+list the skills. When the settings store opens, the shell makes Settings with the
+same live model, with its window and a dialog of its own, opens it when something had already asked
+for it, and sets up the Setup dialog. With a test home
 the dialog only opens by itself when the environment has `BIFROST_TEST_SETUP=1`. The model reads
 again on its back-off while a warning shows, the window becoming the key window counts as a focus
 for that back-off, and the quit stops the model.
@@ -127,22 +194,37 @@ View items that change how the window is shown.
   quit. The unsent text is saved at the start and once more at the end, for anything typed or sent
   meanwhile. The update checks of the installed modules stop first, and the last step kills every
   module host, so no module process outlives Bifrost.
-- The app menu has About, Check for Updates…, Hide, Hide Others, Show All and Quit, and the Edit
-  menu has the standard text items. The View menu has Window, Borderless and Fullscreen, then
-  Zoom In, Zoom Out and Actual Size, and the Window menu has Close Panel, Minimize and Zoom.
+- The app menu has About, Check for Updates…, Settings…, Hide, Hide Others, Show All and Quit, and
+  the Edit menu has the standard text items. The View menu has Window, Borderless and Fullscreen,
+  then Zoom In, Zoom Out and Actual Size, and the Window menu has Close Panel, Minimize and Zoom.
+- The Help menu has Keyboard Shortcuts, which opens Settings at the keys, then Event Log,
+  Performance, Release Notes and Introduction. Fixed hides the side bar, so for the first two
+  panels the menu is the way that's always there. macOS adds its own search field at the top.
+- Settings… shows your key for Settings as long as it has Cmd in it (Cmd+, by default). A menu key
+  without Cmd would be taken from every text field, so another one just isn't shown, and it still
+  works.
 - Fullscreen is a toggle with its own key (Ctrl+Cmd+F by default), and macOS adds no full-screen
   item of its own. There's no Reload and no developer tools item.
-- The menu is rebuilt only after a key changes. The View items get their check mark from the
-  display mode each time the menu checks them.
-- While the key recorder of Settings > Keys records, the menu keeps showing its keys, but the
+- The menu is rebuilt only after a key it shows changes, and when the review window comes to the
+  front or leaves it. The View items get their check mark from the display mode each time the menu
+  checks them.
+- The items act on the window that's in front. In the review window
+  (`docs/behaviour/review-window.md`) Fullscreen and the Zoom items are that window's, Close Panel
+  is called Close Window, Actual Size has Cmd+0, Window and Borderless are greyed out, and there's
+  a Review menu. In a window such as About, only closing it is left, along with Minimize and Zoom
+  when that window can do them.
+- A click on the Dock icon shows the main window whenever it's closed, even with the review window
+  still open. A notification that only shows while you're away from Bifrost counts either window as
+  Bifrost.
+- While the key recorder of Settings > Keyboard records, the menu keeps showing its keys, but the
   window gives every key to the recorder before the menu sees it. So Cmd+W, Ctrl+Cmd+F or Cmd+Q is
   recorded rather than run, and the menu needs no rebuild for the recording.
 - The Window menu has no item that closes the window: the Close Panel key (Cmd+W by default)
-  closes the active panel instead.
+  closes the active panel instead. Any other window it closes whole.
 - A Bifrost menu item that can't do anything is greyed out, and its key doesn't run it. That
   covers the display mode items and Fullscreen while the window is closed, Close Panel while no
-  panel shows (no frame, or only minimised frames), the Zoom items until the settings have loaded,
-  and Check for Updates while the updater can't start a check.
+  panel shows (no frame, or only minimised frames), Settings…, the Help items and the Zoom items
+  until the settings have loaded, and Check for Updates while the updater can't start a check.
 
 ## The Overview
 
@@ -210,6 +292,13 @@ Automated tests drive the app through a test port, which only Debug builds have.
   Review or Pause on a row the way its button does, and gets an error when the row doesn't offer
   that button right now. With these and the fake `gh`, the smoke test turns Reviews on, sees a new
   request flash, pauses it and runs a review round against a local repository in the test home.
+- A `review-window` request opens the review window at a pull request of its list and at a tab
+  (`overview`, `files` or `checks`), and only a test home takes it. The state's `reviewWindow` is
+  null while the window is closed. Otherwise it gives how many pull requests each group has, the
+  one that's open, its tab, the number of its files (null until Files has loaded them) and
+  conversations, whether it's still loading, and in `problems` anything the window couldn't read
+  or only got a part of. The smoke test opens its pull request at Files and expects one file, one
+  conversation and no problems.
 
 ## Not ported
 

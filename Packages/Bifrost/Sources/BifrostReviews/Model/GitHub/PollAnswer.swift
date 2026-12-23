@@ -6,6 +6,40 @@ import BifrostSessions
 import Foundation
 
 package struct PollAnswer: Sendable, Equatable {
+    // What the answer lacks, for the line at the foot of the panel until a whole one comes. A cut
+    // reviewed or closed search isn't in it, as those only refresh what Bifrost keeps by itself.
+    package struct Gaps: Sendable, Equatable {
+        // GitHub gave errors, or a search or a PR that Bifrost couldn't read.
+        package var isUnread = false
+        // How many PRs of the list came when GitHub has more of them, else nil.
+        package var toReview: Int?, mine: Int?
+
+        package init(isUnread: Bool = false, toReview: Int? = nil, mine: Int? = nil) {
+            self.isUnread = isUnread
+            self.toReview = toReview
+            self.mine = mine
+        }
+
+        // The line on the tab, or nil when nothing is missing there. What couldn't be read can be
+        // of any tab.
+        package func line(_ tab: ReviewsTab) -> String? {
+            if isUnread { return "Some pull requests couldn't be read." }
+            switch tab {
+            case .toReview: return toReview.map { "Showing only \($0) of the review requests." }
+            case .mine: return mine.map { "Showing only \($0) of your pull requests." }
+            case .reviewed, .closed: return nil
+            }
+        }
+    }
+
+    package var gaps: Gaps {
+        let searches: [WireFault] = [.toReview, .mine, .reviewed, .closed]
+        return Gaps(
+            isUnread: !errors.isEmpty || !reviewedErrors.isEmpty || dropped > 0
+                || faults.contains(where: searches.contains),
+            toReview: toReviewCut ? toReview.count : nil, mine: mineCut ? mine.count : nil)
+    }
+
     package var viewer: String
     package var toReview: [PullRequest]
     package var mine: [PullRequest]
@@ -15,7 +49,7 @@ package struct PollAnswer: Sendable, Equatable {
     package var mineCut: Bool
     // The error messages of a partial answer, each one time, 200 characters at most. A list can
     // then lack PRs that are open. An error inside the reviewed or closed search goes in
-    // reviewedErrors instead, so a failing new search never makes To review and My PRs look
+    // reviewedErrors instead, so a failing new search never makes For review and My PRs look
     // incomplete.
     package var errors: [String]
     // The count of PRs that the answer left out because they were not valid.
@@ -72,7 +106,7 @@ package struct PollAnswer: Sendable, Equatable {
     }
 
     // Reads the output of gh. The answer is usable when it names the viewer and, if it holds
-    // errors, also has a result for To review and My PRs. An answer that is not JSON, or that
+    // errors, also has a result for For review and My PRs. An answer that is not JSON, or that
     // names no viewer, is a bad answer. An answer with errors and no usable data is the refusal
     // of GitHub. A missing reviewed or closed search doesn't fail the answer: that list is empty,
     // cut and has its fault, and its errors go in reviewedErrors. A closed PR that's neither

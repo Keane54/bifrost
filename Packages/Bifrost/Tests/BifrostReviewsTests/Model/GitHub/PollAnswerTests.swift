@@ -387,6 +387,79 @@ struct PollAnswerTests {
         #expect(thread.resolved == nil)
     }
 
+    // 50 PRs and another page say so with the count, and 50 with no other page don't. An error or a
+    // PR that Bifrost couldn't read says that some are missing, whatever the count.
+    @Test func theGapsOfAnAnswer() throws {
+        func answer(more: Bool, error: Bool = false) throws -> PollAnswer {
+            let data = try FixtureFiles.edited("poll-basic") { root in
+                edit(&root, list: "mine") { mine in
+                    let node = (mine["nodes"] as? [[String: Any]])?.first ?? [:]
+                    mine["nodes"] = (1...50).map { number in
+                        node.merging(["number": number]) { $1 }
+                    }
+                    mine["pageInfo"] = ["hasNextPage": more]
+                }
+                if error { root["errors"] = [["message": "No.", "path": ["mine", "nodes", 3]]] }
+            }
+            return try decoded(data)
+        }
+        #expect(try answer(more: true).gaps == PollAnswer.Gaps(mine: 50))
+        #expect(try answer(more: false).gaps == PollAnswer.Gaps())
+        #expect(try answer(more: false, error: true).gaps.isUnread)
+        #expect(PollAnswer(viewer: "user-v", dropped: 1).gaps.isUnread)
+        #expect(PollAnswer(viewer: "user-v", reviewedErrors: ["No."]).gaps.isUnread)
+        // The searches of what you've reviewed only refresh what Bifrost keeps.
+        #expect(PollAnswer(viewer: "user-v", reviewedCut: true, closedCut: true).gaps == .init())
+    }
+
+    // A thread with 11 comments: the poll has the last 10, and the newest one is an answer to what
+    // Bifrost did. Without the first one nobody knows whose thread or which review it is.
+    @Test func theEleventhReplyIsRead() throws {
+        let data = try FixtureFiles.edited("poll-basic") { root in
+            editPR(&root, list: "mine", number: 31) { node in
+                var threads = node["reviewThreads"] as? [String: Any] ?? [:]
+                var items = threads["nodes"] as? [[String: Any]] ?? []
+                items[0]["isResolved"] = false
+                items[0]["comments"] = [
+                    "pageInfo": ["hasPreviousPage": true],
+                    "nodes": (2...11).map { index -> [String: Any] in
+                        [
+                            "id": "PRRC_\(index)", "databaseId": index,
+                            "author": ["login": "user-b", "__typename": "User"],
+                            "authorAssociation": "MEMBER", "body": "Reply \(index).",
+                            "createdAt": "2026-12-01T10:\(index + 10):00Z",
+                            "pullRequestReview": ["id": "PRR_\(index)"],
+                        ]
+                    },
+                ]
+                threads["nodes"] = items
+                node["reviewThreads"] = threads
+            }
+        }
+        let answer = try decoded(data)
+        let pr = try pull(answer.mine, 31)
+        var thread = try #require(pr.threads.first)
+        #expect(thread.comments.count == 10 && thread.comments.last?.body == "Reply 11.")
+        #expect(thread.commentsCut && thread.lacksFirst && thread.reviewID == nil)
+        // Bifrost answered after the tenth comment, so the eleventh makes it work again.
+        var state = PRState()
+        state.handled[thread.id] = Handled(
+            at: try time("2026-12-01T10:20:30Z"), lastReplyAt: try time("2026-12-01T10:20:30Z"))
+        func open(_ state: PRState) -> OpenItems {
+            OpenItems(
+                threads: [thread], reviews: [], comments: [], viewer: answer.viewer, state: state,
+                baseline: [], since: nil)
+        }
+        #expect(open(state).work.map(\.id) == [thread.id])
+        // One that Bifrost doesn't know waits on the row, and starts nothing by itself.
+        #expect(open(PRState()).older.map(\.id) == [thread.id] && open(PRState()).work.isEmpty)
+        // You answered the tenth yourself before Bifrost got to it, so there's nothing left to do.
+        state.handled[thread.id] = Handled(
+            at: try time("2026-12-01T10:19:30Z"), lastReplyAt: try time("2026-12-01T10:19:30Z"))
+        thread.comments[9].author.login = answer.viewer
+        #expect(open(state).work.isEmpty)
+    }
+
     @Test func aThreadWithMoreCommentsMarksTheThreadsCut() throws {
         let data = try FixtureFiles.edited("poll-basic") { root in
             editPR(&root, list: "mine", number: 31) { node in
@@ -430,10 +503,15 @@ struct PollAnswerTests {
         let toReviewStart = try #require(text.range(of: "fragment ToReviewFields"))
         let toReview = String(text[toReviewStart.lowerBound..<mineStart.lowerBound])
         let mine = String(text[mineStart.lowerBound...])
-        // The merge state and the base commit: only a PR of the user.
-        #expect(mine.contains("mergeable baseRefOid"))
-        #expect(!toReview.contains("mergeable") && !toReview.contains("baseRefOid"))
-        #expect(text.components(separatedBy: "mergeable").count == 2)
+        // The base commit, the merge state, the test merge and the last change of the target: both.
+        for part in [
+            "baseRefOid", "mergeable", "potentialMergeCommit { oid statusCheckRollup { state } }",
+            "itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]",
+            "... on BaseRefChangedEvent { createdAt }",
+            "... on AutomaticBaseChangeSucceededEvent { createdAt }",
+        ] {
+            #expect(mine.contains(part) && toReview.contains(part), "\(part)")
+        }
         // The Merge button's fields: only a PR of the user, and only plain fields, so the poll
         // costs no more. The settings come through baseRepository, which may be null, so an error
         // in one of them can't take the whole PR with it.
@@ -445,14 +523,14 @@ struct PollAnswerTests {
         for part in merge {
             #expect(mine.contains(part) && !toReview.contains(part), "\(part)")
         }
-        // My PRs reads 50 checks, To review 20, and both read the same check fields.
+        // My PRs reads 50 checks, For review 20, and both read the same check fields.
         #expect(mine.contains("contexts(first: 50)") && !mine.contains("contexts(first: 20)"))
         #expect(
             toReview.contains("contexts(first: 20)") && !toReview.contains("contexts(first: 50)"))
         for part in [
-            "name status conclusion databaseId detailsUrl",
-            "checkSuite { app { slug } workflowRun { databaseId } }",
-            "... on StatusContext { context state targetUrl }",
+            "name status conclusion databaseId detailsUrl", "startedAt",
+            "createdAt app { slug } workflowRun { databaseId createdAt }",
+            "... on StatusContext { context state targetUrl createdAt }",
         ] {
             #expect(mine.contains(part) && toReview.contains(part), "\(part)")
         }
@@ -478,7 +556,10 @@ struct PollAnswerTests {
             "context", "targetUrl", "reviewed", "closed", "ReviewedFields", "mergedAt", "closedAt",
             "latestReviews", "recentCommits", "mergeStateStatus", "baseRepository",
             "viewerDefaultMergeMethod", "squashMergeAllowed", "mergeCommitAllowed",
-            "rebaseMergeAllowed",
+            "rebaseMergeAllowed", "startedAt", "potentialMergeCommit", "retarget",
+            "BASE_REF_CHANGED_EVENT", "AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT",
+            "BaseRefChangedEvent",
+            "AutomaticBaseChangeSucceededEvent",
         ]
         #expect(names(text) == earlier.union(added))
         #expect(!toReview.contains("ReviewedFields on") && !mine.contains("ReviewedFields on"))
@@ -511,7 +592,7 @@ struct PollAnswerTests {
 
     // A PR of the user reads what the Merge button needs: GitHub's merge status and the merge
     // settings of its base repository for the viewer, with the allowed methods in GitHub's order.
-    // A To review PR reads neither.
+    // A For review PR reads neither.
     @Test func aMinePRReadsTheFieldsOfTheMergeButton() throws {
         let answer = try decoded(FixtureFiles.data("poll-mine-health"))
         let pr = try pull(answer.mine, 55)
@@ -605,7 +686,7 @@ struct PollAnswerTests {
     }
 
     // A PR of the user that leaves out its draft flag, or gives it in another form, reads as a
-    // draft, so it never shows the Merge button, and the log names the field. A To review PR
+    // draft, so it never shows the Merge button, and the log names the field. A For review PR
     // doesn't use the flag, so it stays as it was.
     @Test func aMissingDraftFlagReadsAsADraft() throws {
         for value in [nil, NSNull(), "yes"] as [Any?] {
@@ -628,10 +709,99 @@ struct PollAnswerTests {
         let pr = try pull(answer.toReview, 12)
         #expect(pr.mergeable == nil && pr.baseSHA == "")
         #expect(answer.faults.isEmpty)
-        // A To review PR reads its checks too. A job that runs keeps the checks running.
+        // A For review PR reads its checks too. A job that runs keeps the checks running.
         #expect(pr.checks.onHead && pr.checks.verdict == .running && pr.checks.failedJobs.isEmpty)
         #expect(pr.checks.checks.map(\.outcome) == [.running])
         #expect(pr.ci == .running)
+    }
+
+    // What GitHub says about its test merge, next to a head that passed. The row, the reason at
+    // Approve and the count of failed checks follow the one reading. While GitHub works it out, a
+    // commit it still lists is the one for the old head or target, so its result doesn't count.
+    @Test func theTestMergeReadsByGitHubsOwnWord() throws {
+        func commit(_ state: String?) -> [String: Any] {
+            [
+                "oid": String(repeating: "c", count: 40),
+                "statusCheckRollup": state.map { ["state": $0] as Any } ?? NSNull(),
+            ]
+        }
+        let table: [(String?, Any?, TestMerge, CIState)] = [
+            ("MERGEABLE", commit(nil), .made(.absent), .passed),
+            ("MERGEABLE", commit("SUCCESS"), .made(.passed), .passed),
+            ("MERGEABLE", commit("FAILURE"), .made(.failing), .failing),
+            ("MERGEABLE", commit("PENDING"), .made(.running), .running),
+            ("MERGEABLE", commit("NEWWORD"), .made(.unread), .passed),
+            ("MERGEABLE", ["oid": "c"], .made(.unread), .passed),
+            ("UNKNOWN", NSNull(), .beingMade, .passed),
+            ("UNKNOWN", commit("FAILURE"), .beingMade, .passed),
+            ("UNKNOWN", commit("SUCCESS"), .beingMade, .passed),
+            ("CONFLICTING", NSNull(), .none, .passed),
+            ("MERGEABLE", nil, .unread, .passed),
+            (nil, NSNull(), .unread, .passed),
+            ("NEWWORD", commit("SUCCESS"), .unread, .passed),
+        ]
+        for (index, (mergeable, merge, expected, ci)) in table.enumerated() {
+            let data = try FixtureFiles.edited("poll-mine-health") { root in
+                for (list, number) in [("mine", 55), ("toReview", 12)] {
+                    editPR(&root, list: list, number: number) { node in
+                        node["mergeable"] = mergeable
+                        node["potentialMergeCommit"] = merge
+                    }
+                    editCommit(&root, list: list, number: number) { commit in
+                        commit["statusCheckRollup"] = [
+                            "state": "SUCCESS",
+                            "contexts": ["nodes": [Any](), "pageInfo": ["hasNextPage": false]],
+                        ]
+                    }
+                }
+            }
+            let answer = try decoded(data)
+            for pr in [try pull(answer.mine, 55), try pull(answer.toReview, 12)] {
+                #expect(pr.checks.testMerge == expected && pr.ci == ci, "\(index)")
+                #expect(pr.failedChecks == (ci == .failing ? 1 : 0), "\(index)")
+                #expect(pr.checks.verdict == .passed)
+            }
+        }
+    }
+
+    // A job began when its run was created, so a re-run keeps the first time. A check of another
+    // app has its own start, or else the time of its suite. The target changed at its last event.
+    @Test func theTimesOfTheChecksAndTheTargetRead() throws {
+        let (first, later) = ("2026-11-02T10:00:00Z", "2026-11-02T12:00:00Z")
+        let data = try FixtureFiles.edited("poll-mine-health") { root in
+            editPR(&root, list: "mine", number: 55) { node in
+                node["retarget"] = ["nodes": [["createdAt": "2026-11-02T11:00:00Z"]]]
+            }
+            editChecks(&root, list: "mine", number: 55) { nodes in
+                func timed(_ name: String, run created: String?, own: String?) -> [String: Any] {
+                    var node = run(name, app: "github-actions", job: 104, run: 9)
+                    var suite = node["checkSuite"] as? [String: Any] ?? [:]
+                    suite["createdAt"] = first
+                    if let created {
+                        suite["workflowRun"] = ["databaseId": 9, "createdAt": created]
+                    }
+                    node["checkSuite"] = suite
+                    node["startedAt"] = own
+                    return node
+                }
+                nodes = [
+                    timed("again", run: first, own: later), timed("own", run: nil, own: later),
+                    timed("suite", run: nil, own: nil),
+                    [
+                        "__typename": "StatusContext", "context": "status", "state": "SUCCESS",
+                        "createdAt": first,
+                    ],
+                ]
+            }
+        }
+        let checks = try pull(decoded(data).mine, 55).checks
+        #expect(checks.targetChanged == (try time("2026-11-02T11:00:00Z")))
+        #expect(
+            checks.checks.map(\.began)
+                == [try time(first), try time(later), try time(first), try time(first)])
+        #expect(checks.beforeTarget.map(\.name) == ["again", "suite", "status"])
+        let without = try pull(decoded(FixtureFiles.data("poll-mine-health")).mine, 55).checks
+        #expect(without.targetChanged == nil && without.beforeTarget.isEmpty)
     }
 
     @Test func aCheckOfAnotherAppOrAStatusIsNotAnActionsJob() throws {
@@ -654,6 +824,33 @@ struct PollAnswerTests {
         #expect(checks.others[1].url?.absoluteString == "https://ci.example.com/jobs/77")
         // A job of GitHub Actions without its IDs is logged.
         #expect(answer.faults == [.runID, .jobID])
+    }
+
+    // A skipped or neutral check only has another word beside it. It passes, and approving is as
+    // it is after a success.
+    @Test(arguments: [
+        ("SUCCESS", nil), ("SKIPPED", PassedAs.skipped), ("NEUTRAL", PassedAs.neutral),
+    ] as [(String, PassedAs?)])
+    func aSkippedCheckCountsAsPassed(_ conclusion: String, _ passedAs: PassedAs?) throws {
+        let data = try FixtureFiles.edited("poll-mine-health") { root in
+            editCommit(&root, list: "mine", number: 55) { commit in
+                var rollup = commit["statusCheckRollup"] as? [String: Any] ?? [:]
+                rollup["state"] = "SUCCESS"
+                commit["statusCheckRollup"] = rollup
+            }
+            editChecks(&root, list: "mine", number: 55) { nodes in
+                nodes = [
+                    run("lint", app: "github-actions", job: 1, run: 2, conclusion: conclusion)
+                ]
+            }
+        }
+        var checks = try pull(decoded(data).mine, 55).checks
+        #expect(checks.checks.map(\.outcome) == [.passed])
+        #expect(checks.checks.map(\.passedAs) == [passedAs])
+        #expect(checks.verdict == .passed && checks.failedJobs.isEmpty)
+        // This answer is about the head's own checks and has none of the test merge.
+        checks.testMerge = .none
+        #expect(ApproveGuard.refusal(of: checks) == nil)
     }
 
     @Test func aBadCheckFieldKeepsThePR() throws {
@@ -836,7 +1033,7 @@ struct PollAnswerTests {
         #expect(pr.truncatedThreads && pr.truncatedComments && pr.truncatedReviews)
         #expect(pr.threads.isEmpty && pr.comments.isEmpty)
         #expect(lists(answer) == [.comments, .threads, .reviews])
-        // A To review PR asks for the latest opinions, and a thread for its comments.
+        // A For review PR asks for the latest opinions, and a thread for its comments.
         let opinions = try FixtureFiles.edited("poll-basic") { root in
             editPR(&root, list: "toReview", number: 7) { $0["latestOpinionatedReviews"] = nil }
             editPR(&root, list: "mine", number: 90) { node in
@@ -851,7 +1048,7 @@ struct PollAnswerTests {
         #expect(try pull(other.toReview, 7).truncatedReviews)
         #expect(try pull(other.mine, 90).truncatedThreads)
         #expect(lists(other) == [.opinions, .threadComments])
-        // A To review PR does not ask for the conversation, so it is not cut for it.
+        // A For review PR does not ask for the conversation, so it is not cut for it.
         let toReview = try pull(decoded(FixtureFiles.data("poll-mine-health")).toReview, 12)
         #expect(!toReview.truncatedThreads && !toReview.truncatedComments)
         #expect(!toReview.truncatedReviews)
@@ -895,7 +1092,7 @@ struct PollAnswerTests {
     }
 
     // The PRs you've reviewed, with Fixtures/poll-reviewed.json: 301 to 306 are open and 307 and
-    // 308 closed, and 306 is in To review as well, as its author asked for a second review.
+    // 308 closed, and 306 is in For review as well, as its author asked for a second review.
 
     @Test func thePollAsksForTheReviewedSearches() {
         let query = PollQuery.query
@@ -909,7 +1106,7 @@ struct PollAnswerTests {
             "$reviewed: String!", "$closed: String!",
             "reviewed: search(query: $reviewed, type: ISSUE, first: 50)",
             "closed: search(query: $closed, type: ISSUE, first: 30)",
-            "number title updatedAt state mergedAt closedAt headRefOid",
+            "number title updatedAt state mergedAt closedAt headRefOid baseRefName baseRefOid",
             "latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt",
             "latestReviews(first: 20) { nodes { author { login } state submittedAt commit { oid",
             "recentCommits: commits(last: 20) { nodes { commit { oid } } }",
@@ -953,6 +1150,27 @@ struct PollAnswerTests {
         #expect(asked.yours?.verdict == .requestChanges && asked.since == .count(1))
     }
 
+    // Bifrost works out from it what a review on github.com was about, and a PR lacks nothing else
+    // without it.
+    @Test func bothListsReadTheTarget() throws {
+        let tip = oid(301, 9)
+        let data = try FixtureFiles.edited("poll-reviewed") { root in
+            for (list, number) in [("reviewed", 301), ("toReview", 306)] {
+                editPR(&root, list: list, number: number) { node in
+                    node["baseRefName"] = "main"
+                    node["baseRefOid"] = tip
+                }
+            }
+        }
+        let answer = try decoded(data)
+        let target = PRTarget(
+            name: try #require(BranchName("main")), tip: try #require(CommitID(tip)))
+        #expect(try reviewed(answer.reviewed, 301).target == target)
+        #expect(try reviewed(answer.reviewed, 304).target == nil)
+        #expect(answer.toReview.first?.target == target)
+        #expect(answer.faults.isEmpty)
+    }
+
     @Test func aCommentAfterAnApprovalKeepsTheApproval() throws {
         let pr = try reviewed(decoded(FixtureFiles.data("poll-reviewed")).reviewed, 304)
         // The verdict is the approval, and the time and commit are the comment's, on the head.
@@ -986,12 +1204,24 @@ struct PollAnswerTests {
         #expect(unsent.yours == nil && unsent.since == .none)
     }
 
-    @Test func aDismissedReviewCountsAsCommented() throws {
+    @Test func aDismissedReviewIsMarkedDismissed() throws {
         let pr = try reviewed(decoded(FixtureFiles.data("poll-reviewed")).reviewed, 305)
         let review = YourReview(
-            verdict: .comment, at: try time("2026-12-02T12:00:00Z"), commit: oid(305, 1))
+            verdict: .comment, at: try time("2026-12-02T12:00:00Z"), commit: oid(305, 1),
+            isDismissed: true)
         #expect(pr.yours == review)
         #expect(pr.since == .count(1))
+        // Your next approval stands again, and a comment after the dismissal changes nothing.
+        func yours(_ next: ReviewState) throws -> YourReview? {
+            YourReview([
+                ViewerOpinion(state: .dismissed, commit: nil, submittedAt: review.at),
+                ViewerOpinion(state: next, commit: nil, submittedAt: review.at + 60),
+            ])
+        }
+        let approved = try #require(try yours(.approved))
+        #expect(approved.verdict == .approve && !approved.isDismissed)
+        let commented = try #require(try yours(.commented))
+        #expect(commented.verdict == .comment && commented.isDismissed)
     }
 
     @Test func aHeadWithoutYourCommitGivesUnknownCommits() throws {
@@ -1049,7 +1279,7 @@ struct PollAnswerTests {
         let odd = try decoded(withSearch("closed", "none"))
         #expect(odd.closed.isEmpty && odd.closedCut && odd.faults == [.closed])
         #expect(odd.reviewed.count == 6 && !odd.reviewedCut)
-        // The rule for To review and My PRs stays: with errors, either one missing fails.
+        // The rule for For review and My PRs stays: with errors, either one missing fails.
         var noMine = try #require(
             JSONSerialization.jsonObject(with: withSearch("mine", nil)) as? [String: Any])
         noMine["errors"] = [["message": "Something went wrong."]]
@@ -1093,7 +1323,7 @@ struct PollAnswerTests {
         #expect(answer.reviewed.count == 6)
     }
 
-    // An error inside a new search goes in reviewedErrors, so the poll still treats To review
+    // An error inside a new search goes in reviewedErrors, so the poll still treats For review
     // and My PRs as whole and drops a request that left them.
     @Test func anErrorOnTheReviewedSearchLeavesTheOldListsWhole() throws {
         var root = try #require(

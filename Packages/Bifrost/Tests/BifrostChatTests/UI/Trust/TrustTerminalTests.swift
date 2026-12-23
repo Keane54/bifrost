@@ -1,5 +1,5 @@
 // The trust terminal (docs/behaviour/reviews.md, "Clones and trust") with a real PTY and the fake
-// claude of scripts/fake-claude: a run with no arguments prints "FAKE TRUST", logs its folder to
+// claude of scripts/fake-claude: a trust run prints "FAKE TRUST", logs its folder to
 // trust.log and each byte of its input to trust-input.log in the test home. The settle time runs
 // on the manual clock. Safety: no test runs the real claude or reads the real ~/.claude.json, and
 // each child that a test starts ends before the test ends.
@@ -91,13 +91,13 @@ private final class TrustFixture {
 @Suite("trust terminal", .serialized, .testTimeLimit, .tags(.realProcess))
 @MainActor
 struct TrustTerminalTests {
-    // claude runs with no arguments in the real folder of the clone, and its output shows in
+    // claude runs with no prompt in the real folder of the clone, and its output shows in
     // the terminal.
     @Test func theTerminalRunsClaudeInTheClone() async throws {
         let f = try TrustFixture()
         let terminal = try await f.open()
         #expect(await waitUntil { f.screen.contains("FAKE TRUST") })
-        #expect(f.spawner.log.arguments == [[]])
+        #expect(f.spawner.log.arguments == [PTYManager.trustArguments])
         await waitUntil { !f.lines("trust.log").isEmpty }
         #expect(f.lines("trust.log") == [f.clone])
         #expect(terminal.state == .running)

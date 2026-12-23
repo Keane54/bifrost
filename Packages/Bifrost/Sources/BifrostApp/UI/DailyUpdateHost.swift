@@ -23,9 +23,15 @@ struct DailyEnvironment {
     let refused: @MainActor () -> Void
     // True when the app found no claude. It reads an observed value.
     let claudeMissing: @MainActor () -> Bool
+    // Git for the repositories that the user picked, and the folders it never runs in.
+    let runner: any CommandRunner
+    let skipRoots: [String]
+    // The empty folder that the writer runs in, in the temporary folder.
+    let writerFolder: URL
 
     @MainActor
-    init(_ app: AppServices) {
+    init(_ app: AppServices, writerFolder: URL) {
+        self.writerFolder = writerFolder
         health = app.health
         eventLog = app.eventLog
         notifier = app.notifier
@@ -36,14 +42,20 @@ struct DailyEnvironment {
         refused = { [weak app] in app?.notificationRefused() }
         let sessions = app.sessions
         claudeMissing = { sessions.status == .claudeNotFound }
+        runner = app.runner
+        skipRoots = app.skipRoots
     }
 
     init(
         health: HealthReporter, eventLog: EventLogModel, notifier: any Notifier, skills: URL,
         clock: any Clock<Duration>, now: @escaping @Sendable () -> Date, bouncesDock: Bool,
-        refused: @escaping @MainActor () -> Void = {},
-        claudeMissing: @escaping @MainActor () -> Bool = { false }
+        writerFolder: URL, refused: @escaping @MainActor () -> Void = {},
+        claudeMissing: @escaping @MainActor () -> Bool = { false },
+        runner: any CommandRunner = ProcessRunner(), skipRoots: [String] = []
     ) {
+        self.runner = runner
+        self.skipRoots = skipRoots
+        self.writerFolder = writerFolder
         self.refused = refused
         self.claudeMissing = claudeMissing
         self.health = health
@@ -115,6 +127,8 @@ package final class DailyUpdateHost {
         // The panel reads the service and the notice of this host. The host owns the panel, so
         // the panel holds it weakly, and the init links them at its end.
         weak var host: DailyUpdateHost?
+        var links = links
+        links.keepExample = { await host?.keepExample($0) }
         panels = DailyUpdatePanels(
             model: DailyUpdatePanelModel(
                 service: { host?.service }, unavailable: { host?.unavailable }, links: links,
@@ -209,14 +223,15 @@ package final class DailyUpdateHost {
 
     private func startService() {
         guard case .waitingForClaude(let store, let settingsFollow) = phase, let inputs,
-            let tools
+            let tools, let git
         else { return }
         let app = inputs.environment
         let settings = inputs.settings
         let eventLog = app.eventLog
         let runner = DailyRunner(
-            claude: tools.claude, gh: tools.gh, layout: layout, skills: app.skills,
-            report: { eventLog.line($0.line) }, clock: app.clock)
+            claude: tools.claude, gh: tools.gh,
+            git: git, layout: layout, writerFolder: app.writerFolder, skills: app.skills,
+            report: { $0.write(to: eventLog) }, clock: app.clock)
         let bounces = app.bouncesDock
         let showPanel = inputs.showPanel
         let service = DailyUpdateService(
@@ -289,6 +304,54 @@ package final class DailyUpdateHost {
             return .failed
         }
         return .found(inventory)
+    }
+
+    // The repository in the folder that the user picks in Settings. nil from pick is a cancel.
+    func pickRepository(_ pick: () async -> URL?) async -> RepositoryPick {
+        guard let git else { return .notReady }
+        guard let folder = await pick() else { return .cancelled }
+        guard let root = await git.root(of: folder.path(percentEncoded: false)) else {
+            return .notARepository(folder.lastPathComponent)
+        }
+        return .found(root)
+    }
+
+    // Keep a sent update as an example, at the end of the list, as it's the newest.
+    private func keepExample(_ text: String) async -> String? {
+        guard let store = inputs?.settings else { return DailyUpdateRows.repoNotReady }
+        let text = String(text.prefix(DailySettings.maxExample))
+        let kept = (store.settings.dailyUpdate ?? .defaults).allExamples
+        if kept.contains(text) { return nil }
+        guard kept.count < DailySettings.maxAllExamples else { return DailyEvidence.exampleFull }
+        do throws(SettingsError) {
+            _ = try await store.edit { settings in
+                var daily = settings.dailyUpdate ?? .defaults
+                daily.allExamples.append(text)
+                settings.dailyUpdate = daily
+            }
+            return nil
+        } catch {
+            return error.message
+        }
+    }
+
+    // A suggestion for "How you write" from the user's examples.
+    func suggestStyle() async -> StyleSuggestion {
+        guard let service else {
+            return .failed(unavailable ?? DailyUpdateRows.repoNotReady)
+        }
+        do throws(RunFailure) {
+            return .made(try await service.suggestStyle())
+        } catch {
+            return .failed(error.message)
+        }
+    }
+
+    private var git: WorkGit? {
+        guard let claude = tools?.claude, let app = inputs?.environment else { return nil }
+        return WorkGit(
+            environment: claude.environment, skipRoots: SkipRoots(app.skipRoots),
+            runner: app.runner)
     }
 
     // MARK: - The stop

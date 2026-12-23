@@ -1,3 +1,4 @@
+import BifrostReviews
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -25,13 +26,13 @@ private func release() throws -> AppIdentity { try identity("com.example.app") }
 // A plan as the app makes it. With no test home, the home is the real home.
 private func plan(
     _ identity: AppIdentity, home: URL = home, realHome: URL? = nil, testHome: Bool,
-    folders: DataFolders? = nil, environment: [String: String] = [:]
+    folders: DataFolders? = nil, environment: [String: String] = [:], trial: String? = nil
 ) -> StartPlan {
     StartPlan(
         identity: identity, home: home,
         realHome: realHome ?? (testHome ? someRealHome : home),
         testHome: testHome, folders: folders ?? DataFolders(identity: identity, home: home),
-        environment: environment)
+        environment: environment, trial: trial)
 }
 
 private let listen = [StartPlan.forceListenKey: "1"]
@@ -49,6 +50,34 @@ struct StartPlanTests {
                 #expect(!values.contains { $0.label == "liveSocket" })
                 #expect(!values.contains { "\($0.value)".contains("live.sock") })
             }
+        }
+    }
+
+    // Bifrost Inside keeps quiet what a test home does, but it finds your tools and your sign-in
+    // the way the app does, and it clones from GitHub.
+    @Test func insideOnlyReadsAndKeepsQuiet() throws {
+        let inside = plan(try identity("com.example.app.inside.native-dev"), testHome: false)
+        #expect(inside.readsOnly && inside.claude == .loginShell && inside.reviewsRemotes == nil)
+        #expect(inside.recordsNotifications && !inside.pollsAccount && !inside.checksServiceStatus)
+        #expect(!inside.measuresNetwork && inside.releasesFile != nil && inside.testPort == nil)
+        #expect(!plan(try development(), testHome: false).readsOnly)
+        #expect(!plan(try release(), testHome: false).readsOnly)
+    }
+
+    // The trial build is Bifrost Inside with a pull request, which only counts in that one, and
+    // only when it names one.
+    @Test func onlyTheTrialBuildHasAPullRequestToWriteTo() throws {
+        let trial = try identity("com.example.app.trial.native-dev")
+        let own = plan(trial, testHome: false, trial: "Owner-A/Repo-A#7")
+        #expect(own.trial == PRKey(text: "Owner-A/Repo-A#7") && own.trial != nil)
+        #expect(own.readsOnly && own.recordsNotifications && own.claude == .loginShell)
+        for text in [nil, "", "7", "#7", "Owner-A/Repo-A", "Owner-A/Repo-A#", "Owner-A/Repo-A#07"] {
+            let plan = plan(trial, testHome: false, trial: text)
+            #expect(plan.trial == nil && plan.readsOnly, "\(text ?? "none")")
+        }
+        let inside = try identity("com.example.app.inside.native-dev")
+        for other in [inside, try development(), try release()] {
+            #expect(plan(other, testHome: false, trial: "Owner-A/Repo-A#7").trial == nil)
         }
     }
 

@@ -134,6 +134,61 @@ struct AlertMonitorTests {
         #expect(scope.calls == [.showWindow])
     }
 
+    // The notifier hears which sessions have a box, from the first list on. A session that Bifrost
+    // can't tell about since it started is unsure until something happens in it.
+    @Test func theNotifierHearsWhichSessionsNeedYou() {
+        let scope = Scope()
+        scope.newBox(.red(.prompt, since: 1000))
+        scope.monitor?.rows([alertRow(a, .none, state: .working)])
+        #expect(scope.notifier.needs == [[[], [a]], [[a], []], [[], []]])
+        scope.monitor?.rows([alertRow(a, .none)])
+        #expect(scope.notifier.needs.last == [[], []])
+    }
+
+    // A session that wakes itself after a finished turn (a background agent reports back) still has
+    // its answer to come: its box goes, and the woken turn ends quietly. So the notification stays
+    // until a person writes, the session asks something of its own, parks or goes. A row that isn't
+    // live for a while doesn't know its prompts, which is no answer.
+    @Test func aFinishedTurnNeedsYouUntilSomebodyAnswers() {
+        func row(
+            _ alert: SessionAlert, prompt: Int?, state: SessionState? = nil
+        ) -> SessionRow {
+            var row = alertRow(a, alert, state: state)
+            row.live = prompt != nil
+            row.personPrompt = prompt
+            return row
+        }
+        // The rows after the notification, and true when the session still needs the user.
+        let woken = row(.none, prompt: 1, state: .working)
+        let ends: [([SessionRow], Bool)] = [
+            ([woken], true),
+            ([woken, row(.yellow(since: 20), prompt: 1), woken], true),
+            ([woken, row(.red(.escalated, since: 30), prompt: 1), woken], true),
+            ([woken, row(.none, prompt: nil)], true),
+            ([row(.none, prompt: 2, state: .working)], false),
+            ([woken, row(.red(.prompt, since: 20), prompt: 1), woken], false),
+            ([woken, row(.red(.error, since: 20), prompt: 1), woken], false),
+            ([row(.none, prompt: nil, state: .parked)], false),
+        ]
+        for (index, (rows, needs)) in ends.enumerated() {
+            let scope = Scope()
+            scope.monitor?.rows([row(.none, prompt: 1, state: .working)])
+            scope.monitor?.rows([row(.yellow(since: 10), prompt: 1)])
+            #expect(scope.notifier.shown.count == 1)
+            for row in rows { scope.monitor?.rows([row]) }
+            #expect(scope.notifier.needs.last?.first == (needs ? [a] : []), "\(index)")
+            scope.monitor?.rows([])
+            #expect(scope.notifier.needs.last == [[], []])
+        }
+    }
+
+    // A click on a notification from before a restart opens its session as any other does.
+    @Test func aClickOnAnOldNotificationOpensItsSession() {
+        let scope = Scope()
+        scope.notifier.onOldClick?(a)
+        #expect(scope.calls == [.showWindow, .open(a)])
+    }
+
     // Each refusal tells the app. The Event log keeps its line one time.
     @Test func aRefusedNotificationTellsTheApp() {
         let scope = Scope()

@@ -41,7 +41,8 @@ package struct FocusTarget: Sendable, Equatable {
 
     // True inside a dialog, a sheet, a menu or a list box.
     package var inModal: Bool
-    // True inside the key recorder of Settings > Keys. Bifrost keys pause while it records (C4).
+    // True inside the key recorder of Settings > Keyboard. Bifrost keys pause while it records
+    // (C4).
     package var inKeyRecorder: Bool
     // The session ID of the chat terminal that holds the view, or nil outside a chat terminal.
     package var chatSession: String?

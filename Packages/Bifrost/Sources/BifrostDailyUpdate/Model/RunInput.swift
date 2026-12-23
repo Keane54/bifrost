@@ -53,7 +53,7 @@ package struct RunInput: Sendable, Equatable, Encodable {
                 id: area.id, name: area.name, description: area.description,
                 takesRest: area.takesRest,
                 since: DailySchedule.since(
-                    now: now, days: settings.days, lastSent: state.lastSent[area.id],
+                    now: now, days: settings.days, lastSent: state.start(of: area.id),
                     calendar: calendar))
         }
         format = settings.format

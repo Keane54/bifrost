@@ -17,7 +17,6 @@ extension PanelKind {
         case .overview: .list
         case .overviewSettings: .slidersHorizontal
         case .performance: .heartPulse
-        case .reviewDraft: .filePen
         case .reviews: .gitPullRequest
         case .selectedItem: .crosshair
         case .serviceStatus: .activity

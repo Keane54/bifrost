@@ -26,12 +26,14 @@ private let defaultsJSON: JSONValue = [
     "projectApp": .null,
     "redBoxSound": true,
     "reviewsAICoAuthor": false,
-    "reviewsAutoFix": true,
+    "reviewsAutoFix": false,
     "reviewsFixCI": false,
+    "reviewsFolders": [],
     "reviewsIgnore": [],
     "reviewsMaxSessions": 3,
     "reviewsPauseMinutes": 60,
     "reviewsPollMinutes": 2,
+    "reviewsPushMerges": false,
     "reviewsRequestModel": "",
     "reviewsResolveConflicts": false,
     "reviewsReviewModel": "",
@@ -74,6 +76,7 @@ private let fieldKinds = [
     FieldKind(key: "escalationMinutes", kept: 0, saved: 0, refused: 121),
     FieldKind(key: "pollSeconds", kept: 10, saved: 10, refused: 4),
     FieldKind(key: "slashCommands", kept: [" /a ", "/b"], saved: ["/a", "/b"], refused: "/a"),
+    FieldKind(key: "reviewsFolders", kept: ["~/.foo/"], saved: ["~/.foo"], refused: "~/.foo"),
     FieldKind(key: "reviewsIgnore", kept: [" Owner/X "], saved: ["owner/x"], refused: "owner/x"),
     FieldKind(
         key: "terminalFont", kept: ["family": " Menlo ", "size": 20],
@@ -86,10 +89,20 @@ private let fieldKinds = [
 struct SettingsDecodeTests {
     @Test func theDefaultsOfSpec12() throws {
         #expect(try encoded(Settings()) == defaultsJSON)
-        let stored = storedSettings(["version": 1])
+        let stored = storedSettings(["version": 1, "reviewsAutoFix": false])
         #expect(stored?.settings == Settings())
         #expect(stored?.defaulted == [])
         #expect(stored?.laterVersion == nil)
+    }
+
+    // Handling comments starts off in a new Bifrost. A saved choice stays, and a file from before
+    // that names none still reads as on, so nobody who agreed to it loses it.
+    @Test func handleCommentsIsOffOnlyForANewBifrost() {
+        #expect(!Settings().reviewsAutoFix)
+        #expect(decodedSettings(stored(["setupDone": true])).reviewsAutoFix)
+        #expect(defaultedKeys(stored(["setupDone": true])) == [])
+        #expect(decodedSettings(stored(["reviewsAutoFix": true])).reviewsAutoFix)
+        #expect(!decodedSettings(stored(["reviewsAutoFix": false])).reviewsAutoFix)
     }
 
     // The other field (setupDone) shows that the other fields stay.
@@ -129,7 +142,7 @@ struct SettingsDecodeTests {
         settings.keys = ["open:key": "K"]
         settings.dailyUpdate = .defaults
         let fields = try #require(try encoded(settings).fields, "the JSON form is an object")
-        #expect(fields.count == 34)
+        #expect(fields.count == 36)
         let data = try JSONEncoder().encode(settings)
         #expect(try JSONDecoder().decode(Settings.self, from: data).unknown.values.isEmpty)
     }
@@ -172,6 +185,8 @@ struct SettingsDecodeTests {
         expected.pollSeconds = 5
         expected.rowFlash = false
         expected.terminalApp = .warp
+        // A file from before 2.0 without the key still handles comments by itself.
+        expected.reviewsAutoFix = true
         expected.unknown = UnknownFields(["labels": .string(labels)])
         #expect(decodedSettings(old) == expected)
         #expect(defaultedKeys(old) == [])
@@ -195,6 +210,8 @@ struct DefaultedKeyTests {
         var expected = Settings()
         expected.snapDistance = 32
         expected.keys = "x"
+        // A file from before 2.0 without the key still handles comments by itself.
+        expected.reviewsAutoFix = true
         expected.unknown = UnknownFields(["theme": "light"])
         #expect(decodedSettings(value) == expected)
     }
@@ -294,6 +311,13 @@ struct ReviewsSettingsTests {
     }
 
     @Test func anEditOfTheIgnoreListIsCheckedAndCleaned() throws {
+        // A folder for the rounds goes through the rule of AddedFolder, also from the file.
+        #expect(try edited { $0.reviewsFolders = ["~/.foo/"] }.reviewsFolders == ["~/.foo"])
+        for folders in [["~/.ssh"], ["~"], ["~/.foo", "~/.FOO"]] {
+            #expect(reasonOf { $0.reviewsFolders = folders } == .field(.reviewsFolders))
+        }
+        let file = decodedSettings(stored(["reviewsFolders": ["~/.ssh", "~/.foo"]]))
+        #expect(file.reviewsFolders == ["~/.foo"])
         let result = try edited { $0.reviewsIgnore = [" Acme/API ", "acme/*"] }
         #expect(result.reviewsIgnore == ["acme/api", "acme/*"])
         let refused = SettingsRefusal.field(.reviewsIgnore)
@@ -310,6 +334,7 @@ struct ReviewsSettingsTests {
     @Test func theNewReviewsSettingsDefaultOffAndRoundTrip() throws {
         let defaults = Settings()
         #expect(!defaults.reviewsResolveConflicts && !defaults.reviewsFixCI)
+        #expect(!defaults.reviewsPushMerges)
         for flag in [true, false] {
             let value = stored([
                 "reviewsResolveConflicts": .bool(flag), "reviewsFixCI": .bool(!flag),

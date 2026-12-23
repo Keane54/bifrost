@@ -85,6 +85,11 @@ package final class RegistryService {
     package private(set) var error: AgentListError?
     // True when the first active poll ended. Until then, the session list waits.
     package private(set) var loaded = false
+    // True once the first look for "claude attach" clients has ended. Until then a row can be open
+    // in a terminal without saying so (SessionRow.inTerminal).
+    package private(set) var knowsTerminals = false
+    // True once an --all list was read. Until then the rows can lack a stopped session.
+    package private(set) var knowsStopped = false
     // The newest rate limits of all sessions.
     package private(set) var usage: UsageSnapshot?
     // The number of rows that are live and not parked.
@@ -137,6 +142,13 @@ package final class RegistryService {
     // save.
     @ObservationIgnored private var saved: RegistryStore
     @ObservationIgnored private var saveFailed = false
+    // True after the first save of this run.
+    @ObservationIgnored private var hasSaved = false
+    // The loops besides the active one whose last run went well.
+    @ObservationIgnored private var following: Set<Loop> = []
+
+    private enum Loop: CaseIterable { case all, branch }
+
     // The errors of the loops and the failed lists that the log has. At most 20. A failed list
     // counts by its reason, with no detail (logOnce).
     @ObservationIgnored private var loggedErrors: Set<SessionsLogEvent> = []
@@ -295,10 +307,12 @@ package final class RegistryService {
             }
             switch run.result {
             case .failure(let failure):
-                logOnce(.registryLoopFailed(message: failure.message))
+                lost(.all, message: failure.message)
             case .success(.parsed(let entries, let partial)):
+                followed(.all)
                 let gone = registry.applyAllAgents(entries, complete: !partial, turn: run.turn)
                 if !gone.isEmpty { forgotten.formUnion(gone) }
+                if !knowsStopped { knowsStopped = true }
                 changed()
             case .success(.failed(let reason)):
                 logOnce(.agentListFailed(reason))
@@ -318,9 +332,10 @@ package final class RegistryService {
                     if Task.isCancelled { return }
                     if registry.applyBranch(cwd, branch) { branchChanged = true }
                 }
+                followed(.branch)
             } catch {
                 if Task.isCancelled { return }
-                logOnce(.registryLoopFailed(message: ErrorText.of(error)))
+                lost(.branch, message: ErrorText.of(error))
             }
             if branchChanged { changed() }
         } while await sleep(for: timing.branch)
@@ -402,7 +417,22 @@ package final class RegistryService {
             }
             if let clients, registry.applyAttachClients(clients) { rowsChanged = true }
             if rowsChanged { changed() }
+            // After the rows, so whoever waits for this finds them up to date.
+            if clients != nil, !knowsTerminals { knowsTerminals = true }
         }
+    }
+
+    // Say it once both loops go well, so one that does never hides that the other one doesn't.
+    private func followed(_ loop: Loop) {
+        guard following.insert(loop).inserted, following.count == Loop.allCases.count else {
+            return
+        }
+        log.worked(.followingSessions)
+    }
+
+    private func lost(_ loop: Loop, message: String) {
+        following.remove(loop)
+        logOnce(.registryLoopFailed(message: message))
     }
 
     // Log an error of a loop or a failed list one time. Log at most 20 errors. A failed list
@@ -446,6 +476,13 @@ package final class RegistryService {
             guard phase != .stopped else { return }
             switch result {
             case .success:
+                if saveFailed { log.record(.registryStoreSavedAgain) }
+                if saveFailed || !hasSaved {
+                    log.worked(.savingSessions)
+                    // The file itself has a name of its own in the log of the stores.
+                    log.worked(RecordingStoreLog.saving(StoreFile.what))
+                }
+                hasSaved = true
                 saved = store
                 saveFailed = false
                 saveStore()
@@ -457,6 +494,13 @@ package final class RegistryService {
                 saveFailed = true
             }
         }
+    }
+
+    // Save what isn't in the file yet and wait for it, for a quit: a rename just before it is a
+    // change like any other.
+    package func waitForSave() async {
+        saveStore()
+        while let save { await save.value }
     }
 
     // The wall time of now in milliseconds since 1970, the form of the registry (row D1).
@@ -574,6 +618,7 @@ package final class RegistryService {
 
     package func markStarted(_ sessionId: String) { apply { $0.markStarted(sessionId) } }
     package func markPrSession(_ sessionId: String) { apply { $0.markPrSession(sessionId) } }
+    package func unmarkPrSession(_ sessionId: String) { apply { $0.unmarkPrSession(sessionId) } }
     package func expectPrSession(_ name: String) { apply { $0.expectPrSession(name) } }
     package func releasePrSession(_ name: String) { apply { $0.releasePrSession(name) } }
     package func markStopped(_ sessionId: String) { apply { $0.markStopped(sessionId) } }

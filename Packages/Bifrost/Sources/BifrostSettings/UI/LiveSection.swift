@@ -1,4 +1,4 @@
-// Settings > Live details (docs/behaviour/live.md, "Settings > Live details"): the state line,
+// Live details in Settings (docs/behaviour/live.md, "Live details in Settings"): the state line,
 // the buttons, the steps before Install, the notes, the error of the last action and the version
 // of Claude Code. The values come from the live model (SettingsModel.live), and each button acts
 // through it. Remove asks first with the confirm dialog of the window (SettingsLinks.confirm),
@@ -85,14 +85,13 @@ package struct LiveSection: View {
             ErrorLine(model: model, message: content.error) { live.closeError(.live) }
             VStack(alignment: .leading, spacing: style.points(8)) {
                 if let claudeLine {
-                    Text(claudeLine).textSelection(.enabled)
+                    Text(claudeLine).noteText(style).textSelection(.enabled)
                 }
                 if let versionNotice {
-                    Text(versionNotice).fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                    SignedNote(style: style, text: versionNotice).textSelection(.enabled)
                 }
             }
-            .padding(.horizontal, style.points(12))
+            .pageSides(style)
             .padding(.vertical, style.points(8))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -101,7 +100,7 @@ package struct LiveSection: View {
     }
 }
 
-// The top part of the Live details and Skills sections, with the edge line under it.
+// The top part of the Live details and Skills sections.
 struct PluginBlock: View {
     let model: SettingsModel
     let part: LiveModel.Part
@@ -137,25 +136,24 @@ struct PluginBlock: View {
         let busy = model.live.isBusy(part)
         VStack(alignment: .leading, spacing: 0) {
             Text(content.stateLine)
-                .foregroundStyle(ThemeTokens.textStrong.color)
+                .foregroundStyle(SettingsLook.label)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             if let without = content.without {
                 Text(without)
-                    .foregroundStyle(style.dim)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .noteText(style)
                     .textSelection(.enabled)
                     .padding(.top, style.points(4))
             }
             if let steps = content.steps {
                 VStack(alignment: .leading, spacing: style.points(4)) {
-                    Text(LiveTexts.installLead)
+                    Text(LiveTexts.installLead).noteText(style, Look.text)
                     StepList(steps: steps, style: style)
                     HStack(spacing: style.points(8)) {
                         Button("Install") { Self.install(model, part) }
                         Button("Cancel") { Self.cancelInstall(model, part) }
                     }
-                    .buttonStyle(DialogButtonStyle(style: style))
+                    .buttonStyle(SettingsLook.button(style))
                     .disabled(busy)
                     .padding(.top, style.points(4))
                 }
@@ -167,22 +165,19 @@ struct PluginBlock: View {
                             .disabled(Self.isOff(model, part, id))
                     }
                 }
-                .buttonStyle(DialogButtonStyle(style: style))
+                .buttonStyle(SettingsLook.button(style))
                 .padding(.top, style.points(8))
             }
             ForEach(content.notes, id: \.self) { note in
                 Text(note)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .noteText(style, Look.text)
                     .textSelection(.enabled)
                     .padding(.top, style.points(8))
             }
         }
-        .padding(.horizontal, style.points(12))
+        .pageSides(style)
         .padding(.vertical, style.points(8))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(style.edge).frame(height: style.points(1)).accessibilityHidden(true)
-        }
+        .rowShape(style)
     }
 }
 

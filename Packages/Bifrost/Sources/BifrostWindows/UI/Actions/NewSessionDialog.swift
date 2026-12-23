@@ -229,7 +229,7 @@ struct NewSessionDialogView: View {
             .disabled(model.busy)
         }
         .accessibilityLabel(model.title)
-        .onAppear { focus = .folder }
+        .focusOnAppear { focus = .folder }
         // While a start runs, the fields are off and the layer holds the focus, so the focus
         // state is none then. At the end of a failed start the folder field takes the focus
         // again (focusReturns).

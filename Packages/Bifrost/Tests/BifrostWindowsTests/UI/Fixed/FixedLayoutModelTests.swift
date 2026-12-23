@@ -55,13 +55,13 @@ struct FixedLayoutModelTests {
         #expect(p.changes == 1)
     }
 
-    @Test func settingsOpensInTheMiddleAndCloseActiveClosesIt() async throws {
+    @Test func aPanelOpensInTheMiddleAndCloseActiveClosesIt() async throws {
         let p = try await Parts()
         let before = p.layout.layout
-        p.layout.apply(.open(.settings))
-        #expect(p.model.opened == [.settings])
-        #expect(p.model.front == .panel(.settings))
-        #expect(p.model.topPanel == .settings)
+        p.layout.apply(.open(.dailyUpdate))
+        #expect(p.model.opened == [.dailyUpdate])
+        #expect(p.model.front == .panel(.dailyUpdate))
+        #expect(p.model.topPanel == .dailyUpdate)
         p.layout.apply(.closeActive)
         #expect(p.model.opened.isEmpty)
         #expect(p.model.front == .chat)
@@ -80,15 +80,15 @@ struct FixedLayoutModelTests {
 
     @Test func twoPanelsStackAndClosingTheFrontShowsTheOneBelow() async throws {
         let p = try await Parts()
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
         p.layout.apply(.open(.eventLog))
-        #expect(p.model.opened == [.settings, .eventLog])
+        #expect(p.model.opened == [.dailyUpdate, .eventLog])
         #expect(p.model.front == .panel(.eventLog))
         // An open of a tab that's already there moves it last, in front.
-        p.layout.apply(.open(.settings))
-        #expect(p.model.opened == [.eventLog, .settings])
-        #expect(p.model.front == .panel(.settings))
-        p.layout.apply(.close(.settings))
+        p.layout.apply(.open(.dailyUpdate))
+        #expect(p.model.opened == [.eventLog, .dailyUpdate])
+        #expect(p.model.front == .panel(.dailyUpdate))
+        p.layout.apply(.close(.dailyUpdate))
         #expect(p.model.opened == [.eventLog])
         #expect(p.model.front == .panel(.eventLog))
         // Closing a tab behind the chat leaves the chat in front, and only a tab can come forward.
@@ -101,42 +101,42 @@ struct FixedLayoutModelTests {
 
     @Test func aPickBringsTheChatToTheFrontAndKeepsTheTabs() async throws {
         let p = try await Parts()
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
         p.model.pick(s1)
         #expect(p.selection.selectedId == s1)
         #expect(p.model.chatSession == SessionID(s1))
         #expect(p.model.front == .chat)
-        #expect(p.model.opened == [.settings])
+        #expect(p.model.opened == [.dailyUpdate])
     }
 
     @Test func aSelectionFromElsewhereBringsTheChatToTheFront() async throws {
         let p = try await Parts()
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
         let opened = p.changes
         p.selection.selectedId = s3
         await waitUntil { p.model.front == .chat }
         #expect(p.model.chatSession == SessionID(s3))
-        #expect(p.model.opened == [.settings])
+        #expect(p.model.opened == [.dailyUpdate])
         #expect(p.changes == opened + 1)
-        // Losing the row is a change of the chat too, but it leaves Settings in front.
-        p.model.showFront(.panel(.settings))
+        // Losing the row is a change of the chat too, but it leaves the panel in front.
+        p.model.showFront(.panel(.dailyUpdate))
         let shown = p.changes
         p.rows.apply(ids: [s1, s2])
         await waitUntil { p.changes == shown + 1 }
         #expect(p.model.chatSession == nil)
-        #expect(p.model.front == .panel(.settings))
+        #expect(p.model.front == .panel(.dailyUpdate))
     }
 
     @Test func aPickThenAnOpenKeepsThePanelInFront() async throws {
         let p = try await Parts()
         p.model.pick(s2)
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
         // Dropping the row gives a change the observation can only report after it has seen the
         // pick's selection.
         let before = p.changes
         p.rows.apply(ids: [s1, s3])
         await waitUntil { p.changes == before + 1 }
-        #expect(p.model.front == .panel(.settings))
+        #expect(p.model.front == .panel(.dailyUpdate))
     }
 
     // Only a change of what the columns show calls onChange: asking again for what already shows
@@ -146,8 +146,8 @@ struct FixedLayoutModelTests {
         p.model.pick(s2)
         p.model.pick(s2)
         p.model.showFront(.chat)
-        p.layout.apply(.open(.settings))
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
+        p.layout.apply(.open(.dailyUpdate))
         p.model.setWidth(1440)
         p.model.setWidth(1440)
         #expect(p.changes == 3)
@@ -205,15 +205,15 @@ struct FixedLayoutModelTests {
         let p = try await Parts()
         let before = p.layout.layout
         let panels = ["main", "inbox", "archive"].map { PanelID.module(id: "notes", panel: $0) }
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
         for panel in panels { p.layout.apply(.open(panel)) }
-        #expect(p.model.opened == [.settings] + panels)
+        #expect(p.model.opened == [.dailyUpdate] + panels)
         #expect(p.model.front == .panel(panels[2]))
         #expect(p.model.topPanel == panels[2])
-        #expect(Array(p.model.panels.suffix(4)) == [.settings] + panels)
+        #expect(Array(p.model.panels.suffix(4)) == [.dailyUpdate] + panels)
         // Opening one that's already a tab brings it to the front, last, as for any tab.
         p.layout.apply(.open(panels[0]))
-        #expect(p.model.opened == [.settings, panels[1], panels[2], panels[0]])
+        #expect(p.model.opened == [.dailyUpdate, panels[1], panels[2], panels[0]])
         #expect(p.model.front == .panel(panels[0]))
         p.layout.apply(.open(.heimdall))
         #expect(p.model.front == .panel(.heimdall))
@@ -232,18 +232,18 @@ struct FixedLayoutModelTests {
         p.layout.apply(.open(inbox))
         p.layout.router = p.model
         let held = p.layout.layout
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
         p.layout.apply(.open(main))
         p.layout.apply(.open(inbox))
-        #expect(p.model.opened == [.settings, main, inbox])
+        #expect(p.model.opened == [.dailyUpdate, main, inbox])
         #expect(p.layout.layout == held)
         for panel in [main, inbox].sorted() {
             #expect(
                 FixedRouting.route(.close(panel), opened: p.model.opened) == .closeInMiddle(panel))
             p.layout.apply(.close(panel))
         }
-        #expect(p.model.opened == [.settings])
-        #expect(p.model.front == .panel(.settings))
+        #expect(p.model.opened == [.dailyUpdate])
+        #expect(p.model.front == .panel(.dailyUpdate))
         #expect(p.layout.layout.frame(of: inbox) == nil)
         #expect(p.layout.layout.frame(of: .overview(1)) != nil)
         // A close of a module panel that's no tab still reaches the hidden layout.
@@ -252,7 +252,7 @@ struct FixedLayoutModelTests {
         p.layout.router = p.model
         p.layout.apply(.close(main))
         #expect(p.layout.layout.frame(of: main) == nil)
-        #expect(p.model.opened == [.settings])
+        #expect(p.model.opened == [.dailyUpdate])
     }
 
     // Closing the picked chat, from Close window or after a Stop or a Delete, clears the pick and
@@ -295,10 +295,10 @@ struct FixedLayoutModelTests {
         let p = try await Parts()
         let session = try #require(SessionID(s1))
         p.model.pick(s1)
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
         p.layout.apply(.open(.eventLog))
         let held = [PanelID.chat(session)] + FixedLayoutModel.rightPanels
-        #expect(p.model.panels == held + [.settings, .eventLog])
+        #expect(p.model.panels == held + [.dailyUpdate, .eventLog])
         p.model.closeAll()
         #expect(p.model.opened.isEmpty)
         #expect(p.model.front == .chat)
@@ -308,7 +308,7 @@ struct FixedLayoutModelTests {
 
     @Test func sendMessageShowsTheSelectedChat() async throws {
         let p = try await Parts()
-        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(.dailyUpdate))
         // As Send message from a row's menu does it: select, then open the Selected Item.
         p.selection.selectedId = s2
         p.layout.apply(.open(.selectedItem))

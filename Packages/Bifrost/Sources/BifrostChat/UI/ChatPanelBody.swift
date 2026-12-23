@@ -6,9 +6,11 @@
 //   A zoomed terminal gives wrong mouse cells, so the first click on such a window only focuses
 //   it. The press still gets to the frame, which comes to the front.
 // - the note: the reason why the window cannot attach, or the agent view limit.
-// - the Take control loader (LoaderLayer) over the whole body. While it shows, the host and the
-//   note are transparent: the terminal keeps its size and its focus, so the attach does not
-//   change (docs/behaviour/chat.md, "The Take control loader").
+// - the Reconnect button at the bottom right, while the window has ended and its session can still
+//   be attached to.
+// - the Take control loader (LoaderLayer) over the whole body. While it shows, the host, the
+//   note and the button are transparent: the terminal keeps its size and its focus, so the attach
+//   does not change (docs/behaviour/chat.md, "The Take control loader").
 // - the dictation notice at the top, above all other parts.
 //
 // The canvas keeps the body while the panel is in a frame. A new terminal of the session (for
@@ -59,6 +61,9 @@ package final class ChatPanelBody: NSView {
     let blocker = PointerBlocker()
     let note = NSView()
     let noteLabel = NSTextField(wrappingLabelWithString: "")
+    // The button has a background of its own, as the terminal has text below it.
+    let reconnect = NSView()
+    let reconnectButton = NoticeButton()
     let dictationNotice = DictationNoticeView()
     package let loader = LoaderLayer()
     // The terminal that uses the body now. It gets each change of the panel size.
@@ -84,7 +89,14 @@ package final class ChatPanelBody: NSView {
         noteLabel.textColor = ThemeTokens.textDim.nsColor
         noteLabel.isSelectable = false
         note.addSubview(noteLabel)
-        for view in [host, blocker, note, loader, dictationNotice] as [NSView] {
+        reconnect.wantsLayer = true
+        reconnect.layer?.backgroundColor = ThemeTokens.bg.cgColor
+        reconnect.isHidden = true
+        reconnectButton.isHidden = false
+        reconnectButton.target = self
+        reconnectButton.action = #selector(reconnectPressed)
+        reconnect.addSubview(reconnectButton)
+        for view in [host, blocker, note, reconnect, loader, dictationNotice] as [NSView] {
             addSubview(view)
         }
         setMetrics(metrics)
@@ -109,6 +121,9 @@ package final class ChatPanelBody: NSView {
     func setMetrics(_ metrics: CanvasMetrics) {
         noteLabel.font = Fonts.ui(metrics.points(Self.noteTextSize), weight: .regular)
         noteInset = metrics.points(Self.noteInset)
+        reconnectButton.setTitle(
+            "Reconnect", font: Fonts.ui(metrics.points(12), weight: .regular),
+            textInset: metrics.points(10), height: metrics.points(24))
         loader.setMetrics(metrics)
         dictationNotice.setMetrics(metrics)
         needsLayout = true
@@ -130,6 +145,15 @@ package final class ChatPanelBody: NSView {
         needsLayout = true
     }
 
+    // The Reconnect button. Its press attaches the window again (ChatTerminal.restart).
+    func showReconnect(_ shows: Bool) {
+        reconnect.isHidden = !shows
+    }
+
+    @objc private func reconnectPressed() {
+        owner?.restart()
+    }
+
     // True while the Take control loader shows.
     package var showsLoader: Bool { !loader.isHidden }
 
@@ -144,6 +168,7 @@ package final class ChatPanelBody: NSView {
         let alpha: CGFloat = text == nil ? 1 : 0
         host.alphaValue = alpha
         note.alphaValue = alpha
+        reconnect.alphaValue = alpha
         needsLayout = true
     }
 
@@ -153,6 +178,7 @@ package final class ChatPanelBody: NSView {
         for view in host.subviews { view.removeFromSuperview() }
         setScale(1, blocksPointer: false)
         showNote(nil)
+        showReconnect(false)
         showDictationNotice(nil)
     }
 
@@ -164,6 +190,7 @@ package final class ChatPanelBody: NSView {
         for view in host.subviews { view.removeFromSuperview() }
         setScale(1, blocksPointer: false)
         showNote(nil)
+        showReconnect(false)
         showDictationNotice(nil)
         dictationNotice.openSettings = {}
     }
@@ -190,5 +217,10 @@ package final class ChatPanelBody: NSView {
         let height = min(inset.height, noteLabel.sizeThatFits(inset.size).height)
         noteLabel.frame = CGRect(
             x: inset.minX, y: inset.midY - height / 2, width: inset.width, height: height)
+        let button = reconnectButton.intrinsicContentSize
+        reconnect.frame = CGRect(
+            x: inset.maxX - button.width, y: inset.maxY - button.height, width: button.width,
+            height: button.height)
+        reconnectButton.frame = reconnect.bounds
     }
 }

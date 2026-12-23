@@ -1,0 +1,44 @@
+{
+  "name": "seed-75-child-merged-main-parent-rebased",
+  "what": "Seed 75 in its shortest form. Before the review: nothing. After it: main cmain prebase. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "parent",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "seven mixed"
+  ],
+  "step": 6,
+  "shown": [],
+  "couldNotSeparate": [],
+  "target": {
+    "name": false,
+    "diff": "changed",
+    "files": [
+      "f2"
+    ]
+  },
+  "commits": {
+    "reviewed": "e37d918f0566d0e13c00b24afd4712f0936e00c7",
+    "head": "b28ee04c5d70f85e252651af069e12aaa6c748b8",
+    "target": "0a5fcdac7703dcd07c5ef621f9df42eb29982a07",
+    "merge-base-then-1": "37dfcea70730b3514bfb85cbd76f7100b532eee3"
+  },
+  "withoutSecondReplay": {
+    "shown": [
+      "f2"
+    ],
+    "couldNotSeparate": [],
+    "target": null
+  }
+}

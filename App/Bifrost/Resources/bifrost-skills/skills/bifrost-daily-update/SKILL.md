@@ -182,13 +182,13 @@ BIFROST-DAILY-RESULT-BEGIN
           "url": "https://github.com/example-org/payments/pull/12"
         }
       ],
-      "draft": "**Daily update**\n**Done since my last update**\nI merged the ...\n..."
+      "draft": "**Daily update**\n**What's moved**\nI merged the ...\n..."
     },
     {
       "id": "area-2",
       "moved": false,
       "items": [],
-      "draft": "**Daily update**\n**Done since my last update**\nNothing moved ...\n..."
+      "draft": "**Daily update**\n**What's moved**\nNothing moved ...\n..."
     }
   ],
   "unplaced": [
@@ -252,10 +252,81 @@ The failure codes:
 
 A failure result has only the fields `version` and `failure`. Write no draft after a failure.
 
+## Started by Bifrost to read the board
+
+If `$ARGUMENTS` starts with `bifrost-board=`, Bifrost started this run and writes the drafts
+itself. You only read the board and say what's there. The rest of the arguments is the absolute path
+of the input file. "Limits of this run" above applies here too, and you don't read `draft-rules.md`.
+
+The fields of the input file:
+
+- `version`: always `1`.
+- `you`: the user on the board, as in the other input file.
+- `since`: the start time, in ISO 8601 form.
+- `tickets`: IDs that the user's branches and pull requests name. Some can be on another board, or
+  no ticket at all.
+- `source.server` and `source.tools`: the board, and the only tools of it that you can call.
+
+Do this:
+
+1. Check the board and find the user, as steps 1 and 2 above say.
+2. Find the user's tickets that are new or changed after `since`, as step 3 says.
+3. Read each ticket in `tickets` as well, whoever it's assigned to. Leave out one that the board
+   doesn't have.
+4. For each ticket, read its description, its acceptance criteria, its milestone and what it's
+   waiting for. For a milestone, count its tickets once, however many of these tickets are in it.
+
+Your final reply holds only these lines, with no code fence and nothing around them:
+
+```text
+BIFROST-BOARD-RESULT-BEGIN
+{
+  "version": 1,
+  "tickets": [
+    {
+      "id": "PAY-101",
+      "title": "Keep the basket when a card payment fails",
+      "url": "https://board.example.com/items/PAY-101",
+      "mine": true,
+      "why": "People who retry a failed payment lose their basket and start again",
+      "milestone": {
+        "name": "Checkout in the new app",
+        "why": "The old app can go once people can pay in the new one",
+        "done": 6, "total": 7, "left": ["Saved cards"]
+      },
+      "criteria": { "done": 2, "total": 3, "left": ["The basket survives a second failed try"] },
+      "state": "In progress",
+      "changedAt": "2026-03-11T16:10:00Z",
+      "blockedBy": "a test account from the payment provider",
+      "next": "try it with a real card"
+    }
+  ]
+}
+BIFROST-BOARD-RESULT-END
+```
+
+- `id`, `title` and `mine` are always there. `mine` is `true` when the ticket is assigned to the
+  user. Leave out every other field that the board doesn't give. Never guess one.
+- `why` is one short line in plain words: who it's for and what's wrong without it. Take it from the
+  ticket and add nothing.
+- `criteria` counts the ticket's own acceptance criteria. One is done only when it's ticked or marked
+  as met. Leave `criteria` out when the ticket has none.
+- `left` names what's still open, five at most. Leave it out when you didn't see the whole list. In
+  `milestone`, leave out `done`, `total` and `left` together when you couldn't read all its tickets.
+- `changedAt` is the time of the ticket's last change of state. Leave it out when there was none
+  after `since`.
+- `blockedBy` is there only when the ticket is blocked or waiting for somebody.
+- `next` is there only when somebody wrote the next step down in the ticket or its milestone. Never
+  work it out from the state.
+- Texts have 300 characters at most. No field but those above, and 100 tickets at most.
+
+When you can't, give the same two lines with `{"version": 1, "failure": "no-user"}` between them,
+or `tool-denied` or `source-unavailable`, for the same reasons as above.
+
 ## Started by hand
 
-If `$ARGUMENTS` does not start with `bifrost-input=`, the user started this skill in a session.
-Show the drafts in the chat. Write no file.
+If `$ARGUMENTS` starts with neither `bifrost-input=` nor `bifrost-board=`, the user started this
+skill in a session. Show the drafts in the chat. Write no file.
 
 ### The settings
 
@@ -267,6 +338,8 @@ settings. Its fields:
 - `source.server` and `source.tools`: the server and the tools of the board, the same as in the
   input file of a Bifrost run.
 - `format.template` and `format.examples`: the template and the examples.
+- `repos`: the folders of the repositories that the user picked for their update. It's missing when
+  they picked none. See "The merged PRs".
 - `mergedPrs`: `true` when the user wants the merged PRs in the drafts. See "The merged PRs".
 - `areas`: the work areas. The file holds only the areas that the user turned on. Each area has
   the fields `id`, `on`, `name`, `channel`, `description` and `takesRest`. `channel` is the
@@ -279,9 +352,9 @@ no examples and this default template:
 
 ```text
 **Daily update**
-**Done since my last update**
-**Next**
-**Blocked or at risk**
+**What's moved**
+**What's blocked or at risk?**
+**Does what I'm working on move us closer to the outcome?**
 ```
 
 ### The start time
@@ -318,6 +391,10 @@ gh search prs --author=@me --merged-at=">=<ISO time>" --limit 100 \
   --json number,title,url,repository,closedAt,body
 ```
 
+- When the settings file has `repos`, read those and no other repository. Run
+  `git -C "<folder>" remote get-url origin` for each to get its `owner/name`, and add
+  ` --repo <owner/name>` to the command for each one on GitHub. When none of them is, skip this
+  step.
 - In the answer, `closedAt` is the time of the merge, and `repository.nameWithOwner` is the
   repository.
 - If `gh` is not available or the command fails, tell the user, and continue with the tickets

@@ -491,6 +491,14 @@ package final class HeimdallStore {
                 log.record(.saveFailed(what: Self.what, error: error))
             }
         }
+        sayStampsSaved()
+    }
+
+    // A stamp has the name of the file in the log, so a save of the file alone doesn't say that
+    // what was wrong with one is over.
+    private func sayStampsSaved() {
+        guard due.isEmpty, stuck.isEmpty, !unsynced.values.contains(where: \.failed) else { return }
+        log.worked(.saved(what: Self.what))
     }
 
     // The delete holds from this turn on for anything but a power cut, which needs the disk to have
@@ -503,7 +511,7 @@ package final class HeimdallStore {
                 unsynced[id] = (deletes, false)
                 syncDeletes()
             }
-            stuck.remove(id)
+            if stuck.remove(id) != nil { sayStampsSaved() }
         } catch {
             if stuck.insert(id).inserted {
                 log.record(.saveFailed(what: Self.what, error: error))
@@ -649,6 +657,7 @@ package final class HeimdallStore {
             file, default: HeimdallFile(), what: what, log: log, steps: steps)
         do throws(FileError) {
             opened.value.stamped = try stamps.read()
+            log.worked(.read(file: stamps.folder.path(percentEncoded: false)))
         } catch {
             log.record(
                 .readFailed(

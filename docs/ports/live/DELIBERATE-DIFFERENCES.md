@@ -12,7 +12,7 @@ use.
 ## The accepted differences
 
 The user accepted V1 and V2 on 2026-11-14. The other rows that a user can see are U2 to U4,
-in "Settings > Live details, the warning dot and the Setup dialog" below. The tests
+in "Live details in Settings, the warning dot and the Setup dialog" below. The tests
 `LiveStateTextEdgeTests` and `LiveUsageEdgeTests` pin V1, and the test `aResetTimeIsISO8601` in
 `LiveLineTests` pins V2.
 
@@ -136,7 +136,7 @@ Code at a precise moment, and `LiveControlTests` pins them with the fake claude.
 | C3 | The refusals of the actions | Errors with texts. | `PluginFailure` cases with the same texts: `claudeNotFound`, `liveVersionTooOld`, `notInstalled`, `foreignMarketplace`, `unreadableSettings`, `settingsEdit` and `folder`. The place of another program's marketplace loses its unsafe characters in the text (`cleanText`, L5). | One typed error for the plugin changes. | No: the texts are the Electron texts. |
 | C4 | The clean-up of the old hook data at the start | `ipc.ts` runs it in the serial runner, before the start of Live details. | The start of `LiveControl` runs it in the lock, before its start rule. | The control owns the start in the lock. | No. Test: `theStartRemovesTheOldHookData`. |
 | C5 | A start and a status read in the same turn | The start is a promise that the status read waits for. | `SerialLock.first` counts the start from its call, so a status read or an action straight after `start()` waits for it. | The start runs in a task of its own. | No. Test: `aStartOfFirstCountsFromItsCall`. |
-| C6 | Live details with no claude | The control exists with no claude: each action rejects with `claude was not found.`, and the status says so. | With no claude, `AppServices` makes no Live details control at all (`liveControl` is nil), as with the registry and the session commands. The live model then makes the same status itself (`LiveModel.attach(nil)`), so Settings > Live details shows `claude was not found.` with Try again, which looks for claude again and finishes the start when it's there (`AppServices.findClaudeAgain`). | The app starts nothing more until it finds claude. | No: the section shows the Electron text. Tests: `aPathWithNoClaudeShowsClaudeNotFound`, `withNoClaudeTheSectionShowsClaudeNotFound`, `tryAgainFinishesTheStartOnceClaudeIsThere`. |
+| C6 | Live details with no claude | The control exists with no claude: each action rejects with `claude was not found.`, and the status says so. | With no claude, `AppServices` makes no Live details control at all (`liveControl` is nil), as with the registry and the session commands. The live model then makes the same status itself (`LiveModel.attach(nil)`), so Live details in Settings shows `claude was not found.` with Try again, which looks for claude again and finishes the start when it's there (`AppServices.findClaudeAgain`). | The app starts nothing more until it finds claude. | No: the section shows the Electron text. Tests: `aPathWithNoClaudeShowsClaudeNotFound`, `withNoClaudeTheSectionShowsClaudeNotFound`, `tryAgainFinishesTheStartOnceClaudeIsThere`. |
 | C7 | The result of a start of the server | The start of the server sends its result to the health log (P5): a failed start, or the clear of an earlier failure. | The result goes only to the log line of `LiveServer` (`Live details: the server does not listen.`), and to the status. There are no health events yet. | The health log isn't ported yet. | Only in Console. |
 
 The Electron test that reads the source of `ipc.ts` to check the wiring of the control wasn't
@@ -144,7 +144,7 @@ ported: it checks TypeScript source, not behaviour. `LiveControlTests` and `Seri
 the lock and the start order, and `AppServicesTests` checks that the start rule runs at the start
 of the app.
 
-## Settings > Live details, the warning dot and the Setup dialog
+## Live details in Settings, the warning dot and the Setup dialog
 
 The section and the dot follow `live-notice.ts`, `live-retry.ts`, `live-context.tsx` and
 `LiveSection.tsx`. The Setup dialog started from `SetupDialog.tsx` and is its own design now (U4).

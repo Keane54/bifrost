@@ -20,7 +20,7 @@ import Heimdall
 //   sessions Discuss started by either id.
 // - usage is the account poller's values while they're fresh, else the session usage, the same
 //   choice the Usage HUD and the usage notification make (UsageSource.pick).
-// - serviceStatus is each service as the Service status monitor last saw it.
+// - serviceStatus is each service from a check of the last minute (ServiceStatusMonitor.fresh).
 // - a Discuss start goes through the action runner, so its chat opens as a New session's does,
 //   and it's refused until the services have found claude.
 // - module jobs run with the services' claude, and the secret filter looks for Slack's tokens
@@ -129,12 +129,14 @@ extension Shell {
     // The folder under the temporary folder that holds every support folder's job folders.
     static let jobsFolderName = "bifrost-module-jobs"
 
-    static func jobsRoot(support: URL, temporary: URL) -> URL {
+    static func jobsRoot(
+        support: URL, temporary: URL, name: String = Shell.jobsFolderName
+    ) -> URL {
         var path = support.standardizedFileURL.path(percentEncoded: false)
         while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
         let key = SHA256.hash(data: Data(path.utf8)).prefix(6)
             .map { String(format: "%02x", $0) }.joined()
-        return temporary.appending(path: jobsFolderName, directoryHint: .isDirectory)
+        return temporary.appending(path: name, directoryHint: .isDirectory)
             .appending(path: "\(support.lastPathComponent)-\(key)", directoryHint: .isDirectory)
     }
 
@@ -157,7 +159,7 @@ extension Shell {
                     now: services.now().millisecondsSince1970)
             },
             serviceStatus: { [weak services] in
-                serviceSummaries(services?.serviceStatus?.services ?? [])
+                serviceSummaries(await services?.serviceStatus?.fresh() ?? [])
             },
             startSession: { spec, launched in
                 guard let runner = shell.shell?.runner else { return .failure(.claudeNotFound) }
@@ -171,7 +173,8 @@ extension Shell {
             secrets: { slack?.secrets() ?? [] },
             openHeimdall: { [weak layout] in layout?.apply(.open(.heimdall)) },
             closeHeimdall: { [weak layout] in layout?.apply(.close(.heimdall)) },
-            openInBrowser: { await Self.openInBrowser($0, with: opener) })
+            openInBrowser: { await Self.openInBrowser($0, with: opener) },
+            records: services.eventLog.writer)
     }
 
     // Slack's account, in a build with the host whose identity the start knows and whose module
@@ -193,7 +196,8 @@ extension Shell {
                 } catch {
                     return Self.signInOpened(error)
                 }
-            }, clock: services.clock, now: services.now, log: log)
+            }, clock: services.clock, now: services.now, log: log,
+            records: services.eventLog.writer)
     }
 
     // Slack's parts for Heimdall's core: the account, and a reader that reads with its tokens on
@@ -205,7 +209,8 @@ extension Shell {
     ) -> SlackParts? {
         guard let account, let parts else { return nil }
         let reader = SlackReader(
-            tokens: account, web: parts.web(), clock: services.clock, now: services.now, log: log)
+            tokens: account, web: parts.web(), clock: services.clock, now: services.now, log: log,
+            records: services.eventLog.writer)
         return SlackParts(account: account, reader: reader)
     }
 
@@ -552,6 +557,7 @@ extension Shell {
     // it can't open, and otherwise with the install's own outcome, so a refusal reaches the
     // Settings line under the buttons (R36).
     func installFromGitHub(_ installed: InstalledModules) async -> ModuleLoad {
+        leaveSettings()
         let ready = ReadyRelease()
         return await withCheckedContinuation { finish in
             let opened = dialogs.openInstallModule(

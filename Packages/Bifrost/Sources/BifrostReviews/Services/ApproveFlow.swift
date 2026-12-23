@@ -1,4 +1,4 @@
-// The Approve button of the To review tab and of the Review panel (docs/behaviour/reviews.md,
+// The Approve button of the For review tab and of the Review panel (docs/behaviour/reviews.md,
 // "Approve"). Only a click of the user starts an approval: the button makes the UserClick in its
 // action.
 // - The flow approves while the PR has a mark with no draft that lets the user approve (Claude
@@ -31,6 +31,7 @@
 //   the hold after GitHub confirmed it, and You approved until a poll shows the approval.
 // - The reason of GitHub goes to the Event log; the refusal gives the friendly text.
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 
 @MainActor
@@ -40,22 +41,22 @@ package final class ApproveFlow {
     private let writes: ReviewWrites
     private let viewer: @MainActor () -> String?
     private let ended: @MainActor () -> Void
-    private let eventLine: @MainActor (String) -> Void
+    private let log: LogWriter
 
     // writes keeps the progress of each approval on its row. viewer gives the login of the last
-    // good poll. ended asks for a poll. eventLine adds a line to the Event log.
+    // good poll. ended asks for a poll. log is the Event log.
     package init(
         store: ReviewsStore, github: GitHubClient, writes: ReviewWrites,
         viewer: @escaping @MainActor () -> String?,
         ended: @escaping @MainActor () -> Void = {},
-        eventLine: @escaping @MainActor (String) -> Void = { _ in }
+        log: LogWriter = .none
     ) {
         self.store = store
         self.github = github
         self.writes = writes
         self.viewer = viewer
         self.ended = ended
-        self.eventLine = eventLine
+        self.log = log
     }
 
     // Approve the PR. With no panel, a call while an approval of the PR runs sends nothing, and
@@ -85,11 +86,12 @@ package final class ApproveFlow {
         {
             throw .hasMoreToSend
         }
+        if panel == nil, !store.files[pr].draft.isSpent { throw .draftWaits }
         // The result is nil while a send of a review of the PR runs. The mark of Claude's draft
         // does not let the user approve, and the Review panel sends one write at a time.
         let approval = writes.approve(pr) { () async throws(ApproveRefusal) -> SubmittedReview in
             try await self.send(
-                pr, viewer: viewer, mark: mark, base: run.base, panel: panel, click: click)
+                pr, viewer: viewer, mark: mark, run: run, panel: panel, click: click)
         }
         guard let approval else { throw panel == nil ? .notSuggested : .busy }
         try await approval.value.get()
@@ -99,26 +101,31 @@ package final class ApproveFlow {
     // commit that the write approved, as the guard refuses a head that is not the reviewed one,
     // with GitHub's time for the approval.
     private func send(
-        _ pr: PRKey, viewer: String, mark: RecommendationMark, base: ReviewedBase?,
+        _ pr: PRKey, viewer: String, mark: RecommendationMark, run: ReviewRun,
         panel: PanelApproval?, click: UserClick
     ) async throws(ApproveRefusal) -> SubmittedReview {
         let fresh: FreshPR
         do throws(GitHubError) {
             fresh = try await DraftQueries.fresh(pr, viewer: viewer, approval: true, on: github)
         } catch {
-            event("Reviews: GitHub couldn't load \(pr.text). It said: \(error.message)")
+            log.record(.notRead(pr, error))
             throw .readFailed(error)
         }
+        log.worked(.reading(pr))
         // A round can start or end during the read and change the mark.
         guard offeredMark(pr, panel: panel != nil) == mark else { throw .notSuggested }
         let refusal = ApproveGuard.refusal(
-            fresh, viewer: viewer, mark: mark, base: base, panel: panel != nil)
+            fresh, viewer: viewer, mark: mark, base: run.base, panel: panel != nil)
         if let refusal { throw refusal }
         guard
             let write = ApproveGuard.write(
-                fresh, pr: pr, mark: mark, base: base, panel: panel, click: click)
+                fresh, pr: pr, mark: mark, base: run.base, panel: panel, click: click)
         else { throw .guardRefused }
         if let panel {
+            // run is the saved one at the click. A finding of it can be in your draft since, and it
+            // would go twice.
+            let clicked = FindingsPlan.review(run, .approve)
+            guard store.files[pr].stillMakes(clicked, of: mark) else { throw .changed }
             let review = FindingsPlan.review(panel.run, .approve)
             guard await writes.willSend(review, of: panel.run, pr, fresh, on: mark.headSHA)
             else { throw .notSaved }
@@ -136,6 +143,7 @@ package final class ApproveFlow {
             throw failure(error, pr: pr, panel: panel != nil)
         }
         let answered = ApproveGuard.outcome(answer, of: write)
+        if answered == nil { log.worked(.on(pr, Self.approving)) }
         if panel != nil {
             if let id = FindingsPlan.reviewID(answer, of: write) {
                 writes.answered(pr, id: id)
@@ -166,23 +174,18 @@ package final class ApproveFlow {
     // record of an approval of the Review panel then stays until a read settles it.
     private func failure(_ error: GitHubError, pr: PRKey, panel: Bool) -> ApproveRefusal {
         if error.writeMayHaveHappened {
-            event(
-                "Reviews: Bifrost couldn't tell if GitHub saved the approval of \(pr.text). It "
-                    + "said: \(error.message)")
+            log.record(.notSent(.on(pr, Self.approving), "the approval", pr, error))
             if panel { writes.mayHaveGone(pr) }
             ended()
             return .unknown
         }
         if panel { writes.neverWent(pr) }
         if case .refused(let line) = error, !line.isEmpty {
-            event("Reviews: GitHub didn't take the approval of \(pr.text). It said: \(line)")
+            log.record(.notSent(.on(pr, Self.approving), "the approval", pr, error))
             return .refusedByGitHub
         }
         return .notSent(error)
     }
 
-    // A line for the Event log, with each secret hidden.
-    private func event(_ text: String) {
-        eventLine(TokenMask.mask(text, token: nil))
-    }
+    private static let approving = "Approving"
 }

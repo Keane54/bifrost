@@ -153,7 +153,7 @@ struct SelectedItemTests {
                 FactRow(label: "Project", value: "code/app", tip: "/Users/me/code/app"),
                 FactRow(label: "Branch", value: "fix/a"),
                 FactRow(label: "Model", value: "Opus 4.1", tip: "Opus 4.1"),
-                FactRow(label: "Cost", value: "≈$1.50"),
+                FactRow(label: "Cost", value: OverviewFormat.cost(1.5)),
             ])
         #expect(!String(describing: shown).contains("the last reply"))
         let empty = details(row { $0.cwd = "" })

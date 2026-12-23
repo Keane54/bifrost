@@ -146,8 +146,10 @@ package struct TicketTexts: Sendable, Equatable {
 
 // An edit to a field of the PR's ticket: the ticket's key, the field, a short description of the
 // edit and the reply to post once it's made. texts stays nil until Bifrost has the full texts from
-// the board, and prepareFailed is true when it couldn't get them. File: key, field, change, reply,
-// texts when there are some, and prepareFailed only when true.
+// the board, and prepareFailed is true when it couldn't get them, with tooLong when another try
+// wouldn't help. doubtful is true after an Apply that may have written something Bifrost couldn't
+// confirm: it never writes that edit again, and only the reply is left to send. File: key, field,
+// change, reply, texts when there are some, and prepareFailed, tooLong and doubtful only when true.
 package struct TicketEdit: Sendable, Equatable {
     package static let maxKey = 40
     package static let maxChange = 300
@@ -158,6 +160,8 @@ package struct TicketEdit: Sendable, Equatable {
     package var reply: String
     package var texts: TicketTexts?
     package var prepareFailed: Bool
+    package var tooLong = false
+    package var doubtful = false
 
     package init(
         key: String, field: TicketField, change: String, reply: String,
@@ -176,7 +180,8 @@ package struct TicketEdit: Sendable, Equatable {
             let field = fields["field"]?.string.flatMap(TicketField.init(rawValue:)),
             let change = text(fields["change"], Self.maxChange),
             let reply = text(fields["reply"], RequestResult.maxReply),
-            let prepareFailed = flag(fields["prepareFailed"])
+            let prepareFailed = flag(fields["prepareFailed"]),
+            let tooLong = flag(fields["tooLong"]), let doubtful = flag(fields["doubtful"])
         else { return nil }
         var texts: TicketTexts?
         if let stored = fields["texts"], stored != .null {
@@ -186,6 +191,8 @@ package struct TicketEdit: Sendable, Equatable {
         self.init(
             key: key, field: field, change: change, reply: reply, texts: texts,
             prepareFailed: prepareFailed)
+        self.tooLong = tooLong
+        self.doubtful = doubtful
     }
 
     var stored: [String: JSONValue] {
@@ -195,6 +202,8 @@ package struct TicketEdit: Sendable, Equatable {
         ]
         if let texts { fields["texts"] = texts.stored }
         if prepareFailed { fields["prepareFailed"] = true }
+        if tooLong { fields["tooLong"] = true }
+        if doubtful { fields["doubtful"] = true }
         return fields
     }
 }

@@ -22,7 +22,7 @@ struct IdEdgeTests {
             ("watchlist", .watchlist), ("selected-item", .selectedItem), ("event-log", .eventLog),
             ("usage-hud", .usageHud), ("service-status", .serviceStatus), ("reviews", .reviews),
             ("performance", .performance), ("trust", .trust), ("answer", .answer),
-            ("review-draft", .reviewDraft), ("daily-update", .dailyUpdate),
+            ("daily-update", .dailyUpdate),
             ("heimdall", .heimdall), ("chat:\(session)", .chat(sessionID)),
             ("show-info:\(session)", .showInfo(sessionID)),
             ("module:acme-tool:main-panel", .module(id: "acme-tool", panel: "main-panel")),
@@ -42,7 +42,7 @@ struct IdEdgeTests {
             ("event-log", .eventLog), ("usage-hud", .usageHud),
             ("service-status", .serviceStatus), ("reviews", .reviews),
             ("performance", .performance), ("trust", .trust), ("answer", .answer),
-            ("review-draft", .reviewDraft), ("daily-update", .dailyUpdate),
+            ("daily-update", .dailyUpdate),
             ("heimdall", .heimdall), ("chat:\(session)", .chat),
             ("show-info:\(session)", .showInfo), ("module:ab:p", .module),
         ])
@@ -125,13 +125,13 @@ struct IdEdgeTests {
             (PanelKind.answer, 780.0, 560.0), (.chat, 720, 480), (.dailyUpdate, 560, 520),
             (.eventLog, 640, 360), (.heimdall, 520, 520), (.module, 560, 420),
             (.overview, 760, 360), (.overviewSettings, 360, 420), (.performance, 520, 460),
-            (.reviewDraft, 700, 560), (.reviews, 480, 420), (.selectedItem, 360, 300),
+            (.reviews, 480, 420), (.selectedItem, 360, 300),
             (.serviceStatus, 420, 240), (.settings, 720, 540), (.showInfo, 460, 560),
-            (.trust, 640, 380), (.usageHud, 360, 180), (.watchlist, 320, 280),
+            (.trust, 640, 380), (.usageHud, 360, 243), (.watchlist, 320, 280),
         ])
     func defaultSize(kind: PanelKind, w: Double, h: Double) {
         #expect(kind.defaultSize == LayoutSize(w: w, h: h))
-        #expect(PanelKind.allCases.count == 18)
+        #expect(PanelKind.allCases.count == 17)
     }
 }
 

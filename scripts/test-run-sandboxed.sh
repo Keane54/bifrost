@@ -64,6 +64,8 @@ home_rules() {
 (deny file-read* file-write* (literal "$1/.claude.json"))
 (deny file-read* file-write* (subpath "$1/.bifrost"))
 (deny file-read* file-write* (subpath "$1/.bifrost-native-dev"))
+(deny file-read* file-write* (subpath "$1/.bifrost-inside"))
+(deny file-read* file-write* (subpath "$1/.bifrost-trial"))
 (deny file-read* file-write* (subpath "$1/Library/Application Support/Bifrost"))
 (deny file-read* file-write* (subpath "$1/Library/Application Support/Bifrost Native Dev"))
 (deny file-write* (subpath "$1/Library/Logs"))
@@ -72,6 +74,8 @@ home_rules() {
 (deny network-outbound (subpath "$1/.claude"))
 (deny network-outbound (subpath "$1/.bifrost"))
 (deny network-outbound (subpath "$1/.bifrost-native-dev"))
+(deny network-outbound (subpath "$1/.bifrost-inside"))
+(deny network-outbound (subpath "$1/.bifrost-trial"))
 (deny network-outbound (subpath "$1/Library/Application Support/Bifrost"))
 (deny network-outbound (subpath "$1/Library/Application Support/Bifrost Native Dev"))
 RULES
@@ -468,7 +472,7 @@ finish
 # Prints the protected paths of the home in $1, one on each line.
 protected_paths() {
     printf '%s\n' "$1/.claude" "$1/.claude.json" "$1/.bifrost" "$1/.bifrost-native-dev" \
-        "$1/Library/Application Support/Bifrost" \
+        "$1/.bifrost-inside" "$1/.bifrost-trial" "$1/Library/Application Support/Bifrost" \
         "$1/Library/Application Support/Bifrost Native Dev"
 }
 
@@ -479,6 +483,7 @@ start aStatOfEachProtectedPathOfAHomeIsRefused
 # refusal. A run with no profile, or a profile with a missing rule, cannot pass.
 stat_home="$tmp/stat-home"
 mkdir -p "$stat_home/.claude" "$stat_home/.bifrost" "$stat_home/.bifrost-native-dev" \
+    "$stat_home/.bifrost-inside" "$stat_home/.bifrost-trial" \
     "$stat_home/Library/Application Support/Bifrost" \
     "$stat_home/Library/Application Support/Bifrost Native Dev" || exit 1
 : >"$stat_home/.claude.json" || exit 1

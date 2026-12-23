@@ -1,0 +1,10 @@
+// The trial build: Bifrost Inside again, and it may write to one pull request, to see how GitHub
+// answers (docs/behaviour/shell.md, "The trial build"). Which one comes from scripts/inside.sh as
+// BIFROST_TRIAL_PR. Without it, the build only reads.
+#include "Inside.xcconfig"
+
+BIFROST_DEV_NAME = Trial
+BIFROST_DEV_ID = trial.native-dev
+BIFROST_DEV_SCHEME = bifrost-trial
+BIFROST_APP_ICON = AppIconTrial
+EXCLUDED_SOURCE_FILE_NAMES = AppIcon.icns AppIconDev.icns AppIconInside.icns

@@ -24,10 +24,16 @@
 //   into the commit: the outbox keeps the stamps of the listed paths (Outbox.stamps),
 //   and a change gives uncommit and a later run (the next poll or turn end while the session is
 //   free).
+// - Before the push, the outgoing check looks at the commit (RoundWrites). A hit keeps the commit
+//   and the push in the outbox, marked (Outbox.stopped), and the row says Needs you. So does a file
+//   that Bifrost can't tell the user asked for: one that a turn of a round left, or one that was
+//   there already when Bifrost opened. Only Try again pushes it, and Don't send the rest puts the
+//   change back in the worktree. Handle now, or a round that starts by itself, leaves it.
 // - An own outbox that a quit cut off (with no reason on the row) sends the rest at the next run.
 //   An outbox that waits for Try again, or the outbox of a round, stays as it is. Try again
 //   sends a kept own outbox through resend, from the first step of a round.
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 import OSLog
 
@@ -44,9 +50,11 @@ final class OwnRequests {
     // A line for the user in the Event log.
     private let eventLine: (String) -> Void
     private let changed: () -> Void
-    // The PRs whose own request file a turn of a round left. Bifrost can't tell whether a person
-    // asked for it (no hook runs in a PR session), so its Event log line says so.
-    private var fromRounds: Set<PRKey> = []
+    // The PRs whose session Bifrost has seen at rest with no own request file, and with no turn of
+    // a round since. Only the user can start the turn that leaves the next file, so that one goes
+    // out by itself. Any other file may be from a round (no hook runs in a PR session), so it
+    // waits. A new start knows nothing of any PR, and nothing has to be saved for it.
+    private var atRest: Set<PRKey> = []
 
     init(
         store: ReviewsStore, repos: RepoStore, writes: RoundWrites, now: @escaping () -> Date,
@@ -67,15 +75,23 @@ final class OwnRequests {
         await repos.hasOwnRequest(pr)
     }
 
-    // The turn of a round of the PR left an own request file.
-    func cameFromRound(_ pr: PRKey) {
-        fromRounds.insert(pr)
+    // The session of the PR is at rest, with no own request file.
+    func isAtRest(_ pr: PRKey) {
+        atRest.insert(pr)
     }
 
-    // The own request file of the PR went with no run (a discard, a drop): the mark of a file
-    // from a round goes too, so the next file of the user gets its own line.
-    func forgetRoundMark(_ pr: PRKey) {
-        fromRounds.remove(pr)
+    // Remove the own request file of the PR while its session is at rest. The result is true when
+    // there was one.
+    @discardableResult
+    func clear(_ pr: PRKey) async -> Bool {
+        let wasThere = await repos.removeOwnRequest(pr)
+        if await !waits(pr) { isAtRest(pr) }
+        return wasThere
+    }
+
+    // A round sent its prompt, or may have.
+    func turnBegan(_ pr: PRKey) {
+        atRest.remove(pr)
     }
 
     // Act on the own request file of the PR, or send the rest of an own outbox that a quit cut
@@ -87,10 +103,11 @@ final class OwnRequests {
             return
         }
         let read = await repos.readOwnRequest(pr)
-        let fromRound = fromRounds.remove(pr) != nil
-        if read == .missing { return }
+        // The callers run this only while nobody uses the session.
+        if read == .missing { return isAtRest(pr) }
+        let fromRound = !atRest.contains(pr)
         // The file goes now, so no later run or round reads it again.
-        await repos.removeOwnRequest(pr)
+        await clear(pr)
         let plan: CommitPlan
         let head: CommitID
         do throws(OwnRequestStop) {
@@ -111,7 +128,7 @@ final class OwnRequests {
                     id: OutboxRules.pushID, state: .todo,
                     write: .push(commit: nil, signed: signed())),
             ],
-            own: true, stamps: stamps)
+            own: true, stamps: stamps, stopped: fromRound)
         let saved = await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             guard prState.outbox == nil else { return }
@@ -132,26 +149,31 @@ final class OwnRequests {
     // Try again on a PR with a kept own outbox: send the rest of its writes. The result is true
     // when they went (or the PR has no own outbox), and false when they stopped, with the reason
     // on the row, or when a cancel (a quit) stopped them. byItself: the round that sends them came
-    // from no click (RoundWrites.run).
-    func resend(_ pr: PRKey, byItself: Bool) async -> Bool {
-        guard let outbox = store.state.prs[pr]?.outbox, outbox.own else { return true }
-        await store.update { $0.prs[pr]?.waiting = nil }
+    // from no click (RoundWrites.run). looked: the user chose Try again, so a commit that waited
+    // for them to look at it can go. One that isn't made yet never waited, so it still will.
+    func resend(_ pr: PRKey, byItself: Bool, looked: Bool) async -> Bool {
+        guard var outbox = store.state.prs[pr]?.outbox, outbox.own else { return true }
+        if looked && !OutboxRules.commitOpen(outbox) { outbox.stopped = false }
+        await store.update { [outbox] state in
+            guard state.prs[pr]?.outbox != nil else { return }
+            state.prs[pr]?.waiting = nil
+            state.prs[pr]?.outbox = outbox
+        }
         changed()
         return await send(outbox, for: pr, byItself: byItself)
     }
 
     // A conflict round found the own request file of the PR at the end of its turn: the file goes
     // with no commit, and the row shows Needs you with the reason. Bifrost can't tell whether a
-    // person asked for the change, so the Event log line says that Claude made it.
+    // person asked for the change, so the Event log line says that the agent made it.
     func refuse(_ pr: PRKey, _ reason: OwnRequestStop) async {
-        forgetRoundMark(pr)
-        guard await repos.removeOwnRequest(pr) else { return }
+        guard await clear(pr) else { return }
         await stop(pr, reason, fromRound: true)
     }
 
     // After a poll: the row waits for changes in the copy that weren't on GitHub. When the copy has
     // none any more and is at the head GitHub has, somebody committed and pushed them, or undid
-    // them, so the reason goes. Anything git can't answer keeps it.
+    // them, so the reason goes. Anything git can't answer keeps the reason.
     func endWaiting(_ pr: PRKey, head: CommitID) async {
         guard let prState = store.state.prs[pr], let waiting = prState.waiting,
             waiting.kind != .askAgain, !waiting.files.isEmpty, prState.outbox == nil,
@@ -189,7 +211,7 @@ final class OwnRequests {
     }
 
     // Send the commit and the push of the outbox. A good end clears the reason of the row. The
-    // result is true when the writes went. fromRound: the file came from the turn of a round.
+    // result is true when the writes went. fromRound: the file may be from the turn of a round.
     // byItself: a quit cut the outbox off and no click sends it (RoundWrites.run).
     private func send(
         _ outbox: Outbox, for pr: PRKey, fromRound: Bool = false, byItself: Bool = false
@@ -202,21 +224,21 @@ final class OwnRequests {
             // A listed file changed during the commit: the commit went back to changes, and the
             // outbox stays for a run at the next turn end. The row shows no reason.
             if error == .ownFilesChanged { return false }
-            await stop(pr, .wrote(error), fromRound: fromRound)
+            await stop(pr, .wrote(error), fromRound: fromRound || error == .ownWaits(nil))
             return false
         }
         await store.update { $0.prs[pr]?.waiting = nil }
         changed()
         eventLine(
             fromRound
-                ? "Reviews: Bifrost committed and pushed a change that Claude made while it "
+                ? "Reviews: Bifrost committed and pushed a change that the agent made while it "
                     + "worked on \(pr.text)."
                 : "Reviews: Bifrost committed and pushed the change you asked for on \(pr.text).")
         return true
     }
 
-    // The own request did not go: the row shows Needs you with the reason, and the Event log
-    // gets it too.
+    // The own request didn't go: the row shows Needs you with the reason, and the Event log gets
+    // one record of it, from here or from the step of the writes that failed.
     // The reason keeps the changed files of the worktree at this time (after a commit went back
     // to changes), so the row can offer Discard these changes for them. fromRound: the file came
     // from the turn of a round.
@@ -235,10 +257,6 @@ final class OwnRequests {
             An own request of \(pr.text, privacy: .private) did not go. \
             \(text, privacy: .private)
             """)
-        eventLine(
-            fromRound
-                ? "Reviews: Bifrost didn't push a change that Claude made while it worked on "
-                    + "\(pr.text). \(text)"
-                : "Reviews: Bifrost didn't push the change you asked for on \(pr.text). \(text)")
+        if let record = reason.record(for: pr, fromRound: fromRound) { writes.log().record(record) }
     }
 }

@@ -35,24 +35,43 @@ package struct DraftNote: Sendable, Equatable, Identifiable {
     fileprivate var isNothing: Bool { text.trimmed().isEmpty && unknown.values.isEmpty }
 }
 
+// A change Bifrost has ready that you want to push. You put it in from its own page, so commit is
+// the one you've seen. The ID is its owner's (HeldChange.owner), as every rebuild gives it another
+// commit.
+package struct DraftFix: Sendable, Equatable, Identifiable {
+    package let id: NodeID
+    package let commit: CommitID
+    private var unknown = UnknownFields()
+
+    package init(id: NodeID, commit: CommitID) {
+        self.id = id
+        self.commit = commit
+    }
+}
+
 // An answer in a conversation.
 package struct DraftReply: Sendable, Equatable, Identifiable {
     package let id: UUID
     package let conversation: NodeID
-    // The newest comment there that you had seen when you wrote it.
-    package var lastSeen: NodeID
+    // The time of what was newest there on the screen when you wrote it: the last changedAt of its
+    // comments. A later one is a new comment, or one that was edited since.
+    package var lastSeen: Date
     package var text: String
     package var finished: Bool
+    // The fix it's about (DraftFix.id), or nil. It can't go without that one.
+    package var fix: NodeID?
     private var unknown = UnknownFields()
 
     package init(
-        id: UUID = UUID(), conversation: NodeID, lastSeen: NodeID, text: String, finished: Bool
+        id: UUID = UUID(), conversation: NodeID, lastSeen: Date, text: String, finished: Bool,
+        fix: NodeID? = nil
     ) {
         self.id = id
         self.conversation = conversation
         self.lastSeen = lastSeen
         self.text = text
         self.finished = finished
+        self.fix = fix
     }
 
     fileprivate var isNothing: Bool { text.trimmed().isEmpty && unknown.values.isEmpty }
@@ -61,13 +80,17 @@ package struct DraftReply: Sendable, Equatable, Identifiable {
 // A conversation you ticked to resolve.
 package struct ResolveTick: Sendable, Equatable {
     package let conversation: NodeID
-    // The newest comment there that was on the screen when you ticked it.
-    package let lastSeen: NodeID
+    // As in DraftReply, for when you ticked it.
+    package let lastSeen: Date
+    // The fix it came with (DraftFix.id), or nil for one you ticked yourself. It goes with that
+    // one, since nothing would be fixed.
+    package var fix: NodeID?
     private var unknown = UnknownFields()
 
-    package init(conversation: NodeID, lastSeen: NodeID) {
+    package init(conversation: NodeID, lastSeen: Date, fix: NodeID? = nil) {
         self.conversation = conversation
         self.lastSeen = lastSeen
+        self.fix = fix
     }
 }
 
@@ -78,7 +101,10 @@ package struct ReviewDraft: Sendable, Equatable {
     // The conversations you ticked to resolve. It's a list of its own, so a tick never touches
     // anything you wrote there.
     package var resolves: [ResolveTick] = []
-    // What this Bifrost can't read of the comments, the replies and the ticks, as it's in the file.
+    // The fixes to push, in the order you put them in.
+    package var fixes: [DraftFix] = []
+    // What this Bifrost can't read of the comments, the replies, the ticks and the fixes, as it's
+    // in the file.
     private var unread: [String: [JSONValue]] = [:]
     private var unknown = UnknownFields()
 
@@ -87,13 +113,44 @@ package struct ReviewDraft: Sendable, Equatable {
     // True when nobody would miss it. An empty box is nothing, but a tick is something you did.
     package var isSpent: Bool {
         comments.allSatisfy(\.isNothing) && replies.allSatisfy(\.isNothing)
-            && summary.trimmed().isEmpty && resolves.isEmpty && unread.isEmpty
+            && summary.trimmed().isEmpty && resolves.isEmpty && fixes.isEmpty && unread.isEmpty
             && unknown.values.isEmpty
     }
 
     // True when it has something only a later Bifrost can read, so what this one shows isn't all of
     // it.
     package var hasUnread: Bool { !unread.isEmpty || !unknown.values.isEmpty }
+
+    // MARK: - The fixes
+
+    // Put the fix in as you've just seen it. One that's in already takes the commit you see now.
+    package mutating func include(_ fix: DraftFix) {
+        if let index = fixes.firstIndex(where: { $0.id == fix.id }) {
+            fixes[index] = fix
+        } else {
+            fixes.append(fix)
+        }
+    }
+
+    package mutating func leaveOut(_ fix: NodeID) { fixes.removeAll { $0.id == fix } }
+
+    // A fix goes without having been pushed: you took it out, or it isn't needed any more. What
+    // you say about it isn't true then, so its replies wait until you've looked at them. They still
+    // know the fix, for when it comes back. A tick that came with it goes.
+    package mutating func takeOut(_ fix: NodeID) {
+        leaveOut(fix)
+        resolves.removeAll { $0.fix == fix }
+        for index in replies.indices where replies[index].fix == fix {
+            replies[index].finished = false
+        }
+    }
+
+    // The replies about a fix that isn't in the draft any more.
+    package var repliesWithoutFix: [DraftReply] { replies.filter(lacksFix) }
+
+    package func lacksFix(_ reply: DraftReply) -> Bool {
+        reply.fix.map { fix in !fixes.contains { $0.id == fix } } ?? false
+    }
 
     // MARK: - After a push
 
@@ -152,13 +209,18 @@ package struct ReviewDraft: Sendable, Equatable {
         case 1: texts.append("1 conversation to resolve")
         case let count: texts.append("\(count) conversations to resolve")
         }
+        switch fixes.count {
+        case 0: break
+        case 1: texts.append("1 fix to push")
+        case let count: texts.append("\(count) fixes to push")
+        }
         if hasUnread { texts.append("Something only a newer Bifrost can read") }
         return texts
     }
 
     // You deleted all that. What this Bifrost can't read stays, as you haven't seen it.
     package mutating func delete() {
-        (comments, replies, summary, resolves) = ([], [], "", [])
+        (comments, replies, summary, resolves, fixes) = ([], [], "", [], [])
     }
 }
 
@@ -169,7 +231,7 @@ extension DraftNote {
 extension Anchor {
     // Only old lines are lines of the merge base. A new line is one of the head, whatever that's
     // compared with.
-    fileprivate func isPlaced(on head: CommitID, base: CommitID) -> Bool {
+    package func isPlaced(on head: CommitID, base: CommitID) -> Bool {
         commit == head && (place.side == .right || self.base == base)
     }
 }
@@ -181,48 +243,73 @@ extension FindingPlace {
 
 // MARK: - The JSON
 
-extension DraftNote {
+// Your comments and your private notes keep their lines in the same fields.
+extension Anchor {
     // The place and its lines have the names they have in a finding.
-    init?(_ value: JSONValue) {
-        guard let fields = value.object,
-            let id = fields["id"]?.string.flatMap(UUID.init(uuidString:)),
-            let commit = fields["commit"]?.commitID, let base = fields["base"]?.commitID,
+    static let names: Set = ["commit", "base", "path", "line", "side", "startLine", "lines"]
+
+    init?(_ fields: [String: JSONValue]) {
+        guard let commit = fields["commit"]?.commitID, let base = fields["base"]?.commitID,
             let path = fields["path"]?.string,
             let line = fields["line"]?.wholeNumber, line >= 1,
             let side = fields["side"]?.string.flatMap(DiffSide.init(rawValue:)),
-            let lines = fields["lines"]?.string, let text = fields["text"]?.string,
-            let finished = fields["finished"]?.flag
+            let lines = fields["lines"]?.string
         else { return nil }
         let start = fields["startLine"]
         if let start { guard let first = start.wholeNumber, first >= 1 else { return nil } }
+        self.init(
+            commit: commit, base: base,
+            place: FindingPlace(path: path, line: line, side: side, startLine: start?.wholeNumber),
+            text: lines)
+    }
+
+    var fields: [String: JSONValue] {
+        var fields: [String: JSONValue] = [
+            "commit": .string(commit.hex), "base": .string(base.hex), "path": .string(place.path),
+            "line": .int(place.line), "side": .string(place.side.rawValue), "lines": .string(text),
+        ]
+        if let start = place.startLine { fields["startLine"] = .int(start) }
+        return fields
+    }
+}
+
+extension DraftNote {
+    init?(_ value: JSONValue) {
+        guard let fields = value.object,
+            let id = fields["id"]?.string.flatMap(UUID.init(uuidString:)),
+            let anchor = Anchor(fields), let text = fields["text"]?.string,
+            let finished = fields["finished"]?.flag
+        else { return nil }
         if let finding = fields["finding"], finding.string == nil { return nil }
         self.init(
-            id: id,
-            anchor: Anchor(
-                commit: commit, base: base,
-                place: FindingPlace(
-                    path: path, line: line, side: side, startLine: start?.wholeNumber),
-                text: lines),
-            text: text, finished: finished, finding: fields["finding"]?.string)
+            id: id, anchor: anchor, text: text, finished: finished,
+            finding: fields["finding"]?.string)
         unknown = UnknownFields(
-            fields,
-            known: [
-                "id", "commit", "base", "path", "line", "side", "startLine", "lines", "text",
-                "finished", "finding",
-            ])
+            fields, known: Anchor.names.union(["id", "text", "finished", "finding"]))
     }
 
     var json: JSONValue {
-        let place = anchor.place
-        var fields: [String: JSONValue] = [
-            "id": .string(id.uuidString.lowercased()), "commit": .string(anchor.commit.hex),
-            "base": .string(anchor.base.hex), "path": .string(place.path), "line": .int(place.line),
-            "side": .string(place.side.rawValue), "lines": .string(anchor.text),
-            "text": .string(text), "finished": .bool(finished),
-        ]
-        if let start = place.startLine { fields["startLine"] = .int(start) }
+        var fields = anchor.fields
+        fields["id"] = .string(id.uuidString.lowercased())
+        fields["text"] = .string(text)
+        fields["finished"] = .bool(finished)
         if let finding { fields["finding"] = .string(finding) }
         return .object(unknown.merged(with: fields))
+    }
+}
+
+extension DraftFix {
+    init?(_ value: JSONValue) {
+        guard let fields = value.object, let id = fields["item"]?.nodeID,
+            let commit = fields["commit"]?.commitID
+        else { return nil }
+        self.init(id: id, commit: commit)
+        unknown = UnknownFields(fields, known: ["item", "commit"])
+    }
+
+    var json: JSONValue {
+        .object(
+            unknown.merged(with: ["item": .string(id.text), "commit": .string(commit.hex)]))
     }
 }
 
@@ -231,39 +318,44 @@ extension DraftReply {
         guard let fields = value.object,
             let id = fields["id"]?.string.flatMap(UUID.init(uuidString:)),
             let conversation = fields["conversation"]?.nodeID,
-            let lastSeen = fields["lastSeen"]?.nodeID, let text = fields["text"]?.string,
+            let lastSeen = fields["lastSeen"]?.time, let text = fields["text"]?.string,
             let finished = fields["finished"]?.flag
         else { return nil }
+        if let fix = fields["fix"], fix.nodeID == nil { return nil }
         self.init(
-            id: id, conversation: conversation, lastSeen: lastSeen, text: text, finished: finished)
+            id: id, conversation: conversation, lastSeen: lastSeen, text: text, finished: finished,
+            fix: fields["fix"]?.nodeID)
         unknown = UnknownFields(
-            fields, known: ["id", "conversation", "lastSeen", "text", "finished"])
+            fields, known: ["id", "conversation", "lastSeen", "text", "finished", "fix"])
     }
 
     var json: JSONValue {
-        .object(
-            unknown.merged(with: [
-                "id": .string(id.uuidString.lowercased()),
-                "conversation": .string(conversation.text), "lastSeen": .string(lastSeen.text),
-                "text": .string(text), "finished": .bool(finished),
-            ]))
+        var fields: [String: JSONValue] = [
+            "id": .string(id.uuidString.lowercased()),
+            "conversation": .string(conversation.text), "lastSeen": .time(lastSeen),
+            "text": .string(text), "finished": .bool(finished),
+        ]
+        if let fix { fields["fix"] = .string(fix.text) }
+        return .object(unknown.merged(with: fields))
     }
 }
 
 extension ResolveTick {
     init?(_ value: JSONValue) {
         guard let fields = value.object, let conversation = fields["conversation"]?.nodeID,
-            let lastSeen = fields["lastSeen"]?.nodeID
+            let lastSeen = fields["lastSeen"]?.time
         else { return nil }
-        self.init(conversation: conversation, lastSeen: lastSeen)
-        unknown = UnknownFields(fields, known: ["conversation", "lastSeen"])
+        if let fix = fields["fix"], fix.nodeID == nil { return nil }
+        self.init(conversation: conversation, lastSeen: lastSeen, fix: fields["fix"]?.nodeID)
+        unknown = UnknownFields(fields, known: ["conversation", "lastSeen", "fix"])
     }
 
     var json: JSONValue {
-        .object(
-            unknown.merged(with: [
-                "conversation": .string(conversation.text), "lastSeen": .string(lastSeen.text),
-            ]))
+        var fields: [String: JSONValue] = [
+            "conversation": .string(conversation.text), "lastSeen": .time(lastSeen),
+        ]
+        if let fix { fields["fix"] = .string(fix.text) }
+        return .object(unknown.merged(with: fields))
     }
 }
 
@@ -292,11 +384,14 @@ extension ReviewDraft {
         }
         guard let comments = items("comments", DraftNote.init),
             let replies = items("replies", DraftReply.init),
-            let resolves = items("resolves", ResolveTick.init)
+            let resolves = items("resolves", ResolveTick.init),
+            let fixes = items("fixes", DraftFix.init)
         else { return nil }
         (self.comments, self.replies, self.resolves) = (comments, replies, resolves)
+        self.fixes = fixes
         self.unread = unread
-        unknown = UnknownFields(fields, known: ["comments", "replies", "summary", "resolves"])
+        unknown = UnknownFields(
+            fields, known: ["comments", "replies", "summary", "resolves", "fixes"])
     }
 
     var json: JSONValue {
@@ -308,6 +403,7 @@ extension ReviewDraft {
         put("comments", comments.map(\.json))
         put("replies", replies.map(\.json))
         put("resolves", resolves.map(\.json))
+        put("fixes", fixes.map(\.json))
         if !summary.isEmpty { fields["summary"] = .string(summary) }
         return .object(unknown.merged(with: fields))
     }
@@ -319,16 +415,22 @@ extension ViewedMark {
         guard let fields = value.object, fields["old"] != nil || fields["new"] != nil else {
             return nil
         }
-        for name in ["old", "new"] where fields[name] != nil {
+        for name in ["old", "new", "oldMode", "newMode", "oldPath"] where fields[name] != nil {
             guard fields[name]?.string != nil else { return nil }
         }
-        self.init(old: fields["old"]?.string, new: fields["new"]?.string)
+        self.init(
+            old: fields["old"]?.string, new: fields["new"]?.string,
+            oldMode: fields["oldMode"]?.string, newMode: fields["newMode"]?.string,
+            oldPath: fields["oldPath"]?.string)
     }
 
     var json: JSONValue {
         var fields: [String: JSONValue] = [:]
         if let old { fields["old"] = .string(old) }
         if let new { fields["new"] = .string(new) }
+        if let oldMode { fields["oldMode"] = .string(oldMode) }
+        if let newMode { fields["newMode"] = .string(newMode) }
+        if let oldPath { fields["oldPath"] = .string(oldPath) }
         return .object(fields)
     }
 }

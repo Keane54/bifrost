@@ -41,6 +41,7 @@ private final class ProposalsFixture {
     var redone: [NodeID] = []
     var answers: [[NodeID: QuestionAnswer]] = []
     var ciAnswers: [QuestionAnswer] = []
+    var ciRetries = 0
     var ci: OpenCIQuestion?
     var running: Set<NodeID> = []
     var resolved: Set<NodeID> = []
@@ -77,7 +78,7 @@ private final class ProposalsFixture {
 
     func flow() -> ProposalsFlow {
         let links = ProposalsLinks(
-            apply: { [self] items in
+            apply: { [self] items, _ in
                 applied.append(items)
                 if holdApply { await gate.pass() }
                 let done = ends.filter { if case .done = $0.value { true } else { false } }.keys
@@ -148,6 +149,10 @@ private final class ProposalsFixture {
                 return patches[held.commit] ?? .missing
             },
             resolved: { [self] in resolved }, answered: { [self] in answered },
+            retryCI: { [self] in
+                ciRetries += 1
+                return true
+            },
             eventLine: { [self] in lines.append($0) })
         return ProposalsFlow(pr: pr, store: store, links: links)
     }
@@ -299,6 +304,26 @@ struct ProposalsFlowTests {
                 .done("Updated PTF-0808, replied and resolved the thread."),
                 .done("Replied and resolved the thread."),
             ])
+        await f.end()
+    }
+
+    // A ticket Bifrost couldn't confirm keeps its reason, which comes from the state, and once the
+    // user has sent the reply its card only says that.
+    @Test func aDoubtfulTicketShowsItsReasonAndThenOnlyTheReply() async throws {
+        let f = try await ProposalsFixture()
+        var edit = Sample.ticket
+        edit.doubtful = true
+        try await f.ask([("PRRT_1", Sample.question(.ticket(edit), minutes: 60))])
+        let item = try ReviewData.node("PRRT_1")
+        let flow = f.flow()
+        f.ends = [item: .ticketDoubtful]
+        await flow.apply(.item(item))
+        #expect(
+            flow.card(.item(item))?.phase
+                == .blocked(ProposalTexts.doubtful("PTF-0808")))
+        f.ends = [item: .done(pushed: nil)]
+        await flow.apply(.item(item))
+        #expect(flow.cards.map(\.phase) == [.done("Replied and resolved the thread.")])
         await f.end()
     }
 
@@ -477,8 +502,8 @@ struct ProposalsFlowTests {
         let card = try #require(flow.card(.item(CIHold.item)))
         #expect(
             card.phase.text
-                == "This fix isn't in Bifrost's clone any more, so it'll make another one if CI "
-                + "still fails.")
+                == "This fix isn't in Bifrost's copy of the repository any more, so it'll make "
+                + "another one if the checks still fail.")
         #expect(card.actions.isEmpty && f.lines.count == 1)
         await f.end()
     }
@@ -706,6 +731,38 @@ struct ProposalsFlowTests {
         await f.end()
     }
 
+    // After a round that was stopped, the box starts with the answer that the round took. Emptying
+    // it keeps it empty, and a card with Try again has no box.
+    @Test func theCIBoxStartsWithTheAnswerOfAStoppedRound() async throws {
+        let f = try await ProposalsFixture()
+        f.ci = try Sample.ci()
+        f.ci?.question.answered = CIQuestion.Answered(
+            text: "Flaky?", byClaude: true, answer: "Fix the test.")
+        let flow = f.flow()
+        #expect(flow.draft(.ci) == "Fix the test.")
+        flow.setDraft(.ci, "")
+        #expect(flow.draft(.ci).isEmpty)
+        flow.setDraft(.ci, "Fix only the test.")
+        await flow.send(.ci)
+        #expect(f.ciAnswers == [.text("Fix only the test.")])
+        f.ci?.question.step = .again
+        #expect(flow.drafts[.ci] == nil)
+        await f.end()
+    }
+
+    // Try again goes only from a card that has it.
+    @Test func tryAgainOnTheCICardStartsARound() async throws {
+        let f = try await ProposalsFixture()
+        f.ci = try Sample.ci()
+        let flow = f.flow()
+        await flow.tryAgain(.ci)
+        #expect(f.ciRetries == 0)
+        f.ci?.question.step = .again
+        await flow.tryAgain(.ci)
+        #expect(f.ciRetries == 1 && f.ciAnswers.isEmpty)
+        await f.end()
+    }
+
     // I'll handle it makes an item the user's, and the CI on this head too, and their cards go.
     @Test func illHandleItHandsTheCardToTheUser() async throws {
         let f = try await ProposalsFixture()
@@ -792,8 +849,8 @@ struct ProposalsFlowTests {
         #expect(
             card.phase
                 == .blocked(
-                    "Bifrost can't show you one of the files in this fix, so 'Apply' is "
-                        + "disabled. Ask for changes, or handle the comment yourself."))
+                    "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. "
+                        + "Revise it, or handle the comment yourself."))
         #expect(!card.canApply && flow.diffs[held.commit] == nil)
         await f.end()
     }
@@ -1119,8 +1176,8 @@ extension ProposalsFlowTests {
             (.otherRuns, "Something else is running on this PR, try again when it's finished."),
             (
                 .unsentWrites,
-                "This PR has unsent changes from an earlier round, use Try again or Don't send "
-                    + "the rest first."
+                "This PR has earlier changes that weren't sent, use Try again or Don't send the "
+                    + "rest first."
             ),
             (.notReady, "Reviews hasn't checked GitHub yet, try again in a moment."),
             (.changed, "This proposal has changed, so it can't be applied."),

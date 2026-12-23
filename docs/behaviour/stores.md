@@ -145,12 +145,12 @@ Every change to the settings is an edit, a closure that changes them, for exampl
   fields (see `daily-update.md`), and `validated()` checks its limits.
 - A key edit names the slots it changes, each with a binding or `null` for Off (`KeyEdit`). Each
   name has to be a slot that Bifrost knows, and each value has to be a binding that the slot can
-  take, under the same rules as loading the file. The edit is also refused when it gives two
-  actions of one class the same key, with "Two actions can't share the same key." A conflict
-  that's already in the file can stay, so an edit of another slot, or of the same two slots with
-  the same key, still saves. The edit changes only the slots it names, and an edit that gives
-  each slot the key it already has writes nothing. The key recorder of Settings > Keys checks its
-  key the same way before it saves (`docs/behaviour/keys.md`, "Changing a key").
+  take, under the same rules as loading the file. The edit is also refused when it gives two actions
+  of one class the same key, with "Two actions can't share the same key." A conflict that's already
+  in the file can stay, so an edit of another slot, or of the same two slots with the same key,
+  still saves. The edit changes only the slots it names, and an edit that gives each slot the key it
+  already has writes nothing. The key recorder of Settings > Keyboard checks its key the same way
+  before it saves (`docs/behaviour/keys.md`, "Changing a key").
 - Decoding the file (`StoredSettings`) gives the settings, the sorted list of keys whose stored
   values fell back to their defaults (the load logs them on one line), and the version of a file
   of a later app. A list that lost an item, or a font with a bad part, is on that list too. A file
@@ -262,9 +262,9 @@ use).
   layout says the same. The rest of the copy works as usual.
 - When the lock can't be taken at all, as when the support folder can't be written, `Modules` is a
   link or the volume has no locks, Bifrost doesn't wait, and goes without modules rather than
-  without the lock. Settings > Modules then says "Modules are off in this copy of Bifrost, as it
-  couldn't check whether another one is running them. Put that right, then open this one again to
-  use them here." with the reason after it, and so does a module's panel.
+  without the lock. Settings > Modules then says "Modules are off, because Bifrost couldn't check
+  whether another copy is running them. Quit any other copy, then open this one again." with the
+  reason after it, and so does a module's panel.
 - No program Bifrost starts gets the lock, so a Claude run, a git or a module host that's still
   going after a crash doesn't keep modules off at the next start. The file closes on exec, and each
   of the three ways Bifrost starts a program closes everything else it has open as well. A chat's

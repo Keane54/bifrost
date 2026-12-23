@@ -131,6 +131,16 @@ private let frameCases: [FrameCase] = [
     FrameCase(
         name: "a frame of only the integration panel goes",
         frame: with(frameJSON, ["active": "integration", "panels": ["integration"]]), kept: []),
+    // 1.7 had the panel in either mode, in a frame of its own or beside others.
+    FrameCase(
+        name: "the old Review panel goes and the other panels stay",
+        frame: with(
+            frameJSON,
+            ["active": "review-draft", "panels": ["reviews", "review-draft", "watchlist"]]),
+        kept: [saved(["reviews", "watchlist"])]),
+    FrameCase(
+        name: "a frame of only the old Review panel goes",
+        frame: with(frameJSON, ["active": "review-draft", "panels": ["review-draft"]]), kept: []),
     FrameCase(
         name: "a frame with no good panel goes",
         frame: with(frameJSON, ["panels": ["nope"]]), kept: []),

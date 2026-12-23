@@ -1,0 +1,228 @@
+// The panel at the right: what's been said, what you've written and not sent, and what only you can
+// see (docs/behaviour/review-window.md, "The bar and the panels"). Conversations, comments and
+// findings are lines that take you to their place in the code, or in Overview when they have none,
+// and the panel never has a box of theirs, so no text is on the screen twice. Notes are here whole.
+import BifrostLook
+import BifrostReviews
+import SwiftUI
+
+package enum PanelTab: String, CaseIterable, Sendable {
+    case conversations = "Conversations"
+    case draft = "Draft"
+    case mine = "Private"
+}
+
+struct PanelLine: Equatable, Identifiable {
+    var id: String
+    var icon: OverviewPoint.Icon
+    var name: String
+    var place: String?
+    var text: String
+    // "Resolved", or that it isn't finished.
+    var state: String?
+    var goal: OverviewPoint.Goal
+}
+
+extension ReviewPage {
+    // The ones that are still open first, each in the order they began.
+    var talkLines: [PanelLine] {
+        let all = facts.talk?.value.map(PRText.talks) ?? []
+        return (all.filter { !$0.isResolved } + all.filter(\.isResolved)).map { talk in
+            PanelLine(
+                id: talk.id, icon: .talk, name: talk.said.first?.author ?? "", place: talk.place,
+                text: OverviewPoints.line(talk.said.first?.text ?? ""),
+                state: talk.isResolved ? "Resolved" : nil,
+                goal: talk.conversation.map { .conversation($0) } ?? .comment(talk.id))
+        }
+    }
+
+    var draftLines: [PanelLine] {
+        let draft = writing.draft
+        let comments = draft.comments.map { note in
+            PanelLine(
+                id: note.id.uuidString, icon: .talk, name: "Comment",
+                place: WritingText.place(note.anchor.place), text: OverviewPoints.line(note.text),
+                state: note.finished ? nil : "Unfinished", goal: .draft(note.id))
+        }
+        let replies = draft.replies.map { reply in
+            PanelLine(
+                id: reply.id.uuidString, icon: .talk, name: "Reply",
+                place: writing.thread(reply.conversation).flatMap { PRText.talk($0).place },
+                text: OverviewPoints.line(reply.text),
+                state: reply.finished ? nil : "Unfinished", goal: .conversation(reply.conversation))
+        }
+        let ticks = draft.resolves.map { tick in
+            let talk = writing.thread(tick.conversation).map { PRText.talk($0) }
+            return PanelLine(
+                id: "resolve-\(tick.conversation.text)", icon: .passed, name: "Resolve",
+                place: talk?.place, text: OverviewPoints.line(talk?.said.first?.text ?? ""),
+                goal: .conversation(tick.conversation))
+        }
+        let fixes = draft.fixes.map { fix in
+            let known = self.fixes.all.first { $0.change.owner == fix.id }
+            return PanelLine(
+                id: "fix-\(fix.id.text)", icon: .fix, name: "Fix",
+                text: known.map { FixText.name($0.change.message) } ?? "",
+                goal: known.map { .fix($0.id) } ?? .submit)
+        }
+        let summary = OverviewPoints.line(draft.summary)
+        return comments + replies + ticks + fixes
+            + (summary.isEmpty
+                ? []
+                : [
+                    PanelLine(
+                        id: "summary", icon: .talk, name: "Summary", text: summary, goal: .submit)
+                ])
+    }
+
+    var findingLines: [PanelLine] {
+        findings.open.map { saved in
+            PanelLine(
+                id: saved.id, icon: .agent, name: "Finding",
+                place: saved.finding.place.map(WritingText.place),
+                text: OverviewPoints.line(saved.current.body), goal: .finding(saved.id))
+        }
+    }
+
+    // Its place in the code, or else Overview, which goes to it once it's up.
+    func follow(_ goal: OverviewPoint.Goal) {
+        switch goal {
+        case .fix(let id): return fixes.open(id)
+        case .submit: return submitReview()
+        default: if showInCode(goal) { return }
+        }
+        section = .overview
+        wanted = goal
+    }
+
+    // false: it isn't in the code, or its lines aren't there any more.
+    func showInCode(_ goal: OverviewPoint.Goal) -> Bool {
+        switch goal {
+        case .conversation(let id), .answer(let id): return showInCode(id)
+        case .finding(let id):
+            guard let saved = findings.finding(id), case .placed(let place) = findings.spot(saved)
+            else { return false }
+            // It's one line there until it's opened.
+            findings.unfold(id)
+            return showInCode(place)
+        case .draft(let id):
+            guard let note = writing.note(id), writing.isPlaced(note) else { return false }
+            return showInCode(note.anchor.place)
+        default: return false
+        }
+    }
+}
+
+struct PanelView: View {
+    let page: ReviewPage
+
+    var body: some View {
+        if page.pr != nil {
+            let lines = lines
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(PanelTab.allCases, id: \.self) { tab($0) }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+                HairLine()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(lines) { line in
+                            PanelLineView(line: line) { page.follow(line.goal) }
+                            HairLine()
+                        }
+                        if page.panelTab == .mine {
+                            NotesView(page: page)
+                        } else if lines.isEmpty {
+                            Text(nothing).foregroundStyle(Look.second.color).padding(14)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // Another pull request or another list starts at the top.
+                .id("\(page.pr?.text ?? "") \(page.panelTab.rawValue)")
+            }
+            .font(QueueLook.font(.name))
+            .foregroundStyle(Look.text.color)
+            .background(Look.sideBar.color)
+        }
+    }
+
+    private var lines: [PanelLine] {
+        switch page.panelTab {
+        case .conversations: page.talkLines
+        case .draft: page.draftLines
+        case .mine: page.findingLines
+        }
+    }
+
+    private var nothing: String {
+        if page.panelTab == .draft { return "Nothing in your draft" }
+        return switch page.facts.talk {
+        case nil: "Loading conversations\u{2026}"
+        case .unread: "Couldn\u{2019}t load conversations"
+        case .whole, .part: "No conversations"
+        }
+    }
+
+    private func count(_ tab: PanelTab) -> Int {
+        switch tab {
+        case .conversations: page.talkLines.count { $0.state == nil }
+        case .draft: page.draftLines.count
+        case .mine: page.findingLines.count + page.notes.all.count
+        }
+    }
+
+    private func tab(_ tab: PanelTab) -> some View {
+        let isOn = page.panelTab == tab
+        let count = count(tab)
+        return Button {
+            page.panelTab = tab
+        } label: {
+            HStack(spacing: 5) {
+                Text(tab.rawValue)
+                if count > 0 {
+                    Text("\(count)").font(QueueLook.font(.second))
+                        .foregroundStyle(Look.second.color)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(TabStyle(isOn: isOn))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+private struct PanelLineView: View {
+    let line: PanelLine
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 8) {
+                PointIcon(icon: line.icon, size: 14).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 8) {
+                        Text(line.name).font(QueueLook.font(.name, .semibold)).lineLimit(1)
+                            .foregroundStyle(Look.text.color)
+                        Spacer(minLength: 0)
+                        if let state = line.state {
+                            Text(state).font(QueueLook.font(.second)).fixedSize()
+                        }
+                    }
+                    if let place = line.place {
+                        Text(place).font(QueueLook.font(.second)).lineLimit(1)
+                            .truncationMode(.middle).help(place)
+                    }
+                    Text(verbatim: line.text).font(QueueLook.font(.note)).lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(QuietLink(isPlain: true))
+    }
+}

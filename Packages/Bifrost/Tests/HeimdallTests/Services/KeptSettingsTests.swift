@@ -28,6 +28,7 @@ private struct Launches {
 
     init(asks: [String], fields: String? = nil) throws {
         folder = try TemporaryFolder()
+        links.log = log
         let bytes = moduleBytes(entries: asks, fields: fields)
         demo = DevModule(
             manifest: try ModuleManifest.parse(bytes.manifest).get(), folder: "/tmp/demo",
@@ -393,7 +394,7 @@ struct KeptSettingsTests {
         #expect(second.taken("demo") == .init(state: .stuckUntilQuit, permissions: [.slackRead]))
         #expect(
             launches.log.values.filter { $0.contains("couldn't save") } == [
-                "demo: Bifrost couldn't save a change to what this module may do, so it may be "
+                "Bifrost couldn't save a change to what this module may do, so it may be "
                     + "undone after a restart."
             ])
         second.setDailyCapInAll(3)
@@ -441,7 +442,7 @@ struct KeptSettingsTests {
         await launches.quit(second)
         #expect(
             launches.log.values.filter { $0.contains(" save ") || $0.contains(" saved ") } == [
-                "demo: Bifrost can't save what this module may do, so this change applies until "
+                "Bifrost can't save what this module may do, so this change applies until "
                     + "Bifrost quits, and then the module asks again."
             ])
 

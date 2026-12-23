@@ -273,14 +273,13 @@ package final class ModulesSectionState {
     package init() {}
 }
 
-package struct ModulesSection: View {
+@MainActor
+package struct ModulesSection {
     let model: SettingsModel
 
     package init(model: SettingsModel) {
         self.model = model
     }
-
-    package static let rows = ModulesRow.allCases
 
     // The model choices of module jobs, with the New session dialog's labels.
     package static let modelChoices = NewSessionRules.modelChoices.map {
@@ -417,29 +416,22 @@ package struct ModulesSection: View {
 
     // MARK: - The view
 
-    package var body: some View {
-        if available {
-            SlackGroup(section: self, style: PanelStyle(model))
-            InstalledModulesSection(section: self, style: PanelStyle(model))
-            JobsInAllRow(section: self, style: PanelStyle(model))
+    // One row, as its page and a search result show it.
+    @ViewBuilder
+    func rowView(_ row: ModulesRow) -> some View {
+        let style = PanelStyle(model)
+        switch row {
+        case .slack: SlackGroup(section: self, style: style)
+        case .installed: InstalledModulesSection(section: self, style: style)
+        case .jobsInAll: JobsInAllRow(section: self, style: style)
+        case .developerMode:
             CheckRow(
-                model: model, row: .modules(.developerMode),
-                label: ModulesRow.developerMode.rawValue, hint: ModulesRows.developerModeHint,
-                isOn: developerMode, set: { $0.developerMode = $1 }
+                model: model, row: .modules(row), label: row.rawValue,
+                hint: ModulesRows.developerModeHint, isOn: developerMode,
+                set: { $0.developerMode = $1 }
             ) {
-                if developerMode { detail(PanelStyle(model)) }
+                if developerMode { detail(style) }
             }
-            .task { await links.checkFolders() }
-        } else if let problem = links.hostProblem() {
-            let style = PanelStyle(model)
-            Text(problem)
-                .foregroundStyle(style.dim)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, style.points(12))
-                .padding(.vertical, style.points(8))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            LaterSection(model: model)
         }
     }
 
@@ -450,23 +442,19 @@ package struct ModulesSection: View {
         let error = state.loadError
         VStack(alignment: .leading, spacing: 0) {
             Button(ModulesRows.loadButton) { Task { await load() } }
-                .buttonStyle(DialogButtonStyle(style: style))
+                .buttonStyle(SettingsLook.button(style))
                 .disabled(state.loading)
-                .padding(.horizontal, style.points(12))
-                .padding(.top, style.points(4))
-                .padding(.bottom, style.points(error == nil ? 8 : 6))
+                .pageSides(style)
+                .padding(.bottom, style.points(10))
             if let error {
-                ClippedErrorLine(text: error, metrics: style.metrics) { state.loadError = nil }
-                    .padding(.horizontal, style.points(8))
-                    .padding(.bottom, style.points(8))
+                ClippedErrorLine(text: error, style: style) { state.loadError = nil }
             }
         }
         let rows = moduleRows
         if rows.isEmpty {
             Text(ModulesRows.emptyList)
-                .foregroundStyle(style.dim)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, style.points(12))
+                .noteText(style)
+                .pageSides(style)
                 .padding(.bottom, style.points(8))
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -505,7 +493,7 @@ private struct ModuleRowView: View {
             Button(ModulesRows.removeButton) { section.remove(id) }
         } below: {
             if let problem = row.problem, !underSwitch {
-                ClippedErrorLine(text: problem, metrics: style.metrics, close: nil)
+                ClippedErrorLine(text: problem, style: style, close: nil)
             }
             if open {
                 ModuleDetails(
@@ -520,12 +508,13 @@ private struct ModuleRowView: View {
                 }
             }
         }
+        .arrival(.modules(.developerMode), item: id)
     }
 }
 
 // What every module row shares: the arrow, the module's info and its buttons on the right, which
 // drop under the info when the panel is too narrow for both, then what the row shows under that,
-// with the edge line along its top. A row with nothing to open keeps the arrow's room, so the
+// with the row line along its top. A row with nothing to open keeps the arrow's room, so the
 // names stay in line.
 struct ModuleRowFrame<Buttons: View, Below: View>: View {
     // The module's name, which the arrow reads out.
@@ -541,8 +530,8 @@ struct ModuleRowFrame<Buttons: View, Below: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: style.points(12)) {
-                    HStack(alignment: .top, spacing: style.points(12)) {
+                HStack(spacing: style.points(SettingsLook.gap)) {
+                    HStack(alignment: .top, spacing: style.points(SettingsLook.smallGap)) {
                         arrow
                         info.frame(
                             minWidth: style.points(220), idealWidth: style.points(220),
@@ -551,18 +540,18 @@ struct ModuleRowFrame<Buttons: View, Below: View>: View {
                     buttonRow
                 }
                 VStack(alignment: .leading, spacing: style.points(8)) {
-                    HStack(alignment: .top, spacing: style.points(12)) {
+                    HStack(alignment: .top, spacing: style.points(SettingsLook.smallGap)) {
                         arrow
                         info.frame(maxWidth: .infinity, alignment: .leading)
                     }
                     buttonRow
                 }
             }
-            .padding(.horizontal, style.points(12))
-            .padding(.vertical, style.points(6))
+            .pageSides(style)
+            .padding(.vertical, style.points(SettingsLook.smallGap))
             below
         }
-        .overlay(alignment: .top) { EdgeLineView(metrics: style.metrics) }
+        .rowShape(style)
         .accessibilityElement(children: .contain)
     }
 
@@ -588,7 +577,7 @@ struct ModuleRowFrame<Buttons: View, Below: View>: View {
 
     private var buttonRow: some View {
         HStack(spacing: style.points(8)) { buttons }
-            .buttonStyle(DialogButtonStyle(style: style))
+            .buttonStyle(SettingsLook.button(style))
             .fixedSize()
     }
 }
@@ -598,11 +587,11 @@ struct ModuleRowFrame<Buttons: View, Below: View>: View {
 // can't paint over what's under it.
 struct ClippedErrorLine: View {
     let text: String
-    let metrics: CanvasMetrics
+    let style: PanelStyle
     let close: (@MainActor () -> Void)?
 
     var body: some View {
-        ErrorLineView(text: text, metrics: metrics, close: close).clipped()
+        RowErrorLine(style: style, text: text, close: close).clipped()
     }
 }
 
@@ -642,17 +631,24 @@ struct ModuleInfo: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: style.points(8)) {
                 Text(name).lineLimit(1).clipped()
-                Text(id).foregroundStyle(style.dim).lineLimit(1).clipped()
+                Text(id).font(style.font(.second)).foregroundStyle(SettingsLook.second)
+                    .lineLimit(1).clipped()
                 if !tier.isEmpty { TierBadge(text: tier, style: style) }
             }
             if !detail.isEmpty {
-                Text(detail).foregroundStyle(style.dim).lineLimit(1).clipped()
+                Text(detail).font(style.font(.second)).foregroundStyle(SettingsLook.second)
+                    .lineLimit(1).clipped()
             }
             if let status {
-                Text(status.text)
-                    .foregroundStyle(status.warn ? ThemeTokens.boxYellow.color : style.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .clipped()
+                Group {
+                    if status.warn {
+                        SignedNote(style: style, text: status.text)
+                    } else {
+                        Text(status.text).noteText(style)
+                    }
+                }
+                .clipped()
+                .padding(.top, style.points(2))
             }
         }
     }
@@ -688,22 +684,16 @@ struct ModuleDetails<Top: View>: View {
                     text: ModulesRows.jobsHeading,
                     count: ModulesRows.jobsToday(used: jobs.usedToday, cap: jobs.cap), style: style)
                 DetailLine(label: ModulesRows.modelLabel, style: style) {
-                    Picker(
-                        ModulesRows.modelLabel,
-                        selection: Binding(
-                            get: { jobs.model }, set: { choice in section.setModel(id, choice) })
-                    ) {
-                        ForEach(ModulesSection.modelChoices, id: \.self) { choice in
-                            Text(choice.text).tag(choice.value)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .fixedSize()
+                    SettingsMenu(
+                        style: style, label: ModulesRows.modelLabel, value: jobs.model,
+                        choices: ModulesSection.modelChoices,
+                        choose: { section.setModel(id, $0) })
                 }
                 DetailLine(label: ModulesRows.dailyCapLabel, style: style) {
-                    CapField(cap: jobs.cap, label: ModulesRows.dailyCapLabel, style: style) {
+                    CapField(
+                        cap: jobs.cap, range: ModulesRows.dailyCaps,
+                        label: ModulesRows.dailyCapLabel, style: style
+                    ) {
                         section.setDailyCap(id, text: $0)
                     }
                 }
@@ -726,8 +716,8 @@ extension ModuleDetails where Top == EmptyView {
 }
 
 // A dev module's Use sample data switch, with its hint under it and the row's problem under that
-// while sample data is on. Like a permission's switch, the box shows what the hub says, and a
-// change asks the hub at once.
+// while sample data is on. Like a permission's check box, it shows what the hub says, and
+// a change asks the hub at once.
 private struct SampleSwitch: View {
     let on: Bool
     let problem: String?
@@ -738,20 +728,14 @@ private struct SampleSwitch: View {
         let on = on
         VStack(alignment: .leading, spacing: 0) {
             DetailLine(label: ModulesRows.sampleDataLabel, style: style) {
-                Toggle(isOn: Binding(get: { on }, set: { value in set(value) })) {
-                    Text(on ? "On" : "Off")
-                }
-                .toggleStyle(BifrostCheckboxStyle(metrics: style.metrics))
-                .fixedSize()
-                .accessibilityLabel(ModulesRows.sampleDataLabel)
+                SettingsSwitch(label: ModulesRows.sampleDataLabel, isOn: on, set: set)
             }
             Text(ModulesRows.sampleDataHint)
-                .foregroundStyle(style.dim)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, style.points(12))
+                .noteText(style)
+                .pageSides(style)
                 .padding(.bottom, style.points(4))
             if let problem {
-                ClippedErrorLine(text: problem, metrics: style.metrics, close: nil)
+                ClippedErrorLine(text: problem, style: style, close: nil)
             }
         }
     }
@@ -765,12 +749,12 @@ private struct GroupHeading: View {
     let style: PanelStyle
 
     var body: some View {
-        HStack(spacing: style.points(12)) {
-            Text(text).foregroundStyle(ThemeTokens.textStrong.color)
+        HStack(spacing: style.points(SettingsLook.gap)) {
+            Text(text).fontWeight(.semibold).foregroundStyle(SettingsLook.title)
             Spacer(minLength: 0)
-            if let count { Text(count).foregroundStyle(style.dim) }
+            if let count { Text(count).foregroundStyle(SettingsLook.second) }
         }
-        .padding(.horizontal, style.points(12))
+        .pageSides(style)
         .padding(.top, style.points(8))
         .padding(.bottom, style.points(2))
     }
@@ -785,7 +769,7 @@ private struct DetailLine<Control: View>: View {
     @ViewBuilder let control: Control
 
     var body: some View {
-        HStack(spacing: style.points(12)) {
+        HStack(spacing: style.points(SettingsLook.gap)) {
             Text(label)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, style.points(6))
@@ -793,8 +777,8 @@ private struct DetailLine<Control: View>: View {
             if let badge { TierBadge(text: badge, style: style) }
             control
         }
-        .padding(.horizontal, style.points(12))
-        .frame(minHeight: style.points(28))
+        .pageSides(style)
+        .frame(minHeight: style.points(SettingsLook.keyRow))
     }
 }
 
@@ -828,40 +812,38 @@ struct PermissionSwitch: View {
                 .accessibilityLabel(permission.title)
             }
             Text(verbatim: "\"\(permission.reason)\"")
-                .foregroundStyle(style.dim)
-                .fixedSize(horizontal: false, vertical: true)
+                .noteText(style)
                 .clipped()
-                .padding(.horizontal, style.points(12))
+                .pageSides(style)
                 .padding(.bottom, style.points(4))
             if let warning = permission.warning {
-                Text(verbatim: warning)
-                    .foregroundStyle(ThemeTokens.boxYellow.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, style.points(12))
+                SignedNote(style: style, text: warning)
+                    .pageSides(style)
                     .padding(.bottom, style.points(4))
             }
             if let detail = permission.detail {
                 Text(verbatim: detail)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .noteText(style, Look.text)
                     .clipped()
-                    .padding(.horizontal, style.points(12))
+                    .pageSides(style)
                     .padding(.bottom, style.points(4))
             }
             if let action = permission.action {
                 Button(action) { act() }
-                    .buttonStyle(DialogButtonStyle(style: style))
-                    .padding(.horizontal, style.points(12))
+                    .buttonStyle(SettingsLook.button(style))
+                    .pageSides(style)
                     .padding(.bottom, style.points(6))
             }
         }
     }
 }
 
-// A daily cap's field. Its text sets the cap when the edit ends, a text that isn't a whole number
-// the cap takes, 1 to 500 for a module's and 1 to 1000 for all modules', changes nothing, and
-// either way the field then shows the saved cap. Esc puts the saved cap back too.
+// A daily cap's field. Its text sets the cap when the edit ends. A text that isn't a whole number
+// the cap takes, 1 to 500 for a module's and 1 to 1000 for all modules', changes nothing and stays
+// in the field, with the range under it. Esc puts the saved cap back.
 private struct CapField: View {
     let cap: Int
+    let range: ClosedRange<Int>
     let label: String
     let style: PanelStyle
     let save: @MainActor (String) -> Void
@@ -870,68 +852,70 @@ private struct CapField: View {
 
     var body: some View {
         let (draft, saved) = (draft, String(cap))
-        SettingsTextField(
-            text: { draft.text ?? saved }, label: label, font: style.nsFont,
-            onChange: { draft.text = $0 }, onEnd: commit,
-            onEscape: { composing in
-                if composing { return false }
-                draft.text = nil
-                return true
+        VStack(alignment: .trailing, spacing: style.points(2)) {
+            SettingsTextField(
+                style: style, width: 64, text: { draft.text ?? saved }, label: label,
+                isWrong: draft.isRefused,
+                onChange: { draft.text = $0 }, onEnd: commit,
+                onEscape: { composing in
+                    if composing { return false }
+                    draft.clear()
+                    return true
+                }
+            )
+            if draft.isRefused {
+                SignedNote(
+                    style: style, text: SettingsModel.notSaved(NumberRow.notANumber(range)),
+                    colour: Look.failed)
             }
-        )
-        .fieldLook(style, width: 64)
+        }
     }
 
     private func commit(_ text: String) {
-        if DraftRule.toSave(text, saved: String(cap)) != nil { save(text) }
-        draft.text = nil
+        if let toSave = DraftRule.toSave(text, saved: String(cap)) {
+            guard let number = NumberRow.wholeNumber(toSave), range.contains(number) else {
+                draft.isRefused = true
+                return
+            }
+            save(text)
+        }
+        draft.clear()
     }
 }
 
-// The daily cap on every module's jobs together, in the look of a Settings row: its label in the
-// strong text colour with the cap's field at the right, and how many jobs every module has
-// started today under it. The search finds it by its label.
+// The daily cap on every module's jobs together, in the look of a Settings row: its label with how
+// many jobs every module has started today under it, and the cap's field at the right. The search
+// finds it by its label.
 private struct JobsInAllRow: View {
     let section: ModulesSection
     let style: PanelStyle
 
     var body: some View {
-        if section.model.isShown(.modules(.jobsInAll)) {
-            let (section, inAll) = (section, section.jobsInAll)
-            let label = ModulesRow.jobsInAll.rawValue
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: style.points(12)) {
+        let (section, inAll) = (section, section.jobsInAll)
+        let label = ModulesRow.jobsInAll.rawValue
+        VStack(alignment: .leading, spacing: 0) {
+            RowLine(style: style) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(label)
-                        .foregroundStyle(ThemeTokens.textStrong.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    CapField(cap: inAll.cap, label: label, style: style) { text in
-                        section.setDailyCapInAll(text: text)
-                    }
+                    Text(ModulesRows.jobsInAll(used: inAll.used, cap: inAll.cap)).noteText(style)
                 }
-                .padding(.horizontal, style.points(12))
-                .frame(minHeight: style.points(28))
-                Text(ModulesRows.jobsInAll(used: inAll.used, cap: inAll.cap))
-                    .foregroundStyle(style.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, style.points(12))
-                    .padding(.bottom, style.points(section.capInAllWarning == nil ? 8 : 4))
-                if let warning = section.capInAllWarning {
-                    Text(verbatim: warning)
-                        .foregroundStyle(ThemeTokens.boxYellow.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, style.points(12))
-                        .padding(.bottom, style.points(8))
+            } control: {
+                CapField(
+                    cap: inAll.cap, range: ModulesRows.dailyCapsInAll, label: label,
+                    style: style
+                ) { text in
+                    section.setDailyCapInAll(text: text)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(style.edge).frame(height: style.points(1))
-                    .accessibilityHidden(true)
+            if let warning = section.capInAllWarning {
+                SignedNote(style: style, text: warning)
+                    .pageSides(style)
+                    .padding(.bottom, style.points(8))
             }
-            .accessibilityElement(children: .contain)
-            .preference(key: SettingRowLabels.self, value: [label])
         }
+        .rowShape(style)
+        .accessibilityElement(children: .contain)
+        .preference(key: SettingRowLabels.self, value: [label])
     }
 }
 
@@ -942,12 +926,13 @@ private struct TierBadge: View {
 
     var body: some View {
         Text(text)
-            .font(style.font(10))
-            .foregroundStyle(ThemeTokens.text.color)
+            .font(style.font(.second))
+            .foregroundStyle(SettingsLook.second)
             .padding(.horizontal, style.points(5))
-            .padding(.vertical, style.points(1))
-            .background(
-                ThemeTokens.hover.color, in: RoundedRectangle(cornerRadius: style.points(3)))
+            .overlay {
+                Rectangle().strokeBorder(Look.controlEdge.color, lineWidth: style.points(1))
+                    .accessibilityHidden(true)
+            }
             .fixedSize()
     }
 }

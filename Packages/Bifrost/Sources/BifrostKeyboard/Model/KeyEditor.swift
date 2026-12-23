@@ -1,7 +1,7 @@
-// The key editor of Settings > Keys (docs/behaviour/keys.md, "Changing a key"): the rows of the
-// key list, the check of a recorded key, the key edit of a raw keys value and Reset all keys.
+// The key editor of Settings > Keyboard (docs/behaviour/keys.md, "Changing a key"): the check of a
+// recorded key, the key edit of a raw keys value and Reset all keys.
 //
-// The Keys section checks a recorded key against the keys of store.settings, then saves it with
+// KeysSection checks a recorded key against the keys of store.settings, then saves it with
 // one edit of the newest keys, so each other entry stays (row S2 of docs/ports/stores):
 //
 //     var changes = KeyChanges(stored: $0.keys)
@@ -13,23 +13,6 @@
 // class the same key. That is safe: the file can keep a conflict, and the first slot in slot
 // order keeps the key (KeyMap.activeBindings). A key edit (KeyEdit) works the same way.
 import BifrostFoundation
-
-// One row of the key list.
-package struct KeyRow: Sendable, Equatable {
-    package var slot: KeySlot
-    package var label: String
-    // The key of the slot, or Off.
-    package var binding: KeyBinding
-    // True when the slot does not have its default key.
-    package var changed: Bool
-}
-
-// The rows of one group of slots, with the title of the group.
-package struct KeyRowGroup: Sendable, Equatable {
-    package var group: SlotGroup
-    package var title: String
-    package var rows: [KeyRow]
-}
 
 // Why the key recorder refuses a recorded key. message gives the text for the user.
 package enum RecordRefusal: Error, Sendable, Equatable {
@@ -56,20 +39,6 @@ package enum RecordRefusal: Error, Sendable, Equatable {
 }
 
 package enum KeyEditor {
-    // The groups in the order always, single, hold, dictation (the order of SlotGroup), each
-    // with its rows in slot order.
-    package static func groups(_ changes: KeyChanges) -> [KeyRowGroup] {
-        let keys = KeyMap(changes)
-        return SlotGroup.allCases.map { group in
-            let rows = KeySlot.all.filter { $0.group == group }.map { slot in
-                KeyRow(
-                    slot: slot, label: slot.label, binding: keys[slot],
-                    changed: changes[slot] != nil)
-            }
-            return KeyRowGroup(group: group, title: group.title, rows: rows)
-        }
-    }
-
     // The chord of a recorded key for a slot, checked against the old keys. The chord is the key
     // as the key rules read it (Chord(event:)). The chat input reads the dictation key by its
     // place, so the dictation slot gets the US key at the place of the key (Chord(placeOf:)).

@@ -27,7 +27,7 @@ package struct OwnReview: Sendable, Equatable {
     package var body: String
     // nil when the read didn't get every comment.
     package var comments: [Comment]?
-    // True when it holds nothing but answers in threads. GitHub makes such a review for each reply.
+    // True for the review GitHub makes for a reply (ReviewAnswer.isReply).
     package var isReply: Bool
 
     package init(
@@ -64,9 +64,18 @@ package struct OwnReview: Sendable, Equatable {
             id: id, state: state, commit: node["commit"]?.object?["oid"]?.string,
             submittedAt: node["submittedAt"]?.string.flatMap { try? Date($0, strategy: .iso8601) },
             body: body, comments: comments.count == total ? comments : nil,
-            isReply: body.isEmpty && total > 0 && nodes.count == total
-                && nodes.allSatisfy { ($0["replyTo"] ?? .null) != .null })
+            isReply: nodes.count == total && ReviewAnswer.isReply(node))
     }
+
+    // True for a review that's surely one you wrote. A comment with no text may be a reply when its
+    // comments couldn't all be read.
+    var isReal: Bool {
+        if state == .pending || isReply { return false }
+        return state != .commented || !Self.plain(body).isEmpty || comments?.isEmpty == false
+    }
+
+    // A single comment and not a review of the whole PR, unless Bifrost sent it.
+    var isRemark: Bool { ReviewAnswer.isRemark(state, body, comments: comments?.count) }
 
     // What the review did, or nil for one that was dismissed since.
     package var verdict: ReviewVerdict? {

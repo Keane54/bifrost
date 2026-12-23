@@ -1,0 +1,41 @@
+{
+  "name": "seed-108-parent-merged-in-then-squashed",
+  "what": "Seed 108 in its shortest form. Before the review: nothing. After it: parent cparent squash. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "rule also",
+    "seven also",
+    "seven out"
+  ],
+  "step": 4,
+  "shown": [
+    "f2"
+  ],
+  "couldNotSeparate": [],
+  "target": {
+    "name": true,
+    "diff": "changed",
+    "files": [
+      "f0"
+    ]
+  },
+  "commits": {
+    "reviewed": "51283e10398a64d66a76e6dc45b2ddcceec377ec",
+    "head": "9baa0ef2257bb1e6e135a6075802813002f855bc",
+    "target": "72d1211d15b05e81c258a18091b5f5af1a14f318",
+    "merge-base-then-1": "97be6ca3fa9762865f333213a20a4dd6ea9d7830"
+  }
+}

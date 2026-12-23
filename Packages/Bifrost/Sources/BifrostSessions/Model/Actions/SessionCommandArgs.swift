@@ -4,10 +4,12 @@
 import BifrostFoundation
 
 package enum SessionCommandArgs {
-    // A statusLine command that prints nothing. A new session and Take control get it, so the
-    // chat window does not show the statusline of the user. It is one argument.
+    // A statusLine command that prints nothing, so a session that Bifrost starts never runs the
+    // user's own. A new session, Take control and the trust run get it as one argument. Claude
+    // Code merges the statusLine field by field, so without a refreshInterval of its own the
+    // session would run this command on the timer of the user's statusline. This one is a day.
     package static let noStatusLineSettings =
-        #"{"statusLine":{"type":"command","command":"true"}}"#
+        #"{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}"#
 
     // The arguments of "claude --bg --resume" for Resume and Resume all. The ID is the continue ID
     // of the row: the resume ID of an owned row, the current ID of an external row.

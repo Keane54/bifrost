@@ -64,19 +64,34 @@ struct EventLogTests {
         for i in 1...7 { _ = log.append([event(i)]) }
         #expect(log.entries.map(\.seq) == [5, 6, 7])
         _ = log.line("A line.", at: 9)
-        #expect(log.entries.map(\.seq) == [6, 7, 8])
+        // A line of Bifrost has its own list, so it takes no place from an event.
+        #expect(log.entries.map(\.seq) == [5, 6, 7, 8])
     }
 
-    @Test func aNoticeShowsOneTimeForEachText() {
+    // A busy session never pushes out why something failed: a line of Bifrost and a failed turn
+    // are still there after 6,000 tool events, in their place by time.
+    @Test func anErrorStaysAfter6000ToolEvents() {
         var log = EventLog()
         _ = log.append([event(1)])
-        let first = log.notice(EventLog.notificationRefused, at: 5000)
-        #expect(
-            first
-                == LogEntry(seq: 2, at: 5000, notice: EventLog.notificationRefused))
-        #expect(log.notice(EventLog.notificationRefused, at: 6000) == nil)
-        #expect(log.entries.count == 2)
-        #expect(log.notice("Another text.", at: 7000)?.seq == 3)
+        let line = log.line("Reviews: The review of a/b#7 failed.", at: 5)
+        let failed = log.append([
+            HookEvent(.stopFailure, "s1", at: 6, reason: "overloaded \(token)")
+        ])
+        #expect(failed.map(LogView.text) == ["The agent's turn ended with an error."])
+        #expect(failed.first?.record?.detail == "overloaded ***")
+        for i in 0..<6000 { _ = log.append([event(i, .postToolUse, tool: "Bash")]) }
+        #expect(log.entries.count == 5002)
+        #expect(Array(log.entries.prefix(2)) == [line] + failed)
+        let last = log.line("Later.", at: 9)
+        #expect(log.entries.last == last)
+        #expect(log.entries.map(\.seq) == log.entries.map(\.seq).sorted())
+    }
+
+    @Test func theLogKeepsTheNewest1000OfItsOwnLines() {
+        var log = EventLog()
+        for i in 0..<2500 { _ = log.line("Line \(i).", at: i) }
+        #expect(log.entries.count == EventLog.keptMax)
+        #expect(log.entries.last.map(LogView.text) == "Line 2499.")
     }
 
     @Test func aLineShowsEachTime() {
@@ -89,22 +104,17 @@ struct EventLogTests {
         #expect(log.entries.count == 2)
     }
 
-    @Test func theNoticeTextIsPlainAndFriendly() {
-        #expect(
-            EventLog.notificationRefused
-                == "macOS didn't show a notification. Allow notifications for Bifrost in System "
-                + "Settings.")
-    }
-
-    @Test func aLineAndANoticeKeepTheMaskAndNoToken() {
+    @Test func aLineHasTheMask() {
         var log = EventLog()
         #expect(log.lineText("bad credentials \(token)", at: 1) == "bad credentials ***")
-        #expect(log.notice("again \(token)", at: 2).map(LogView.text) == "again ***")
-        // The notice counts by its masked text, so another token gives no second notice.
-        let other = "github_pat_" + String(repeating: "B", count: 30)
-        #expect(log.notice("again \(other)", at: 3) == nil)
-        let texts = log.entries.map(LogView.text)
-        #expect(!texts.contains { $0.contains("AAAA") || $0.contains("BBBB") })
+        #expect(log.entries.map(LogView.text) == ["bad credentials ***"])
+    }
+
+    @Test func aLineHasNoHomeFolderAndNoSignIn() {
+        var log = EventLog()
+        #expect(
+            log.lineText("Kept /Users/someone/x, from https://me:pw@host/a.git.", at: 1)
+                == "Kept ~/x, from https://host/a.git.")
     }
 
     @Test func theToolOfAnEventHasTheMask() {

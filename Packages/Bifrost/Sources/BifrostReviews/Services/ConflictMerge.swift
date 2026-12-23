@@ -6,7 +6,9 @@
 //
 // 1. start, in the clone: the merge (merge-tree: no worktree, no hook). git finds each merge base
 //    itself, as git merge and GitHub do. A clean merge gives noConflict, because GitHub may not
-//    have the new state yet. Each conflicted path must pass the path rule of a commit
+//    have the new state yet. A file that .gitattributes on the branch gives merge=union gets the
+//    lines of both sides, as git merge does it (unite), and with no other conflict the merge is
+//    finished and needs no session. Each conflicted path must pass the path rule of a commit
 //    (forbidden), and there are at most maxFiles of them (tooMany). In the merge, each one must
 //    be a plain or an executable file of at most 1 MiB with a "<", ">" or "|" marker line
 //    (notText): a delete, a rename, a binary file, a link or a submodule has none. The result is
@@ -59,6 +61,46 @@ package enum ConflictMerge {
             if let refusal = CommitFileRule.pathRefusal(path) { throw .forbidden(refusal) }
         }
         guard conflicted.count <= maxFiles else { throw .tooMany }
+        let united = try await unite(output, head: head, base: base, pr: pr, git: git)
+        let joined = conflicted.filter { !united.conflicted.contains($0) }
+        return try await start(united, joined, head: head, base: base, pr: pr, git: git)
+    }
+
+    // The same merge with the lines of both sides in each conflicted file with merge=union, or the
+    // merge as it was. Git gets a list of just those files, so no merge program from the user's own
+    // config runs, and every other file still has its markers.
+    private static func unite(
+        _ merge: MergeTreeOutput, head: CommitID, base: CommitID, pr: PRKey, git: RepoGit
+    ) async throws(ConflictFailure) -> MergeTreeOutput {
+        // A git too old to read the attributes of a commit says nothing.
+        let marks = await git.run(.mergeMarks(in: head, merge.conflicted), in: .clone(pr.repo))
+        guard marks.succeeded else { return merge }
+        let united = GitCommand.attributes(marks.stdout).filter { $0.value == "union" }.map(\.path)
+        if united.isEmpty { return merge }
+        let file = FileManager.default.temporaryDirectory.appending(
+            path: "bifrost-union-\(UUID().uuidString)", directoryHint: .notDirectory)
+        let lines = united.map { UnionAttribute.line($0) + "\n" }.joined()
+        let isWritten = await BlockingExecutor.run {
+            FileManager.default.createFile(
+                atPath: file.plainPath, contents: Data(lines.utf8),
+                attributes: [.posixPermissions: 0o600])
+        }
+        guard isWritten else { throw .git("Bifrost couldn't prepare the merge.") }
+        let merged = await git.run(
+            .mergeTreeNames(ours: head, theirs: base, attributes: file.plainPath),
+            in: .clone(pr.repo))
+        _ = await BlockingExecutor.run { try? FileManager.default.removeItem(at: file) }
+        guard case .exited(let code) = merged.end, code == 0 || code == 1,
+            let output = MergeTreeOutput.parse(merged.stdout, exit: code)
+        else { throw .git(RepoStore.reason(merged)) }
+        return output
+    }
+
+    private static func start(
+        _ output: MergeTreeOutput, _ joined: [String], head: CommitID, base: CommitID, pr: PRKey,
+        git: RepoGit
+    ) async throws(ConflictFailure) -> MergeStart {
+        let conflicted = output.conflicted
         let auto = try await commitTree(output.tree, head: head, base: base, autoMessage, git, pr)
         let entries = try await sizes(auto, conflicted, git, pr)
         for path in conflicted {
@@ -70,7 +112,39 @@ package enum ConflictMerge {
                 ConflictMarkers.found(in: try await blob(entry.object, git, pr))
             else { throw .notText }
         }
-        return MergeStart(auto: auto, conflicted: conflicted)
+        return MergeStart(auto: auto, conflicted: conflicted, joined: joined)
+    }
+
+    // The commit of a merge that git finished itself (MergeStart.joined), with the checks of one
+    // that was resolved.
+    @concurrent package static func finish(
+        pr: PRKey, start: MergeStart, head: CommitID, base: CommitID, message: String,
+        git: RepoGit
+    ) async throws(ConflictFailure) -> CommitID {
+        let read = await git.run(.catFile(start.auto.hex), in: .clone(pr.repo))
+        guard read.succeeded, let auto = CommitObject(read.stdout) else {
+            throw .git(RepoStore.reason(read))
+        }
+        let made = try await commitTree(auto.tree, head: head, base: base, message, git, pr)
+        try await checkMade(made, start: start, head: head, base: base, pr: pr, git: git)
+        return made
+    }
+
+    // The files that came out of the merge exactly as one side had them, so a change of the other
+    // one may be missing.
+    @concurrent package static func oneSided(
+        _ merge: KeptMerge, head: CommitID, base: CommitID, pr: PRKey, git: RepoGit
+    ) async throws(ConflictFailure) -> [OneSided] {
+        if merge.files.isEmpty { return [] }
+        let made = try await sizes(merge.commit, merge.files, git, pr)
+        let yours = try await sizes(head, merge.files, git, pr)
+        let theirs = try await sizes(base, merge.files, git, pr)
+        return merge.files.compactMap { path in
+            let object = made[path]?.object
+            if object == yours[path]?.object { return OneSided(path: path, target: nil) }
+            guard object == theirs[path]?.object else { return nil }
+            return OneSided(path: path, target: merge.target ?? "the other branch")
+        }
     }
 
     // The check of the worktree of the PR at start.auto, before the session. A refusal of
@@ -155,7 +229,9 @@ package enum ConflictMerge {
         let entries = try await sizes(made, start.conflicted, git, pr)
         var marked: [(path: String, bytes: Data)] = []
         for path in start.conflicted {
-            guard let entry = entries[path] else { throw .git("Claude deleted a conflicted file.") }
+            guard let entry = entries[path] else {
+                throw .git("The agent deleted a conflicted file.")
+            }
             if let refusal = TreeEntry.refusal(entry.mode) { throw .commitRefused(refusal) }
             guard let size = entry.size else { throw .git("git gave a bad tree.") }
             if size > CommitFileRule.maxFileBytes { throw .commitRefused(.tooLarge) }

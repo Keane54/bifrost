@@ -39,7 +39,7 @@ package enum DiffLines {
     package static func parse(_ text: String) -> [DiffFile] {
         var files: [DiffFile] = []
         var inHunk = false
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in lines(text) {
             if line.hasPrefix("diff --git ") {
                 files.append(DiffFile(path: headerPath(line.dropFirst(11))))
                 inHunk = false
@@ -80,20 +80,23 @@ package enum DiffLines {
     package static func text(_ diff: String, at place: FindingPlace) -> String? {
         let first = place.startLine ?? place.line
         guard first <= place.line else { return nil }
-        let other: Character = place.side == .left ? "+" : "-"
+        let other = UInt8(ascii: place.side == .left ? "+" : "-")
         var file: String?
         var next: Int?
         var found: [String] = []
-        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
+        for line in lines(diff) {
             if line.hasPrefix("diff --git ") {
                 (file, next, found) = (headerPath(line.dropFirst(11)), nil, [])
             } else if let hunk = hunk(line) {
                 (next, found) = (hunk.lines(place.side)?.lowerBound, [])
             } else if let number = next {
-                guard let mark = line.first, mark != other, mark != "\\" else { continue }
+                guard let mark = line.utf8.first, mark != other, mark != UInt8(ascii: "\\")
+                else { continue }
                 next = number + 1
                 guard file == place.path, (first...place.line).contains(number) else { continue }
-                found.append(String(line.dropFirst()))
+                let bytes = line.utf8.dropFirst()
+                let ending = bytes.last == UInt8(ascii: "\r") ? 1 : 0
+                found.append(String(decoding: bytes.dropLast(ending), as: UTF8.self))
                 if number == place.line, found.count == place.line - first + 1 {
                     return found.joined(separator: "\n")
                 }
@@ -105,6 +108,13 @@ package enum DiffLines {
     }
 
     // MARK: - The parts of a line
+
+    // The lines of a diff, split on the newline byte alone. Split on Characters, a file with "\r\n"
+    // endings would be one long line, and its later hunks and the next file would go missing.
+    private static func lines(_ text: String) -> [Substring] {
+        text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+            .map { Substring($0) }
+    }
 
     // "@@ -<left>[,<count>] +<right>[,<count>] @@". A count of 0 gives no lines on that side.
     private static func hunk(_ line: Substring) -> Hunk? {

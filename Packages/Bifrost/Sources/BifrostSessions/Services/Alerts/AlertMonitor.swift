@@ -7,8 +7,9 @@ import BifrostFoundation
 //
 // A click on a notification shows the window, then opens the session of the notification. While
 // no window shows, the session waits for the next show of the window (PendingOpen). The shell
-// tells the service each show and each close of the window. A refused notification tells the app,
-// and the Event log keeps one line for it.
+// tells the service each show and each close of the window. The notifier hears at each update which
+// sessions need the user, so the notification of each other session goes. A refused notification
+// tells the app, and the Event log keeps one line for it.
 //
 // The service reads the settings and the focus of the window at each update. The gap between two
 // sounds counts on the injected clock.
@@ -54,10 +55,14 @@ package final class AlertMonitor {
         self.sound = sound
         self.settings = settings
         timeline = Timeline(clock)
+        notifier.onOldClick = { [weak self] in self?.clicked($0) }
     }
 
     // The rows after a change.
     package func rows(_ rows: [SessionRow]) {
+        // Before the new notifications, so the notifier keeps them.
+        let needs = core.needs(rows)
+        notifier.needYou(needs.sessions, unsure: needs.unsure)
         let settings = settings()
         core.update(
             rows, now: timeline.now(), notifications: settings.notifications,

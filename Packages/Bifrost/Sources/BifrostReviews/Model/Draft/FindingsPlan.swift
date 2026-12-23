@@ -61,6 +61,9 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
     // sent.
     case notSaved
+    // The review was changed between the click and the write, as when you added one of its findings
+    // to your draft in the review window. Nothing was sent.
+    case changed
     // Bifrost leaves the saved file of the PR alone, and it may hold a review that's on its way.
     // Nothing was sent.
     case shut(SavedReview.Shut)
@@ -124,6 +127,9 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
         case .notSaved:
             "Bifrost couldn't save a record of this review, so it wasn't sent. Check that your "
                 + "Mac has free space, then try again."
+        case .changed:
+            "This review changed while Bifrost was getting ready to send it, so nothing was sent. "
+                + "Check it, then send it again."
         case .shut(let shut): shut.message
         case .resultUnread:
             "Bifrost can't read this review, so it can't show or send it. Nothing you typed on it "

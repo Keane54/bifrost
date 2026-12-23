@@ -18,7 +18,7 @@ public protocol LayoutRouter: AnyObject {
 // The window layout on the main actor. The model holds the layout and the drag. The rules are in
 // the Model folder (WindowLayout, FrameDrag). SwiftUI views, such as the side bar, observe the
 // layout. The model is in this module, so each feature module that opens or closes a panel, for
-// example the Settings panel, can use it.
+// example the Reviews panel, can use it.
 // The owner of the model sets one receiver, onChange, that gets each change at once and in order:
 // the canvas must move the bodies before the chats get the layout, and the UI store must hold its
 // saves from the press of a drag.
@@ -47,6 +47,10 @@ public final class WindowLayoutModel {
     // show. It's weak as the shell owns that view's model.
     @ObservationIgnored public weak var router: (any LayoutRouter)?
 
+    // Sees each action before the router. True when it took the action, as the shell does with the
+    // open of Settings, which has a window of its own.
+    @ObservationIgnored package var intercept: (@MainActor (WindowAction) -> Bool)?
+
     // The rules of the drag that runs.
     @ObservationIgnored private var core: FrameDrag?
 
@@ -74,6 +78,7 @@ public final class WindowLayoutModel {
     // ends when its frame closes, goes to the side bar or becomes locked (row W7). The end is a
     // cancel, so it applies no rect. An action the router takes never reaches the layout.
     public func apply(_ action: WindowAction) {
+        if intercept?(action) == true { return }
         if let router, router.route(action) { return }
         var next = layout
         guard next.apply(action) else { return }

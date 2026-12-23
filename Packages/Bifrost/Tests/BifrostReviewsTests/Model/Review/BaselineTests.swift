@@ -15,49 +15,62 @@ struct BaselineTests {
             commit: hex.flatMap(CommitID.init))
     }
 
-    // No submitted review: a first review of the full diff.
+    private func known(_ hex: String, at seconds: Double = 0) throws -> LastReview {
+        .known(
+            ReviewedVersion(
+                commit: try ReviewData.commit(hex),
+                base: ReviewedBase(branch: "main", mergeBases: [try ReviewData.commit()]),
+                at: Date(timeIntervalSince1970: seconds)))
+    }
+
     @Test func noReviewGivesAFirstReview() throws {
         let head = try ReviewData.commit()
-        #expect(Baseline.of(last: nil, head: head, isAncestor: false) == Baseline(kind: .first))
-        #expect(Baseline.ancestorToCheck(last: nil, head: head) == nil)
+        for isCompared in [true, false] {
+            let baseline = Baseline.of(.none, head: head, isCompared: isCompared)
+            #expect(baseline == Baseline(kind: .first) && !baseline.checksEarlier)
+        }
     }
 
-    // The last review is on the head: the full diff, unchanged.
     @Test func theHeadGivesTheFullDiffUnchanged() throws {
-        let head = try ReviewData.commit()
-        let last = review(ReviewData.headHex)
-        #expect(Baseline.ancestorToCheck(last: last, head: head) == nil)
-        #expect(
-            Baseline.of(last: last, head: head, isAncestor: false)
-                == Baseline(kind: .first, note: .unchanged))
+        let last = try known(ReviewData.headHex)
+        let baseline = Baseline.of(last, head: try ReviewData.commit(), isCompared: false)
+        #expect(baseline == Baseline(kind: .first, note: .unchanged))
     }
 
-    // The last review is on an ancestor of the head: a re-review since that commit, with the
-    // earlier threads and summaries.
-    @Test func anAncestorGivesAReReview() throws {
-        let head = try ReviewData.commit()
-        let last = review(ReviewData.oldHex)
+    // What the window can compare is a re-review since that commit.
+    @Test func aComparisonGivesAReReview() throws {
+        let last = try known(ReviewData.oldHex)
+        let baseline = Baseline.of(last, head: try ReviewData.commit(), isCompared: true)
         let old = try ReviewData.commit(ReviewData.oldHex)
-        #expect(Baseline.ancestorToCheck(last: last, head: head) == old)
-        let baseline = Baseline.of(last: last, head: head, isAncestor: true)
         #expect(baseline == Baseline(kind: .reReview, since: old))
         #expect(baseline.checksEarlier)
     }
 
-    // A rewritten history, or a commit that git cannot find, or a review with no commit: the
-    // full diff, with the earlier threads and summaries.
-    @Test func aRewriteGivesTheFullDiffWithTheEarlierPoints() throws {
+    // When it can't be compared, it's the full diff with the earlier threads and summaries.
+    @Test func whatCantBeComparedGivesTheFullDiff() throws {
         let head = try ReviewData.commit()
-        let rewritten = Baseline.of(last: review(ReviewData.oldHex), head: head, isAncestor: false)
-        #expect(rewritten == Baseline(kind: .first, note: .rewritten))
-        #expect(rewritten.checksEarlier)
-        #expect(
-            Baseline.of(last: review(nil), head: head, isAncestor: true)
-                == Baseline(kind: .first, note: .rewritten))
+        for last in [LastReview.unknown, try known(ReviewData.oldHex)] {
+            let baseline = Baseline.of(last, head: head, isCompared: false)
+            #expect(baseline == Baseline(kind: .first, note: .notCompared))
+            #expect(baseline.checksEarlier)
+        }
     }
 
-    // The baseline is the newest submitted review: a pending review and a review with only
-    // replies do not count.
+    // A review on GitHub that's newer than the saved one is your last one, also on the same commit
+    // or on the head, and nobody knows its base.
+    @Test func aNewerReviewOnGitHubCounts() throws {
+        let saved = try known(ReviewData.oldHex, at: 10)
+        #expect(saved.with(nil) == saved && LastReview.none.with(nil) == .none)
+        #expect(saved.with(review(ReviewData.oldHex, at: 10)) == saved)
+        #expect(saved.with(review(ReviewData.baseHex, at: 9)) == saved)
+        for hex in [ReviewData.oldHex, ReviewData.headHex] {
+            #expect(saved.with(review(hex, at: 11)) == .unknown)
+            #expect(LastReview.none.with(review(hex, at: 11)) == .unknown)
+        }
+    }
+
+    // The baseline is the newest submitted review: a pending one, one with only replies and a
+    // single remark don't count.
     @Test func theBaselineIsTheNewestRealReview() throws {
         var context = ReviewContext(pr: try ReviewData.pr(), headSHA: try ReviewData.commit())
         context.reviews = [
@@ -65,6 +78,9 @@ struct BaselineTests {
             review(ReviewData.oldHex, at: 20, state: .changesRequested),
             ViewerReview(state: .commented, submittedAt: Date(timeIntervalSince1970: 30),
                 commit: CommitID(ReviewData.headHex), replyOnly: true),
+            ViewerReview(
+                state: .commented, submittedAt: Date(timeIntervalSince1970: 35),
+                commit: CommitID(ReviewData.headHex), isRemark: true),
             review(ReviewData.headHex, at: 40, state: .pending),
         ]
         #expect(context.lastSubmittedReview?.commit == (try ReviewData.commit(ReviewData.oldHex)))

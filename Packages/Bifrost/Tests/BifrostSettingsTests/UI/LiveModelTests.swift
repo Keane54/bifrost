@@ -6,7 +6,7 @@ import Testing
 @testable import BifrostLive
 @testable import BifrostSettings
 
-// The rules of the live model (docs/behaviour/live.md, "Settings > Live details" and "The warning
+// The rules of the live model (docs/behaviour/live.md, "Live details in Settings" and "The warning
 // dot"): a quiet read drops its answer after a busy call started, the back-off reads nothing
 // while a Live details action runs, the end of an action counts as a read for the 30 s rule, a
 // focus of the window reads again after 5 minutes, and after the stop nothing reads. The controls

@@ -1,5 +1,5 @@
 // The trust terminal (docs/behaviour/reviews.md, "Clones and trust"): a terminal over a PTYRun,
-// claude with no arguments in a review clone, so the real workspace trust prompt of Claude Code
+// claude with no prompt in a review clone, so the real workspace trust prompt of Claude Code
 // shows to the user, who answers it. The terminal knows no type of Reviews: the owner gives the
 // trust read (check), the change events of ~/.claude.json (triggers) and the end (onTrusted).
 //
@@ -42,21 +42,25 @@ package final class TrustTerminal {
     @ObservationIgnored private let run: PTYRun
     @ObservationIgnored private let check: @MainActor () async -> Bool
     @ObservationIgnored private let onTrusted: @MainActor () -> Void
+    @ObservationIgnored private let onEnded: @MainActor () -> Void
     @ObservationIgnored private let settled: Debouncer
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
 
     // check reads the trust of the clone. triggers are the change events of ~/.claude.json.
-    // onTrusted runs once, after the terminal closed.
+    // onTrusted runs once, after the terminal closed. onEnded runs once when claude ended by itself
+    // and the read after it saw no trust.
     package init(
         run: PTYRun, check: @escaping @MainActor () async -> Bool, triggers: AsyncStream<Void>,
         onTrusted: @escaping @MainActor () -> Void,
+        onEnded: @escaping @MainActor () -> Void = {},
         font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular),
         clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.run = run
         self.check = check
         self.onTrusted = onTrusted
+        self.onEnded = onEnded
         settled = Debouncer(clock: clock)
         view = TrustTerminalView(font: font)
         view.terminal = self
@@ -114,7 +118,10 @@ package final class TrustTerminal {
         guard state == .running else { return }
         state = .ended
         settled.cancel()
-        Task { [weak self] in await self?.checkTrust() }
+        Task { [weak self] in
+            await self?.checkTrust()
+            if let self, state == .ended { onEnded() }
+        }
     }
 
     // Read the trust. A trust ends the terminal and tells the owner, once.

@@ -42,7 +42,7 @@ struct JobArgsTests {
     // give it git details, so jobs turn both off.
     @Test func theEnvironmentTurnsFileMentionsAndGitOff() {
         #expect(
-            JobArgs.environment == [
+            SealedRun.environment == [
                 "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
                 "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
             ])

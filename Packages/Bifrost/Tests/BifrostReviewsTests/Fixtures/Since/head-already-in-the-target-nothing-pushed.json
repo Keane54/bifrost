@@ -1,0 +1,39 @@
+{
+  "name": "head-already-in-the-target-nothing-pushed",
+  "what": "The reviewed head is in main by now and nothing says the PR was merged. Nothing was pushed, and its files have left the diff.",
+  "seen": {
+    "commit": "head",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 2,
+  "compare": "nothing",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": {
+    "name": false,
+    "diff": "changed",
+    "files": [
+      "a.txt",
+      "b.txt"
+    ]
+  },
+  "viewedMarksKept": [],
+  "words": "No new commits. 2 files are no longer in the diff, as `main` has them now.",
+  "commits": {
+    "head": "6d35bcc97eaeb9b278010ba695df3d727cf30dc0",
+    "main": "fff18c040519bcb91a435f15e47b52b0ecd1955f",
+    "main-before": "490c7d9b679feedb2c9330bdb3223877b0dcf81d",
+    "reviewed": "3a7c5f3e106b557f8e1254fd234df85a3360c79a",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

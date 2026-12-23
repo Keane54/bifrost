@@ -1,10 +1,10 @@
 // Why a review round or a request round ended with no result (docs/behaviour/reviews.md, "Review
-// rounds" and "Request rounds"). The row shows the message with Try again, and no notification
-// goes out. A message names no path and holds no text of the result file or of git: the log keeps
-// the details. A message that comes after a write that GitHub may have saved does not say that
-// nothing was posted, and does not ask for Try again, because Bifrost never sends such a write
-// again by itself. message is the text of a review round; message(for:) gives the text of each
-// kind of round.
+// rounds" and "Request rounds"). The row shows the message with what to do next (next), and no
+// notification goes out. A message names no path and holds no text of the result file or of git:
+// the Event log keeps the details (RoundRecords.swift). A message that comes after a write that
+// GitHub may have saved does not say that nothing was posted, and does not ask for Try again,
+// because Bifrost never sends such a write again by itself. message is the text of a review round;
+// message(for:) gives the text of each kind of round.
 import BifrostFoundation
 
 package enum RoundFailure: Error, Sendable, Equatable {
@@ -19,6 +19,11 @@ package enum RoundFailure: Error, Sendable, Equatable {
     case stopped
     // The session of the round went before the round ended (its row is gone, not stopped).
     case sessionEnded
+    // The session finished with no result, and Claude Code says that it waits for something that
+    // only the user can give, such as a sign-in.
+    case sessionNeedsYou
+    // The session finished with no result, and Claude Code says that it ran into an error.
+    case sessionFailed
     // Request rounds: the user stopped the round while it sent the rest of the writes of an
     // earlier round. Those writes went, and Claude did not start.
     case stoppedAfterEarlierWrites
@@ -32,11 +37,14 @@ package enum RoundFailure: Error, Sendable, Equatable {
     // A read of the PR on GitHub failed. Nothing was posted.
     case readFailed(GitHubError)
     // The files of the input folder could not be written.
-    case inputFailed
+    case inputFailed(StepReason)
     // A step of git or of the folders failed before the session.
-    case prepareFailed
+    case prepareFailed(StepReason)
     // claude did not start the session.
-    case startFailed
+    case startFailed(StepReason)
+    // The path of Bifrost's copy has a pattern character, so Claude Code would leave the home
+    // folder open to the commands of the round (SessionPaths.canCloseHome).
+    case homeStaysOpen
     // Claude Code does not trust the clone of the repository: the round waits for the trust step.
     case notTrusted
     // Bifrost could not save the state before a write to GitHub, so it wrote nothing.
@@ -57,9 +65,10 @@ package enum RoundFailure: Error, Sendable, Equatable {
     // A step after the session failed (git or the files), or the round stopped in a step that
     // can follow writes. GitHub can hold a part of the writes.
     case endFailed
-    // Request rounds: a listed file of the fix breaks a rule of a fix commit. Nothing was posted.
+    // Own requests: a listed file breaks a rule of a fix commit. Nothing was posted. A round's own
+    // fix has fixNotCommitted.
     case commitRefused(CommitFileRefusal)
-    // Request rounds: git did not make the fix commit. Nothing was posted.
+    // Own requests, and a fix commit that git could not move back or keep. Nothing was posted.
     case commitFailed
     // Request rounds: the fix did not go to GitHub, or Bifrost can't tell.
     case pushFailed(PushRefusal)
@@ -100,13 +109,32 @@ package enum RoundFailure: Error, Sendable, Equatable {
     // the user typed in the turn, or an edit before the commit). Bifrost made no fix commit, so
     // no edit of the user goes into it. The other writes went. The row shows Needs you.
     case fixHadEdits
+    // Request rounds: Bifrost made no commit of the fix, for the rule that a file broke or for a
+    // failure of git (nil). Its files stay in the worktree, and the other writes went. The row
+    // shows Needs you.
+    case fixNotCommitted(CommitFileRefusal?)
     // Own requests: a listed file changed while Bifrost made the commit. The commit went back to
     // changes, and the next turn end sends it again.
     case ownFilesChanged
+    // Own requests: the commit is made, and its push waits until the user has looked at it. The hit
+    // is what the outgoing check found, or nil when Bifrost can't tell who asked for the change.
+    case ownWaits(OutgoingCheck.Hit?)
+
+    // GitHub gave a base branch that git can't use.
+    static let badBase = RoundFailure.prepareFailed(
+        StepReason("GitHub gave a base branch that isn't a branch name."))
+    // The app has its own skills for the sessions, so this takes a damaged copy of the app.
+    static let skillsMissing = RoundFailure.inputFailed(
+        StepReason("Bifrost couldn't read its own instructions for the session."))
 
     // True when the row shows the failure as Needs you (PRState.waitsForYou), not as an error:
     // only the user can clear it.
-    package var waitsForYou: Bool { self == .changesNotOnGitHub || self == .fixHadEdits }
+    package var waitsForYou: Bool {
+        switch self {
+        case .changesNotOnGitHub, .fixHadEdits, .fixNotCommitted: true
+        default: false
+        }
+    }
 
     // The text of the failure for a round of the kind. The request rounds have their own texts
     // for the failures that both kinds share.
@@ -118,90 +146,138 @@ package enum RoundFailure: Error, Sendable, Equatable {
         }
     }
 
+    // What a person can do about it (docs/behaviour/reviews.md, "What to do after a failure").
+    package func next(for kind: PRSessionKind) -> NextStep {
+        switch self {
+        case .prChanged, .noResult, .stopped, .sessionEnded, .sessionFailed,
+            .stoppedAfterEarlierWrites, .timeout, .notSaved, .badResult, .endFailed, .commitFailed,
+            .pushFailed(.unknown), .ownWaits:
+            // After a push that Bifrost can't tell about, the next try looks on the branch first.
+            .again
+        case .sessionBusy, .ownRequestWaits, .ownFilesChanged, .notChecked: .later
+        case .sessionNeedsYou, .notTrusted, .shut, .ciFailing, .writesRefused, .ownPending,
+            .replyPending:
+            .afterChange
+        // The rest of a round's writes look on GitHub first, and a review would start over.
+        case .closedWhilePosting: kind == .review ? .onGitHub : .again
+        case .tooLarge, .prClosed, .tooManyComments, .alreadyResolved,
+            .commentGone, .newComment:
+            .onGitHub
+        case .homeStaysOpen, .notYours, .fork, .commitRefused, .changesNotOnGitHub, .fixHadEdits,
+            .fixNotCommitted:
+            .byHand
+        // A review only reads, so what it asked for may not come up again. A round that changes
+        // files asks for the same protected file each time.
+        case .blocked: kind == .review ? .again : .byHand
+        case .prepareFailed(let why), .inputFailed(let why), .startFailed(let why): why.next
+        case .readFailed(let error), .writesStopped(_, _, let error): error.next
+        case .pushFailed(let refusal): refusal.next
+        }
+    }
+
     package func message(for kind: PRSessionKind) -> String {
+        let next = next(for: kind).ending(for: kind)
         // A conflict round keeps its failures in its mark (ConflictFailure), and a CI round in its
         // CI question (CIStop). Only the safety net gives them a reason of the row (Needs you).
         if kind == .conflict, self == .changesNotOnGitHub {
             return "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
-                + "Bifrost didn't push a merge of the base branch. Ask Claude in its session to "
+                + "Bifrost didn't push a merge of the base branch. Ask the agent in its session to "
                 + "commit or undo them, then choose Resolve now."
         }
         if kind == .ci, self == .changesNotOnGitHub {
             return "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
-                + "Claude didn't start on the failed checks. Ask Claude in its session to commit "
-                + "or undo them."
+                + "the agent didn't start on the failed checks. Ask the agent in its session to "
+                + "commit or undo them."
         }
         guard kind == .request else { return message }
         switch self {
         case .stopped:
-            return "You stopped Claude, so Bifrost posted nothing. Choose Try again to start "
+            return "You stopped the agent, so Bifrost posted nothing. Choose Try again to start "
                 + "over."
         case .sessionEnded:
-            return "Claude's session ended before the round finished, so Bifrost posted "
+            return "The agent's session ended before it finished, so Bifrost posted "
                 + "nothing. Choose Try again to start over."
         case .timeout:
-            return "Claude took more than 30 minutes, so Bifrost stopped it and posted nothing."
-        case .noResult: return "Claude finished without a result, so Bifrost posted nothing."
+            return "The agent took more than 30 minutes, so Bifrost stopped it and posted nothing."
+                + " Choose Try again to start over."
+        case .noResult:
+            return "The agent finished without a result, so Bifrost posted nothing. Its session "
+                + "may say why." + next
         case .badResult(let refusal):
-            return "Claude wrote a result Bifrost couldn't use (\(refusal.message)), so Bifrost "
-                + "posted nothing."
+            return "The agent wrote a result Bifrost couldn't use (\(refusal.message)), so Bifrost "
+                + "posted nothing." + next
         case .blocked:
-            return "Claude stopped to ask for approval, for example to change a settings, git or "
-                + "tool file, and a round can't give it. Bifrost stopped Claude and posted "
-                + "nothing. Make that change yourself, or choose Try again."
-        case .prepareFailed, .inputFailed:
-            return "Bifrost couldn't get this pull request ready for Claude, so it posted "
-                + "nothing. Choose Try again."
-        case .startFailed:
-            return "Bifrost couldn't start Claude's session, so it posted nothing. Choose Try "
-                + "again."
+            return "The agent stopped to ask for approval, for example to change a settings, git "
+                + "or tool file, which it can't do here. Bifrost stopped it and posted "
+                + "nothing. Make that change yourself."
+        case .prepareFailed(let why), .inputFailed(let why):
+            return "Bifrost couldn't get this pull request ready for the agent, so it posted "
+                + "nothing.\(Self.said(why))" + next
+        case .startFailed(let why):
+            return "Bifrost couldn't start the agent's session, so it posted nothing."
+                + Self.said(why) + next
         case .closedWhilePosting, .endFailed:
-            return "Bifrost couldn't finish this round. Check the pull request on GitHub, then "
+            return "Bifrost couldn't finish this. Check the pull request on GitHub, then "
                 + "choose Try again."
         case .prClosed: return "This pull request was closed, so Bifrost stopped posting."
-        default: return message
+        default: return text(next)
         }
     }
 
-    package var message: String {
+    package var message: String { text(next(for: .review).ending(for: .review)) }
+
+    // next: the last sentence, for the failures whose text doesn't say what to do.
+    private func text(_ next: String) -> String {
         switch self {
         case .tooLarge:
             "This pull request is too big for a review session. Review it on GitHub."
         case .prChanged:
-            "The pull request changed while Bifrost got it ready. Try again."
+            "The pull request changed while Bifrost got it ready." + next
         case .prClosed:
             "This pull request is closed, so Bifrost didn't review it."
         case .noResult:
-            "The review session ended without a result. Nothing was posted. Try again."
+            "The review session ended without a result, so nothing was posted. The session may "
+                + "say why." + next
+        case .sessionNeedsYou:
+            "The session needs something from you, such as a sign-in, so nothing was posted. Open "
+                + "it to see what." + next
+        case .sessionFailed:
+            "The session ran into an error, so nothing was posted. Open it to see what happened."
+                + next
         case .stopped:
             "You stopped the review. Nothing was posted."
         case .sessionEnded:
-            "Claude's session ended before the review finished. Nothing was posted. Try again."
+            "The agent's session ended before the review finished. Nothing was posted." + next
         case .stoppedAfterEarlierWrites:
-            "You stopped the round after Bifrost sent the rest of the earlier updates, so Claude "
+            "You stopped this after Bifrost sent the rest of the earlier updates, so the agent "
                 + "didn't start. Choose Try again to start over."
         case .timeout:
             "The review took more than 30 minutes, so Bifrost stopped it. Nothing was posted."
         case .closedWhilePosting:
-            "Bifrost closed while it saved the draft review. Check the pull request on GitHub."
+            "Bifrost closed while it saved the pending review. Check the pull request on GitHub."
         case .blocked:
             "The review session stopped to ask for something, so Bifrost stopped it. Nothing "
                 + "was posted."
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub, so nothing was posted. "
-                + "\(error.message) Try again."
-        case .inputFailed:
-            "Bifrost couldn't write the files for the review session. Try again."
-        case .prepareFailed:
-            "Bifrost couldn't get this pull request ready for a review. Nothing was posted. "
-                + "Try again."
-        case .startFailed:
-            "Bifrost couldn't start the review session. Nothing was posted. Try again."
+                + Self.sentence(error.message) + next
+        case .inputFailed(let why):
+            "Bifrost couldn't write the files for the review session.\(Self.said(why))"
+                + next
+        case .prepareFailed(let why):
+            "Bifrost couldn't get this pull request ready for a review.\(Self.said(why)) Nothing "
+                + "was posted." + next
+        case .startFailed(let why):
+            "Bifrost couldn't start the review session.\(Self.said(why)) Nothing was posted."
+                + next
+        case .homeStaysOpen:
+            "Bifrost couldn't close your home folder to the agent, as the path of its copy has a "
+                + "character such as * or [ in it. The agent didn't start."
         case .notTrusted:
             "Claude Code doesn't trust Bifrost's copy of this repository yet. Click Trust at "
                 + "the top of the panel."
         case .notSaved:
-            "Bifrost couldn't save its state, so it posted nothing. Try again."
+            "Bifrost couldn't save its state, so it posted nothing." + next
         case .shut(.later):
             "A newer Bifrost saved something for this pull request that this version can't read, "
                 + "so it can't keep a new review. Update Bifrost, or review on GitHub."
@@ -209,10 +285,10 @@ package enum RoundFailure: Error, Sendable, Equatable {
             "Bifrost can't read what it saved for this pull request, so it can't keep a new "
                 + "review. Reopen Bifrost to try again, or review on GitHub."
         case .ciFailing:
-            "CI started failing, so Bifrost didn't review this pull request."
+            "The checks started failing, so Bifrost didn't review this pull request."
         case .badResult(let refusal):
             "The review session wrote a result Bifrost couldn't use (\(refusal.message)). "
-                + "Nothing was posted. Try again."
+                + "Nothing was posted." + next
         case .tooManyComments:
             "This pull request has too many comments for Bifrost to check, so nothing was "
                 + "posted. Reply to them on GitHub."
@@ -220,22 +296,22 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .fork: RowText.forkReason
         case .endFailed: "Bifrost couldn't finish the review. Check the pull request on GitHub."
         case .commitRefused(let refusal):
-            "Bifrost didn't commit Claude's fix. \(refusal.message) Nothing was posted."
+            "Bifrost didn't commit the agent's fix. \(refusal.message) Nothing was posted."
         case .commitFailed:
-            "Bifrost couldn't commit Claude's fix, so it posted nothing. The Event log has the "
+            "Bifrost couldn't commit the agent's fix, so it posted nothing. The Event log has the "
                 + "details."
         case .pushFailed(let refusal): refusal.message
         case .writesStopped(let done, let total, let error):
-            "GitHub stopped after \(done) of \(total) updates. \(error.message) Choose Try again "
-                + "to send the rest."
+            "GitHub stopped after \(done) of \(total) updates. \(error.message) "
+                + Self.sendsRest(error.next)
         case .writesRefused(let done, let total, let error):
             "GitHub stopped after \(done) of \(total) updates. \(Self.sentence(error.message)) "
-                + "Bifrost dropped the rest, so choose Try again to start over."
+                + "Bifrost dropped the rest. Once that's sorted, choose Handle now to start over."
         case .ownPending:
-            "You have a draft review on this pull request, and Bifrost's replies would go into "
-                + "it. Submit or delete the draft on GitHub, then choose Try again."
+            "You have a pending review on this pull request, and Bifrost's replies would go into "
+                + "it. Submit or delete it on GitHub, then choose Try again."
         case .replyPending:
-            "A reply went into your draft review on GitHub. Submit or delete the draft, then "
+            "A reply went into your pending review on GitHub. Submit or delete it, then "
                 + "choose Try again."
         case .alreadyResolved:
             "This conversation is already resolved, so nothing was sent."
@@ -249,23 +325,41 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .newComment(let comment, _, let isEdit):
             ProposalTexts.newComment(comment, isEdit: isEdit)
         case .sessionBusy:
-            "Claude's session for this pull request was busy, so Bifrost didn't start the round. "
-                + "Choose Try again when it's finished."
+            "A session is still working in Bifrost's copy of this pull request, so the agent "
+                + "didn't start. Choose Try again when it's finished."
         case .ownRequestWaits:
-            "Bifrost is sending the change you asked Claude for first, then it starts the round."
+            "Bifrost is sending the change you asked the agent for first, then the agent starts."
         case .changesNotOnGitHub:
             "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
-                + "Claude didn't start on the new comments. Ask Claude in its session to commit "
-                + "or undo them, then choose Handle now."
+                + "the agent didn't start on the new comments. Ask the agent in its session to "
+                + "commit or undo them, then choose Handle now."
         case .fixHadEdits:
-            "A file of Claude's fix changed in Bifrost's copy while the round ran, so Bifrost "
-                + "didn't commit the fix. Replies that need no fix went. Ask Claude in its "
+            "A file of the agent's fix changed in Bifrost's copy while it worked, so Bifrost "
+                + "didn't commit the fix. Replies that need no fix went. Ask the agent in its "
                 + "session to commit or undo the changes, then choose Handle now."
+        case .fixNotCommitted(let refusal):
+            "Bifrost couldn't commit the agent's fix, but its files are still in Bifrost's copy. "
+                + "\(refusal?.message ?? ProposalTexts.eventLogDetails) Replies that need no fix "
+                + "went. Ask the agent in its session to finish it, or discard the changes."
         case .ownFilesChanged:
             "A file of your change changed while Bifrost made the commit, so Bifrost will send "
                 + "it again at the end of the next turn."
+        case .ownWaits(let hit): OwnRequestStop.waits(hit)
         }
     }
+
+    // How the rest of the writes go. Try again stays with those that wait, as it looks for each
+    // one on GitHub before it sends it.
+    private static func sendsRest(_ next: NextStep) -> String {
+        switch next {
+        case .later: "Choose Try again in a while to send the rest."
+        case .afterChange: "Then choose Try again to send the rest."
+        case .again, .onGitHub, .byHand: "Choose Try again to send the rest."
+        }
+    }
+
+    // The reason in words, as one more sentence.
+    static func said(_ why: StepReason) -> String { why.words.map { " " + $0 } ?? "" }
 
     // The refusal of GitHub as a sentence, with a general text for an empty line.
     private static func sentence(_ line: String) -> String {

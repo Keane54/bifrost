@@ -23,7 +23,7 @@ section, the model behind it and the Setup dialog are in `BifrostSettings/UI`
 (`LiveSection.swift`, `LiveModel.swift`, `SetupDialog.swift`). Where the native app deliberately
 differs from the Electron app, `docs/ports/live/DELIBERATE-DIFFERENCES.md` explains how and why.
 
-Further down, "Settings > Live details" covers what you see and press in Settings, "The warning
+Further down, "Live details in Settings" covers what you see and press in Settings, "The warning
 dot" covers the small square on the Settings button when something needs attention, and "The
 Setup dialog" covers the panel of the first start. The last sections cover the clean-up that
 comes with Live details: taking the old hook install out of Claude Code's settings file, and
@@ -54,7 +54,7 @@ line only loses that field.
 | `turn.complete` | `reason` `answer` or `refusal`, and `answer` | Stop |
 | `turn.complete` | `reason` `aborted`, and `answer` | TurnAborted |
 | `turn.complete` | `reason` `error` | StopFailure |
-| `stop.failure` | none that Bifrost reads | StopFailure |
+| `stop.failure` | `error` | StopFailure, with the error for the Event log |
 | `usage` | see below | a usage line |
 
 The mod sends `turn.start`, `turn.complete`, `ask` and `tool.done` only for the main agent, so a
@@ -461,7 +461,7 @@ the settings and the version at the same time, then the server and the live coun
 - `error`: the texts of a failed plugin list, a settings file that can't be read and a server that
   doesn't listen, joined with a space. A linked `~/.bifrost` shows its folder check text here.
 
-## Settings > Live details
+## Live details in Settings
 
 The Live details section of Settings is where you see whether the plugin is working and where you
 install, turn on, turn off or remove it. It reads everything through the control, and the texts
@@ -472,7 +472,7 @@ At the top is one state line, worked out from the status (`LiveNotice`):
 | State | The line |
 | --- | --- |
 | No status read yet | `Checking Live details...` |
-| Not installed | `Not installed.`, with the dim line "Without Live details, Bifrost still lists your sessions and shows their boxes from the session list, a little later, but with no model, context % or cost. You can turn it on later in Settings > Live details." |
+| Not installed | `Not installed.`, with the dim line "Without Live details, Bifrost still lists your sessions and shows their boxes from the session list, a little later, but with no model, context % or cost. You can turn it on later in Settings > Sessions." |
 | Off | `Off.` |
 | On, listening, with the app's files | `On. 1 session is sending live details.` or `On. <n> sessions are sending live details.` |
 | The list can't be read | the status error, else `Bifrost couldn't check Live details.` |
@@ -488,7 +488,7 @@ again. The buttons are greyed out while an action or a read of the section runs.
   numbered list of the steps: the removal of Bifrost's old hooks (only when the settings still
   have them), the copy of the plugin files to `~/.bifrost/mod`, and the marketplace and plugin
   install. A second Install under the list runs it, and Cancel goes back to the buttons.
-- **Remove** asks first, with Bifrost's confirm dialog over the canvas: "Remove Live details",
+- **Remove** asks first, with Bifrost's confirm dialog over the window: "Remove Live details",
   "Bifrost turns off Live details, removes the plugin and the folder ~/.bifrost/mod, and removes
   any old Bifrost hooks (with a backup first).", and a Remove button. Cancel changes nothing.
   Without a confirm dialog, which only happens in a test, Remove is greyed out.
@@ -496,24 +496,24 @@ again. The buttons are greyed out while an action or a read of the section runs.
   /reload-plugins or a restart."), which stays until the next action.
 - A failed action reads the status again, because it may have changed something before it
   failed, and then shows its text in an error line with a close button. The error, and the list of
-  Install steps, go away when you close them or when the section goes away.
+  Install steps, go away when you close them or when Settings closes.
 
 Two more notes can show under the buttons: "Bifrost found its old hooks in ~/.claude/settings.json.
 Install or Turn on removes them first and saves a backup." while the old hook install is there, and
 "Live details needs Claude Code 2.1.290 or later." when the installed Claude Code is too old for
 Live details. Below the top part, the section shows "Claude Code <version>" (or "Checking Claude
 Code..." until the check ends) and the general version notice when there is one: "Claude Code
-<version> is older than 2.1.299, which Bifrost needs. Please update Claude Code.", "Bifrost couldn't
-read the version of Claude Code." when claude ran and gave no version, or "Bifrost can't find Claude
+<version> is older than 2.1.299, which Bifrost needs. Update Claude Code.", "Bifrost couldn't read
+the version of Claude Code." when claude ran and gave no version, or "Bifrost can't find Claude
 Code. Check that the claude command works in a terminal." when there's none.
 
 The section reads its status, with the buttons greyed out, once each time you open Settings: the
-first time it shows, whether through its tab or as a search result. A search that keeps showing it
-doesn't run `claude plugin list` again, and the next open of Settings reads again
-(`LiveModel.readOnce`). The app also reads the status, the version and the skills status once as
-soon as the controls exist, quietly; a quiet read drops its answer if an action or a section read
-started in the meantime, because that one brings a newer status. If you open Settings before the
-controls exist, the section's read waits for them and takes the place of that first read.
+first time it shows. Going to another section and back doesn't run `claude plugin list` again, and
+the next open of Settings reads again (`LiveModel.readOnce`). The app also reads the status, the
+version and the skills status once as soon as the controls exist, quietly; a quiet read drops its
+answer if an action or a section read started in the meantime, because that one brings a newer
+status. If you open Settings before the controls exist, the section's read waits for them and takes
+the place of that first read.
 
 With no claude there's no control at all, and the section says `claude was not found.` with Try
 again. The version notice then says that Bifrost can't find Claude Code. Try again, here, in Skills
@@ -527,15 +527,15 @@ looks:
 
 Bifrost never looks by itself in between, as each look runs a login shell.
 
-The search finds the section by its title, the word "plugin", the state line, the button labels
-and the Claude Code line.
+The search finds the section by its name and other words for it, such as "plugin", and by the state
+line, the button labels and the Claude Code line.
 
 ## The warning dot
 
-When something about Live details or Claude Code needs your attention, the gear at the bottom of
-the side bar gets a small white square at its top right, and so does the Live details tab in
-Settings. The gear's tooltip then says "Settings - something needs your attention", and a screen
-reader hears the same text as the button's hint. The dot shows when any of these is true
+When something about Live details or Claude Code needs your attention, the gear at the bottom of the
+side bar gets a small white square at its top right, and Sessions in Settings has a mark beside its
+name. The gear's tooltip then says "Settings - something needs your attention", and a screen reader
+hears the same text as the button's hint. The dot shows when any of these is true
 (`LiveRules.hasWarning`):
 
 - the state line shows a problem (the three problem rows above);
@@ -648,7 +648,7 @@ without a word beside it and takes the place of Install in the same column.
   with no scroll bar, and the title and Done stay in view. They scroll to a new line under a row,
   so it's never out of sight.
 
-The last row of Settings > General, Introduction, has a "Show introduction" button that opens the
+The Introduction row of Settings > General has a "Show introduction" button that opens the
 same panel with everything as it is now. Opening it changes no setting.
 
 ## Live state is a hint, not an authority

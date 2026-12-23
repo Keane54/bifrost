@@ -122,11 +122,7 @@ public class BifrostWindow: NSWindow {
     // during that stop it drops the field's focus state, so the field never gets the focus.
     override public func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let before = firstResponder
-        let target =
-            openDialog.map { dialog -> NSResponder? in
-                if dialog.keeps(responder) { return responder }
-                return before === dialog ? dialog : dialog.focusHolder
-            } ?? responder
+        let target = openDialog.map { $0.focus(responder, from: before) } ?? responder
         let done = super.makeFirstResponder(target)
         if done, firstResponder !== before {
             filter?.focusChanged(from: before, to: firstResponder)

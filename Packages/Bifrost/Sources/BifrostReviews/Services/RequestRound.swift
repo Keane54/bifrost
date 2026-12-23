@@ -35,8 +35,9 @@
 //    late result of an earlier round has another name, so it never ends this turn. A prompt (for
 //    example the approval of a write to a settings, git or tool configuration file under
 //    --restricted) stops the session at once, and its result counts only when it is good. At the
-//    end of the turn, the changes of the worktree count as changes of the round
-//    (RepoStore.markLeftovers). An own request file shows that a request of the user ran in the
+//    end of the turn, the changes that the result lists count as changes of the round
+//    (RepoStore.markTurn), and any other one stays in the copy for the next round to name. An own
+// request file shows that a request of the user ran in the
 //    turn (a message that the user typed while the round ran): then no change counts as a change
 //    of the round, so no reset removes it, and the file goes as an own request after the round.
 // 7. The strict check of the result (RequestResult) against the changes of the worktree, and the
@@ -46,9 +47,10 @@
 //    commit of only its paths on the round's head, kept under its own ref (HeldChanges). Then the
 //    outcome: each Needs you item gets its question with the place of the item, each proposal its
 //    question with its ask (ProposalRules), each No action item is handled, and each answered
-//    question of the round goes. An item whose held change Bifrost couldn't keep is held instead.
-//    In the same save, the round goes to the posting phase with the outbox of its writes
-//    (OutboxRules.plan); a failed save writes nothing. The worktree keeps the fix for the commit.
+//    question of the round goes. An item whose held change Bifrost couldn't keep is held instead,
+//    and the files of that change stay in the worktree for the user. In the same save, the round
+//    goes to the posting phase with the outbox of its writes (OutboxRules.plan); a failed save
+//    writes nothing. The worktree keeps the fix for the commit.
 // 9. The writes (RoundWrites): the fix commit, the push, the replies, the resolves and the new
 //    review requests. Then the round ends, the held changes move onto the head the push left,
 //    and the refs that no question names go.
@@ -171,8 +173,7 @@ final class RequestRound {
         do throws(RepoError) {
             try await repos.ensureClone(pr.repo)
         } catch {
-            Self.logger.error("\(error.message, privacy: .private)")
-            throw .failed(.prepareFailed)
+            throw .failed(.prepareFailed(StepReason(error.message)))
         }
         try checkHalt()
         if let outbox = store.state.prs[pr]?.outbox {
@@ -206,7 +207,8 @@ final class RequestRound {
         let wanted = WorkRule.wanted(
             full, state.prs[pr] ?? PRState(), fixFrom: state.fixFrom ?? state.turnedOnAt,
             viewer: viewer, trigger: trigger, autoFix: state.allowsAutoFix(autoFix()),
-            baseline: Set(state.baseline), posted: Set(state.posted.map(\.id)))
+            baseline: Set(state.baseline), posted: Set(state.posted.map(\.id))
+        ).filter { [held = store.files[pr].held.conversations] in !held.contains($0.id) }
         if full.truncated && !wanted.isEmpty {
             chosen = wanted.map(\.id)
             await markRead(full)
@@ -219,7 +221,7 @@ final class RequestRound {
         }
         await markRead(full)
         chosen = items.map(\.id)
-        guard let base = BranchName(full.baseRef) else { throw .failed(.prepareFailed) }
+        guard let base = BranchName(full.baseRef) else { throw .failed(.badBase) }
         let (pr, repos) = (pr, repos)
         let fetched = try await git { () async throws(RepoError) in
             try await repos.fetchPR(pr, base: base)
@@ -234,7 +236,7 @@ final class RequestRound {
             written = prepared.input
             return prepared.turn
         }
-        guard let input = written else { throw .failed(.startFailed) }
+        guard let input = written else { throw .failed(.startFailed(.unknown)) }
         let row = begun.row
         let (time, taken) = (parts.now(), Set(chosen))
         let seen = Self.seen(items, in: full)
@@ -332,8 +334,11 @@ final class RequestRound {
             try await repos.placeWorktree(pr, head: fetched.head)
         }
         if Task.isCancelled { throw .stopped }
+        // When git can't say, the commit asks again and refuses, and the files stay in the copy.
+        let canCommit = await repos.git.holdsSubmodule(pr) != true
         let input = try await writeInput(
-            full: full, items: items, fetched: fetched, viewer: viewer, token: token)
+            full: full, items: items, fetched: fetched, viewer: viewer, token: token,
+            canCommit: canCommit)
         if Task.isCancelled { throw .stopped }
         let mine = try await shared.sandboxTurn(
             worktree: worktree, resultFile: input.files.result,
@@ -355,13 +360,19 @@ final class RequestRound {
                 session: session, startedAt: startedAt, resultFile: input.files.result,
                 begun: begun,
                 check: { (try? RequestResult.check($0, input: input).get()) != nil ? $0 : nil },
+                refusal: { RequestResult.check($0, input: input).refusal },
+                listed: { data in
+                    let outcome = try? RequestResult.check(data, input: input).get()
+                    let held = outcome?.heldPlans.flatMap(\.paths) ?? []
+                    return Set((outcome?.commit?.paths ?? []) + held)
+                },
                 reset: { await resetAfterTurn(session, stoppedIt: $0) })
         } catch .timeout {
             throw .failed(.timeout)
         } catch .halted {
             throw .halted
         } catch {
-            throw .failed(.stopped)
+            throw .failed(.sessionEnded)
         }
         let (accepted, blocked) = (ended.accepted, ended.blocked)
         try checkHalt()
@@ -373,8 +384,9 @@ final class RequestRound {
             outcome = try await result(accepted, input: input, blocked: blocked)
         } catch {
             try checkHalt()
+            let why = sessions.noResult(error, of: session)
             await resetAfterTurn(session, stoppedIt: blocked)
-            throw .failed(error)
+            throw .failed(why)
         }
         let full: FullPR
         do throws(Stop) {
@@ -388,7 +400,12 @@ final class RequestRound {
             await end(full, spent: false)
             return .closed
         }
-        let checked = await checkFix(outcome, full: full, input: input)
+        var checked = await checkFix(outcome, full: full, input: input)
+        // Whatever the last check stops waits for the user from here on, as a held reply or change.
+        let check = shared.outgoing()
+        checked = checked.holding(
+            await commitHit(checked.commit, check, head: input.headSHA), check)
+        try checkHalt()
         // The held changes come first, while the worktree still has every file of the session.
         // Each held change sits in a commit of its own now, or Bifrost couldn't keep it, so the
         // files of the round's changes go back to the head straight away, even while a person
@@ -396,30 +413,38 @@ final class RequestRound {
         // Apply, and after a restart they don't look like a person's changes. Both steps run in a
         // task of their own, as the record at the end of the turn does, so a Stop can't cut their
         // git short and leave the held files behind.
-        let (held, left) = await Task {
+        let (held, left) = await Task { [checked] in
             let (held, putBack) = await self.holdChanges(checked, head: input.headSHA)
             return (held, await self.repos.putBack(self.pr, paths: putBack, to: input.headSHA))
         }.value
         if !left.isEmpty { parts.writes.event(ProposalTexts.putBackFailedEvent(pr, left)) }
+        let found = await heldHits(held, check)
         // With no fix to commit, the other files of the session go now.
         if checked.commit == nil { await resetAfterTurn(session, stoppedIt: blocked) }
-        let saved = try await accept(checked, full: full, held: held)
+        let saved = try await accept(
+            checked, full: full, held: held, found: found)
         let final = try await send(saved.outbox)
         await succeed()
         if let failure = saved.unkept { await failHeld(failure) }
         await moveHeld(held, from: input.headSHA, onto: OutboxRules.pushedHead(final))
         await pruneHeld()
-        return .accepted(checked, added: saved.added)
+        // A fix that didn't go is a card too by now, so the count comes after the writes.
+        let questions = store.state.prs[pr]?.questions ?? [:]
+        return .accepted(checked, added: chosen.count { questions[$0]?.isQuiet == false })
     }
 
     // Whether the round's fix is still wanted, by the fresh read after the turn. When somebody
     // finished every item it was for, or pushed a change to one of its files, nobody knows that it
     // still fits, so it's held for the user like any other proposal. A branch that can't be read
-    // here leaves that to the push, which checks the files again (Pusher).
+    // here leaves that to the push, which checks the files again (Pusher). A fix that changes a
+    // workflow never goes by itself, so that's held too.
     private func checkFix(_ outcome: RequestOutcome, full: FullPR, input: RequestInput) async
         -> RequestOutcome
     {
         guard let commit = outcome.commit else { return outcome }
+        if commit.paths.contains(where: { CommitFileRule.pathRefusal($0) == .workflow }) {
+            return outcome.holdingFix(ProposalTexts.workflowFix)
+        }
         let state = store.state
         let isOver = OutboxRules.isOver(
             outcome.fixedByRound, full: full, viewer: hooks.viewer() ?? input.viewer,
@@ -490,14 +515,53 @@ final class RequestRound {
         return true
     }
 
+    // What the outgoing check finds in the fix: its message, or the lines it adds, from a commit of
+    // the listed paths that goes nowhere (pruneHeld drops its ref). When git can't make that commit
+    // or hand over its patch, nobody has read the lines, so that's a hit too. A commit that the
+    // rules refuse goes on, as the fix's own commit then fails with the reason.
+    private func commitHit(_ plan: CommitPlan?, _ check: OutgoingCheck, head: CommitID) async
+        -> OutgoingCheck.Hit?
+    {
+        guard let plan else { return nil }
+        if let hit = check.hit(plan.message) { return hit }
+        let owner = NodeID.outgoingCheck
+        let trial = HeldPlan(owner: owner, message: plan.message, paths: plan.paths)
+        let made = await HeldChanges(git: repos.git).snapshot([trial], head: head, pr: pr)
+        let change: HeldChange
+        switch made[owner] {
+        case .success(let kept)?: change = kept
+        case .failure(.refused)?: return nil
+        case .failure(.git)?, nil: return .unread
+        }
+        guard
+            let patch = try? await repos.diff(
+                pr.repo, from: head, to: change.commit, paths: plan.paths)
+        else { return .unread }
+        return check.hit(patch: patch)
+    }
+
+    // What the outgoing check finds in each held change, by its owner. The user sees a held change
+    // anyway, so a hit only keeps it out of Apply all. One whose lines git can't read now counts as
+    // a hit, since git may read them again by the time of an Apply.
+    private func heldHits(
+        _ held: [NodeID: Result<HeldChange, HeldFailure>], _ check: OutgoingCheck
+    ) async -> [NodeID: OutgoingCheck.Hit] {
+        var found: [NodeID: OutgoingCheck.Hit] = [:]
+        for (owner, result) in held {
+            guard case .success(let change) = result else { continue }
+            found[owner] = await check.hit(change, of: pr, in: repos)
+        }
+        return found
+    }
+
     // Step 8, first part: a held commit of each change of the outcome on the round's head, by the
     // item that owns it. A change with a file that someone edited after the turn isn't all the
     // session's, so Bifrost doesn't keep it, and when git can't list those edits it keeps none.
     // Each change Bifrost couldn't keep for a reason other than the commit rules gets a line in
-    // the Event log, which the row's text points to. putBack holds the paths of every change with
-    // no edit of a person, kept or not, for the round to put back to the head, and none when git
-    // couldn't list the edits (RepoStore.putBack also does nothing off the head, since the fix's
-    // commit takes the whole index).
+    // the Event log, which the row's text points to. putBack holds the paths of every kept change,
+    // for the round to put back to the head (RepoStore.putBack also does nothing off the head,
+    // since the fix's commit takes the whole index). The files of the others are nowhere else, so
+    // they stay in the copy like a change of a person.
     private func holdChanges(_ outcome: RequestOutcome, head: CommitID) async
         -> (held: [NodeID: Result<HeldChange, HeldFailure>], putBack: [String])
     {
@@ -525,17 +589,18 @@ final class RequestRound {
         held.merge(made) { _, new in new }
         for plan in plans {
             if case .failure(.git(let reason))? = held[plan.owner] {
-                parts.writes.event(ProposalTexts.heldNotKeptEvent(pr, reason))
+                parts.writes.record(.notKept(reason), of: .round, pr)
             }
         }
-        guard unknown != nil else { return (held, []) }
-        return (held, Array(Set(clean.flatMap(\.paths))).sorted())
+        let kept = plans.filter { (try? held[$0.owner]?.get()) != nil }.map(\.owner)
+        let lost = plans.filter { !kept.contains($0.owner) }
+        repos.forget(pr, paths: lost.flatMap(\.paths))
+        return (held, plans.filter { kept.contains($0.owner) }.flatMap(\.paths).sorted())
     }
 
-    // What accept saved: the count of the new questions, the outbox of the writes, and, when
-    // Bifrost couldn't keep a held change, why, for the row.
+    // What accept saved: the outbox of the writes, and, when Bifrost couldn't keep a held change,
+    // why, for the row.
     private struct Accepted {
-        let added: Int
         let outbox: Outbox
         let unkept: HeldFailure?
     }
@@ -550,7 +615,8 @@ final class RequestRound {
     // round starts on them by itself. A save that fails sends no write: the outbox goes, and its
     // items wait in held.
     private func accept(
-        _ outcome: RequestOutcome, full: FullPR, held: [NodeID: Result<HeldChange, HeldFailure>]
+        _ outcome: RequestOutcome, full: FullPR, held: [NodeID: Result<HeldChange, HeldFailure>],
+        found: [NodeID: OutgoingCheck.Hit]
     ) async throws(Stop) -> Accepted {
         let (pr, time, signed, order) = (pr, parts.now(), signed, chosen)
         let keys = TicketKeys.of(title: full.title, branch: full.headRef, body: full.body)
@@ -559,7 +625,6 @@ final class RequestRound {
         // No record (a restart in the turn that left an own request file) gives an empty record:
         // each listed path then counts as changed, so no edit of a person goes into the fix.
         let stamps = listed.isEmpty ? nil : (repos.recordedStamps(pr, listed) ?? [:])
-        var added = 0
         var unkept: (items: [NodeID], failure: HeldFailure?) = ([], nil)
         let saved = await store.update { state in
             guard var prState = state.prs[pr], var round = prState.round, round.kind == .request,
@@ -567,7 +632,6 @@ final class RequestRound {
             else { return }
             // A mark that waited too long goes before any item reads it.
             prState.pruneSentFrom(now: time)
-            var asked: Set<NodeID> = []
             for item in outcome.items {
                 // A reply of an earlier Apply may be on GitHub (Question.sentFrom), so the new
                 // question of the item keeps that mark, and its Apply still looks before it posts.
@@ -588,7 +652,6 @@ final class RequestRound {
                     prState.questions[item.id] = Self.question(
                         text, item: item.id, full: full, at: time, seenUntil: until)
                     prState.questions[item.id]?.sentFrom = sentFrom
-                    asked.insert(item.id)
                 case .proposal(let plan):
                     let change: HeldChange?
                     switch Self.heldChange(of: plan, item: item.id, in: held) {
@@ -606,7 +669,9 @@ final class RequestRound {
                         plan.summary, ask: ProposalRules.ask(for: plan, held: change, keys: keys),
                         line: plan.line, item: item.id, full: full, at: time, seenUntil: until)
                     prState.questions[item.id]?.sentFrom = sentFrom
-                    asked.insert(item.id)
+                    prState.questions[item.id]?.mayHold =
+                        plan.mayHold ?? change.flatMap { found[$0.owner] }
+                    if change != nil { prState.questions[item.id]?.checks = outcome.checks }
                 case .fixed, .noFix:
                     break
                 }
@@ -614,12 +679,12 @@ final class RequestRound {
             // A conversation that somebody resolved during the turn makes its question start quiet,
             // and it's nothing to notify about.
             prState.hear(full.prThreads)
-            added = asked.count { prState.questions[$0]?.isQuiet == false }
             prState.hold(unkept.items)
             prState.outbox = OutboxRules.plan(
                 outcome, order: order, full: full, seen: round.items, head: head,
                 mergeBase: mergeBase, startedAt: time, signed: signed)
             prState.outbox?.stamps = stamps
+            if outcome.commit != nil { prState.outbox?.checks = outcome.checks }
             round.phase = .posting
             prState.round = round
             prState.lastError = nil
@@ -631,7 +696,7 @@ final class RequestRound {
             await store.update { $0.prs[pr]?.dropOutbox(now: time, hold: true) }
             throw .wrote(.notSaved)
         }
-        return Accepted(added: added, outbox: outbox, unkept: unkept.failure)
+        return Accepted(outbox: outbox, unkept: unkept.failure)
     }
 
     // The held change a proposal needs: none for a kind that has none, the change the round made
@@ -661,8 +726,8 @@ final class RequestRound {
             final = try await parts.writes.run(outbox, for: pr, byItself: byItself)
         } catch {
             try checkHalt()
-            // The files of the fix with an edit that no round made, for the row.
-            if error == .fixHadEdits { unsavedFiles = await repos.unknownChanges(pr) ?? [] }
+            // The files of a fix that stayed in the copy, for the row.
+            if error.waitsForYou { unsavedFiles = await repos.unknownChanges(pr) ?? [] }
             throw .wrote(error)
         }
         hooks.changed()
@@ -676,13 +741,15 @@ final class RequestRound {
     // log lines and its Needs you. When they do not go, the round stops: the change of the user
     // is in the worktree (or in its commit, which the outbox keeps), so the round must not move
     // the worktree. The row keeps the reason of the own request. Only a click of this start sends a
-    // push again that may have gone (QueuedJob.isClick). An Apply that doesn't go on goes back to
+    // push again that may have gone (QueuedJob.isClick), and only Try again sends one that waits
+    // until the user has looked. An Apply that doesn't go on goes back to
     // its card, so the round goes on without it.
     private func sendEarlier(_ outbox: Outbox) async throws(Stop) {
         holdHalts()
         var went = true
         if outbox.own {
-            went = await parts.own.resend(pr, byItself: !isClick)
+            went = await parts.own.resend(
+                pr, byItself: !isClick, looked: isClick && trigger == .tryAgain)
         } else {
             do throws(Stop) {
                 try await send(outbox, byItself: !isClick)
@@ -694,7 +761,7 @@ final class RequestRound {
                     throw error
                 }
                 hooks.changed()
-                parts.writes.event(ProposalTexts.applyHeld(pr, why))
+                parts.writes.recordHeld(why, pr)
             }
         }
         let halted = releaseHalts()
@@ -719,7 +786,8 @@ final class RequestRound {
 
     // A held change Bifrost couldn't keep held its items, while the round's other work went, and
     // the row says so with the rule the commit broke, or points at the Event log for a git
-    // failure. succeed clears the error of the PR, so this comes after it.
+    // failure. Its files are still in the copy, so the row can discard them. succeed clears the
+    // error of the PR, so this comes after it.
     private func failHeld(_ failure: HeldFailure) async {
         let reason =
             switch failure {
@@ -727,7 +795,12 @@ final class RequestRound {
             case .git: ProposalTexts.eventLogDetails
             }
         let (pr, text) = (pr, ProposalTexts.heldNotKept(reason))
-        await store.update { $0.prs[pr]?.lastError = text }
+        let files = await repos.unknownChanges(pr) ?? []
+        await store.update { state in
+            state.prs[pr]?.lastError = text
+            guard !files.isEmpty else { return }
+            state.prs[pr]?.waiting = WaitsForYou(reason: text, files: files, kind: .other)
+        }
         hooks.changed()
     }
 
@@ -857,18 +930,13 @@ final class RequestRound {
             full = try await RequestQueries.full(pr, client: parts.github)
         } catch {
             try checkHalt()
-            Self.logger.error(
-                """
-                A read of \(self.pr.text, privacy: .private) failed. \
-                \(error.message, privacy: .private)
-                """)
             throw .failed(.readFailed(error))
         }
         try checkHalt()
         return full
     }
 
-    // A git step of the repo store. A failure goes to the log, and the row gets a fixed text.
+    // A git step of the repo store. A failure keeps its reason for the row and the Event log.
     private func git<Value>(_ step: () async throws(RepoError) -> Value) async throws(Stop)
         -> Value
     {
@@ -877,8 +945,7 @@ final class RequestRound {
             value = try await step()
         } catch {
             try checkHalt()
-            Self.logger.error("\(error.message, privacy: .private)")
-            throw .failed(.prepareFailed)
+            throw .failed(.prepareFailed(StepReason(error.message)))
         }
         try checkHalt()
         return value
@@ -888,7 +955,8 @@ final class RequestRound {
     // name. The full diff comes from git in the clone, the rules from the skills. A full diff
     // over ReviewInput.maxDiffBytes stays out: the session reads the files.
     private func writeInput(
-        full: FullPR, items: [WorkItem], fetched: FetchedPR, viewer: String, token: String
+        full: FullPR, items: [WorkItem], fetched: FetchedPR, viewer: String, token: String,
+        canCommit: Bool
     ) async throws(RoundFailure) -> RequestInput {
         let (pr, repos) = (pr, repos)
         let text = try await RequestSessionTurn.repoStep { () async throws(RepoError) in
@@ -911,10 +979,11 @@ final class RequestRound {
         }
         hooks.changed()
         let held = await heldDiffs(of: items, in: questions)
-        let input = RequestInput(
+        var input = RequestInput(
             full: full, items: items, questions: questions, heldDiffs: held, round: token,
             viewer: viewer, baseSHA: fetched.base, headSHA: fetched.head,
             mergeBase: fetched.mergeBase, files: RequestInput.Files(round, fullDiff: diff != nil))
+        input.canCommit = canCommit
         let (skills, modeFile) = (parts.skills, Self.modeFile)
         let rules = await BlockingExecutor.run { () -> (mode: Data, rules: Data)? in
             guard
@@ -926,7 +995,7 @@ final class RequestRound {
             else { return nil }
             return (mode, rules)
         }
-        guard let rules else { throw .inputFailed }
+        guard let rules else { throw .skillsMissing }
         let names = input.files
         var files: [(name: String, data: Data)] = [
             (names.mode.lastPathComponent, rules.mode),
@@ -939,8 +1008,7 @@ final class RequestRound {
         do throws(RepoError) {
             try await repos.writeInput(pr, files)
         } catch {
-            Self.logger.error("\(error.message, privacy: .private)")
-            throw .inputFailed
+            throw .inputFailed(StepReason(error.message))
         }
         return input
     }

@@ -163,7 +163,8 @@ struct ModuleStorageTests {
         #expect(await module.get("a") == .null)
         #expect(refusal(await module.set("a", .number(1))) == .callFailed)
         let readFailed = log.values.contains {
-            if case .readFailed(_, let what, _) = $0 { what == "a module's storage" } else { false }
+            guard case .readFailed(_, let what, _) = $0 else { return false }
+            return what == "the storage of ideas"
         }
         #expect(readFailed)
     }

@@ -199,21 +199,21 @@ struct FixedTabStripTests {
     }
 
     // A module tab in front shows its badges then its actions at the right end of the strip,
-    // after the tabs and inside the strip's right space, as its title bar would. Settings or the
+    // after the tabs and inside the strip's right space, as its title bar would. A panel or the
     // chat in front shows none, and a change of the module's state shows at once.
     @Test func theFrontModuleTabShowsItsBadgesAndActions() async throws {
         let s = try await Shown()
         defer { s.close() }
-        s.layout.apply(.open(.settings))
+        s.layout.apply(.open(.dailyUpdate))
         #expect(s.strip.badges.isEmpty)
         #expect(s.strip.actions.isEmpty)
-        // With the module's tab open and Settings in front, the strip draws the tabs alone.
+        // With the module's tab open and the Daily update in front, the strip draws the tabs alone.
         s.layout.apply(.open(notes))
         s.strip.tabs[1].show()
         #expect(await s.render { s.element("Refresh") == nil })
         let tabsEnd = try s.inkColumns().max() ?? 0
         s.strip.tabs[2].show()
-        #expect(s.strip.tabs.map(\.title) == [FixedTexts.chatTab, "Settings", "Notes: Main"])
+        #expect(s.strip.tabs.map(\.title) == [FixedTexts.chatTab, "Daily update", "Notes: Main"])
         #expect(s.strip.badges == ["Standard", "Sample data"])
         #expect(s.strip.actions.map(\.label) == ["Update", "Refresh"])
         #expect(s.strip.actions.map(\.strong) == [true, false])
@@ -225,7 +225,7 @@ struct FixedTabStripTests {
         #expect(shown.contains { $0 > tabsEnd })
         #expect(abs((shown.max() ?? 0) - (right - 1)) <= 1)
 
-        // Settings in front leaves the end empty.
+        // The Daily update in front leaves the end empty.
         s.strip.tabs[1].show()
         #expect(s.strip.badges.isEmpty)
         #expect(s.strip.actions.isEmpty)
@@ -264,7 +264,7 @@ struct FixedTabStripTests {
         #expect(s.part.updates == 1)
         refresh.run()
         #expect(s.part.refreshes == 2)
-        s.layout.apply(.open(.settings))
+        s.layout.apply(.open(.dailyUpdate))
         refresh.run()
         #expect(s.part.refreshes == 2)
     }
@@ -294,13 +294,13 @@ struct FixedTabStripTests {
     @Test func tabsHaveTheirLabelsAndIcons() async throws {
         let s = try await Shown()
         defer { s.close() }
-        s.layout.apply(.open(.settings))
+        s.layout.apply(.open(.dailyUpdate))
         s.layout.apply(.open(notes))
         s.layout.apply(.open(inbox))
         let tabs = s.strip.tabs
         #expect(
             tabs.map(\.title)
-                == [FixedTexts.chatTab, "Settings", "Notes: Main", "Notes: Inbox"])
+                == [FixedTexts.chatTab, "Daily update", "Notes: Main", "Notes: Inbox"])
         #expect(tabs[0].icon == .messageSquare)
         #expect(tabs[1].icon == nil)
         #expect(tabs[2].icon == .puzzle)

@@ -148,6 +148,7 @@ struct PerformanceWiringTests {
             await poller.pollTask?.value
         }
         let status = home.status
+        status.panelShown(true)
         status.start()
         await status.checkTask?.value
         for _ in 1...2 {

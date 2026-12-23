@@ -13,7 +13,8 @@ private let rowId = "f3a9c2d1-4b5e-4c6d-8e7f-0a1b2c3d4e5f"
 private let now = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
 private let job = "abcd1234-5061-4b7c-9d8e-0f1a2b3c4d5e"
 
-private let settings = #"{"statusLine":{"type":"command","command":"true"}}"#
+private let settings =
+    #"{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}"#
 
 private func resumeArgs(_ id: String) -> [String] { ["--bg", "--resume", id] }
 
@@ -164,8 +165,8 @@ struct SessionCommandArgsTests {
             #expect(args.filter { $0 == "--settings" }.count == 1)
         }
         let json = try JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any]
-        let line = json?["statusLine"] as? [String: String]
-        #expect(line == ["type": "command", "command": "true"])
+        let line = json?["statusLine"] as? [String: AnyHashable]
+        #expect(line == ["type": "command", "command": "true", "refreshInterval": 86400])
     }
 
     // Each permission mode gives its flag. bypassPermissions is not a mode of the type.

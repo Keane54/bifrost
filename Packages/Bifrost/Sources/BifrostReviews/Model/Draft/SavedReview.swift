@@ -17,6 +17,15 @@ package struct SavedReview: Sendable, Equatable {
 
     // Everything you've typed for GitHub and not sent.
     package var draft = ReviewDraft()
+    // Your private notes, in the order you wrote them. They aren't in the draft, so they're never
+    // in what's sent.
+    package var notes: [PrivateNote] = []
+    // New words for comments you've sent, until they're on GitHub. Each has its own click.
+    package var edits: [CommentEdit] = []
+    // The message you're writing for the commit of a fix, by the fix (DraftFix.id). It isn't part
+    // of the draft and never goes from here: the commit only gets it once you save it
+    // (ReviewRounds.rewordFix).
+    package var messages: [NodeID: String] = [:]
     // The files you've viewed, by path.
     package var viewed: [String: ViewedMark] = [:]
     // The line you left.
@@ -27,10 +36,22 @@ package struct SavedReview: Sendable, Equatable {
     package var earlier: [String] = []
     // The review that may have reached GitHub, or that differs from what you sent.
     package var submission: Submission?
+    // The newest review of yours that isn't of a run, with what it was about. One from github.com
+    // is saved by OutsideReviews.
+    package var lastReview: ReviewedVersion?
+    // The time of a review on GitHub that Bifrost couldn't read, or that may only be a reply. Until
+    // it's known nothing can be compared, and lastReview stays for when it turns out to be a reply.
+    package var unreadReview: Date?
+    // What was there before the first try of something you took out of a list since, so that one
+    // that got there after all is still found when you send it again (SubmissionList).
+    package var tried: [String: [String]] = [:]
     // When a poll first said that the PR has closed or left every list, or nil while it's open.
     package var goneSince: Date?
     // The runs that this Bifrost can't read, as they are in the file.
     private var unreadRuns: [JSONValue] = []
+    // The same for notes.
+    private var unreadNotes: [JSONValue] = []
+    private var unreadEdits: [JSONValue] = []
     // The marks of viewed files, and the line you left, that hold something this Bifrost doesn't
     // know. Each stays as it is in the file until you change it.
     private var oddViewed: [String: JSONValue] = [:]
@@ -48,10 +69,12 @@ package struct SavedReview: Sendable, Equatable {
 
     // True when nothing in the file would be missed: no text you typed, no review that may be on
     // its way, and nothing that only a later Bifrost can read. Nobody misses which files they'd
-    // viewed of a PR that's gone.
+    // viewed of a PR that's gone, or a new message for a commit that can't be pushed there.
     package var isSpent: Bool {
         draft.isSpent && earlier.isEmpty && isSettled && unreadRuns.isEmpty
             && unknown.values.isEmpty && runs.allSatisfy(\.isSpent)
+            && notes.allSatisfy(\.isNothing) && unreadNotes.isEmpty
+            && edits.allSatisfy(\.isNothing) && unreadEdits.isEmpty
     }
 
     // A list that's all on GitHub is only a receipt.
@@ -62,6 +85,11 @@ package struct SavedReview: Sendable, Equatable {
     // with what you typed and what already went.
     package func run(of mark: RecommendationMark) -> ReviewRun? {
         runs.last { $0.matches(mark) } ?? (unreadRuns.isEmpty ? ReviewRun(mark) : nil)
+    }
+
+    // False when the run of the mark would send something else now, or isn't there any more.
+    package func stillMakes(_ review: SentReview, of mark: RecommendationMark) -> Bool {
+        run(of: mark).map { FindingsPlan.review($0, review.verdict) } == review
     }
 
     // Save the run: in the place of the one with its ID, or beside the others.
@@ -78,6 +106,32 @@ package struct SavedReview: Sendable, Equatable {
         if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
     }
 
+    // What you did to a finding, of whichever run.
+    package mutating func mark(_ finding: String, _ state: SavedFinding.State) {
+        for run in runs.indices {
+            guard let at = runs[run].findings.firstIndex(where: { $0.id == finding }) else {
+                continue
+            }
+            runs[run].findings[at].state = state
+        }
+    }
+
+    // Change the draft, with the findings that comments in it were made of. One about the whole
+    // pull request is in the summary, and it's a finding again when that's emptied.
+    package mutating func changeDraft(_ change: (inout ReviewDraft) -> Void) {
+        let before = Set(draft.comments.compactMap(\.finding))
+        let summary = draft.summary
+        change(&draft)
+        let after = Set(draft.comments.compactMap(\.finding))
+        for finding in after.subtracting(before) { mark(finding, .drafted) }
+        for finding in before.subtracting(after) { mark(finding, .open) }
+        guard draft.summary.trimmed().isEmpty, !summary.trimmed().isEmpty else { return }
+        for finding in runs.flatMap(\.findings)
+        where finding.finding.place == nil && finding.state == .drafted {
+            if let text = finding.summaryText, summary.contains(text) { mark(finding.id, .open) }
+        }
+    }
+
     // The texts you typed that aren't in the run the panel shows.
     package func earlierTexts(besides shown: ReviewRun?) -> [String] {
         earlier + runs.filter { $0.id != shown?.id }.flatMap(\.typedTexts)
@@ -87,6 +141,33 @@ package struct SavedReview: Sendable, Equatable {
     // draft.
     package var hasUnsentText: Bool {
         !earlierTexts(besides: nil).isEmpty || !draft.isSpent
+    }
+
+    // The same, or a private note, or new words for a comment you've sent.
+    package var hasOwnText: Bool {
+        hasUnsentText || !notes.allSatisfy(\.isNothing) || !edits.allSatisfy(\.isNothing)
+    }
+
+    // Everything you wrote, as texts to read and copy, for a PR that has left the lists.
+    package var ownTexts: [String] {
+        let edits = edits.filter { !$0.isNothing }.map(\.text)
+        return draft.texts + edits + notes.filter { !$0.isNothing }.map(\.placed)
+            + earlierTexts(besides: nil)
+    }
+
+    // Delete all of that. A draft that's being sent stays until that's settled, and so does what
+    // only a newer Bifrost can read.
+    package mutating func deleteOwnTexts() {
+        deleteEarlier(besides: nil)
+        notes = []
+        edits = []
+        if submissionCount == nil { changeDraft { $0.delete() } }
+    }
+
+    // The agent's result as Bifrost up to 1.7 saved it, only in the mark of state.json.
+    package mutating func addResult(of mark: RecommendationMark?) {
+        guard let mark, FindingsPlan.offers(mark), let run = run(of: mark) else { return }
+        add(run)
     }
 
     package mutating func deleteEarlier(besides shown: ReviewRun?) {
@@ -115,16 +196,25 @@ package struct SavedReview: Sendable, Equatable {
 
     // GitHub has the review of the submission as it was sent, so it's done. When its run may be one
     // this Bifrost can't read, nothing can say there what went. The record then stays, so a later
-    // Bifrost that does read it doesn't offer the review again.
-    package mutating func submitted() {
+    // Bifrost that does read it doesn't offer the review again. at: GitHub's time of the review. It
+    // tells this one from a later review of the same commit.
+    package mutating func submitted(at: Date? = nil) {
         if let review = submission?.review {
             if let run = runs.firstIndex(where: { $0.id == review.run }) {
                 runs[run].submitted(Set(review.findings))
+                if let at { reviewed(runs[run].commit, runs[run].base, at: at) }
             } else if !unreadRuns.isEmpty {
                 return
             }
         }
         submission = nil
+    }
+
+    // GitHub has a review you sent from here. at: GitHub's time of it, as that's how a poll knows
+    // it again. A poll can have brought it already, but then maybe without its base.
+    mutating func reviewed(_ commit: CommitID, _ base: ReviewedBase?, at: Date) {
+        if let last = lastReview, last.at > at || last.at == at && last.base != nil { return }
+        lastReview = ReviewedVersion(commit: commit, base: base, at: at)
     }
 
     // Why Bifrost leaves the file of a PR alone. It may hold a review that's on its way, so nothing
@@ -183,6 +273,18 @@ package struct SavedReview: Sendable, Equatable {
             guard let draft = ReviewDraft(draft) else { return .later }
             review.draft = draft
         }
+        guard let notes = Self.list(fields["notes"], PrivateNote.init),
+            let edits = Self.list(fields["edits"], CommentEdit.init)
+        else { return .later }
+        (review.notes, review.unreadNotes) = notes
+        (review.edits, review.unreadEdits) = edits
+        if let messages = fields["messages"] {
+            guard let items = messages.object else { return .later }
+            for (fix, text) in items {
+                guard let fix = NodeID(fix), let text = text.string else { return .later }
+                review.messages[fix] = text
+            }
+        }
         // Neither of these holds anything you typed, so one that doesn't read costs no more than
         // itself.
         for (path, value) in fields["viewed"]?.object ?? [:] {
@@ -200,15 +302,35 @@ package struct SavedReview: Sendable, Equatable {
             guard let submission = Submission(submission) else { return .later }
             review.submission = submission
         }
+        // Nothing you typed, so one that doesn't read is left out.
+        review.lastReview = fields["lastReview"].flatMap(ReviewedVersion.init)
+        review.unreadReview = fields["unreadReview"]?.time
+        if let tried = fields["tried"] {
+            guard let items = tried.object else { return .later }
+            for (key, value) in items {
+                guard let before = value.every(\.string) else { return .later }
+                review.tried[key] = before
+            }
+        }
         // It only serves the clean-up, so one that doesn't read starts the time again.
         review.goneSince = fields["goneSince"]?.time
         var known: Set = [
-            "version", "pr", "draft", "place", "runs", "earlier", "submission", "goneSince",
+            "version", "pr", "draft", "messages", "place", "runs", "earlier", "submission",
+            "tried", "goneSince", "notes", "edits",
         ]
         if typed != nil { known.insert("typed") }
+        known.formUnion(["lastReview", "unreadReview"])
         if fields["viewed"]?.object != nil { known.insert("viewed") }
         review.unknown = UnknownFields(fields, known: known)
         return .review(review)
+    }
+
+    // The items that read, and the others as they are. nil when it isn't a list.
+    private static func list<Item>(
+        _ value: JSONValue?, _ make: (JSONValue) -> Item?
+    ) -> ([Item], [JSONValue])? {
+        guard let value else { return ([], []) }
+        return value.array.map { all in (all.compactMap(make), all.filter { make($0) == nil }) }
     }
 
     // The summary and each comment you'd changed, with its place above it. nil when it doesn't
@@ -234,6 +356,14 @@ package struct SavedReview: Sendable, Equatable {
             "version": .int(Self.version), "pr": .string(pr.text),
         ]
         if draft != ReviewDraft() { fields["draft"] = draft.json }
+        let notes = unreadNotes + notes.map(\.json)
+        if !notes.isEmpty { fields["notes"] = .array(notes) }
+        let edits = unreadEdits + edits.map(\.json)
+        if !edits.isEmpty { fields["edits"] = .array(edits) }
+        if !messages.isEmpty {
+            fields["messages"] = .object(
+                Dictionary(uniqueKeysWithValues: messages.map { ($0.text, .string($1)) }))
+        }
         // An odd one is written back as it was read, unless you've changed it since.
         var viewed = oddViewed.filter { ViewedMark($0.value) == self.viewed[$0.key] }
         viewed.merge(self.viewed.mapValues(\.json)) { odd, _ in odd }
@@ -244,6 +374,11 @@ package struct SavedReview: Sendable, Equatable {
         if !runs.isEmpty { fields["runs"] = .array(runs) }
         if !earlier.isEmpty { fields["earlier"] = .array(earlier.map(JSONValue.string)) }
         fields["submission"] = submission?.json
+        fields["lastReview"] = lastReview?.json
+        if let unreadReview { fields["unreadReview"] = .time(unreadReview) }
+        if !tried.isEmpty {
+            fields["tried"] = .object(tried.mapValues { .array($0.map(JSONValue.string)) })
+        }
         if let goneSince { fields["goneSince"] = .time(goneSince) }
         return .object(unknown.merged(with: fields))
     }

@@ -109,12 +109,39 @@ struct HeldPatchTests {
         expectDifferent(seen, patch(header(), hunk(12, 12, swapped)))
     }
 
+    // Only another copy of the lines a hunk goes on counts. Copies that were there already don't,
+    // and neither does a file where one of them has gone.
+    @Test func aNewCopyOfTheLinesIsFound() {
+        let seen = patch(header(), hunk(1, 1, [" a", "-b", "+B", "", " c"]))
+        func isCopied(_ before: String, _ after: String) -> Bool {
+            HeldPatch.isCopied(seen, before: Data(before.utf8), after: Data(after.utf8))
+        }
+        let lines = "a\nb\n\nc\n"
+        #expect(isCopied(lines, lines + lines) && isCopied(lines + lines, lines + lines + lines))
+        #expect(!isCopied(lines, "x\n" + lines + "a\nb\nc\n"))
+        #expect(!isCopied(lines + lines, "x\n" + lines + lines) && !isCopied(lines + lines, lines))
+        // Next to the lines a copy changes what's under them, or above them.
+        let under = patch(header(), hunk(1, 1, [" a", " b", " c", "-d", "+D", " }"]))
+        let above = patch(header(), hunk(1, 1, [" {", "-d", "+D", " a", " b", " c"]))
+        for (seen, before, after) in [
+            (under, "a\nb\nc\nd\n}\n", "a\nb\nc\nd\n\na\nb\nc\nd\n}\n"),
+            (above, "{\nd\na\nb\nc\n", "{\nd\na\nb\nc\n\nd\na\nb\nc\n"),
+        ] {
+            let (before, after) = (Data(before.utf8), Data(after.utf8))
+            #expect(HeldPatch.isCopied(seen, before: before, after: after))
+            #expect(!HeldPatch.isCopied(seen, before: before, after: before + Data("}\n".utf8)))
+        }
+        let new = patch(header(), hunk(0, 1, ["+a"]))
+        #expect(!HeldPatch.isCopied(new, before: Data(), after: Data("x\n".utf8)))
+    }
+
     // The heading is the function line git shows after the second @@, and the counts say how many
     // lines the hunk covers, so a change to either is a change to what the user saw.
     @Test func anotherHeadingOrCountIsNotTheSame() {
         let seen = patch(header(), hunk(12, 12, productionLines, heading: " on:"))
         expectDifferent(seen, patch(header(), hunk(12, 12, productionLines)))
-        expectDifferent(seen, patch(header(), hunk(12, 12, productionLines, heading: " env:")))
+        let other = patch(header(), hunk(12, 12, productionLines, heading: " env:"))
+        expectDifferent(seen, other)
         // One more line of context changes both counts, one more added line only the new one.
         expectDifferent(
             seen, patch(header(), hunk(12, 12, productionLines + ["  deploy:"], heading: " on:")))

@@ -80,15 +80,3 @@ extension Chord.Key {
         }
     }
 }
-
-extension SlotGroup {
-    // The title of the group in the key editor.
-    package var title: String {
-        switch self {
-        case .always: "Shortcuts that work at all times"
-        case .single: "Single keys (not in a chat window or a text box)"
-        case .hold: "Hold a key and click a row"
-        case .dictation: "Hold to dictate in a chat window"
-        }
-    }
-}

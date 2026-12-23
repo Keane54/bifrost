@@ -27,6 +27,8 @@ package struct FreshPR: Sendable, Equatable {
     package var toCome: PendingChecks
     // The branch the PR is for. A value made without one matches no review.
     package var target: String
+    // The newest commit of that branch. Only an approval's read asks for it, and nil is not known.
+    package var tip: CommitID?
     // The pending review of the viewer, or nil.
     package var pending: PendingDraft?
     // The newest opinions of the viewer (approvals, change requests and dismissals).
@@ -36,7 +38,7 @@ package struct FreshPR: Sendable, Equatable {
 
     package init(
         account: String, id: NodeID, url: String, state: PRLifecycle = .open, author: String,
-        headSHA: CommitID, target: String = "",
+        headSHA: CommitID, target: String = "", tip: CommitID? = nil,
         checks: HeadChecks = HeadChecks(), toCome: PendingChecks = .unread,
         pending: PendingDraft? = nil, opinions: [ViewerOpinion] = [], ownReviews: [String] = []
     ) {
@@ -49,6 +51,7 @@ package struct FreshPR: Sendable, Equatable {
         self.checks = checks
         self.toCome = toCome
         self.target = target
+        self.tip = tip
         self.pending = pending
         self.opinions = opinions
         self.ownReviews = ownReviews
@@ -88,7 +91,10 @@ package struct FreshPR: Sendable, Equatable {
                     account: wire.data.viewer.login, id: id, url: node["url"]?.string ?? "",
                     state: state,
                     author: node["author"]?.object?["login"]?.string ?? "", headSHA: head,
-                    target: target, checks: checks,
+                    target: target,
+                    tip: node["baseRef"]?.object?["target"]?.object?["oid"]?.string
+                        .flatMap(CommitID.init),
+                    checks: checks,
                     toCome: PendingChecks(node, head: head, checks: checks),
                     pending: pending, opinions: opinions, ownReviews: own))
         }
@@ -145,6 +151,8 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     case noChecks
     // The newest result GitHub has is of another commit.
     case checksBehind
+    // CI passed on the head, and GitHub hasn't finished its test merge, which can have checks too.
+    case mergeUnsettled
     // Bifrost can't read the result, or GitHub gave a word it doesn't know.
     case checksUnread
     // CI passed so far, but nobody has reported these checks, and the base branch asks for them.
@@ -157,11 +165,16 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     // Approve on the row sends no text, and the user ticked a nit or typed something in the Review
     // panel, so the panel opens instead. Nothing was sent.
     case hasMoreToSend
+    // Your draft has something you haven't submitted, and a plain approval would leave it out.
+    case draftWaits
     // The guard refused the write: it didn't match Claude's review. Nothing was sent.
     case guardRefused
     // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
     // sent.
     case notSaved
+    // The review of the panel was changed since the click (FindingsRefusal.changed). Nothing was
+    // sent.
+    case changed
     // The fresh read failed. Nothing was sent.
     case readFailed(GitHubError)
     // An approval of the PR runs now, and an approval of the Review panel never waits for it.
@@ -197,8 +210,8 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     // True when GitHub shows more, or the next step is there: the error line then links to the PR.
     package var linksToGitHub: Bool {
         switch self {
-        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread, .checksMissing,
-            .pendingReview, .unclear, .shut, .resultUnread, .notWhole:
+        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .mergeUnsettled, .checksUnread,
+            .checksMissing, .pendingReview, .unclear, .shut, .resultUnread, .notWhole:
             true
         default: false
         }
@@ -214,38 +227,44 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         case .closed: "This pull request is closed or merged, so Bifrost didn't approve it."
         case .ownPR: "You can't approve your own pull request."
         case .notSuggested:
-            "Claude doesn't suggest Approve for this pull request any more, so Bifrost didn't "
+            "The agent doesn't suggest Approve for this pull request any more, so Bifrost didn't "
                 + "approve it."
         case .headMoved:
-            "This pull request changed after Claude's review, so Bifrost didn't approve it. It "
+            "This pull request changed after the agent's review, so Bifrost didn't approve it. It "
                 + "needs a new review."
         case .alreadyApproved: "You already approved this commit on GitHub."
-        case .ciFailing: "CI is failing on this pull request, so Bifrost didn't approve it."
-        case .ciRunning: "CI is still running. Approve when it has passed."
+        case .ciFailing: "Checks failed on this pull request, so Bifrost didn't approve it."
+        case .ciRunning: "The checks are still running. Approve when they've passed."
         case .noChecks:
-            "This commit has no CI results, and Bifrost only approves when CI has passed. If the "
-                + "repository has no CI, approve on GitHub."
+            "This commit has no check results, and Bifrost only approves when the checks have "
+                + "passed. If the repository has no checks, approve on GitHub."
         case .checksBehind:
-            "GitHub has no CI result for the latest commit yet. Approve when it has passed."
+            "The checks haven't reported on the latest commit yet. Approve when they've passed."
+        case .mergeUnsettled:
+            "GitHub is still working out whether this pull request can be merged, and there may be "
+                + "checks on the result. Try again in a moment."
         case .checksUnread:
-            "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, "
+            "Bifrost can't read the checks of this commit, so it can't approve it. Try again, "
                 + "or approve on GitHub."
         case .checksMissing(let names):
             names.count == 1
-                ? "CI has passed so far, but the required check \(names[0]) hasn't reported yet. "
-                    + "Approve when it has passed."
-                : "CI has passed so far, but \(names.count) required checks haven't reported yet. "
-                    + "Approve when they have passed."
+                ? "The checks have passed so far, but the required check \(names[0]) hasn't "
+                    + "reported yet. Approve when it has passed."
+                : "The checks have passed so far, but \(names.count) required checks haven't "
+                    + "reported yet. Approve when they have passed."
         case .pendingReview:
             "You have a pending review on GitHub. Submit or delete it before submitting this one."
         case .notSaved: FindingsRefusal.notSaved.message
+        case .changed: FindingsRefusal.changed.message
         case .notWhole:
             "This review may not cover every change for the pull request's current target branch, "
                 + "so Bifrost can't approve it. Start a new review, or approve on GitHub."
+        case .draftWaits:
+            "Your draft has something you haven't submitted yet, so approve from the review window."
         case .hasMoreToSend:
             "You've changed this review, so open it and approve it from there."
         case .guardRefused:
-            "Bifrost stopped this approval because it didn't match Claude's review. Nothing was "
+            "Bifrost stopped this approval because it didn't match the agent's review. Nothing was "
                 + "posted."
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub, so it didn't approve it. "
@@ -306,18 +325,32 @@ package enum ApproveGuard {
         return target == nil || base.branch == target
     }
 
-    // Why the checks don't let an approval go, or nil. Only an explicit pass of the head does (user
-    // decision, 2026-12-22), with nothing still to come: no checks, a result of another commit and
-    // one Bifrost can't read are never taken for one.
+    // Why the checks don't let an approval go, or nil: refusal(of:), then what's still to come,
+    // which only the read before an approval asks for.
     package static func checksRefusal(_ fresh: FreshPR) -> ApproveRefusal? {
-        let checks = fresh.checks
-        return switch checks.verdict {
+        if let refusal = refusal(of: fresh.checks) { return refusal }
+        return switch fresh.toCome {
+        case .none: nil
+        case .running: .ciRunning
+        case .notReported(let names): .checksMissing(names)
+        case .unread: .checksUnread
+        }
+    }
+
+    // Why these checks don't let an approval go, or nil. The row asks this too
+    // (ToReviewRules.approveOffer), so the two never disagree. Only an explicit pass of the head
+    // does (user decision, 2026-12-22): no checks, a result of another commit and one Bifrost can't
+    // read are never taken for one. After that pass, GitHub's test merge has to pass as well when
+    // it has a result of its own.
+    package static func refusal(of checks: HeadChecks) -> ApproveRefusal? {
+        switch checks.verdict {
         case .passed:
-            switch fresh.toCome {
-            case .none: nil
-            case .running: .ciRunning
-            case .notReported(let names): .checksMissing(names)
-            case .unread: .checksUnread
+            switch checks.testMerge {
+            case .none, .made(.passed), .made(.absent): nil
+            case .beingMade: .mergeUnsettled
+            case .made(.failing): .ciFailing
+            case .made(.running): .ciRunning
+            case .made(.unread), .unread: .checksUnread
             }
         case .failing: .ciFailing
         case .running: .ciRunning

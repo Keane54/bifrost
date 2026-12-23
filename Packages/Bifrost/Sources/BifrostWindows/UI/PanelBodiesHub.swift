@@ -1,6 +1,6 @@
 // The bodies and the titles of the panels of the canvas: the one PanelBodies of the canvas. It
-// joins the parts, for example the chat terminals, the Overview panels and the Settings panel
-// (SettingsPanels). The first part that gives a body for a panel makes the body of that panel.
+// joins the parts, for example the chat terminals, the Overview panels and the Event log.
+// The first part that gives a body for a panel makes the body of that panel.
 // Each other panel is a panel of a later phase, and it shows the text of LaterPanel. The first
 // part that gives a title for a panel gives its title, for example a module panel's title from
 // its manifest, and every other panel takes its title from PanelTitle with the rows of now. The

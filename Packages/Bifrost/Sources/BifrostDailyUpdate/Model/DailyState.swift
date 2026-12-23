@@ -102,8 +102,13 @@ package struct DailyAreaResult: Sendable, Equatable {
     package var moved: Bool
     package var items: [DailyItem]
     package var draft: String
+    // What's behind the draft, for a run from the picked repositories.
+    package var work: AreaWork?
 
-    package init(id: String, moved: Bool, items: [DailyItem], draft: String) {
+    package init(
+        id: String, moved: Bool, items: [DailyItem], draft: String, work: AreaWork? = nil
+    ) {
+        self.work = work
         self.id = id
         self.moved = moved
         self.items = items
@@ -120,6 +125,9 @@ package enum FailureCode: String, Sendable, Codable, CaseIterable {
     case timeout
     case claudeFailed = "claude-failed"
     case nothingToRead = "nothing-to-read"
+    case reposMissing = "repos-missing"
+    case agentTooOld = "agent-too-old"
+    case notSealed = "not-sealed"
 
     // The text for the panel and the Event log. server is the name of the ticket source. detail is
     // the status of the server, or the short reason of a failed claude.
@@ -129,6 +137,13 @@ package enum FailureCode: String, Sendable, Codable, CaseIterable {
         switch self {
         case .nothingToRead:
             return "Choose a ticket source or turn on merged PRs in \(place)."
+        case .reposMissing:
+            return "Bifrost couldn't read any of your repositories. Check them in \(place)."
+        case .agentTooOld:
+            return "Your daily update needs a newer Claude Code. Update it, then refresh."
+        case .notSealed:
+            return "Bifrost couldn't run the agent safely, so there's no draft. "
+                + "Update Claude Code, then refresh."
         case .sourceUnavailable:
             let name = server.flatMap { $0.isEmpty ? nil : $0 } ?? "the ticket source"
             let reason = detail.map { " (\($0))" } ?? ""
@@ -190,7 +205,29 @@ package struct DailyRun: Sendable, Equatable, Codable {
     }
 }
 
+// One send of an area. The next period starts where the sent draft stopped reading, not at the
+// send, or the work between the two would never be reported.
+package struct SendMark: Sendable, Equatable {
+    // The value of lastSent for this send. Another version of Bifrost only knows lastSent, so a
+    // mark counts only while the two are the same.
+    package var sent: Date
+    package var readTo: Date
+}
+
+// An update as it was sent.
+package struct SentUpdate: Sendable, Equatable {
+    package var area: String
+    package var at: Date
+    package var text: String
+}
+
 package struct DailyState: Sendable, Equatable, Codable {
+    // How many sent updates stay in the file.
+    package static let keptUpdates = 10
+    // After a failed run, a draft that's older than this is from another day, so a send isn't
+    // taken as a send of it.
+    static let staleDraft: TimeInterval = 12 * 3600
+
     package var marks: DayMarks
     // The area ID to the time of the last send, and of the send before it (for Undo).
     package var lastSent: [String: Date]
@@ -199,6 +236,29 @@ package struct DailyState: Sendable, Equatable, Codable {
     // The items that no area claimed.
     package var unplaced: [DailyItem]
     package var lastRun: DailyRun?
+    // When the draft that an area shows was read, and the draft that waits beside it.
+    package var readTo: [String: Date] = [:]
+    package var pendingReadTo: [String: Date] = [:]
+    // The last two sends of each area, so an Undo finds the one before.
+    package var sends: [String: [SendMark]] = [:]
+    // The last updates that were sent, oldest first.
+    package var updates: [SentUpdate] = []
+    // What the last run couldn't read.
+    package var notices: [DailyNotice] = []
+    // What the updates that were sent said about each piece of work, and the pieces that the user
+    // left out until there's something new about them.
+    package var covered: [Covered] = []
+    // What's behind the draft of each area, and what the last run found that's in none.
+    package var work: [String: AreaWork] = [:]
+    package var day: DayWork?
+    // What the user added themselves and hasn't sent yet.
+    package var notes: [Piece] = []
+    // The IDs of the pieces that the user left out today.
+    package var leftOut: [String] = []
+    // True after "Longer".
+    package var isLonger = false
+    // The version of the agent that didn't run sealed. Nothing is sent to it again.
+    package var refusedAgent: String?
     // The fields of the file that this app does not know. A save writes them again.
     package var unknown = UnknownFields()
 
@@ -216,6 +276,13 @@ package struct DailyState: Sendable, Equatable, Codable {
         self.lastRun = lastRun
     }
 
+    // Where the next draft of the area starts: where the sent draft stopped reading, else the last
+    // send, or nil with no send.
+    package func start(of id: String) -> Date? {
+        guard let last = lastSent[id] else { return nil }
+        return sends[id]?.last { $0.sent == last }?.readTo ?? last
+    }
+
     // MARK: The changes
 
     // A new day gives fresh marks. A draft that the user changed on an earlier day is not kept
@@ -226,24 +293,45 @@ package struct DailyState: Sendable, Equatable, Codable {
             areas[id]?.pending = nil
             areas[id]?.edited = false
         }
+        pendingReadTo = [:]
+        for id in work.keys { work[id]?.closedNotes = nil }
+        // A note that was left out stays out until the user puts it back.
+        leftOut.removeAll { id in !notes.contains { $0.id == id } }
         marks = .fresh(today)
     }
 
     // A run replaces the items of each area and its draft. A draft that the user changed stays,
-    // and a different new draft waits beside it as the pending draft. since gives the start of
-    // the run for an area.
+    // and a different new draft waits beside it as the pending draft. An area that was sent today
+    // stays as it was sent. since gives the start of the run for an area, and readTo the time up
+    // to which the run read. With the work behind a changed draft known, the new one goes into it
+    // sentence by sentence (DraftMerge).
     package mutating func apply(
         run results: [DailyAreaResult], unplaced: [DailyItem], at: Date,
-        since: [String: Date] = [:]
+        since: [String: Date] = [:], readTo time: Date? = nil,
+        template: DraftTemplate = DraftTemplate("")
     ) {
-        for result in results {
+        for result in results where marks.sent[result.id] == nil {
             var view = AreaView(
                 items: result.items, moved: result.moved, draft: result.draft,
                 since: since[result.id])
-            if let old = areas[result.id], old.edited {
+            let before = work[result.id]
+            setWork(result.work, of: result.id)
+            if let old = areas[result.id], old.edited, let before, let new = result.work {
+                let merged = DraftMerge.merge(new, into: before, draft: old.draft, template)
+                view.draft = merged.draft
+                view.edited = true
+                setWork(merged.work, of: result.id)
+            } else if let old = areas[result.id], old.edited {
                 view.draft = old.draft
                 view.edited = true
                 if result.draft != old.draft { view.pending = result.draft }
+            }
+            // The user's own text still only covers what they had read when they wrote it.
+            if view.pending == nil {
+                readTo[result.id] = time
+                pendingReadTo[result.id] = nil
+            } else {
+                pendingReadTo[result.id] = time
             }
             areas[result.id] = view
         }
@@ -252,7 +340,12 @@ package struct DailyState: Sendable, Equatable, Codable {
     }
 
     // Redo replaces the area of its own tab, also a draft that the user changed.
-    package mutating func redo(_ result: DailyAreaResult, since: Date? = nil) {
+    package mutating func redo(
+        _ result: DailyAreaResult, since: Date? = nil, readTo time: Date? = nil
+    ) {
+        readTo[result.id] = time
+        pendingReadTo[result.id] = nil
+        setWork(result.work, of: result.id)
         areas[result.id] = AreaView(
             items: result.items, moved: result.moved, draft: result.draft, since: since)
     }
@@ -268,20 +361,34 @@ package struct DailyState: Sendable, Equatable, Codable {
         areas[id]?.draft = pending
         areas[id]?.pending = nil
         areas[id]?.edited = false
+        readTo[id] = pendingReadTo.removeValue(forKey: id)
     }
 
     // Keep the draft of the user and drop the pending draft.
     package mutating func keepMine(_ id: String) {
         areas[id]?.pending = nil
+        pendingReadTo[id] = nil
     }
 
     package mutating func markSent(_ id: String, at: Date) {
         prevSent[id] = lastSent[id]
         lastSent[id] = at
         marks.sent[id] = at
+        cover(id, at: at)
+        let mark = SendMark(sent: at, readTo: readTo[id].map { min($0, at) } ?? at)
+        sends[id] = Array(((sends[id] ?? []) + [mark]).suffix(2))
+        if let text = areas[id]?.draft, !text.isEmpty {
+            updates = Array((updates + [SentUpdate(area: id, at: at, text: text)])
+                .suffix(Self.keptUpdates))
+        }
     }
 
     package mutating func undoSent(_ id: String) {
+        if let last = lastSent[id] {
+            sends[id]?.removeAll { $0.sent == last }
+            updates.removeAll { $0.area == id && $0.at == last }
+            uncover(id, sent: last)
+        }
         lastSent[id] = prevSent[id]
         prevSent[id] = nil
         marks.sent[id] = nil
@@ -296,12 +403,16 @@ package struct DailyState: Sendable, Equatable, Codable {
 
     package mutating func failRun(at: Date, _ failure: FailureCode, detail: String? = nil) {
         lastRun = DailyRun(at: at, ok: false, failure: failure, detail: detail)
+        // With no draft of today, what the user sends is their own, and it covers all of it.
+        readTo = readTo.filter { at.timeIntervalSince($0.value) < Self.staleDraft }
     }
 
     // MARK: Codable
 
     private enum Key: String, CodingKey {
         case version, marks, lastSent, prevSent, areas, unplaced, lastRun
+        case readTo, pendingReadTo, sends, updates, notices, covered
+        case work, day, notes, leftOut, isLonger, refusedAgent
     }
 
     // The decode never fails on a bad part: a bad part gives its empty value, and a bad item or a
@@ -318,6 +429,20 @@ package struct DailyState: Sendable, Equatable, Codable {
         areas = (views ?? [:]).compactMapValues(\.decoded)
         unplaced = Lists.items(container, forKey: .unplaced)
         lastRun = try? container.decode(DailyRun.self, forKey: .lastRun)
+        readTo = Stamps.decode(container, forKey: .readTo)
+        pendingReadTo = Stamps.decode(container, forKey: .pendingReadTo)
+        let sends = try? container.decode([String: Lenient<[SendMark]>].self, forKey: .sends)
+        self.sends = (sends ?? [:]).compactMapValues(\.decoded)
+        updates = Lists.values(container, forKey: .updates)
+        notices = Lists.values(container, forKey: .notices)
+        covered = Lists.values(container, forKey: .covered)
+        let work = try? container.decode([String: Lenient<AreaWork>].self, forKey: .work)
+        self.work = (work ?? [:]).compactMapValues(\.decoded)
+        day = try? container.decode(DayWork.self, forKey: .day)
+        notes = Lists.values(container, forKey: .notes)
+        leftOut = Lists.values(container, forKey: .leftOut)
+        isLonger = (try? container.decode(Bool.self, forKey: .isLonger)) ?? false
+        refusedAgent = try? container.decode(String.self, forKey: .refusedAgent)
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -330,8 +455,69 @@ package struct DailyState: Sendable, Equatable, Codable {
         try container.encode(unplaced, forKey: .unplaced)
         // The file has "lastRun": null for no run.
         try container.encode(lastRun, forKey: .lastRun)
+        // The rest came later, and a file with none of it keeps the form it had.
+        if !readTo.isEmpty { try container.encode(Stamps.milliseconds(readTo), forKey: .readTo) }
+        if !pendingReadTo.isEmpty {
+            try container.encode(Stamps.milliseconds(pendingReadTo), forKey: .pendingReadTo)
+        }
+        if !sends.isEmpty { try container.encode(sends, forKey: .sends) }
+        if !updates.isEmpty { try container.encode(updates, forKey: .updates) }
+        if !notices.isEmpty { try container.encode(notices, forKey: .notices) }
+        if !covered.isEmpty { try container.encode(covered, forKey: .covered) }
+        if !work.isEmpty { try container.encode(work, forKey: .work) }
+        try container.encodeIfPresent(day, forKey: .day)
+        if !notes.isEmpty { try container.encode(notes, forKey: .notes) }
+        if !leftOut.isEmpty { try container.encode(leftOut, forKey: .leftOut) }
+        if isLonger { try container.encode(isLonger, forKey: .isLonger) }
+        try container.encodeIfPresent(refusedAgent, forKey: .refusedAgent)
         try unknown.encode(to: encoder)
     }
+}
+
+extension SendMark: Codable {
+    private enum Key: String, CodingKey { case sent, readTo }
+
+    package init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        sent = try Stamps.required(container, forKey: .sent)
+        readTo = try Stamps.required(container, forKey: .readTo)
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Key.self)
+        try container.encode(Stamps.milliseconds(sent), forKey: .sent)
+        try container.encode(Stamps.milliseconds(readTo), forKey: .readTo)
+    }
+}
+
+extension SentUpdate: Codable {
+    private enum Key: String, CodingKey { case area, at, text }
+
+    package init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        area = try container.decode(String.self, forKey: .area)
+        at = try Stamps.required(container, forKey: .at)
+        text = try container.decode(String.self, forKey: .text)
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Key.self)
+        try container.encode(area, forKey: .area)
+        try container.encode(Stamps.milliseconds(at), forKey: .at)
+        try container.encode(text, forKey: .text)
+    }
+}
+
+// What a run found that's in no draft.
+package struct DayWork: Sendable, Equatable, Codable {
+    // Pieces that fit no area.
+    package var unplaced: [Piece] = []
+    // The tickets that the agent looked up on the board.
+    package var tickets: [String] = []
+    // Nothing had happened at all, so no agent was asked.
+    package var isEmpty = false
+
+    package init() {}
 }
 
 // MARK: - The edges of the file
@@ -375,6 +561,17 @@ enum Stamps {
         else { return nil }
         return date(number)
     }
+
+    // The time of the key. A value that's missing or bad throws, and the list drops its item.
+    static func required<Key: CodingKey>(
+        _ container: KeyedDecodingContainer<Key>, forKey key: Key
+    ) throws -> Date {
+        guard let date = decodeOne(container, forKey: key) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: key, in: container, debugDescription: "Not a time.")
+        }
+        return date
+    }
 }
 
 enum Lists {
@@ -382,7 +579,13 @@ enum Lists {
     static func items<Key: CodingKey>(
         _ container: KeyedDecodingContainer<Key>, forKey key: Key
     ) -> [DailyItem] {
-        let list = try? container.decode([Lenient<DailyItem>].self, forKey: key)
+        values(container, forKey: key)
+    }
+
+    static func values<Key: CodingKey, Value: Decodable>(
+        _ container: KeyedDecodingContainer<Key>, forKey key: Key
+    ) -> [Value] {
+        let list = try? container.decode([Lenient<Value>].self, forKey: key)
         return (list ?? []).compactMap(\.decoded)
     }
 }

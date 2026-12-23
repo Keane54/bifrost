@@ -121,7 +121,8 @@ package enum WorkRule {
         plain.handleCopilot = false
         let open = OpenItems(
             threads: pr.threads, reviews: pr.reviews, comments: pr.comments, viewer: viewer,
-            state: plain, baseline: baseline, since: fixFrom, posted: posted)
+            state: plain, baseline: baseline, since: fixFrom, posted: posted,
+            reviewsCut: pr.truncatedReviews)
         if !open.work.isEmpty { return true }
         return pr.truncatedThreads && pr.updatedAt > (state.checkedAt ?? .distantPast)
     }

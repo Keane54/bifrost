@@ -16,12 +16,22 @@ package struct FullThread: Sendable, Equatable {
     // The part of the diff of the first comment. Empty when GitHub gives none.
     package var diffHunk: String
     package var viewerCanReply: Bool
+    // The side its line is on, or nil when GitHub didn't say. Only the review window uses these.
+    package var side: DiffSide?
+    package var viewerCanResolve: Bool
+    package var viewerCanReopen: Bool
 
-    package init(thread: PRThread, isOutdated: Bool, diffHunk: String, viewerCanReply: Bool) {
+    package init(
+        thread: PRThread, isOutdated: Bool, diffHunk: String, viewerCanReply: Bool,
+        side: DiffSide? = nil, viewerCanResolve: Bool = false, viewerCanReopen: Bool = false
+    ) {
         self.thread = thread
         self.isOutdated = isOutdated
         self.diffHunk = diffHunk
         self.viewerCanReply = viewerCanReply
+        self.side = side
+        self.viewerCanResolve = viewerCanResolve
+        self.viewerCanReopen = viewerCanReopen
     }
 }
 
@@ -398,6 +408,9 @@ private struct FullThreadWire: Decodable {
     var path: String?
     var line: Int?
     var viewerCanReply: Bool?
+    var diffSide: String?
+    var viewerCanResolve: Bool?
+    var viewerCanUnresolve: Bool?
     var comments: CursorPage<ThreadCommentWire>?
 
     init(from decoder: any Decoder) throws {
@@ -408,6 +421,9 @@ private struct FullThreadWire: Decodable {
         path = fields.lenient("path")
         line = fields.lenient("line")
         viewerCanReply = fields.lenient("viewerCanReply")
+        diffSide = fields.lenient("diffSide")
+        viewerCanResolve = fields.lenient("viewerCanResolve")
+        viewerCanUnresolve = fields.lenient("viewerCanUnresolve")
         comments = fields.lenient("comments")
     }
 
@@ -421,7 +437,10 @@ private struct FullThreadWire: Decodable {
             comments: (comments?.nodes ?? []).compactMap(\.comment.comment))
         return FullThread(
             thread: thread, isOutdated: isOutdated ?? false, diffHunk: first?.diffHunk ?? "",
-            viewerCanReply: viewerCanReply ?? false)
+            viewerCanReply: viewerCanReply ?? false,
+            side: diffSide.flatMap(DiffSide.init(rawValue:)),
+            viewerCanResolve: viewerCanResolve ?? false,
+            viewerCanReopen: viewerCanUnresolve ?? false)
     }
 }
 

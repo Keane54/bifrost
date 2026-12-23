@@ -93,7 +93,8 @@ package final class FixedSessionsModel {
     }
 
     // The dot takes the colour of the state label, so it matches the Overview. A start shows the
-    // Overview's Starting text in the dim colour.
+    // Overview's Starting text in the dim colour, or its Trust needed text in the colour of a
+    // session that needs you.
     package func line(_ item: FixedItem) -> FixedSessionLine {
         switch item {
         case .row(let row):
@@ -105,7 +106,8 @@ package final class FixedSessionsModel {
         case .starting(let start):
             return FixedSessionLine(
                 id: "starting-\(start.id)", sessionId: nil, name: start.name,
-                subtitle: CellContent.startingText, dot: ThemeTokens.textDim, app: nil)
+                subtitle: start.refused == nil ? CellContent.startingText : CellContent.trustText,
+                dot: start.refused == nil ? ThemeTokens.textDim : ThemeTokens.boxRed, app: nil)
         }
     }
 

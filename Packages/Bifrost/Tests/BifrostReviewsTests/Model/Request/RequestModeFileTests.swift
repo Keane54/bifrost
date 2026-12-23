@@ -131,6 +131,31 @@ struct RequestModeFileTests {
         #expect(!mode.contains("`.github/workflows` or `.claude`"))
     }
 
+    // What a round can't finish is in the input, and the session leaves it to the user in a plain
+    // question while the other items go on: a file that Claude Code asks a person about, and any
+    // change where Bifrost can't commit.
+    @Test func theModeFileSaysWhichChangesARoundCantMake() throws {
+        let mode = try requestModeWords()
+        #expect(mode.contains("- `canCommit`: `false` when Bifrost cannot commit"))
+        #expect(mode.contains("- `protectedPaths`: the files and folders that you must not change"))
+        #expect(mode.contains("## Changes that you cannot make"))
+        #expect(mode.contains("With `canCommit: false`, change no file at all."))
+        #expect(
+            mode.contains(
+                "An item that needs one of these changes gets `needs-you` with a plain "
+                    + "`question`."))
+        #expect(mode.contains("Do the other items of the round as usual."))
+    }
+
+    // Bifrost keeps what the result doesn't list, and the next round then stops. So the agent
+    // undoes what it left itself, and never a file that somebody saved in the meantime.
+    @Test func theModeFileSaysToUndoOnlyItsOwnLeftovers() throws {
+        let mode = try requestModeWords()
+        #expect(mode.contains("undo each change that you or your commands made"))
+        #expect(mode.contains("Never undo or delete a change that you or your commands did not"))
+        #expect(!mode.contains("discards each"))
+    }
+
     // A proposal that a trusted author commented on after the round comes back with no answer, and
     // the session works it again like a question.
     @Test func theModeFileSaysHowToWorkAProposalAgain() throws {

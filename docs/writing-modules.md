@@ -17,6 +17,10 @@ pnpm install
 pnpm test
 ```
 
+The SDK is part of Bifrost, but its two packages go to npm on their own and not with every release
+of the app. So the version npm gives you can be older than your Bifrost, and what's new in the
+guides below may not be in it yet. A module's own guides always match the version it was made with.
+
 Modules run in the released Bifrost, which carries its own module host, and in Bifrost Dev once its
 host is built, as the [README](../README.md#running-the-app) explains.
 

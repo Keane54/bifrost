@@ -12,7 +12,8 @@ import OSLog
 //    run goes on with no PRs.
 // 4. The probe of the MCP servers (InventoryReader). It comes after gh, so its tool list is as
 //    new as it can be: the deny list of the run comes from it. A source that is not connected
-//    fails, before claude runs.
+//    is left out when there are merged PRs to write from, and the drafts say so. With none, the
+//    run fails before claude runs.
 // 5. input.json (mode 0600) in the folder, then claude -p in the folder with RunArgs.run and no
 //    stdin. The run has no tool that writes.
 // 6. The check of the output (RunResult).
@@ -22,6 +23,10 @@ import OSLog
 // caller stops the run in the same way, and the run fails with stopped. A stopped run is no
 // result: it writes no line. The run ends only after its programs ended, so a second run never
 // starts while claude of the first still runs.
+//
+// That's the run of somebody who hasn't picked a repository. With one picked, steps 3 to 6 are
+// WorkReader, which reads Git, GitHub and the board, and DraftWriter, which has the drafts written
+// from what it found.
 //
 // report gets the start, the end and each failure, and the two notices of a run (the tool calls
 // that the permissions refused, and the PRs that gh could not read). The app writes them to the
@@ -33,13 +38,15 @@ package final class DailyRunner {
     package static let keptRuns = 10
 
     // The short reasons of a claude failure that Bifrost found itself.
-    static let notPrepared = "Bifrost couldn't prepare the run."
+    nonisolated static let notPrepared = "Bifrost couldn't prepare the run."
     static let noServers = "Bifrost couldn't read your MCP servers."
     static let signalled = "Something stopped it before it finished."
 
     private let claude: ClaudeRunner
     private let gh: GHCommand
+    private let git: WorkGit
     private let layout: DailyLayout
+    private let writerFolder: URL
     private let skills: URL
     private let report: @MainActor (DailyRunEvent) -> Void
     private let clock: any Clock<Duration>
@@ -47,15 +54,19 @@ package final class DailyRunner {
     private static let logger = Logger(bifrost: "daily-update")
 
     // skills is the skills plugin folder of the app. calendar gives the days and the time zone
-    // of the periods of the areas; a test pins it.
+    // of the periods of the areas; a test pins it. writerFolder is the empty folder that the writer
+    // runs in. It isn't in the layout, as the agent can tell its model where it runs and the home
+    // folder has the name of the user's account in it.
     package init(
-        claude: ClaudeRunner, gh: GHCommand, layout: DailyLayout, skills: URL,
-        report: @escaping @MainActor (DailyRunEvent) -> Void, clock: any Clock<Duration>,
-        calendar: Calendar = .autoupdatingCurrent
+        claude: ClaudeRunner, gh: GHCommand, git: WorkGit, layout: DailyLayout, writerFolder: URL,
+        skills: URL, report: @escaping @MainActor (DailyRunEvent) -> Void,
+        clock: any Clock<Duration>, calendar: Calendar = .autoupdatingCurrent
     ) {
         self.claude = claude
         self.gh = gh
+        self.git = git
         self.layout = layout
+        self.writerFolder = writerFolder
         self.skills = skills
         self.report = report
         self.clock = clock
@@ -116,6 +127,11 @@ package final class DailyRunner {
     private func draft(_ settings: DailySettings, state: DailyState, now: Date) async
         throws(RunFailure) -> DailyResult
     {
+        // Somebody who picked repositories gets a draft of what they did in them. The rest of this
+        // is for everybody else.
+        if !settings.repos.isEmpty {
+            return try await fromWork(settings, state: state, now: now)
+        }
         let server = settings.source.server
         if server == nil && !settings.mergedPrs { throw .nothingToRead }
         let folder: URL
@@ -134,8 +150,17 @@ package final class DailyRunner {
         let inventory = await InventoryReader(claude: claude).read(in: folder)
         try stopIfCancelled()
         guard let inventory else { throw .claudeFailed(Self.noServers) }
+        var settings = settings
+        var notices: [DailyNotice] = []
         if let status = Inventory.problem(of: server, in: inventory) {
-            throw .sourceUnavailable(server: server, status: status)
+            guard !prs.isEmpty else {
+                throw .sourceUnavailable(server: server, status: status)
+            }
+            report(.boardMissing(.sourceUnavailable(server: server, status: status)))
+            notices.append(DailyNotice(.boardMissing))
+            settings.source = DailySource()
+        } else if server != nil {
+            report(.boardRead)
         }
         let input = RunInput(
             settings: settings, state: state, now: now, calendar: calendar, prs: prs,
@@ -154,8 +179,133 @@ package final class DailyRunner {
             args, directory: folder.path(percentEncoded: false), timeout: Self.limit,
             killSignal: .terminate, waitsForEnd: true)
         try stopIfCancelled()
-        return try read(result, input: input)
+        var drafts = try read(result, input: input)
+        drafts.notices = notices
+        return drafts
     }
+
+    // MARK: - From the picked repositories
+
+    // The drafts out of the pieces of work: Git, GitHub and the board are read, then the writer
+    // gets the pieces as text.
+    private func fromWork(_ settings: DailySettings, state: DailyState, now: Date) async
+        throws(RunFailure) -> DailyResult
+    {
+        let folder: URL
+        let skills: URL
+        do throws(FileError) {
+            folder = try await RunFolders.prepare(
+                in: layout.runsFolder, of: layout, at: now, keep: Self.keptRuns)
+            skills = try await RunFolders.real(self.skills)
+        } catch {
+            Self.logger.error(
+                "Bifrost can't prepare the Daily update run: \(error.message, privacy: .private)")
+            throw .claudeFailed(Self.notPrepared)
+        }
+        try stopIfCancelled()
+        let reader = WorkReader(
+            claude: claude, git: git, hub: WorkHub(gh: gh), layout: layout, skills: skills,
+            report: report, calendar: calendar)
+        let reading = try await reader.read(settings, state: state, now: now, folder: folder)
+        try stopIfCancelled()
+        let areas = settings.areas.filter(\.on)
+        let template = DraftTemplate(settings.format.template)
+        // What the user left out today isn't sent, and stays on the list beside the draft.
+        let out = Set(state.leftOut)
+        let pieces = reading.pieces.filter { !out.contains($0.id) }
+        let notes = state.notes.filter { note in areas.contains { $0.id == note.area } }
+        let input = WriterInput(
+            .draft, settings: settings, areas: areas,
+            pieces: pieces + notes.filter { !out.contains($0.id) },
+            isLonger: state.isLonger)
+        var work: [String: AreaWork] = [:]
+        var day = DayWork()
+        var sent: [String] = []
+        if input.pieces.isEmpty {
+            // Nothing happened, and asking an agent wouldn't change that.
+            day.isEmpty = reading.pieces.isEmpty
+            for area in areas {
+                work[area.id] = AreaWork(sentences: DraftBuilder.quiet(template.headings))
+            }
+        } else {
+            let written = try await writer(skills).write(
+                input, model: settings.model, refused: state.refusedAgent)
+            sent = written.sent
+            for area in areas { work[area.id] = written.builder.work(of: area.id) }
+            day.unplaced = written.builder.pieces.filter { $0.area == nil }
+        }
+        for piece in (reading.pieces + notes).filter({ out.contains($0.id) }) + reading.rest {
+            if let area = piece.area, work[area] != nil {
+                work[area]?.pieces.append(piece)
+            } else {
+                day.unplaced.append(piece)
+            }
+        }
+        day.tickets = reading.tickets
+        var result = DailyResult(
+            areas: areas.map { area in
+                let own = work[area.id] ?? AreaWork()
+                return DailyAreaResult(
+                    id: area.id, moved: !own.pieces.isEmpty, items: own.pieces.map(\.item),
+                    draft: template.draft(own.sentences), work: own)
+            }, unplaced: day.unplaced.map(\.item), since: reading.since, notices: reading.notices)
+        result.day = day
+        result.sent = sent
+        return result
+    }
+
+    private func writer(_ skills: URL) -> DraftWriter {
+        DraftWriter(
+            run: WriterRun(claude: claude, folder: writerFolder), skills: skills,
+            report: report)
+    }
+
+    // Write an area again from the work that's behind its draft, or only one heading of it. Nothing
+    // is read for it. leftOut has the IDs of the pieces that stay out.
+    package func rewrite(
+        _ settings: DailySettings, area: WorkArea, heading: Int?, work: AreaWork,
+        leftOut: [String], isLonger: Bool, refused: String?
+    ) async throws(RunFailure) -> (work: AreaWork, sent: [String]) {
+        var task = WriterInput.Task.draft
+        if let heading {
+            let before = work.sentences.filter { $0.heading == heading }.map(\.text)
+            task = .part(area: area.id, heading: heading, before: before)
+        }
+        let input = WriterInput(
+            task, settings: settings, areas: [area],
+            pieces: Array(
+                work.pieces.filter { !leftOut.contains($0.id) }.prefix(PieceBuilder.most)),
+            isLonger: isLonger)
+        do throws(RunFailure) {
+            let written = try await writer(skills).write(
+                input, model: settings.model, refused: refused)
+            var new = written.builder.work(of: area.id, only: heading)
+            // The list stays as long as it was.
+            new.pieces = work.pieces
+            report(.rewritten)
+            return (new, written.sent)
+        } catch {
+            report(.rewriteFailed(error))
+            throw error
+        }
+    }
+
+    // A suggestion for "How you write", from the user's examples.
+    package func suggestStyle(
+        _ settings: DailySettings, refused: String?
+    ) async throws(RunFailure) -> String {
+        do throws(RunFailure) {
+            let style = try await writer(skills).style(
+                from: settings.allExamples, model: settings.model, refused: refused)
+            report(.styleMade)
+            return style
+        } catch {
+            report(.styleFailed(error))
+            throw error
+        }
+    }
+
+    // MARK: - From the board and the merged PRs
 
     // The merged PRs since the earliest start of the areas, or none when the setting is off or
     // gh fails. A failure of gh goes to the Event log.
@@ -168,9 +318,10 @@ package final class DailyRunner {
         try stopIfCancelled()
         switch answer {
         case .success(let prs):
+            report(.pullRequestsRead)
             return prs
         case .failure(let error):
-            report(.mergedPRsMissing(error))
+            report(.pullRequestsMissing(error))
             return []
         }
     }
@@ -244,7 +395,9 @@ enum RunFolders {
     }
 
     // Write the input file with mode 0600.
-    @concurrent static func write(_ input: RunInput, to file: URL) async throws(FileError) {
+    @concurrent static func write(
+        _ input: some Encodable & Sendable, to file: URL
+    ) async throws(FileError) {
         try await BlockingExecutor.run { () throws(FileError) in
             do {
                 try JSONFile.write(JSONFile.encode(input), to: file)

@@ -50,11 +50,9 @@ struct TicketJobResultTests {
         #expect(prepared(texts("Same text", "Same text")) == .failure(.badResult))
         let bad = [
             texts("a", ""),
-            texts("a", String(repeating: "b", count: 10_001)),
-            texts(String(repeating: "a", count: 10_001), "b"),
-            // 5,001 emoji are 10,002 UTF-16 units.
-            texts("a", String(repeating: "😀", count: 5_001)),
-            texts("a", "b\r\nc"),
+            texts("a", "b\rc"),
+            // The same text with another kind of line break is no change.
+            texts("a\r\nb", "a\nb"),
             texts("a", "b\u{7}"),
             texts("a\u{1B}[31m", "b"),
             texts("a", "b\u{85}"),
@@ -72,6 +70,28 @@ struct TicketJobResultTests {
         for text in bad {
             #expect(prepared(text) == .failure(.badResult), "\(text.prefix(40))")
         }
+    }
+
+    // A good answer that's too long says so, as another read would only give the same.
+    @Test func aTextOverTheLimitIsTooLong() {
+        let long = [
+            texts("a", String(repeating: "b", count: 10_001)),
+            texts(String(repeating: "a", count: 10_001), "b"),
+            // 5,001 emoji are 10,002 UTF-16 units.
+            texts("a", String(repeating: "😀", count: 5_001)),
+        ]
+        for text in long { #expect(prepared(text) == .failure(.tooLong)) }
+        #expect(TicketJobResult.maxText == 10_000)
+        #expect(
+            TicketJobFailure.tooLong.message
+                == "The text is longer than the 10,000 characters Bifrost can edit.")
+    }
+
+    // A board with Windows line breaks gives texts with plain ones, so the ticket can be edited.
+    @Test func windowsLineBreaksBecomePlainOnes() {
+        #expect(
+            prepared(texts("a\r\nb", "a\r\nc"))
+                == .success(BoardTexts(current: "a\nb", new: "a\nc")))
     }
 
     @Test func missingMarkersAreBad() {
@@ -101,10 +121,10 @@ struct TicketJobResultTests {
         #expect(
             TicketJobFailure.noTool.message
                 == "The board has no tool to read or update that field, check its tools in "
-                + "Settings > Reviews > Ticket edits.")
+                + "Settings > Pull requests > Ticket edits.")
         #expect(TicketJobFailure.stopped.message == "Bifrost stopped the ticket job.")
         let all: [TicketJobFailure] = [
-            .noBoard, .sourceUnavailable("failed"), .noTool, .timeout, .badResult,
+            .noBoard, .sourceUnavailable("failed"), .noTool, .timeout, .badResult, .tooLong,
             .claudeFailed(nil), .stopped,
         ]
         #expect(!all.contains { $0.message.contains("Claude") })

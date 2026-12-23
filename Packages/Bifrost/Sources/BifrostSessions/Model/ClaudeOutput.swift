@@ -44,6 +44,13 @@ package enum ClaudeOutput {
         text.unicodeScalars.contains("Workspace not trusted".unicodeScalars)
     }
 
+    // True when the trust error is the one for the home folder. Claude Code trusts that folder for
+    // one session at a time and never saves it, so no trust prompt can help a start there.
+    package static func isHomeTrustError(_ text: String) -> Bool {
+        text.unicodeScalars.contains(
+            "The home directory is trusted one session at a time".unicodeScalars)
+    }
+
     // The instruction for the trust error.
     package static func trustMessage(_ dir: String) -> String {
         "Claude Code doesn't trust this folder yet. Run claude in \(dir) once, accept the trust "

@@ -110,6 +110,64 @@ struct ChatAttachTests {
         await chat.close()
     }
 
+    // The attach ends while the session runs on: the window offers Reconnect, and two presses give
+    // one new attach. The Event log gets one record, and hears that it works again.
+    @Test func reconnectGivesOneNewAttach() async throws {
+        let chat = try ChatFixture(fakePTY: true)
+        var records: [LogRecord] = []
+        var worked: [LogTask] = []
+        chat.chats.log = LogWriter(
+            record: { records.append($0) }, worked: { worked.append($0) })
+        let (terminal, child) = try await attached(chat)
+        let body = terminal.body
+        #expect(body.reconnect.isHidden)
+        worked = []
+        child.emitExit(1)
+        await waitUntil { terminal.state.ended }
+        #expect(!body.reconnect.isHidden)
+        #expect(records.isEmpty)
+        chat.sync()
+        chat.sync()
+        #expect(records.map(\.detail) == ["process ended: code 1"])
+        body.layoutSubtreeIfNeeded()
+        #expect(body.bounds.contains(body.reconnect.frame) && !body.reconnect.frame.isEmpty)
+        body.reconnectButton.performClick(nil)
+        body.reconnectButton.performClick(nil)
+        #expect(body.reconnect.isHidden)
+        await waitUntil { terminal.state.attached }
+        await chat.advance(by: .seconds(5))
+        #expect(chat.fakes.spawns.count == 2)
+        #expect(worked == records.map(\.task))
+        await chat.close()
+    }
+
+    // A session that was stopped has its reason in the note, with no button and no record. An
+    // attach that you left yourself (code 0) gives no record either.
+    @Test func anEndWithItsSessionOffersNoReconnect() async throws {
+        let chat = try ChatFixture(fakePTY: true)
+        var records: [LogRecord] = []
+        chat.chats.log = LogWriter(record: { records.append($0) }, worked: { _ in })
+        let (terminal, child) = try await attached(chat)
+        child.emitExit(0)
+        await waitUntil { terminal.state.ended }
+        chat.sync()
+        #expect(!terminal.body.reconnect.isHidden)
+        terminal.restart()
+        await waitUntil { terminal.state.attached }
+        try #require(chat.fakes.fakes.last).emitExit(1)
+        await waitUntil { terminal.state.ended }
+        // Bifrost stops the session, and another row changes before the list shows that.
+        chat.chats.isActing = { $0 == FakeSession.first }
+        chat.sync()
+        #expect(records.isEmpty)
+        chat.rows = [FakeSession.row(folder: chat.home, state: .parked)]
+        chat.sync()
+        #expect(terminal.body.reconnect.isHidden)
+        #expect(terminal.state.note == AttachRefusal.parked.message)
+        #expect(records.isEmpty)
+        await chat.close()
+    }
+
     // The attach closes with no exit code (a quit closes each attach). The window still counts as
     // attached, and its next write ends it.
     @Test func aWriteToAClosedAttachEndsTheWindow() async throws {

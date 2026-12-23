@@ -5,7 +5,8 @@
 // clock (a Duration since the start of its Timeline). The first rule that holds gives the result:
 // 1. A prompt box ends the round at once: a session of a round must never ask.
 // 2. Past the time limit: a ready result wins at an idle row, or once a missing row is gone for
-//    goneGrace, as after a quit of Bifrost during the turn; else a timeout.
+//    goneGrace, as after a quit of Bifrost during the turn. A missing row with no result went by
+//    itself, and that isn't a timeout, however long Bifrost was closed. Else a timeout.
 // 3. A missing row for goneGrace: the session went.
 // 4. A working row waits.
 // 5. An idle row with a ready result: the turn ended, at once.
@@ -91,12 +92,14 @@ package enum RoundEnd {
         return input.now >= end ? .ended : .wait(next: min(end, deadline))
     }
 
-    // Past the limit: a ready result wins at an idle row, or once a missing row is gone; else the
-    // round times out.
+    // Past the limit: a ready result wins at an idle row, or once a missing row is gone. A row
+    // that's there without one is a timeout, and a missing one went.
     private static func pastLimit(_ input: RoundEndInput) -> EndCheck {
-        guard input.resultReady, input.row != .working else { return .timeout }
-        guard input.row == nil else { return .ended }
+        guard input.row == nil else {
+            return input.resultReady && input.row != .working ? .ended : .timeout
+        }
         let gone = input.rowsSince + goneGrace
-        return input.now >= gone ? .ended : .wait(next: gone)
+        guard input.now >= gone else { return .wait(next: gone) }
+        return input.resultReady ? .ended : .gone
     }
 }

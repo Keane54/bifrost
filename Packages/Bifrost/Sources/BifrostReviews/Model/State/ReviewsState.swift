@@ -14,10 +14,10 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     package static let maxPosted = 2_000
     package static let maxDrafts = 2_000
     package static let maxVoicePairs = 1_000
-    package static let maxReviewed = 1_000, maxCleared = 1_000
+    package static let maxReviewed = 1_000, maxCleared = 1_000, maxOpened = 1_000
     // The reason of each request round that the take-over stopped.
     package static let takeOverReason =
-        "Bifrost stopped this round before it finished. Choose Try again."
+        "Bifrost stopped this before it finished. Choose Try again."
 
     // The time of the first turn-on.
     package var turnedOnAt: Date?
@@ -51,11 +51,15 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     // it. nil: nothing asked for it. Only true lets an automatic conflict round start
     // (allowsConflictFix). The file of the Electron app does not have this field.
     package var conflictConsent: Bool?
+    // true: you turned on "Push resolved merges automatically" or said yes to the question about
+    // it. false: you said no, or were told that merges wait. nil: nobody asked yet, and with the
+    // conflict rounds on, the first merge that waits does (asksAboutPushes). 1.7.0 keeps the field.
+    package var mergePushConsent: Bool?
     // true: the user turned on "Fix failing CI automatically" in this app and confirmed it. nil:
     // nothing asked for it. Only true lets a CI round start, and only true gives the CIConsent of
     // a re-run (ciConsent(_:)). The file of the Electron app does not have this field.
     package var ciConsent: Bool?
-    // The To review PRs that the user removed in Bifrost, with the time of the remove. A new
+    // The For review PRs that the user removed in Bifrost, with the time of the remove. A new
     // review request after that time shows the PR again.
     package var hidden: [PRKey: Date] = [:]
     // The top-level fields that the state does not know. A save writes them back.
@@ -74,6 +78,9 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     // The PRs you cleared, with the time of the clear. Only a review after that time brings one
     // back. The newest maxCleared stay.
     package var cleared: [PRKey: Date] = [:]
+    // When you last had a PR open in the review window, so its row can tell what's new since. The
+    // newest maxOpened stay.
+    package var opened: [PRKey: Date] = [:]
 
     package init() {}
 
@@ -81,8 +88,8 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     private static let known: Set<String> = [
         "version", "turnedOnAt", "baseline", "requests", "pauses", "prs", "posted", "drafts",
         "voicePairs", "queue", "repos", "setUpAt", "fixFrom", "autoFixConsent",
-        "conflictConsent", "ciConsent", "hidden", "marksInDoubt", "reviewedFrom", "reviewed",
-        "cleared",
+        "conflictConsent", "mergePushConsent", "ciConsent", "hidden", "marksInDoubt",
+        "reviewedFrom", "reviewed", "cleared", "opened",
     ]
 
     // A value that is not an object gives the empty state. A version other than 1 gives the
@@ -116,6 +123,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         fixFrom = object.read("fixFrom", &dropped, \.time)
         autoFixConsent = object.read("autoFixConsent", &dropped, \.flag)
         conflictConsent = object.read("conflictConsent", &dropped, \.flag)
+        mergePushConsent = object.read("mergePushConsent", &dropped, \.flag)
         ciConsent = object.read("ciConsent", &dropped, \.flag)
         hidden = object.map("hidden", &dropped, key: { PRKey(text: $0) }, \.time)
         reviewedFrom = object.read("reviewedFrom", &dropped, \.time)
@@ -127,10 +135,19 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         cleared = Self.keepNewest(
             object.map("cleared", &dropped, key: { PRKey(text: $0) }, \.time), Self.maxCleared
         ) { $0 }
+        opened = Self.keepNewest(
+            object.map("opened", &dropped, key: { PRKey(text: $0) }, \.time), Self.maxOpened
+        ) { $0 }
     }
 
-    // The fields of the Reviewed tab and the doubt flag are written only when they have a value,
-    // so the file of an older app gains no key.
+    // You have the PR open now, or just left it.
+    package mutating func noteOpened(_ pr: PRKey, now: Date) {
+        opened[pr] = now
+        opened = Self.keepNewest(opened, Self.maxOpened) { $0 }
+    }
+
+    // The fields of the Reviewed tab, the opened PRs and the doubt flag are written only when they
+    // have a value, so the file of an older app gains no key.
     package var stored: JSONValue {
         var fields: [String: JSONValue] = [
             "version": .int(Self.version),
@@ -151,10 +168,12 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
             "ciConsent": ciConsent.map(JSONValue.bool) ?? .null,
             "hidden": .times(hidden),
         ]
+        if let mergePushConsent { fields["mergePushConsent"] = .bool(mergePushConsent) }
         if marksInDoubt { fields["marksInDoubt"] = .bool(true) }
         if let reviewedFrom { fields["reviewedFrom"] = .time(reviewedFrom) }
         if !reviewed.isEmpty { fields["reviewed"] = .stored(reviewed) }
         if !cleared.isEmpty { fields["cleared"] = .times(cleared) }
+        if !opened.isEmpty { fields["opened"] = .times(opened) }
         return .object(unknown.merged(with: fields))
     }
 
@@ -180,6 +199,18 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         setting && conflictConsent == true
     }
 
+    // True when Bifrost may push a resolved merge by itself: "Push resolved merges automatically"
+    // is on, and you said yes to it in this app.
+    package func allowsMergePush(_ setting: Bool) -> Bool {
+        setting && mergePushConsent == true
+    }
+
+    // True while you have to say whether Bifrost goes on pushing merges. Until 2.0 "Resolve merge
+    // conflicts automatically" did that as well. resolves: that setting is on.
+    package func asksAboutPushes(resolves: Bool) -> Bool {
+        allowsConflictFix(resolves) && mergePushConsent == nil
+    }
+
     // True when a failed CI on a PR of the user can start a CI round by itself: the setting "Fix
     // failing CI automatically" is on, and the user confirmed it in this app (ciConsent is true).
     package func allowsCIFix(_ setting: Bool) -> Bool {
@@ -195,8 +226,14 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     // The user turned on "Resolve merge conflicts automatically" in this app and confirmed it.
     // The start of new work (fixFrom) does not change: the confirm text tells the user that a PR
     // that has conflicts now is in the work too.
+    // The text says that a merge waits, too, so there's no question about that later.
     package mutating func consentToConflictFix() {
         conflictConsent = true
+        if mergePushConsent == nil { mergePushConsent = false }
+    }
+
+    package mutating func consentToMergePush() {
+        mergePushConsent = true
     }
 
     // The user turned on "Fix failing CI automatically" in this app and confirmed it. The start of

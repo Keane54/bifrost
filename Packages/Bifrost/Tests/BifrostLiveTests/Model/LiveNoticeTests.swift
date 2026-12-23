@@ -3,8 +3,8 @@ import Testing
 
 @testable import BifrostLive
 
-// The texts and the rules of Settings > Live details and of the Setup dialog
-// (docs/behaviour/live.md, "Settings > Live details"): the notice, the state line, the buttons,
+// The texts and the rules of Live details in Settings and of the Setup dialog
+// (docs/behaviour/live.md, "Live details in Settings"): the notice, the state line, the buttons,
 // the notes, the version lines, the warning and the open of the Setup dialog.
 
 // A status of a plugin that is on, listens and has the files of the app. Each test changes the
@@ -44,7 +44,7 @@ struct LiveNoticeTests {
             LiveTexts.withoutLive
                 == "Without Live details, Bifrost still lists your sessions and shows their boxes "
                 + "from the session list, a little later, but with no model, context % or cost. "
-                + "You can turn it on later in Settings > Live details.")
+                + "You can turn it on later in Settings > Sessions.")
         #expect(
             LiveTexts.removeConfirm
                 == ConfirmText(
@@ -134,8 +134,8 @@ struct LiveNoticeTests {
         #expect(ClaudeVersionCheck.appMinimum >= ClaudeVersionCheck.mentionsMinimum)
         #expect(
             LiveRules.versionNotice(tooOld)
-                == "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. Please "
-                + "update Claude Code.")
+                == "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. "
+                + "Update Claude Code.")
         #expect(
             LiveRules.versionNotice(missing)
                 == "Bifrost can't find Claude Code. Check that the claude command works in a "

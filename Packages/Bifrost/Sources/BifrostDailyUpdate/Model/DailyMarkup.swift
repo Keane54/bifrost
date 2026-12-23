@@ -45,6 +45,69 @@ package enum DailyMarkup {
         return output
     }
 
+    // The same words as simple HTML: bold, paragraphs, line breaks, lists and web addresses. It has
+    // no fonts or colours, so it takes the look of where it's pasted.
+    package static func html(_ markdown: String) -> String {
+        var blocks: [String] = []
+        var lines: [String] = []
+        var items: [String] = []
+        func endBlock() {
+            if !lines.isEmpty { blocks.append("<p>\(lines.joined(separator: "<br>"))</p>") }
+            if !items.isEmpty {
+                blocks.append("<ul>\(items.map { "<li>\($0)</li>" }.joined())</ul>")
+            }
+            (lines, items) = ([], [])
+        }
+        for line in markdown.replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n").map({ $0.trimmed() })
+        {
+            let isItem = line.hasPrefix("- ") || line.hasPrefix("\u{2022} ")
+            if line.isEmpty || (isItem ? !lines.isEmpty : !items.isEmpty) { endBlock() }
+            if isItem {
+                items.append(inline(String(line.dropFirst(2))))
+            } else if !line.isEmpty {
+                lines.append(inline(line))
+            }
+        }
+        endBlock()
+        return "<meta charset=\"utf-8\">" + blocks.joined()
+    }
+
+    private static func inline(_ line: String) -> String {
+        parts(of: line).map { part in
+            var html = ""
+            var rest = Substring(part.text)
+            while let link = rest.firstMatch(of: /https?:\/\/\w[^\s<>"]*/) {
+                let address = address(link.output)
+                html += escaped(rest[..<link.range.lowerBound])
+                html += "<a href=\"\(escaped(address))\">\(escaped(address))</a>"
+                rest = rest[address.endIndex...]
+            }
+            html += escaped(rest)
+            return part.bold ? "<b>\(html)</b>" : html
+        }.joined()
+    }
+
+    // The full stop after an address isn't part of it, and neither is a bracket that was opened
+    // before it. The one in "/a_(b)" is.
+    private static func address(_ text: Substring) -> Substring {
+        var text = text
+        while let last = text.last {
+            let opening: Character? = last == ")" ? "(" : last == "]" ? "[" : nil
+            let isLoose = opening.map { opening in
+                text.count(where: { $0 == last }) > text.count(where: { $0 == opening })
+            }
+            guard isLoose ?? ".,;:!?'*\u{2019}\u{201D}".contains(last) else { break }
+            text.removeLast()
+        }
+        return text
+    }
+
+    private static func escaped(_ text: Substring) -> String {
+        String(text).replacing("&", with: "&amp;").replacing("<", with: "&lt;")
+            .replacing(">", with: "&gt;").replacing("\"", with: "&quot;")
+    }
+
     private struct Part {
         var text: String
         var bold: Bool

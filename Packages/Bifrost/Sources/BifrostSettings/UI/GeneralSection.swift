@@ -1,7 +1,7 @@
-// Settings > General (docs/behaviour/settings.md, "The sections"): one row for each row of
-// GeneralRow, in that order, each with its label, its control and its hint. A check box, a
-// choice and a menu save at once. A text field saves when its edit ends (DraftField). Each save
-// goes through the model (SettingsModel.save), so a refusal shows on its row.
+// The rows of Bifrost itself (docs/behaviour/settings.md, "Where each row lives"): one for each row
+// of GeneralRow, with its label, its control and its hint. A switch, a choice and a menu save at
+// once, and a text field saves when its edit ends (DraftField). Each save goes through the model
+// (SettingsModel.save), so a refusal shows on its row.
 //
 // Three rows show values that the settings file does not keep. Display mode asks the window for its
 // mode, and Layout asks the shell to switch between the panels and the Fixed layout. Start at login
@@ -9,12 +9,8 @@
 // Settings when macOS waits for the approval of the user. Account usage says why it gets
 // no updates, after a refused Keychain read or with no Claude Code login.
 //
-// The section finds the installed apps of its two app selects when it shows, and again after each
-// change of the Terminal app (SettingsModel.findApps()).
-//
-// With no search, the notice about the version of Claude Code shows above the rows when the model
-// has one (SettingsModel.versionNotice, from the live model), and the last line is the version of
-// the app, "Bifrost 0.0.1" (SettingsLinks.appVersion).
+// The General page finds the installed apps of the two app menus when it shows, and again after
+// each change of the Terminal app (SettingsModel.findApps()).
 import BifrostFoundation
 import BifrostLayout
 import BifrostLook
@@ -54,15 +50,13 @@ package struct LoginItemNote: Equatable {
     package var opensSettings: Bool
 }
 
-package struct GeneralSection: View {
+@MainActor
+package struct GeneralSection {
     let model: SettingsModel
 
     package init(model: SettingsModel) {
         self.model = model
     }
-
-    // The rows, in their order. The last row, Introduction, opens the Setup dialog again.
-    package static let rows = GeneralRow.allCases
 
     // MARK: - The texts
 
@@ -80,7 +74,7 @@ package struct GeneralSection: View {
     ]
 
     // The hint under a row, or nil.
-    package static func hint(_ row: GeneralRow) -> String? {
+    nonisolated package static func hint(_ row: GeneralRow) -> String? {
         switch row {
         case .accountUsage:
             "Shows usage from all your devices. Bifrost reads your Claude Code login from the "
@@ -164,18 +158,6 @@ package struct GeneralSection: View {
         return installed ? app.name : Self.notInstalled(app)
     }
 
-    // The last line of the section: the version of the app, or "Bifrost" with no version. nil
-    // during a search.
-    package var versionLine: String? {
-        guard model.hits == nil else { return nil }
-        return model.links.appVersion.map { "Bifrost \($0)" } ?? "Bifrost"
-    }
-
-    // The notice about the version of Claude Code above the rows, or nil. nil during a search.
-    package var notice: String? {
-        model.hits == nil ? model.versionNotice : nil
-    }
-
     // The text under the Start at login row, or nil.
     package var loginItemNote: LoginItemNote? {
         model.links.loginItemProblem().map {
@@ -257,36 +239,9 @@ package struct GeneralSection: View {
 
     // MARK: - The view
 
-    package var body: some View {
-        let style = PanelStyle(model)
-        VStack(alignment: .leading, spacing: 0) {
-            if let notice {
-                Text(notice)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, style.points(12))
-                    .padding(.vertical, style.points(8))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(style.edge).frame(height: style.points(1))
-                    }
-            }
-            ForEach(Self.rows, id: \.self) { row in
-                rowView(row)
-            }
-            if let versionLine {
-                Text(versionLine)
-                    .foregroundStyle(style.dim)
-                    .padding(.horizontal, style.points(12))
-                    .padding(.vertical, style.points(8))
-            }
-        }
-        .task(id: settings.terminalApp) { await model.findApps() }
-    }
-
     // The view of a row. Each row has the raw value of its GeneralRow as its label.
     @ViewBuilder
-    private func rowView(_ row: GeneralRow) -> some View {
+    func rowView(_ row: GeneralRow) -> some View {
         let id = SettingsRowID.general(row)
         let label = row.rawValue
         switch row {
@@ -308,7 +263,7 @@ package struct GeneralSection: View {
                 RowNoteView(model: model, text: loginItemNote?.text) {
                     if loginItemNote?.opensSettings == true {
                         Button(Self.openLoginItemsText, action: openLoginItems)
-                            .buttonStyle(DialogButtonStyle(style: PanelStyle(model)))
+                            .buttonStyle(SettingsLook.button(PanelStyle(model)))
                     }
                 }
             }
@@ -374,21 +329,21 @@ package struct GeneralSection: View {
                 Button(family) { choose(fontFamily: family) }
             }
         } label: {
-            Image(systemName: "chevron.down")
-                .font(.system(size: style.points(9), weight: .semibold))
+            MenuFace(style: style)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        // The menu is a part of the family field, so it is off while Save runs, as the text
+        // The menu is a part of the family field, so it is off while the close waits, as the text
         // fields are. The check boxes and the menus of the other rows stay on: the tracker counts
-        // each of their saves, and Save waits for it.
+        // each of their saves, and the close waits for it.
         .disabled(model.isSaving)
         .accessibilityLabel("Font families")
         DraftField(
             model: model, row: id, label: "Terminal font size", saved: String(font.size),
             width: 56, save: Self.saveSize)
-        Text("pt").foregroundStyle(style.dim)
+        Text("pt").foregroundStyle(SettingsLook.second)
     }
 }
 
@@ -402,14 +357,9 @@ private struct RowNoteView<Action: View>: View {
     var body: some View {
         if let text {
             let style = PanelStyle(model)
-            HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
-                Text(text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                action
-            }
-            .padding(.horizontal, style.points(12))
-            .padding(.bottom, style.points(4))
+            SignedNote(style: style, text: text) { action.fixedSize() }
+                .pageSides(style)
+                .padding(.bottom, style.points(10))
         }
     }
 }

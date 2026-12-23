@@ -284,8 +284,7 @@ struct SetupDialogTests {
         await s.live.attach()
         await waitUntil { s.settings.store.settings.setupDone && s.setup.startHandled }
         #expect(!s.host.isOpen)
-        // The Introduction row of General asks for the introduction.
-        #expect(GeneralSection.rows.last == .introduction)
+        // The Introduction row asks for the introduction.
         s.settings.model.showIntroduction()
         let model = try await s.shown()
         #expect(model.mode == .again)

@@ -39,6 +39,26 @@ package enum TrustCheck {
         }
     }
 
+    // The entries that trust the folder: its own and those of the folders above it. nil when the
+    // file is there but can't be read, so a caller never takes an unread file for no trust. A
+    // New session compares the entries of before and after, because claude can refuse a folder
+    // under a trusted one (a repository of its own, for example), where isTrusted says true.
+    @concurrent package static func entries(for folder: URL, home: URL) async -> Set<String>? {
+        await BlockingExecutor.run { () -> Set<String>? in
+            let file = ClaudeJSON.file(home: home)
+            guard let data = ClaudeJSON.cappedRead(file) else {
+                let missing = access(file.path(percentEncoded: false), F_OK) != 0
+                return missing && errno == ENOENT ? [] : nil
+            }
+            guard let trust = try? JSONDecoder().decode(TrustFile.self, from: data) else {
+                return nil
+            }
+            let given = folder.path(percentEncoded: false)
+            return [given, RealPath.of(given)].compactMap { $0 }
+                .reduce(into: []) { $0.formUnion(trust.entries($1)) }
+        }
+    }
+
     // The change events of ~/.claude.json: one element for each batch of changes of the file
     // (a write, a rename over it, a delete). A file system object source watches the open file.
     // Claude Code writes the file with a rename of a new file over it, so after a rename or a
@@ -90,13 +110,17 @@ private struct TrustFile: Decodable {
     let projects: [String: Entry]?
 
     // True when the path or a folder above it is trusted.
-    func trusts(_ path: String) -> Bool {
-        guard let projects else { return false }
+    func trusts(_ path: String) -> Bool { !entries(path).isEmpty }
+
+    // The trusted entries of the path and of the folders above it.
+    func entries(_ path: String) -> Set<String> {
+        guard let projects else { return [] }
+        var found: Set<String> = []
         var at = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
         while true {
-            if projects[at]?.trusted == true { return true }
+            if projects[at]?.trusted == true { found.insert(at) }
             let up = (at as NSString).deletingLastPathComponent
-            if up == at || up.isEmpty { return false }
+            if up == at || up.isEmpty { return found }
             at = up
         }
     }

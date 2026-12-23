@@ -76,8 +76,15 @@ The rules of an attach:
   new child gets SIGHUP straight away. A window that closes before its open starts opens nothing.
 - Every way a window can end writes one line and closes the attach: `[process ended: code N]`
   after the child exits, `[input failed: the attach ended]` after a write fails, and
-  `[open failed: <reason>]` after an open fails. A window that has ended only attaches again
-  after a Resume.
+  `[open failed: <reason>]` after an open fails. A window that has ended never attaches again by
+  itself, which keeps a failing open from going round in a loop.
+- While the session of an ended window can still be attached to, the window has a **Reconnect**
+  button at its bottom right. One press gives one new attach, and the button goes at that moment.
+  A session that's parked or gone has its reason in the note instead. A Resume and a Resume all
+  attach an ended window again too.
+- When the attach ended by itself and the next session list shows that the session still runs, the
+  Event log says `A chat lost the connection to its session.`, with the closing line as the detail.
+  An exit with code 0, or the end that comes with a Stop, isn't written down.
 - When the app quits, it closes every attach without an exit code, and each window then ends at
   its next write.
 - Each chunk of output goes to the session input and the size watcher first, then to the

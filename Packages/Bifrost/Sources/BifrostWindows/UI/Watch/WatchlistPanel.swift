@@ -655,8 +655,10 @@ package final class WatchRowCell: NSTableCellView {
         let side = metrics.points(16)
         icon.frame = NSRect(
             x: padding, y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
-        let stateWidth = min(
-            state.intrinsicContentSize.width, max(0, bounds.width - 2 * padding - side - gap))
+        // The width of the cell, as the intrinsic width leaves out the space the cell keeps at each
+        // side of its text, and the state would end in an ellipsis in a panel of any width.
+        let whole = (state.cell?.cellSize.width ?? state.intrinsicContentSize.width).rounded(.up)
+        let stateWidth = min(whole, max(0, bounds.width - 2 * padding - side - gap))
         let height = name.intrinsicContentSize.height
         let y = ((bounds.height - height) / 2).rounded()
         state.frame = NSRect(

@@ -50,9 +50,10 @@ where they deliberately differ from the Electron app.
 
 - Project shows the last two parts of the folder, or of the repository for a folder in a Claude
   worktree (`<repo>/.claude/worktrees/<name>`).
-- Cost shows `≈$` and two decimals, because Claude Code's cost is an estimate from token counts
-  and public API prices. Above zero and below one cent it shows `<$0.01`, and a cost exactly
-  halfway between two cents rounds up.
+- Cost shows `≈` and US dollars the way your region writes them, such as `≈$1.23` or `≈US$1.23`.
+  The mark is there because Claude Code's cost is an estimate from token counts and public API
+  prices, always in US dollars. Above zero and below one cent it shows `<$0.01`, and a cost halfway
+  between two cents rounds up.
 - Context % is a whole percent, with a half rounding up. Its bar is low below 40, mid from 40 and
   high from 70, judged on the rounded number, so 39.6 shows 40% in the mid colour.
 - Activity shows the age in whole units (`59 s`, `1 min`, `1 h`, `1 d`), and the table gets the
@@ -101,14 +102,17 @@ while each keeps its own config.
 - The header keeps the panel colour, so rows that scroll under it don't show through.
 - While a New session is starting, every tab shows it after its own rows as a Starting… row with
   the name, "Starting…" in the dim colour and the project, until the session list has the real
-  row. A Starting… row has no icon, takes no click or menu, and scrolls into view when it appears
+  row. While it waits for you to trust its folder, it says "Trust needed" in red. A Starting… row
+  has no icon, takes no click or menu, and scrolls into view when it appears
   ("New session" in [actions](actions.md)).
+- Until the session list has loaded, the table says "Looking for your sessions…". With a slow login
+  shell that can take 20 s ("Finding claude when the app starts" in [process](process.md)).
 - With no sessions at all the table says "No sessions.", and when the tab's filters hide every
-  session it says "No sessions match the filters of this tab.". Neither shows while a Starting…
-  row is in the table. While the session list fails to
-  load, or when Claude Code can't be found, the error line at the bottom gives the friendly reason.
-  A failed action or message shows there too, with a close button, while no frame shows the Selected
-  Item panel ("Notices and errors" in [actions](actions.md)).
+  session it says "No sessions match the filters of this tab.". None of these shows while a
+  Starting… row is in the table. While the session list fails to load, or when Claude Code can't be
+  found, the error line at the bottom gives the friendly reason. A failed action or message shows
+  there too, with a close button, while no frame shows the Selected Item panel ("Notices and errors"
+  in [actions](actions.md)).
 - One timer for each table updates the Activity texts when the next Activity text is due to
   change. No timer runs while the Activity column is hidden or the table isn't in a window, and
   when a hidden Overview comes back, for example after a switch of stack tabs, its texts show the

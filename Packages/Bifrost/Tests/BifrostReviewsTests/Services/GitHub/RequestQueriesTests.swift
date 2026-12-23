@@ -129,6 +129,9 @@ struct RequestQueriesTests {
                 "PRRT_user-a1", "PRRT_copilot1", "PRRT_old1", "PRRT_long1",
             ])
         #expect(full.threads[0].diffHunk.hasPrefix("@@ -10,3 +10,4 @@"))
+        #expect(full.threads[0].side == .right && full.threads[0].viewerCanResolve)
+        // GitHub left it out here, so nobody guesses.
+        #expect(full.threads[1].side == nil && !full.threads[1].viewerCanResolve)
         #expect(full.threads[0].thread.reviewID?.text == "PRR_user-a1")
         #expect(full.threads[2].isOutdated && full.threads[2].thread.line == nil)
         let longComments = full.threads[3].thread.comments

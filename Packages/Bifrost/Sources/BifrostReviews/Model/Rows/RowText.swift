@@ -1,5 +1,6 @@
 // The texts, the tips and the colours of the rows (docs/behaviour/reviews.md, "The rows"). The
 // texts are in-app texts: friendly, plain English.
+import BifrostSessions
 import Foundation
 
 package enum RowText {
@@ -14,15 +15,31 @@ package enum RowText {
         return "\(seconds / 86_400)d ago"
     }
 
-    // The size of a PR: "+12 −3", with the minus sign U+2212.
+    // A note that ends with an age, with the longest one, "just now", in its place, so a row can
+    // keep room for it. Any other note stays as it is.
+    package static func longestAge(in note: String) -> String {
+        guard note.hasSuffix(" ago") else { return note }
+        return (note.split(separator: " ").dropLast(2) + ["just now"]).joined(separator: " ")
+    }
+
     // The PR number as "#2027". Plain string interpolation, so it never picks up the thousands
     // separator that a localized SwiftUI Text would add ("#2,027").
     package static func number(_ number: Int) -> String {
         "#\(number)"
     }
 
+    // The size of a PR: "+12 −3", with the minus sign U+2212 and without the one that's nothing.
     package static func size(additions: Int, deletions: Int) -> String {
-        "+\(additions) \u{2212}\(deletions)"
+        [additions > 0 ? "+\(additions)" : nil, deletions > 0 ? "\u{2212}\(deletions)" : nil]
+            .compactMap(\.self).joined(separator: " ")
+    }
+
+    // The two parts of a note that is a size, or nil for any other note.
+    package static func sizeParts(_ note: String) -> (added: Substring?, removed: Substring?)? {
+        guard !note.isEmpty,
+            let match = note.wholeMatch(of: /(\+[0-9]+)? ?(\x{2212}[0-9]+)?/)
+        else { return nil }
+        return (match.output.1, match.output.2)
     }
 
     // The span from the time to now.
@@ -30,11 +47,11 @@ package enum RowText {
         .seconds(now.timeIntervalSince(time))
     }
 
-    // MARK: - To review
+    // MARK: - For review
 
     static let team = RowLabel(text: "team", tone: .dim, tip: nil)
 
-    // The text on the right of a To review row in its state. A new request shows its buttons
+    // The text on the right of a For review row in its state. A new request shows its buttons
     // instead, so it has no text. A pause shows the minutes left, at least 1.
     package static func toReview(_ state: ToReviewState, now: Date) -> String {
         switch state {
@@ -48,7 +65,7 @@ package enum RowText {
         case .reviewing: "Reviewing"
         case .queued: "Queued"
         case .paused(let until):
-            "Paused \(max(1, Int((until.timeIntervalSince(now) / 60).rounded(.up))))m"
+            "Snoozed \(max(1, Int((until.timeIntervalSince(now) / 60).rounded(.up))))m"
         case .youApproved: "You approved"
         case .youRequestedChanges: "You requested changes"
         case .youCommented: "You commented"
@@ -57,12 +74,19 @@ package enum RowText {
         }
     }
 
-    // The tip of the text of a state, or nil.
-    static func tip(_ state: ToReviewState) -> String? {
+    // Why a queued round waits: for something else on its PR (heldUp), or for a slot.
+    private static func queued(_ heldUp: Bool, slot: String) -> String {
+        heldUp
+            ? "Waiting until Bifrost has finished something else on this pull request."
+            : "Waiting for a free \(slot) slot."
+    }
+
+    // The tip of the text of a state, or nil. heldUp: why a queued round waits (queued).
+    static func tip(_ state: ToReviewState, heldUp: Bool = false) -> String? {
         switch state {
         case .failed(let reason): reason
-        case .queued: "Waiting for a free review slot."
-        case .reviewing: "Claude is reviewing this pull request."
+        case .queued: queued(heldUp, slot: "review")
+        case .reviewing: "The agent is reviewing this pull request."
         case .youApproved: "You approved this pull request on GitHub."
         case .youRequestedChanges: "You requested changes on this pull request on GitHub."
         case .youCommented: "You commented on this pull request on GitHub."
@@ -76,19 +100,20 @@ package enum RowText {
 
     // The tip of a row whose Claude review is on an older commit than the head.
     static let newCommitsTip =
-        "Claude reviewed an older commit. Review again to check the new changes."
+        "The agent reviewed an older commit. Review again to check the new changes."
 
     // The tip of a row whose work waits for the trust of its repository.
     static let trustTip =
         "Bifrost needs you to trust this repository first. Click Trust at the top of the panel."
 
-    static let ciFailing = "CI failing"
-    static let ciRunning = "CI running"
+    static let ciFailing = "Checks failed"
+    static let ciRunning = "Checks running"
     static let ciFailingTip =
-        "CI is failing on this pull request, so Bifrost won't review or approve it. It can be "
-        + "reviewed again when CI passes."
+        "Checks failed on this pull request, so Bifrost won't review or approve it. It can be "
+        + "reviewed again when they pass."
     static let ciRunningTip =
-        "CI is still running. Claude can review now, but you can approve only when it has passed."
+        "The checks are still running. The agent can review now, but you can approve only when "
+        + "they've passed."
 
     // The text of Claude's result on the right of a row, and the colour of the text and of the
     // dot.
@@ -100,7 +125,7 @@ package enum RowText {
         case .deleted:
             RowLabel(
                 text: "Draft deleted", tone: .dim,
-                tip: "You deleted Claude's draft. Click Approve to approve this pull request.")
+                tip: "You deleted the agent's draft. Click Approve to approve this pull request.")
         case .others: RowLabel(text: "Approved by others", tone: .dim, tip: nil)
         }
     }
@@ -115,13 +140,13 @@ package enum RowText {
             if mark.findings.isEmpty { return sentence(name, mark.why) }
             guard mark.findings.aboveNits else {
                 return "\(clause(name, mark.why)), so approving won't post nits. To read them, "
-                    + "check Claude's review from the menu."
+                    + "check the agent's review from the menu."
             }
-            return "\(sentence(name, mark.why)) Click Approve to check Claude's findings."
+            return "\(sentence(name, mark.why)) Click Approve to check the agent's findings."
         case .draftReady:
             let next =
                 mark.value == .approve
-                ? "Click Approve to check Claude's draft."
+                ? "Click Approve to check the agent's draft."
                 : "Click \(name) to check the draft and send it."
             return "\(sentence(name, mark.why)) \(next)"
         case .newRequest, .newCommits, .failed, .waitingForYou, .trustNeeded, .reviewing, .queued,
@@ -135,15 +160,15 @@ package enum RowText {
     // skill asks for a why in lower case with no full stop at the end (bifrost-mode.md), so this
     // text adds the punctuation. A why of an old result keeps its capital letter.
     private static func clause(_ name: String, _ why: String) -> String {
-        guard !why.isEmpty else { return "Claude suggests: \(name)" }
+        guard !why.isEmpty else { return "The agent suggests: \(name)" }
         // A comma follows the clause, so a full stop at the end of the why goes.
         let reason = why.hasSuffix(".") ? String(why.dropLast()) : why
-        return "Claude suggests: \(name) - \(reason)"
+        return "The agent suggests: \(name) - \(reason)"
     }
 
     // The recommendation line as a sentence. A why that ends a sentence gets no second full stop.
     private static func sentence(_ name: String, _ why: String) -> String {
-        "Claude suggests: \(name)\(sentenceEnd(why))"
+        "The agent suggests: \(name)\(sentenceEnd(why))"
     }
 
     // The end of the recommendation line after the name: " - <why>." or "." with no why. A why
@@ -191,9 +216,9 @@ package enum RowText {
     // that is not 0, in the order bugs, minor points, nits. "Claude found nothing to change." for
     // no findings, and "Claude found only 2 nits." for nits alone.
     package static func found(_ findings: [Finding]) -> String {
-        guard !findings.isEmpty else { return "Claude found nothing to change." }
-        guard findings.aboveNits else { return "Claude found only \(findingsList(findings))." }
-        return "Claude found \(findingsList(findings))."
+        guard !findings.isEmpty else { return "The agent found nothing to change." }
+        guard findings.aboveNits else { return "The agent found only \(findingsList(findings))." }
+        return "The agent found \(findingsList(findings))."
     }
 
     // The count of the findings of each kind that is not 0, in the order bugs, minor points,
@@ -216,19 +241,19 @@ package enum RowText {
     static func line(_ result: ClaudeResult, drafted: Drafted?, approvals: Int) -> String {
         switch result {
         case .deleted:
-            return "You deleted Claude's draft. Approve when you're ready."
+            return "You deleted the agent's draft. Approve when you're ready."
         case .others:
             let who = approvals == 0 ? "Others" : count(approvals, "person", "people")
             return "\(who) approved it, so you don't need to review it."
         case .approve, .comment, .changes:
-            guard let drafted else { return "Claude drafted a review." }
+            guard let drafted else { return "The agent drafted a review." }
             let comments = count(drafted.comments, "comment", "comments")
             if drafted.summary && drafted.comments > 0 {
-                return "Claude drafted a summary and \(comments)."
+                return "The agent drafted a summary and \(comments)."
             }
-            if drafted.summary { return "Claude drafted a summary." }
+            if drafted.summary { return "The agent drafted a summary." }
             return drafted.comments > 0
-                ? "Claude drafted \(comments)." : "Claude found nothing to change."
+                ? "The agent drafted \(comments)." : "The agent found nothing to change."
         }
     }
 
@@ -256,8 +281,15 @@ package enum RowText {
     }
 
     // Your verdict on the right of a Reviewed or Closed row, in the words, colour and tip that a
-    // To review row gives it.
-    static func verdict(_ verdict: ReviewVerdict, now: Date) -> RowLabel {
+    // For review row gives it, or that it was dismissed.
+    static func verdict(
+        _ verdict: ReviewVerdict, isDismissed: Bool = false, now: Date
+    ) -> RowLabel {
+        if isDismissed {
+            return RowLabel(
+                text: "Review dismissed", tone: verdict.tone,
+                tip: "Your review of this pull request was dismissed on GitHub.")
+        }
         let state = ToReviewRules.you(verdict)
         return RowLabel(text: toReview(state, now: now), tone: verdict.tone, tip: tip(state))
     }
@@ -285,25 +317,28 @@ package enum RowText {
     }
 
     static let forkReason =
-        "This pull request comes from a fork. Bifrost can't push there, so Claude leaves its "
+        "This pull request comes from a fork. Bifrost can't push there, so the agent leaves its "
         + "comments to you."
 
     static let unpushedTip =
-        "Bifrost won't merge the base branch over changes that aren't on GitHub. Ask Claude to "
+        "Bifrost won't merge the base branch over changes that aren't on GitHub. Ask the agent to "
         + "commit them, or discard them."
     static let unpushedCommentsTip =
-        "Bifrost won't handle new comments over changes that aren't on GitHub. Ask Claude to "
+        "Bifrost won't handle new comments over changes that aren't on GitHub. Ask the agent to "
         + "commit them, or discard them."
     static let unpushedCITip =
-        "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask Claude to commit "
+        "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask the agent to commit "
         + "them, or discard them."
     static let askAgainTip =
-        "Bifrost didn't apply your change, because Claude was busy resolving conflicts. Discard "
-        + "the edits Claude made for your request so the merge can be resolved first, then ask "
+        "Bifrost didn't apply your change, because the agent was busy resolving conflicts. Discard "
+        + "the edits the agent made for your request so the merge can be resolved first, then ask "
         + "again."
 
+    static let mergeReadyTip =
+        "The merge is ready on this Mac and hasn't been pushed. Choose Push merge or Discard merge."
+
     // The Claude state on the right of a My PRs row.
-    package static func claude(_ state: ClaudeState) -> RowLabel {
+    package static func claude(_ state: ClaudeState, heldUp: Bool = false) -> RowLabel {
         switch state {
         case .proposals(let proposals, let questions, let reason):
             RowLabel(
@@ -322,27 +357,29 @@ package enum RowText {
         case .fixing(let items):
             RowLabel(
                 text: "Fixing \(items)", tone: .plain,
-                tip: "Claude is working on \(count(items, "comment", "comments")).")
+                tip: "The agent is working on \(count(items, "comment", "comments")).")
         case .resolvingConflicts:
             RowLabel(
                 text: "Resolving conflicts", tone: .plain,
-                tip: "Claude is resolving the merge conflicts with the base branch.")
+                tip: "The agent is resolving the merge conflicts with the base branch.")
         case .fixingCI:
             RowLabel(
-                text: "Fixing CI", tone: .plain, tip: "Claude is looking at the failed checks.")
+                text: "Fixing CI", tone: .plain, tip: "The agent is looking at the failed checks.")
         case .retryingCI:
             RowLabel(
                 text: "Retrying CI", tone: .dim,
                 tip: "Bifrost re-ran the failed jobs and is waiting for the result.")
+        case .mergeReady(let reason):
+            RowLabel(text: "Conflicts resolved", tone: .amber, tip: reason ?? mergeReadyTip)
         case .conflicts(let reason?):
             RowLabel(text: "Has conflicts", tone: .red, tip: reason)
         case .conflicts(nil):
             RowLabel(
                 text: "Has conflicts", tone: .amber,
                 tip: "This branch has conflicts with its base branch. Choose Resolve now to let "
-                    + "Claude resolve them.")
+                    + "the agent resolve them.")
         case .queued:
-            RowLabel(text: "Queued", tone: .dim, tip: "Waiting for a free session slot.")
+            RowLabel(text: "Queued", tone: .dim, tip: queued(heldUp, slot: "session"))
         case .trustNeeded:
             RowLabel(text: "Trust needed", tone: .dim, tip: trustTip)
         case .cloning:
@@ -378,10 +415,11 @@ package enum RowText {
     // The turning loader after the title of a PR whose CI is running, in the place of the cross.
     // The row draws the loader, so the text is empty.
     package static let ciRunningMark = RowLabel(
-        text: "", tone: .amber, tip: "CI is running.", loader: true)
+        text: "", tone: .amber, tip: "The checks are running.", loader: true)
 
     // The tick after the title of a PR whose CI passed, in the place of the cross.
-    package static let passedMark = RowLabel(text: "\u{2713}", tone: .green, tip: "CI passed.")
+    package static let passedMark = RowLabel(
+        text: "\u{2713}", tone: .green, tip: "The checks passed.")
 
     // The mark after the title of a My PRs row: the loader while CI runs, then the tick when it
     // passed, then the cross for failed checks, or nothing.
@@ -394,6 +432,34 @@ package enum RowText {
         return failed > 0 ? failedChecks(failed) : nil
     }
 
+    // The note about checks that began before the PR got the target it has now, or nil when there
+    // are none. It says what's known: when they began, not what they tested. A re-run of a workflow
+    // keeps the merge it first tested.
+    static func oldTarget(_ checks: HeadChecks, base: String) -> String? {
+        let old = checks.beforeTarget
+        guard !old.isEmpty else { return nil }
+        let (one, all) = (old.count == 1, checks.checks.count)
+        let counted =
+            if checks.cut {
+                "At least \(count(old.count, "check", "checks"))"
+            } else if old.count < all {
+                "\(old.count) of \(all) checks"
+            } else {
+                one ? "The only check" : "All \(all) checks"
+            }
+        let they = one ? "It" : "They"
+        let again = one ? "Re-running it" : "Re-running them"
+        return "\(counted) started before the target changed to \(withoutHiddenCharacters(base)). "
+            + "\(they) may not have tested these changes against it."
+            + (old.contains { $0.job != nil } ? " \(again) tests the old target again." : "")
+    }
+
+    // A tip with a note after it, or the one that's there.
+    package static func joined(_ tip: String?, _ note: String?) -> String? {
+        let parts = [tip, note].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
     static func laterCopilot(_ count: Int) -> String {
         "Copilot: \(count) more"
     }
@@ -404,6 +470,10 @@ package enum RowText {
 
     static func unusedFixes(_ count: Int) -> String {
         "\(Self.count(count, "unused fix", "unused fixes"))"
+    }
+
+    static func checksNote(_ note: ChecksNote) -> RowLabel? {
+        note.tip.map { RowLabel(text: ChecksTexts.label, tone: .amber, tip: $0) }
     }
 
     // The proposals and questions whose conversations were resolved on GitHub.
@@ -419,7 +489,7 @@ package enum RowText {
     }
 }
 
-// The kind of a result of Claude on a To review row: Claude suggests Approve, Claude drafted a
+// The kind of a result of Claude on a For review row: Claude suggests Approve, Claude drafted a
 // comment or a request for changes, the user deleted Claude's draft, or others approved the PR.
 enum ClaudeResult: Sendable, Equatable {
     case approve, comment, changes, deleted, others

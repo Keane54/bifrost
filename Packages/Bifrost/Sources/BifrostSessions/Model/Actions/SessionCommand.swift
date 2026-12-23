@@ -6,6 +6,9 @@
 package enum SessionCommand: Sendable, Equatable {
     case create(NewSessionSpec)
     case stop(String)
+    // Stop, and done only once the process of the session has gone, so nothing writes in its folder
+    // any more. Stop itself is done when claude stop worked.
+    case end(String)
     case resume(String)
     case resumeAll
     // Delete. confirmed is true only after the user accepted the confirmation. seen is the check
@@ -47,13 +50,13 @@ package struct ResumeFailure: Sendable, Equatable {
     }
 }
 
-// The result of Resume all: the number of sessions that run again, and each failure in the order
-// of the rows.
+// The result of Resume all: the row IDs of the sessions that run again, and each failure, both in
+// the order of the rows.
 package struct ResumeAllResult: Sendable, Equatable {
-    package var resumed: Int
+    package var resumed: [String]
     package var failed: [ResumeFailure]
 
-    package init(resumed: Int = 0, failed: [ResumeFailure] = []) {
+    package init(resumed: [String] = [], failed: [ResumeFailure] = []) {
         self.resumed = resumed
         self.failed = failed
     }
@@ -66,6 +69,20 @@ package enum StartStep: Sendable, Equatable {
     case accepted
     // claude --bg ended and gave the short ID of the new session.
     case launched(ShortID)
+    // claude --bg refused the folder, because Claude Code doesn't trust it. The start ends with
+    // ActionRefusal.trust straight after it, and no session has the prompt.
+    case refused(RefusedFolder)
+}
+
+// The folder of a New session that claude --bg just refused for trust. Only SessionActions makes
+// one, so it's the one folder outside the review clones that a trust run may open
+// (TrustRuns.check(refused:)).
+package struct RefusedFolder: Sendable, Hashable {
+    package let path: String
+
+    init(path: String) {
+        self.path = path
+    }
 }
 
 // What a session command did. created gives the row ID of the new session. tookControl gives the

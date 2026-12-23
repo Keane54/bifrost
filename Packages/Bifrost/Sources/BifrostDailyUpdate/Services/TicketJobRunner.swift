@@ -25,6 +25,10 @@ import Observation
 //    it can be. A board that isn't connected fails before claude runs, and so does a board with
 //    no read tool, or no longer the field's write tool.
 // 6. claude -p in the folder with TicketJobArgs, then the check of its answer (TicketJobResult).
+// 7. For an apply job, the check of what it really sent to the board against the text the user
+//    approved, from the steps the run printed (TicketWriteCheck). It counts as written only when
+//    the job says so too. A job that failed, ran out of time or was stopped is checked as well,
+//    as it can have written first.
 //
 // From its turn on, the job has a limit of 3 minutes on the clock, and a cancel of the caller
 // stops it the same way, with stopped. The job ends only after its programs ended. It writes no
@@ -66,18 +70,26 @@ package final class TicketJobRunner {
         _ settings: @MainActor () -> DailySettings, key: String, field: BoardField,
         change: String
     ) async throws(TicketJobFailure) -> BoardTexts {
-        let output = try await run(.prepare(key: key, field: field, change: change), settings)
-        return try TicketJobResult.prepared(output).get()
+        let end = await run(.prepare(key: key, field: field, change: change), settings)
+        if let failure = end.failure { throw failure }
+        return try TicketJobResult.prepared(Data(end.output.utf8)).get()
     }
 
-    // Write new to the field if it still holds expected. changed: it didn't, and nothing was
-    // written. The settings are read as for prepare.
+    // Write new to the field if it still holds expected, and say how that ended by what the run
+    // did as well as what it said. A failure means nothing was written as far as Bifrost can see.
+    // The settings are read as for prepare.
     package func apply(
         _ settings: @MainActor () -> DailySettings, key: String, field: BoardField,
         expected: String, new: String
     ) async throws(TicketJobFailure) -> BoardWrite {
         let job = Job.apply(key: key, field: field, expected: expected, new: new)
-        return try TicketJobResult.applied(try await run(job, settings)).get()
+        let end = await run(job, settings)
+        let said: Result<BoardWrite, TicketJobFailure> =
+            end.failure.map { .failure($0) } ?? TicketJobResult.applied(end.record.reply)
+        guard let tool = end.writeTool else { return try said.get() }
+        let check = TicketWriteCheck(
+            key: key, field: field, tool: tool, expected: expected, new: new)
+        return try await check.outcome(of: end.record, said: said).get()
     }
 
     // MARK: - The steps
@@ -90,13 +102,15 @@ package final class TicketJobRunner {
             if case .apply = self { true } else { false }
         }
 
+        var field: BoardField {
+            switch self {
+            case .prepare(_, let field, _), .apply(_, let field, _, _): field
+            }
+        }
+
         // The board of the settings, when the job's field is set up on it.
         func board(in settings: DailySettings) throws(TicketJobFailure) -> String {
             guard let board = settings.source.server else { throw .noBoard }
-            let field =
-                switch self {
-                case .prepare(_, let field, _), .apply(_, let field, _, _): field
-                }
             guard settings.writeTool(for: field) != nil else { throw .noTool }
             return board
         }
@@ -118,19 +132,32 @@ package final class TicketJobRunner {
         }
     }
 
-    // The output of the job's claude run. The job and the limit race in one group, as the daily
-    // update's run does: the first to end wins, and the cancel of the group stops the other.
-    private func run(_ job: Job, _ read: @MainActor () -> DailySettings)
-        async throws(TicketJobFailure) -> Data
-    {
-        guard await takeTurn(apply: job.isApply) else { throw .stopped }
+    // How a job's run ended: what a prepare printed, the steps of an apply, which can be a part of
+    // them when the run was cut off, and why the job failed, or nil. writeTool: the field's, once
+    // the settings were read.
+    private struct JobEnd: Sendable {
+        var output = ""
+        var record = TicketRecord()
+        var failure: TicketJobFailure?
+        var writeTool: String?
+    }
+
+    // The job and the limit race in one group, as the daily update's run does: the first to end
+    // wins, and the cancel of the group stops the other.
+    private func run(_ job: Job, _ read: @MainActor () -> DailySettings) async -> JobEnd {
+        guard await takeTurn(apply: job.isApply) else { return JobEnd(failure: .stopped) }
         defer { endTurn() }
         let settings = read()
-        let board = try job.board(in: settings)
+        let board: String
+        do throws(TicketJobFailure) {
+            board = try job.board(in: settings)
+        } catch {
+            return JobEnd(failure: error)
+        }
         let (clock, limit) = (clock, TicketJobArgs.limit)
-        let first = await withTaskGroup(of: Result<Data, TicketJobFailure>?.self) { group in
+        var end = await withTaskGroup(of: JobEnd?.self) { group in
             group.addTask {
-                await self.outputResult(job, settings, board: board)
+                await self.end(job, settings, board: board)
             }
             // The limit gives nil, at its end or at a cancel.
             group.addTask {
@@ -139,25 +166,50 @@ package final class TicketJobRunner {
             }
             let first = await group.next() ?? nil
             group.cancelAll()
-            return first
+            if let first { return first }
+            // The limit came first, or the caller stopped the job. The run's steps up to then
+            // still say whether it wrote anything.
+            let late = await group.next() ?? nil
+            return JobEnd(
+                record: late?.record ?? TicketRecord(),
+                failure: Task.isCancelled ? .stopped : .timeout)
         }
-        // No output: the limit came first, or the caller stopped the job.
-        let outcome = first ?? .failure(Task.isCancelled ? .stopped : .timeout)
-        return try outcome.get()
+        end.writeTool = settings.writeTool(for: job.field)
+        return end
     }
 
-    private func outputResult(_ job: Job, _ settings: DailySettings, board: String) async
-        -> Result<Data, TicketJobFailure>
-    {
+    private func end(_ job: Job, _ settings: DailySettings, board: String) async -> JobEnd {
+        let result: ExecResult
         do throws(TicketJobFailure) {
-            return .success(try await output(job, settings, board: board))
+            result = try await claudeRun(job, settings, board: board)
         } catch {
-            return .failure(error)
+            return JobEnd(failure: error)
+        }
+        guard job.isApply else {
+            return JobEnd(output: result.stdout, failure: Self.failure(of: result))
+        }
+        // The steps hold the ticket's text, so only the reply can go into a reason.
+        let record = await TicketRecord.read(result.stdout)
+        var reply = result
+        reply.stdout = String(decoding: record.reply, as: UTF8.self)
+        return JobEnd(record: record, failure: Self.failure(of: reply))
+    }
+
+    // Why a claude run that ended gave no answer, or nil.
+    private static func failure(of result: ExecResult) -> TicketJobFailure? {
+        if Task.isCancelled { return .stopped }
+        let reply = RunResult.reply(Data(result.stdout.utf8))
+        switch result.end {
+        case .exited(0) where RunResult.errorLine(reply) == nil: return nil
+        case .timedOut: return .timeout
+        case .overflow: return .badResult
+        case .cancelled: return .stopped
+        default: return .claudeFailed(DailyRunner.reason(of: result, reply: reply))
         }
     }
 
-    private func output(_ job: Job, _ settings: DailySettings, board: String) async
-        throws(TicketJobFailure) -> Data
+    private func claudeRun(_ job: Job, _ settings: DailySettings, board: String) async
+        throws(TicketJobFailure) -> ExecResult
     {
         let folder: URL
         do throws(FileError) {
@@ -189,19 +241,10 @@ package final class TicketJobRunner {
             throw .sourceUnavailable(status)
         }
         guard let args = job.args(settings, inventory) else { throw .noTool }
-        let result = await claude.run(
+        return await claude.run(
             args, directory: folder.path(percentEncoded: false), timeout: TicketJobArgs.limit,
-            killSignal: .terminate, waitsForEnd: true)
-        try stopIfCancelled()
-        let output = Data(result.stdout.utf8)
-        let reply = RunResult.reply(output)
-        switch result.end {
-        case .exited(0) where RunResult.errorLine(reply) == nil: return output
-        case .timedOut: throw .timeout
-        case .overflow: throw .badResult
-        case .cancelled: throw .stopped
-        default: throw .claudeFailed(DailyRunner.reason(of: result, reply: reply))
-        }
+            killSignal: .terminate, waitsForEnd: true,
+            outputLimit: job.isApply ? TicketRecord.maxOutput : RunResult.maxOutput)
     }
 
     private func stopIfCancelled() throws(TicketJobFailure) {

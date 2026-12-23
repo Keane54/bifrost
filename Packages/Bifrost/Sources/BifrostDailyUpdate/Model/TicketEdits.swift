@@ -1,6 +1,7 @@
 // Which fields of a ticket a proposal may edit on the board, and the board's write tool for each
 // (docs/behaviour/reviews.md, "Ticket edits"). The user ticks the fields and picks the tools in
-// Settings > Reviews, and the values live in the Daily update block next to the board they use.
+// Settings > Pull requests, and the values live in the Daily update block next to the board they
+// use.
 
 // A field of a ticket that a proposal may edit. Nothing else on a ticket is ever editable.
 package enum BoardField: String, CaseIterable, Sendable, Codable {

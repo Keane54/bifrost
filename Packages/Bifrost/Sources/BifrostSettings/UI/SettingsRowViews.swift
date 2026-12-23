@@ -1,17 +1,14 @@
-// The rows that the sections of the Settings panel share (docs/behaviour/settings.md): a row with
-// its label, its control, its hint and its error, and the check, number, select, text and
-// Introduction rows. Each row reads store.settings and saves itself through the model. During a
-// search, a row that does not match shows nothing. The controls are SwiftUI controls and AppKit
-// text fields with the look of the rows of the Electron app (row S3 of docs/ports/settings): the
-// UI font at 12, the edge colour of the panels and no system colour. The check box is the check
-// box of Bifrost (BifrostCheckboxStyle).
+// The rows that the sections of Settings share (docs/behaviour/settings.md): a row with its label,
+// its control, its hint, what it needs, its default and its error, and the switch, number, select,
+// text and Introduction rows. Each row reads store.settings and saves itself through the model. How
+// they look is in SettingsLook.
 import AppKit
 import BifrostFoundation
 import BifrostLook
 import Observation
 import SwiftUI
 
-// The sizes, the font and the colours of the Settings panel at the Interface scale and the Panel
+// The sizes, the font and the colours of Settings at the Interface scale and the Panel
 // transparency of the settings.
 extension PanelStyle {
     init(_ model: SettingsModel) {
@@ -34,9 +31,8 @@ package struct SettingRowLabels: PreferenceKey {
     }
 }
 
-// One row: the label at the left, the control at the right, an optional hint under them, an
-// optional detail under the hint, and the error of the row under the detail. A row that the
-// search hides shows nothing.
+// One row: the label with its hint at the left, the control at the right, an optional detail under
+// them, and the error of the row under the detail.
 package struct SettingRow<Control: View, Detail: View>: View {
     let model: SettingsModel
     let row: SettingsRowID
@@ -44,6 +40,8 @@ package struct SettingRow<Control: View, Detail: View>: View {
     let hint: String?
     let control: Control
     let detail: Detail
+    @Environment(\.settingsPage) private var page
+    @State private var hovered = false
 
     package init(
         model: SettingsModel, row: SettingsRowID, label: String, hint: String? = nil,
@@ -58,30 +56,40 @@ package struct SettingRow<Control: View, Detail: View>: View {
     }
 
     package var body: some View {
-        if model.isShown(row) {
+        if page?.shows(row) ?? true {
             let style = PanelStyle(model)
+            let known = SettingsRow(row)
+            let need = known.flatMap(model.unmet)
+            // What can't work yet is dimmed, but not the line that says what it needs.
+            let strength = need == nil ? 1 : SettingsLook.off
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: style.points(12)) {
-                    Text(label).lineLimit(1).fixedSize()
-                    Spacer(minLength: 0)
-                    HStack(spacing: style.points(8)) { control }
+                RowLine(style: style) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        RowName(
+                            model: model, label: label, row: known,
+                            showsReset: hovered || page?.isResult == true
+                                || page?.navigator.marked == known.map { SettingsTarget($0) }
+                        )
+                        .opacity(strength)
+                        if let hint = hint ?? known?.addedHint {
+                            Text(hint).noteText(style).opacity(strength)
+                        }
+                        if let known, let need {
+                            NeedLine(model: model, row: known, need: need)
+                        }
+                    }
+                } control: {
+                    control.opacity(strength)
                 }
-                .padding(.horizontal, style.points(12))
-                .frame(minHeight: style.points(28))
-                if let hint {
-                    Text(hint)
-                        .foregroundStyle(style.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, style.points(12))
-                        .padding(.bottom, style.points(4))
-                }
-                detail
+                detail.opacity(strength).disabled(need != nil)
                 ErrorLine(model: model, row: row)
             }
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(style.edge).frame(height: style.points(1))
-                    .accessibilityHidden(true)
+            .overlay(alignment: .topLeading) {
+                if known.map(model.isChanged) == true { RowMark(style: style) }
             }
+            .rowShape(style)
+            .onHover { hovered = $0 }
+            .arrival(known)
             .accessibilityElement(children: .contain)
             .preference(key: SettingRowLabels.self, value: [label])
         }
@@ -99,16 +107,16 @@ extension SettingRow where Detail == EmptyView {
     }
 }
 
-// The error of a row, with its close button. The text is not red: red is only for the red box.
-// The error of a row stays until the user closes it or a later save of the row works. The
-// sections of Live details and Skills give their own error and close.
+// The error of a row, with its close button. Only its sign is red. The error of a row stays until
+// the user closes it or a later save of the row works. The sections of Live details and Skills give
+// their own error and close.
 package struct ErrorLine: View {
     let model: SettingsModel
     let message: String?
     let close: @MainActor () -> Void
 
     package init(model: SettingsModel, row: SettingsRowID) {
-        self.init(model: model, message: model.error(of: row)) { model.closeError(row) }
+        self.init(model: model, message: model.errorText(of: row)) { model.closeError(row) }
     }
 
     package init(
@@ -121,15 +129,32 @@ package struct ErrorLine: View {
 
     package var body: some View {
         if let message {
-            ErrorLineView(text: message, metrics: PanelStyle(model).metrics, close: close)
+            RowErrorLine(style: PanelStyle(model), text: message, close: close)
         }
+    }
+}
+
+// How an error looks under its row. With no close it stays until its cause has gone.
+struct RowErrorLine: View {
+    let style: PanelStyle
+    let text: String
+    let close: (@MainActor () -> Void)?
+
+    var body: some View {
+        SignedNote(style: style, text: text, colour: Look.failed) {
+            if let close {
+                SettingsIconButton(style: style, icon: .x, label: "Close", action: close)
+                    .frame(height: style.points(Look.Role.note.line))
+            }
+        }
+        .pageSides(style)
+        .padding(.bottom, style.points(10))
     }
 }
 
 // MARK: - The rows with a control
 
-// A row with a check box. The box shows On or Off, and a change saves at once. An optional
-// detail shows under the hint.
+// A row with a switch, whose change saves at once. An optional detail shows under the hint.
 package struct CheckRow<Detail: View>: View {
     let model: SettingsModel
     let row: SettingsRowID
@@ -168,13 +193,7 @@ package struct CheckRow<Detail: View>: View {
 
     package var body: some View {
         SettingRow(model: model, row: row, label: label, hint: hint) {
-            Toggle(isOn: Binding(get: { isOn }, set: { value in save(value) })) {
-                Text(isOn ? "On" : "Off")
-            }
-            .toggleStyle(BifrostCheckboxStyle(metrics: PanelStyle(model).metrics))
-            .fixedSize()
-            .disabled(disabled)
-            .accessibilityLabel(label)
+            SettingsSwitch(label: label, isOn: isOn, set: save).disabled(disabled)
         } detail: {
             detail
         }
@@ -260,7 +279,7 @@ package struct NumberRow: View {
             DraftField(model: model, row: row, label: label, saved: String(value), width: 64) {
                 [range, set] text in Self.save(text, range: range, set)
             }
-            Text(unit).foregroundStyle(PanelStyle(model).dim)
+            Text(unit).foregroundStyle(SettingsLook.second)
         }
     }
 }
@@ -276,7 +295,7 @@ package struct RowChoice<Value: Hashable>: Hashable {
     }
 }
 
-// A row with a pop-up menu of choices. choose runs at once with the value of a new choice, for
+// A row with a menu of choices. choose runs at once with the value of a new choice, for
 // example a save of the row.
 package struct SelectRow<Value: Hashable>: View {
     let model: SettingsModel
@@ -302,23 +321,16 @@ package struct SelectRow<Value: Hashable>: View {
 
     package var body: some View {
         SettingRow(model: model, row: row, label: label, hint: hint) {
-            Picker(label, selection: Binding(get: { value }, set: { choice in choose(choice) })) {
-                ForEach(choices, id: \.self) { choice in
-                    Text(choice.text).tag(choice.value)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .controlSize(.small)
-            .fixedSize()
+            SettingsMenu(
+                style: PanelStyle(model), label: label, value: value, choices: choices,
+                choose: choose)
         }
     }
 }
 
-// Choice buttons in a row, as radio buttons: each is a small dark square with its text, and the
-// chosen one has a filled square in its box. A click on the text also chooses. choose runs with
-// the value of a new choice. A choice that is already chosen does nothing. The buttons never take
-// the focus. For accessibility the buttons are a radio group.
+// A few choices side by side, for a setting where you see them all. choose runs with the value of a
+// new choice. A choice that is already chosen does nothing. For accessibility they're a radio
+// group.
 package struct ChoiceButtons<Value: Hashable>: View {
     let model: SettingsModel
     let label: String
@@ -338,23 +350,10 @@ package struct ChoiceButtons<Value: Hashable>: View {
     }
 
     package var body: some View {
-        let style = PanelStyle(model)
-        HStack(spacing: style.points(12)) {
-            ForEach(choices, id: \.self) { choice in
-                Button {
-                    if choice.value != value { choose(choice.value) }
-                } label: {
-                    HStack(spacing: style.points(6)) {
-                        box(chosen: choice.value == value, style)
-                        Text(choice.text).lineLimit(1)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressTintStyle())
-                .focusable(false)
-            }
-        }
-        .fixedSize()
+        SettingsSegments(
+            style: PanelStyle(model), choices: choices, isOn: { $0 == value },
+            press: { if $0 != value { choose($0) } }
+        )
         .accessibilityRepresentation {
             Picker(label, selection: Binding(get: { value }, set: { choice in choose(choice) })) {
                 ForEach(choices, id: \.self) { choice in
@@ -364,27 +363,12 @@ package struct ChoiceButtons<Value: Hashable>: View {
             .pickerStyle(.radioGroup)
         }
     }
-
-    // The box of a choice: 14 units, the dim text colour as its border (the text colour when it
-    // is chosen), and a filled square of 6 units when it is chosen.
-    private func box(chosen: Bool, _ style: PanelStyle) -> some View {
-        ZStack {
-            Rectangle().fill(ThemeTokens.bg.color)
-            Rectangle().strokeBorder(
-                (chosen ? ThemeTokens.text : ThemeTokens.textDim).color,
-                lineWidth: style.points(1))
-            if chosen {
-                Rectangle().fill(ThemeTokens.textStrong.color)
-                    .frame(width: style.points(6), height: style.points(6))
-            }
-        }
-        .frame(width: style.points(14), height: style.points(14))
-    }
 }
 
-// A text field whose text saves when its edit ends: at the blur, at Enter, and when Save ends
-// the edit. The text to save is the trimmed text (DraftRule). Esc puts the saved value back. A
-// refused text goes back to the saved value, unless keepOnRefusal is true.
+// A text field whose text saves when its edit ends: at the blur, at Enter, and when the window
+// closes. The text to save is the trimmed text (DraftRule). A refused text stays in the field
+// with its reason under the row, so nobody has to type it again to put it right. Esc puts the saved
+// value back, and so does a Reset of the row.
 package struct DraftField: View {
     let model: SettingsModel
     let row: SettingsRowID
@@ -392,21 +376,24 @@ package struct DraftField: View {
     let saved: String
     // The width of the field in layout units.
     let width: Double
-    let keepOnRefusal: Bool
     let save: (String) -> TextSave
-    // The text that the user typed, or nil: the field shows the saved value.
-    @State private var draft = DraftText()
+    // Tells the fields of one row apart that have the same label, as those of two work areas do.
+    let key: String
+
+    // The text that the user typed, or nil: the field shows the saved value. A row can be there
+    // twice, on its page and as a search result, so the model keeps the text.
+    private var draft: DraftText { model.typed(row, key) }
 
     package init(
         model: SettingsModel, row: SettingsRowID, label: String, saved: String, width: Double,
-        keepOnRefusal: Bool = false, save: @escaping (String) -> TextSave
+        key: String = "", save: @escaping (String) -> TextSave
     ) {
         self.model = model
         self.row = row
         self.label = label
         self.saved = saved
         self.width = width
-        self.keepOnRefusal = keepOnRefusal
+        self.key = key + label
         self.save = save
     }
 
@@ -414,40 +401,47 @@ package struct DraftField: View {
         let style = PanelStyle(model)
         let (draft, saved) = (draft, saved)
         SettingsTextField(
-            text: { draft.text ?? saved }, label: label, enabled: !model.isSaving,
-            font: style.nsFont, onChange: { draft.text = $0 }, onEnd: commit,
+            style: style, width: width, text: { draft.text ?? saved }, label: label,
+            isWrong: draft.isRefused, enabled: !model.isSaving,
+            onChange: { draft.text = $0 }, onEnd: commit,
             onEscape: { composing in
                 if composing { return false }
-                showSaved()
+                giveUp()
                 return true
             }
         )
-        .fieldLook(style, width: width)
+        .onChange(of: model.resets[row]) { showSaved() }
     }
 
     // The edit ended with the text of the field.
     private func commit(_ text: String) {
         guard let toSave = DraftRule.toSave(text, saved: saved) else {
-            showSaved()
+            giveUp()
             return
         }
         switch save(toSave) {
         case .refused(let reason):
-            model.refuse(row, reason: reason)
-            if !keepOnRefusal { showSaved() }
+            model.refuse(row, reason: reason, keepsText: true)
+            draft.isRefused = true
         case .edit(let change):
             let saving = model.save(row, change)
             Task {
-                let ok = await saving.value
                 // A text that the user typed during the save stays.
-                if (ok || !keepOnRefusal) && draft.text == text { showSaved() }
+                if await saving.value, draft.text == text { showSaved() }
             }
         }
     }
 
+    // The user went back to the saved value, so the reason of a refused text goes too. A reason
+    // that another field of the row gave stays.
+    private func giveUp() {
+        if draft.isRefused { model.closeError(row) }
+        showSaved()
+    }
+
     // The field shows the saved value again.
     private func showSaved() {
-        draft.text = nil
+        draft.clear()
     }
 }
 
@@ -457,6 +451,13 @@ package struct DraftField: View {
 @Observable
 final class DraftText {
     var text: String?
+    // The last end of the edit refused the text, which is still in the field.
+    var isRefused = false
+
+    func clear() {
+        text = nil
+        isRefused = false
+    }
 }
 
 // The Introduction row of Settings > General: its button asks the Setup dialog to show the
@@ -472,15 +473,48 @@ package struct IntroRow: View {
         let label = GeneralRow.introduction.rawValue
         SettingRow(model: model, row: .general(.introduction), label: label) {
             Button("Show introduction") { model.showIntroduction() }
-                .buttonStyle(DialogButtonStyle(style: PanelStyle(model)))
+                .buttonStyle(SettingsLook.button(PanelStyle(model)))
         }
     }
 }
 
 // MARK: - The text field
 
-// A text field of the Settings panel. It is an AppKit text field, so the panel can end its edit
-// at once (Save) and can read the composition of an input method at Esc.
+// A text field of a row, with its surface and its edge: the accent while it has the keyboard, and
+// red while it holds a text that wasn't saved. width is in layout units, and nil takes the free
+// width.
+struct SettingsTextField: View {
+    let style: PanelStyle
+    let width: Double?
+    let text: @MainActor () -> String
+    let label: String
+    var placeholder = ""
+    var isWrong = false
+    var enabled = true
+    var onChange: (String) -> Void = { _ in }
+    var onEnd: (String) -> Void = { _ in }
+    var onEnter: (() -> Void)?
+    var onEscape: (Bool) -> Bool = { _ in false }
+    @State private var hasKeyboard = false
+
+    var body: some View {
+        SettingsFieldHost(
+            text: text, label: label, placeholder: placeholder, enabled: enabled,
+            font: Fonts.look(.name, metrics: style.metrics), onChange: onChange, onEnd: onEnd,
+            onEnter: onEnter, onEscape: onEscape, onFocus: { hasKeyboard = $0 }
+        )
+        .padding(.horizontal, style.points(7))
+        .frame(
+            width: width.map { style.points($0) }, height: style.points(SettingsLook.fieldHeight)
+        )
+        .frame(maxWidth: width == nil ? .infinity : nil)
+        .fieldShape(style, hasKeyboard: hasKeyboard, isWrong: isWrong)
+        .opacity(enabled ? 1 : SettingsLook.off)
+    }
+}
+
+// The field itself. It is an AppKit text field, so the window can end its edit at once
+// before it closes, and can read the composition of an input method at Esc.
 // - text gives the text to show. It reads observed values, and the field follows each change of
 //   them with Observations, so the field shows the text of now also when SwiftUI does not
 //   update the view (for example a change back to the text of its last update). The field
@@ -489,22 +523,26 @@ package struct IntroRow: View {
 // - Enter calls onEnter. With no onEnter, Enter ends the edit.
 // - Esc calls onEscape with true during a composition. True from onEscape: Esc acted, so it goes
 //   no further.
-struct SettingsTextField: NSViewRepresentable {
+// - onFocus gets true when the field takes the keyboard, and false when its edit ends.
+struct SettingsFieldHost: NSViewRepresentable {
     var text: @MainActor () -> String
     var label: String
     var placeholder = ""
-    var identifier: NSUserInterfaceItemIdentifier?
     var enabled = true
     var font: NSFont
     var onChange: (String) -> Void = { _ in }
     var onEnd: (String) -> Void = { _ in }
     var onEnter: (() -> Void)?
     var onEscape: (Bool) -> Bool = { _ in false }
+    var onFocus: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = SettingsField(string: text())
+        let field = FocusTellingField(string: text())
+        field.onFocus = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onFocus(true)
+        }
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -512,8 +550,7 @@ struct SettingsTextField: NSViewRepresentable {
         field.lineBreakMode = .byTruncatingTail
         field.cell?.isScrollable = true
         field.cell?.wraps = false
-        field.textColor = ThemeTokens.text.nsColor
-        field.identifier = identifier
+        field.textColor = Look.text.nsColor
         field.delegate = context.coordinator
         apply(to: field)
         context.coordinator.follow(field)
@@ -536,15 +573,15 @@ struct SettingsTextField: NSViewRepresentable {
         field.setAccessibilityLabel(label)
         field.placeholderAttributedString = NSAttributedString(
             string: placeholder,
-            attributes: [.foregroundColor: ThemeTokens.textDim.nsColor, .font: font])
+            attributes: [.foregroundColor: Look.faint.nsColor, .font: font])
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
-        var parent: SettingsTextField
+        var parent: SettingsFieldHost
         private var following: Task<Void, Never>?
 
-        init(_ parent: SettingsTextField) {
+        init(_ parent: SettingsFieldHost) {
             self.parent = parent
         }
 
@@ -587,6 +624,7 @@ struct SettingsTextField: NSViewRepresentable {
 
         func controlTextDidEndEditing(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
+            parent.onFocus(false)
             parent.onEnd(field.stringValue)
         }
 
@@ -610,37 +648,26 @@ struct SettingsTextField: NSViewRepresentable {
     }
 }
 
-// The text field of SettingsTextField. It tells the host of the panel when its edit ends
-// (SettingsHost.focusLeft(_:)), so the focus does not fall to the window when a change removes
-// the field while it has the focus. AppKit ends the edit before it takes the field out of the
-// window, so the field keeps its host from the time it joined the window. The search field also
-// tells the host that it joined, so Cmd+F finds it.
-final class SettingsField: NSTextField {
-    private weak var host: SettingsHost?
+// A field that says when it takes the keyboard. The end of its edit is up to its delegate.
+final class FocusTellingField: NSTextField {
+    var onFocus: () -> Void = {}
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard window != nil, let found = SettingsHost.holding(self) else { return }
-        host = found
-        if identifier == SettingsHost.searchField { found.searchFieldJoined(self) }
-    }
-
-    override func textDidEndEditing(_ notification: Notification) {
-        super.textDidEndEditing(notification)
-        host?.focusLeft(self)
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        // Not during an update of SwiftUI, which can be what moved the focus here.
+        if took { Task { [weak self] in if self?.currentEditor() != nil { self?.onFocus() } } }
+        return took
     }
 }
 
 extension View {
-    // The look of a text field of a row: the background colour, the edge colour and a padding.
-    // width is in layout units. nil: the field takes the free width.
-    func fieldLook(_ style: PanelStyle, width: Double?) -> some View {
-        padding(.horizontal, style.points(6))
-            .frame(width: width.map { style.points($0) }, height: style.points(20))
-            .frame(maxWidth: width == nil ? .infinity : nil)
-            .background(ThemeTokens.bg.color)
+    // The surface and the edge of what you type in.
+    func fieldShape(_ style: PanelStyle, hasKeyboard: Bool, isWrong: Bool = false) -> some View {
+        let edge = isWrong ? Look.failed : hasKeyboard ? Look.accent : Look.controlEdge
+        return background(Look.field.color)
             .overlay {
-                Rectangle().strokeBorder(style.edge, lineWidth: style.points(1))
+                Rectangle().strokeBorder(edge.color, lineWidth: style.points(1))
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
     }

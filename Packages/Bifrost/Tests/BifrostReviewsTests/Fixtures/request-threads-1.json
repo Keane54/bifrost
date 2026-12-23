@@ -48,6 +48,9 @@
               "isResolved": false,
               "line": 12,
               "path": "src/limit.ts",
+              "diffSide": "RIGHT",
+              "viewerCanResolve": true,
+              "viewerCanUnresolve": false,
               "viewerCanReply": true
             },
             {

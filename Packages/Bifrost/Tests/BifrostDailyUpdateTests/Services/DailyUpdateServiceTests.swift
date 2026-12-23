@@ -244,18 +244,66 @@ struct DailyUpdateServiceTests {
         }
     }
 
-    @Test func redoWritesOnlyItsOwnArea() async throws {
-        try await withSetup(at: wednesday(9, 0), areas: [areaOne, secondArea]) { setup in
-            let one =
-                #"{"id":"area-2","moved":true,"items":[],"draft":"**Two**\nAgain."}"#
-            try setup.home.write(
-                "fake-daily-result.json", output(#"{"version":1,"areas":[\#(one)],"unplaced":[]}"#))
+    // A Redo keeps only its own area, and sends the others too: without them, their work would fit
+    // no other area and land in the one that takes the rest.
+    @Test func aRedoStillSendsEveryArea() async throws {
+        let rest = WorkArea(id: "area-2", name: "Beta", takesRest: true)
+        try await withSetup(
+                at: wednesday(9, 0), areas: [areaOne, rest], result: twoAreas) { setup in
             setup.service.start()
             setup.service.redo("area-2")
             await setup.service.manual?.value
             let tabs = setup.service.snapshot.tabs
-            #expect(tabs.map(\.draft) == ["", "**Two**\nAgain."])
+            #expect(tabs.map(\.draft) == ["", "**Two**\nDone."])
             #expect(setup.service.snapshot.failure == nil)
+            let folder = try #require(setup.home.runFolders.first)
+            let file = setup.home.layout.runsFolder.appending(path: "\(folder)/input.json")
+            let input = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
+            let areas = input.object?["areas"]?.array?.compactMap { $0.object?["id"]?.string }
+            #expect(areas == ["area-1", "area-2"])
+        }
+    }
+
+    // Opening the panel later in the day used to write over the text that was posted.
+    @Test func openingThePanelLeavesASentDraft() async throws {
+        try await withSetup(
+                at: wednesday(9, 0), areas: [areaOne, secondArea], result: twoAreas) { setup in
+            setup.service.start()
+            setup.service.refresh()
+            await setup.service.manual?.value
+            setup.service.markSent("area-1")
+            try setup.home.write(
+                "fake-daily-result.json", output(twoAreas.replacing("Done.", with: "New.")))
+            setup.wall.date = wednesday(14, 0)
+            setup.service.panelOpened()
+            await setup.service.manual?.value
+            #expect(
+                setup.service.snapshot.tabs.map(\.draft) == ["**One**\nDone.", "**Two**\nNew."])
+            // With both sent, there's nothing to write, so nothing runs.
+            setup.service.markSent("area-2")
+            setup.wall.date = wednesday(16, 0)
+            setup.service.panelOpened()
+            #expect(setup.service.manual == nil && setup.home.runCalls.count == 2)
+            // A Redo is asked for, so it runs.
+            setup.service.redo("area-1")
+            await setup.service.manual?.value
+            #expect(setup.service.snapshot.tabs.first?.draft == "**One**\nNew.")
+        }
+    }
+
+    // The draft reads up to 09:00, something merges at 09:10, and the send is at 09:20.
+    @Test func aMergeAfterTheDraftIsInTheNextOne() async throws {
+        try await withSetup(at: wednesday(9, 0)) { setup in
+            setup.service.start()
+            setup.service.refresh()
+            await setup.service.manual?.value
+            setup.wall.date = wednesday(9, 20)
+            setup.service.markSent("area-1")
+            let input = RunInput(
+                settings: setup.config.value, state: setup.store.state,
+                now: wednesday(9, 30).addingTimeInterval(86400), calendar: calendar(), prs: [],
+                tools: [])
+            #expect(input.since == ["area-1": wednesday(9, 0)])
         }
     }
 

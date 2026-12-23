@@ -9,8 +9,8 @@ public enum UpdaterPhase: Sendable, Equatable {
 }
 
 // The state of the updater, as one observed value. The app target keeps it at the events of the
-// updater (the start of a check and the end of an update cycle), so the rows of Settings >
-// Updates change at the event and not at a later draw.
+// updater (the start of a check and the end of an update cycle), so the rows of Updates in Settings
+// change at the event and not at a later draw.
 @MainActor
 @Observable
 public final class UpdaterState {

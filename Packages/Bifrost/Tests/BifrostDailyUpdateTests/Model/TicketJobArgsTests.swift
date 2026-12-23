@@ -104,14 +104,19 @@ struct TicketJobArgsTests {
 
     @Test func neitherJobSavesASessionOrRunsAHook() throws {
         var settings = jobSettings()
+        // The apply job prints its steps too, which the check of its write goes by.
+        let jobs: [([String], (DailySettings) -> [String]?)] = [
+            (["json"], { prepareArgs($0) }), (["stream-json", "--verbose"], { applyArgs($0) }),
+        ]
         for model in [ModelChoice.standard, .sonnet] {
             settings.model = model
-            for args in [prepareArgs(settings), try #require(applyArgs(settings))] {
-                #expect(
-                    Array(args.prefix(8)) == [
-                        "-p", "--output-format", "json", "--no-session-persistence", "--tools", "",
-                        "--permission-mode", "dontAsk",
-                    ])
+            for (output, job) in jobs {
+                let args = try #require(job(settings))
+                let start =
+                    ["-p", "--output-format"] + output + [
+                        "--no-session-persistence", "--tools", "", "--permission-mode", "dontAsk",
+                    ]
+                #expect(Array(args.prefix(start.count)) == start)
                 #expect(value(of: "--settings", in: args) == lockedSettings)
                 #expect(value(of: "--model", in: args) == (model == .sonnet ? "sonnet" : nil))
                 #expect(!args.contains("--plugin-dir") && !args.contains("--add-dir"))
