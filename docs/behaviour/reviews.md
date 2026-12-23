@@ -328,16 +328,17 @@ already on the branch gets rewritten and the push stays a plain fast-forward. Bi
 command of the merge itself, in two steps either side of Claude's turn (`ConflictMerge` in
 `BifrostReviews/Services`).
 
-A poll only starts a conflict round by itself when GitHub says the PR conflicts, the PR isn't from
-a fork or in the ignore list, "Resolve merge conflicts automatically" is on and you confirmed it in
+A poll only starts a conflict round by itself when GitHub says the PR conflicts, the PR isn't from a
+fork or in the ignore list, "Resolve merge conflicts automatically" is on and you confirmed it in
 this app, nothing else is going on with the PR, and Bifrost hasn't already tried this exact pair of
 head and base commits (`ConflictRule` in `BifrostReviews/Model/Conflict`). Nothing else going on
 means no round of any kind running or waiting in the queue, no own request of yours running, no
 unsent writes, and none of your own work waiting for you: changes in the worktree that no round
 made, or an own request that Bifrost didn't commit or push. A conflict round moves the worktree, so
 it never starts on top of that work. Because each pair gets one attempt, a failure stays on the row
-until the branch or its base moves. A poll that doesn't give both commits starts nothing, since
-there would be no pair to remember.
+until the branch or its base moves. Once a merge was made for a head, no new one starts by itself on
+that head, wherever the base goes (see "A fix that was taken off"). A poll that doesn't give both
+commits starts nothing, since there would be no pair to remember.
 
 A round that ends with nothing to show doesn't spend the pair: the PR closed, GitHub no longer
 sees the conflict, the head moved, or the setting went off. The poll that started it can be a
@@ -3184,12 +3185,13 @@ asks whether one of the jobs the round took still fails (`CIRule.need`):
 | One of those jobs still fails, whatever the others do | It goes, or waits, by the rule above |
 | The head passed, even with the old failure still listed, or the PR has a newer commit | Nothing is pushed. The fix is kept as a held change that's out of date from the start, with one line in the Event log and no notification |
 | CI is running again, only another job fails, a job of the same name failed again in a new attempt, there are no checks, or Bifrost can't read them or gets no answer | It waits as a held change you can still apply, and its card says which of these it was |
-| The PR was closed without a merge | Nothing is pushed. The fix is kept as out of date, like after a pass, and it stays as long as the PR's other cards (30 days). When the PR is reopened and still fails, it gets a round as usual |
+| The PR was closed without a merge | Nothing is pushed. The fix is kept as out of date, like after a pass, and it stays as long as the PR's other cards (30 days). When the PR is reopened and still fails, it gets a round as usual, unless a push of the fix had begun (see "A fix that was taken off") |
 | The PR was merged or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log |
 
 A kept fix counts as one of the chain's two, the same as a pushed one. When only the push finds the
-newer commit on the branch, the fix is kept in the same way. CI can still pass in the moment between
-that read and the push, since GitHub has no way to make a push depend on a check.
+newer commit on the branch, the fix is kept in the same way and joins the chain. CI can still pass
+in the moment between that read and the push, since GitHub has no way to make a push depend on a
+check.
 
 A held fix is a question of the PR under the fixed item `bifrost-ci-fix`, with the held change as
 its ask and its commit under a held ref, so the row says "1 proposal pending" and the panel shows a
@@ -3296,13 +3298,13 @@ keeps the PR's request session from the idle stop until you've dealt with it, ju
 held change (see "PR sessions").
 
 **A fix that was taken off.** Once Bifrost has made a commit to go on top of another one, a fix or a
-merge, no CI round starts by itself on that lower commit again. When the branch is back on it,
-somebody probably took the fix off on purpose. So a failure there, even one of a new run, asks
-"Bifrost already made a commit to go on top of this one, but it isn't on the branch now. It may have
-been taken off on purpose, so Bifrost won't make another one by itself. Say what to try next to
-start one, or fix it yourself." An answer starts a round with one more fix, as for any CI question.
-It goes by the commits Bifrost keeps for the chain, so a new push of yours that gets a round of its
-own starts a new chain and forgets it.
+merge, no round starts by itself on that lower commit again. When the branch is back on it, somebody
+probably took it off on purpose. A merge conflict there waits for Resolve now, also when the base
+moves. Failed CI there, even in a new run, asks "Bifrost already made a commit to go on top of this
+one, but it isn't on the branch now. It may have been taken off on purpose, so Bifrost won't make
+another one by itself. Say what to try next to start one, or fix it yourself." An answer starts a
+round with one more fix, as for any CI question. It goes by the commits Bifrost keeps for the chain,
+so a new push of yours that gets a round of its own starts a new chain and forgets it.
 
 **When a round can't go on.** Each stop that isn't quiet becomes the CI question of the PR, so you
 can tell Claude what to try next. Hitting the limits asks with no new session turn: "Claude has
@@ -3335,7 +3337,7 @@ files, whatever "Sign commits through GitHub" says by then:
 | --- | --- |
 | Is on the branch | Records the push and sends nothing, even if CI has passed, the PR has closed or the setting is off by now |
 | Isn't on the branch, and it's still needed or may be | Pushes nothing. The fix waits on a card with "Pending review - this isn't on the branch now, and Bifrost can't tell whether it was removed or never got there", with what CI does after it when that's unclear, and it joins the chain. One click on Apply sends it |
-| Isn't on the branch, and it isn't needed or allowed any more | Keeps it as out of date or drops it, like a fix that's just been finished (see "Whether the fix is still needed") |
+| Isn't on the branch, and it isn't needed or allowed any more | Keeps it as out of date or drops it, like a fix that's just been finished (see "Whether the fix is still needed"). One that's kept joins the chain, as it may have been taken off |
 | May be there, because Bifrost can't read the PR or fetch the branch | Pushes nothing. The fix waits on a card with "Pending review - Bifrost couldn't tell whether this reached GitHub", and it joins the chain, so a failure on it keeps the budget. When it's the PR that Bifrost can't read, it asks about that as well. Apply on the card looks on the branch first, so it never sends the fix twice |
 | Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Keeps it as out of date when the PR was closed, and drops it when it was merged, with one line in the Event log |
 | Should wait on a card, but git can't read it just now | Keeps it in the CI question, which says "There's a finished fix for this, but git couldn't read it just now. Bifrost will keep trying, or you can tell it what to try next.", and it joins the chain. The next three polls do the same look again, and once git answers the fix is on its card. If it never does, the question changes to "There's a finished fix for this, but git can't read it, so Bifrost has stopped trying. Say what to try next to start another one, or fix it yourself.", with one line in the Event log, and a new commit gets its rounds as usual. A restart gives it another three polls |

@@ -19,8 +19,8 @@ package enum ConflictRule {
     //   request of the user on the PR runs (ReviewRounds.ownRuns).
     // - The poll gives the full head commit and base commit, and the conflict mark is not for
     //   this pair. With no base commit, no mark could stop a second try on the same pair.
-    // - The conflict mark keeps no finished merge for this head (ConflictMark.holds): that one
-    //   waits for Resolve now, also when the base branch moves.
+    // - The conflict mark has no finished merge for this head, kept or pushed (ConflictMark.holds):
+    //   the PR waits for Resolve now, also when the base branch moves.
     package static func startsRound(
         _ pr: PullRequest, _ prState: PRState, state: ReviewsState, config: ReviewsConfig,
         busy: Bool

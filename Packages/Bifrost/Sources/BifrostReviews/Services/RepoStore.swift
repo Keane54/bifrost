@@ -537,9 +537,9 @@ package final class RepoStore {
 
     // The time of the last change of a changed file in the worktree of the PR, by any means: the
     // change time of the file system also moves for a renamed file or one with an old date. For a
-    // deleted file it's the time of its folder. nil when Bifrost can't tell.
+    // deleted file it's the time of its folder. nil when nothing has changed or Bifrost can't tell.
     package func lastChange(_ pr: PRKey) async -> Date? {
-        guard let paths = await changedPaths(pr) else { return nil }
+        guard let paths = await changedPaths(pr), !paths.isEmpty else { return nil }
         let root = layout.worktree(pr.repo, number: pr.number).plainPath
         return await BlockingExecutor.run { () -> Date? in
             var last = Date.distantPast

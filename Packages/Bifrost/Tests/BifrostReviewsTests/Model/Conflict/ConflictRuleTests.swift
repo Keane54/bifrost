@@ -80,6 +80,13 @@ struct ConflictRuleCase: Sendable, CustomTestStringConvertible {
         ConflictRuleCase("a pushed attempt on the same pair", false) {
             $0.prState.conflict = try attempt(.pushed(try R.commit("f")))
         },
+        // The PR is back on the head below the merge, so somebody may have taken the merge off.
+        ConflictRuleCase("a pushed merge for the head on an older base", false) {
+            $0.prState.conflict = try attempt(.pushed(try R.commit("f")), base: "c")
+        },
+        ConflictRuleCase("a pushed merge for another head", true) {
+            $0.prState.conflict = try attempt(.pushed(try R.commit("f")), head: "c")
+        },
         ConflictRuleCase("an outbox", false) {
             $0.prState.outbox = Outbox(
                 headSHA: try R.commit("a"), mergeBase: try R.commit("b"), startedAt: R.at(-20),

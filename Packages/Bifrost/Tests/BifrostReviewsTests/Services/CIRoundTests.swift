@@ -1349,7 +1349,8 @@ extension CIRoundTests.Writes {
     // MARK: - The checks before the writes
 
     // Another person pushes to feat during the turn: the push finds new commits and pushes
-    // nothing (BranchMoved.stop), with no question, and the copy goes back to the head.
+    // nothing (BranchMoved.stop), with no question, and the copy goes back to the head. The
+    // push had begun, so the kept fix joins the chain.
     @Test func aBranchThatMovesDuringTheRoundGetsNoFix() async throws {
         let f = try await CIFixture()
         let round = try f.pollNow()
@@ -1361,7 +1362,8 @@ extension CIRoundTests.Writes {
         #expect(try await f.branch() == moved)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.ci?.question == nil && state.round == nil && state.lastError == nil)
-        #expect(state.ci?.chain == [f.head])
+        let fix = try #require(f.heldChange?.commit)
+        #expect(state.ci?.chain == [f.head, fix])
         #expect(await f.worktreeHead() == f.head)
         await f.end()
     }
@@ -1718,7 +1720,8 @@ extension CIRoundTests.Writes {
     }
 
     // CI passed while Bifrost was shut, and the fix never reached the branch: it's kept as out of
-    // date rather than pushed. The save before the push counted it, so it still counts once.
+    // date rather than pushed. The save before the push counted it, so it still counts once, and it
+    // joins the chain, as it may have been there and been taken off.
     @Test func aPostingFixAfterAPassIsSetAside() async throws {
         let f = try await CIFixture()
         let fix = try await f.postingFix(pushed: false)
@@ -1727,7 +1730,7 @@ extension CIRoundTests.Writes {
         await ended(f.rounds.queue.task(of: f.pr))
         #expect(try await f.branch() == f.head)
         #expect(f.heldChange?.commit == fix && f.held?.outOfDate == true)
-        #expect(f.mark?.fixes == 1 && f.mark?.chain == [f.head] && f.mark?.question == nil)
+        #expect(f.mark?.fixes == 1 && f.mark?.chain == [f.head, fix] && f.mark?.question == nil)
         #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
         #expect(f.events.values == [CIUnused.passed.eventLine(for: f.pr)])
         #expect(await f.worktreeHead() == f.head)
@@ -3259,6 +3262,30 @@ extension CIRoundTests.Held {
         try f.github(head: f.head, jobs: [CIJob(id: 202, run: 9001, name: "test")])
         await ended(try f.pollNow())
         #expect(try await f.branch() == f.head && f.bgRuns.isEmpty)
+        #expect(f.mark?.question?.text == Self.takenOff && f.heldChange?.commit == fix)
+        await f.end()
+    }
+
+    // The same when the start already finds that the head passed or the PR closed, so the fix goes
+    // straight to an unused card. The head fails again later, or the PR opens again and fails.
+    @Test(arguments: ["passed", "closed"])
+    func anUnusedFixThatMayHaveGoneIsntMadeAgain(_ now: String) async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: false)
+        if now == "passed" {
+            try f.passes()
+        } else {
+            f.github.answers[HeadQueries.name] = .success(
+                CIFixture.headRead(
+                    head: f.head, base: f.base, jobs: [CIFixture.test], state: "CLOSED"))
+        }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        try #require(f.heldChange?.commit == fix && f.held?.outOfDate == true)
+        try f.github(head: f.head, jobs: [CIJob(id: 202, run: 9001, name: "test")])
+        await ended(try f.pollNow())
+        #expect(try await f.branch() == f.head && f.bgRuns.isEmpty && f.prompts.sends.isEmpty)
+        #expect(f.mark?.chain == [f.head, fix] && f.mark?.fixes == 1)
         #expect(f.mark?.question?.text == Self.takenOff && f.heldChange?.commit == fix)
         await f.end()
     }

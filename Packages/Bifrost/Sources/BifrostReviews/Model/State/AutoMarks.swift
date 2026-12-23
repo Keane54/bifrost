@@ -86,10 +86,12 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
     }
 
     // True when the mark stops an automatic round on the PR and gives its row the reason: it's for
-    // this pair, or it keeps a finished merge for this head, which waits for a click whatever the
-    // base branch does.
+    // this pair, or Bifrost already made a merge for this head. Whatever the base branch does, a
+    // kept one waits for a click, and a pushed one that isn't on the branch now may have been taken
+    // off on purpose.
     package func holds(_ pr: PullRequest) -> Bool {
-        matches(pr) || (kept != nil && head.hex == pr.headSHA)
+        let hasMerge = if case .pushed = outcome { true } else { kept != nil }
+        return matches(pr) || (hasMerge && head.hex == pr.headSHA)
     }
 }
 

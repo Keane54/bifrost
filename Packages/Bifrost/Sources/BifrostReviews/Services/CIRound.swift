@@ -811,9 +811,9 @@ final class CIRound {
     // drops a CI question the round answered, clears an old reason to wait (the round proved the
     // copy clean) and ends the round, so a quit after the save never holds or counts the fix twice,
     // and a quit before it finds the commit again. A fix that may be on the branch joins the chain
-    // in that save. Then the worktree goes back to the head, and the
-    // ref of a held fix it replaced goes. A fix Bifrost couldn't hold stops as a commit that didn't
-    // go.
+    // in that save, and so does an unused one whose push had begun, as somebody may have taken it
+    // off (CIRule.takenOff). Then the worktree goes back to the head, and the ref of a held fix it
+    // replaced goes. A fix Bifrost couldn't hold stops as a commit that didn't go.
     private func hold(_ fix: MadeFix, as kept: Kept) async throws(Stop) -> Ended {
         let head = fix.head
         let plan = HeldPlan(owner: CIHold.item, message: fix.message, paths: fix.paths)
@@ -865,7 +865,7 @@ final class CIRound {
                 switch kept {
                 case .maybePushed(let text): (true, text)
                 case .waiting(.notOnBranch, _): (true, nil)
-                case .waiting, .unused: (false, nil)
+                case .waiting, .unused: (fix.counted, nil)
                 }
             if reached {
                 if !ci.chain.contains(fix.commit) { ci.chain.append(fix.commit) }
@@ -874,7 +874,8 @@ final class CIRound {
                         text: text, head: head, jobs: names, at: time, byClaude: false)
                 }
             }
-            // A PR that opens again with the same failure still gets a round for it.
+            // A PR that opens again with the same failure gets a round for it, or the question
+            // about a fix that was taken off.
             if case .unused(.closed) = kept { ci = ReviewRounds.keyBack(ci, taken) ?? ci }
             prState.ci = ci
             prState.questions[CIHold.item] = question

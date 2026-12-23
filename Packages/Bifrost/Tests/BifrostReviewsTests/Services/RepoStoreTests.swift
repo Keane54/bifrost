@@ -360,6 +360,21 @@ extension RepoStoreTests.Worktrees {
         #expect(f.log.values == [.worktreeReset(pr, changes: 3), .worktreeReset(pr, changes: 0)])
     }
 
+    // A copy with no change has no last change, so no check counts as one that came after it.
+    @Test func aCleanCopyHasNoLastChange() async throws {
+        let f = try RepoFixture()
+        defer { f.folder.remove() }
+        let name = try repo("owner-a/repo-a")
+        let head = try await f.source(name, files: ["a.txt": "one\n"])
+        try await f.store.ensureClone(name)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
+        let path = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
+        #expect(await f.store.changedPaths(pr) == [])
+        #expect(await f.store.lastChange(pr) == nil)
+        try "changed\n".write(toFile: path + "a.txt", atomically: false, encoding: .utf8)
+        #expect(await f.store.lastChange(pr) != nil)
+    }
+
     // The changes of a request session for the check of its result: each changed, new (also in a
     // new folder) and deleted file by its full path in the worktree, and no ignored file.
     @Test func theChangedPathsAreEachChangeOfTheSession() async throws {
