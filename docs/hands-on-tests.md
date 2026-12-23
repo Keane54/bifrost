@@ -1714,8 +1714,8 @@ The first four need nothing published.
   `git -C <your module clone>`. Its release should hold exactly `bifrost-module.json` and
   `module.js`, and Install from GitHub… should install it. Bifrost doesn't need a test repo of its
   own, so don't make one.
-- [ ] Once 1C2 is on main, start Module host check by hand (Actions > Module host check > Run
-  workflow). Each macOS image's artifact should hold a `report.json` where all 18 checks pass. A
+- [ ] Once 1C2 is on main, start the signed host check by hand (Actions > Heimdall Verification >
+  Run workflow). Each macOS image's artifact should hold a `report.json` where all 18 checks pass. A
   check that fails says what really went wrong, such as "the first line was a log line, not the
   hello", "the code line didn't go in", "no batch within 10 s", "the first line after the code
   wasn't a batch" or "the 1,000 pings took longer than 60 s" (or clicks).

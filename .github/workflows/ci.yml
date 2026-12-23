@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   checks:
-    name: Checks, tests and builds (macOS)
+    name: macOS Build & Test
     runs-on: xcode-27
     # About twice what a run takes, so it only stops one that hangs, and well before GitHub's own
     # limit of 6 hours.
@@ -28,14 +28,14 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # The runner image has more than one Xcode. DEVELOPER_DIR selects the pinned one for each
       # step.
-      - name: Check the Xcode version
+      - name: Verify Xcode version
         run: |
           if [ ! -d "$DEVELOPER_DIR" ]; then
             message="The runner has no $DEVELOPER_DIR."
@@ -48,13 +48,13 @@ jobs:
 
       # Apple ships the Metal compiler apart from Xcode and the runner image leaves it out, and the
       # shader of the background needs it.
-      - name: Install the Metal Toolchain
+      - name: Install Metal Toolchain
         run: |
           xcrun metal --version > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
           xcrun metal --version
 
       # The Xcode builds of check.sh keep the Swift packages in .build/spm.
-      - name: Cache the Swift packages
+      - name: Cache Swift packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build/spm
@@ -71,7 +71,7 @@ jobs:
       # build settings. A settings change, like a new target, falls back to the newest build with
       # the same Xcode and packages, and SwiftPM and Xcode rebuild only what the change touches.
       # The Release workflow never uses it.
-      - name: Name the build cache
+      - name: Generate build cache key
         id: build-cache
         env:
           PACKAGES_HASH: >-
@@ -92,7 +92,7 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "prefix=$base$SETTINGS_HASH-" >> "$GITHUB_OUTPUT"
 
-      - name: Cache the builds
+      - name: Cache build outputs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -108,14 +108,14 @@ jobs:
       # Checkout gives every file a new time, so this puts back the time each unchanged file had
       # when the restored build was saved, and the builds only compile what changed. It deletes a
       # build it can't vouch for, so the run builds from scratch rather than fail.
-      - name: Put back the file times of the restored build
+      - name: Restore build timestamps
         run: python3 -I scripts/ci_build_times.py restore
 
       # Xcode's build system has a switch to ignore a file's device and inode numbers, which every
       # checked out and restored file gets new. New inodes alone didn't cause a rebuild in a test
       # on a Mac, but a fresh runner's disk can also have a new device number, so this rules it
       # out and Xcode goes by the time and size alone.
-      - name: Let Xcode reuse the restored build
+      - name: Configure incremental builds
         run: defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
 
       # check.sh's modules steps install the module workspace with pnpm, which reads its version
@@ -126,7 +126,7 @@ jobs:
       # The live-mod and modules steps of check.sh run TypeScript in Node, which strips the types,
       # on the newest patch of the major in .node-version, as every workflow does. The modules
       # steps install from the registry on each run, with no cache.
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -142,7 +142,8 @@ jobs:
       # first row, or the newest release's while there's no row. Those show the check a release
       # whose record hasn't landed yet, which only the remote knows about, so nothing it shipped
       # can be taken away before it does.
-      - name: Fetch the base of the wire lock check
+      - name: Fetch protocol compatibility baseline
+        id: baseline
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
@@ -187,29 +188,90 @@ jobs:
             }
           done
 
-      # The steps of check.sh: the self-tests of the checkers, the rules, the test of the Live
-      # details mod, the module workspace's install, lint and tests, the package tests in the test
-      # sandbox, the module host of Bifrost Dev, the old modules and the other real-host suites in
-      # the real host, the Debug and the Release builds, the release self-test and the smoke test.
-      # The Release build has no BIFROST_CUTOVER, so the smoke script refuses to start it.
-      # --keep-going runs each step and lists each failure, so one run shows all of them.
-      # GitHub sets CI=true, so the Xcode builds skip the trust prompt of the package build
-      # plug-ins (xcode_build in check.sh). This job holds no secret.
-      - name: Run the checks
-        run: scripts/check.sh --keep-going
+      # Each step from here to the smoke tests is a phase of scripts/check.sh, which says what's in
+      # it, so the run's page shows what's running and how long each part took. They all run once
+      # the set-up above is done, whatever the ones before found, so one run shows every failure,
+      # and check.sh skips what needs a check that failed and fails the step for it too. A cancelled
+      # run stops there. modules/test/ci-workflow.test.ts holds the steps to check.sh's phases.
+      # GitHub sets CI=true, so the Xcode builds skip the trust prompt of the package build plug-ins
+      # (xcode_build in check.sh). This job holds no secret.
+      - name: Validate repository
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase repository
+
+      - name: Verify protocol compatibility
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase protocol
+
+      - name: Install module dependencies
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase modules-install
+
+      - name: Lint and test TypeScript
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase modules
+
+      - name: Resolve Swift packages
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase resolve
+
+      - name: Run Swift tests
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase tests
+
+      # Xcode hides the warnings of a package it builds, so this finds the ones only a release build
+      # has.
+      - name: Check Release build warnings
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase package-release
+
+      - name: Build module host
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase module-host
+
+      - name: Verify backwards compatibility
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase old-clients
+
+      - name: Verify renderer contract
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase contract
+
+      - name: Build Debug app
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase build-debug
+
+      - name: Test release scripts
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase release-scripts
+
+      - name: Verify app bundle
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase bundle
+
+      - name: Build Release app
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase build-release
+
+      # The Release build has no BIFROST_CUTOVER, so the smoke script has to refuse to start it.
+      - name: Run smoke tests
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase smoke
 
       # An xcconfig file reads "//" as the start of a comment. This step reads the Sparkle key of
       # the Release app that check.sh built, so a key that the build cut fails here.
-      - name: Check the Sparkle settings of the Release app
+      - name: Verify Sparkle configuration
         run: >-
           scripts/release/check-sparkle.sh
           .build/xcode-release/Build/Products/Release/Bifrost.app Config/Release.xcconfig
 
       # The cache saves after the last step, so this writes the file times it needs first.
-      - name: Save the file times of the build
+      - name: Save build timestamps
+        id: save-times
         run: python3 -I scripts/ci_build_times.py save
 
-      - name: Upload the logs of the checks
+      - name: Upload check logs
+        id: logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -217,13 +279,24 @@ jobs:
           path: .build/check/
           retention-days: 14
 
+      # check.sh prints the table from its own results. A summary that can't be written never
+      # changes the result of the job.
+      - name: Write summary
+        id: summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+          LOGS_URL: ${{ steps.logs.outputs.artifact-url }}
+        run: scripts/check.sh --summary >> "$GITHUB_STEP_SUMMARY"
+
   release-config:
-    name: Release config
+    name: Release Configuration
     # The test needs only git, POSIX sh, Python and Node, so a Linux runner is enough.
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -231,7 +304,7 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -243,5 +316,5 @@ jobs:
 
       # semantic-release runs in temp repos with a copy of .releaserc.json, with no network and no
       # token.
-      - name: Test the release config
+      - name: Test release configuration
         run: scripts/test-release-config.sh

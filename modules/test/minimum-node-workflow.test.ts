@@ -70,7 +70,7 @@ test('theJobRunsTheOldestNodeThePackagesAccept', async t => {
 
   // Exactly that release, with no check-latest, as a newer patch would prove nothing about it.
   const body = job(workflow, 'create-module')
-  assert.deepEqual(step(body, 'Setup Node.js').with, [
+  assert.deepEqual(step(body, 'node').with, [
     `node-version: "${minimum}.0"`,
     'package-manager-cache: false',
   ])
@@ -96,32 +96,20 @@ test('theJobRunsCreateModulesWholeSuiteAndTheFrameworksCommand', async () => {
   }
 
   assert.deepEqual(
-    steps(body).map(one => one.name),
-    [
-      'Checkout code',
-      'Install pnpm',
-      'Setup Node.js',
-      'Install the module workspace',
-      "Fill pnpm's cache for the offline test",
-      'Build the packages',
-      "Run create-module's tests",
-      "Check the framework's command",
-    ],
+    steps(body).map(one => one.id),
+    ['checkout', 'pnpm', 'node', 'install', 'offline', 'build', 'tests', 'command'],
   )
-  assert.deepEqual(step(body, 'Checkout code').with, ['persist-credentials: false'])
+  assert.deepEqual(step(body, 'checkout').with, ['persist-credentials: false'])
   assert.equal(
-    step(body, 'Install the module workspace').run,
+    step(body, 'install').run,
     'pnpm --dir modules install --frozen-lockfile --ignore-scripts',
   )
-  assert.equal(
-    step(body, "Fill pnpm's cache for the offline test").run,
-    'pnpm --dir modules seed-offline',
-  )
-  assert.equal(step(body, 'Build the packages').run, 'pnpm --dir modules build')
+  assert.equal(step(body, 'offline').run, 'pnpm --dir modules seed-offline')
+  assert.equal(step(body, 'build').run, 'pnpm --dir modules build')
   // Vitest's create-module project, so the job runs whatever create-module's suite becomes, and
   // the project finds every test file the package has, as Vitest's own search says.
   assert.equal(
-    step(body, "Run create-module's tests").run,
+    step(body, 'tests').run,
     'pnpm --dir modules exec vitest run --project create-module',
   )
   const createModule = join(workspace, 'create-module')
@@ -271,7 +259,7 @@ function runCheck(t: TestContext, node?: string) {
     copyFileSync(join(workspace, 'framework', file), join(lib, '..', file))
   }
   const path = [bin, dirname(process.execPath), process.env.PATH].join(delimiter)
-  const script = step(job(workflow, 'create-module'), "Check the framework's command").run ?? ''
+  const script = step(job(workflow, 'create-module'), 'command').run ?? ''
   return runStep(script, {
     cwd: temp,
     env: { PATH: path, GITHUB_WORKSPACE: checkout, RUNNER_TEMP: join(temp, 'runner') },

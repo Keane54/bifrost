@@ -90,6 +90,7 @@ export function under(text: string | readonly string[], key: string, indent: num
 
 export interface Step {
   name: string
+  id?: string
   uses?: string
   if?: string
   // The step's own time limit and shell, when it sets them.
@@ -121,6 +122,7 @@ export function steps(body: string): Step[] {
     const run = value('run')
     return {
       name: value('name') ?? '',
+      id: value('id'),
       uses: value('uses'),
       if: value('if'),
       timeoutMinutes: value('timeout-minutes'),
@@ -132,9 +134,10 @@ export function steps(body: string): Step[] {
   })
 }
 
-export function step(body: string, name: string): Step {
-  const found = steps(body).filter(each => each.name === name)
-  assert.equal(found.length, 1, `expected one step named ${name}`)
+// A step by its id, which stays the same when the name people see is reworded.
+export function step(body: string, id: string): Step {
+  const found = steps(body).filter(each => each.id === id)
+  assert.equal(found.length, 1, `expected one step with the id ${id}`)
   return found[0] as Step
 }
 
@@ -142,9 +145,8 @@ export function step(body: string, name: string): Step {
 // expression, such as ${{ secrets.X }}, ${{ secrets['X'] }} or ${{ toJSON(secrets) }}, or passes
 // them all on with secrets: inherit. GitHub expands an expression even in a shell comment inside
 // run, so every expression counts wherever it sits, and its context names ignore case, so
-// SECRETS.X counts too. Outside an expression, comments and names don't count, so a comment or a
-// job called "(no secrets)" can use the word, but any other line that has it counts, which errs on
-// the safe side.
+// SECRETS.X counts too. Outside an expression, comments and names don't count, so either can use
+// the word, but any other line that has it counts, which errs on the safe side.
 export function namesSecrets(body: string): boolean {
   const expressions = body.match(/\$\{\{.*?\}\}/gs) ?? []
   const lines = body

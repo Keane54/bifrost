@@ -77,7 +77,7 @@ it:
 Commit it as `docs(release-notes): …`. That's the one kind of commit that never makes a release, so
 writing or correcting an introduction doesn't bring out a new version.
 
-The workflow has seven jobs, and they're split for one reason: no third-party code ever runs next
+The workflow has eight jobs, and they're split for one reason: no third-party code ever runs next
 to the signing keys or the npm token. Building the app runs code from its Swift packages, including
 SwiftTerm's build plug-in, publishing runs semantic-release and its plugins from npm, and packing
 the npm packages runs the module workspace's own build. On a GitHub runner any step of a job can
@@ -134,7 +134,7 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    allow its entitlements, so this catches a wrong profile too. A runner's keychain can refuse the
    app's group or want a person, which is a SKIP in the job summary rather than a failure, and the
    hands-on covers that on a real Mac. The host's hello comes before its JavaScript engine starts,
-   so JavaScriptCore under a release signature stays with the signed run of the module host check.
+   so JavaScriptCore under a release signature stays with the signed run of Heimdall Verification.
 5. **Publish** only runs in release mode, on a Linux runner with no environment and no secrets,
    and with a token that can push. It checks that `main` hasn't moved, downloads the files from the
    sign job and runs semantic-release, which only publishes (see below).
@@ -151,6 +151,8 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    downloads the tarballs, checks each one against npm-pack's SHA-256 and that npm's `latest` for
    each package isn't newer than the release, and publishes them with provenance, the framework
    first and the scaffold once npm lists it (see "The npm packages").
+8. **Summary** runs last, after a failure too, with a token that can do nothing. It puts the
+   version, the result of each job and the links to what was published on the run's page.
 
 `scripts/release/build-app.sh` builds the app in the build job. It adds the `BIFROST_CUTOVER`
 compile condition on the `xcodebuild` command line only, so the published app is allowed to start
@@ -620,21 +622,21 @@ environment next to the other signing secrets, and the last deletes the file.
 
 ### The pinned Xcode
 
-CI, the Release workflow and the module host check all pin Xcode 27.3 with `DEVELOPER_DIR`, on
+CI, the Release workflow and Heimdall Verification all pin Xcode 27.3 with `DEVELOPER_DIR`, on
 GitHub's `xcode-27` image, which runs macOS 27. If the image doesn't have that version, the step
-"Check the Xcode version" fails and lists the versions it does have. Change `DEVELOPER_DIR` in
+"Verify Xcode version" fails and lists the versions it does have. Change `DEVELOPER_DIR` in
 `ci.yml`, in the build and sign jobs of `release.yml` and in the two jobs of
 `module-host-check.yml` that pin it, all together, as `modules/test/host-check-workflow.test.ts`
 fails when they differ. CI runs the renderer contract in the real module host on every change, so a
 new Xcode always gets one.
 
-The jobs that only run the finished app, release's check-app and the module host check's signed
+The jobs that only run the finished app, release's check-app and Heimdall Verification's signed
 check, stay on `macos-26` or include it, as macOS 26 is the oldest Bifrost runs on. The Swift tests
 themselves now run only on macOS 27, as GitHub's `macos-26` image has no Xcode 27.
 
 ### Node
 
-CI, the Release workflow and the module host check take their Node from `.node-version` at the
+CI, the Release workflow and Heimdall Verification take their Node from `.node-version` at the
 repo's root, which holds just the major, 26, and each setup step asks for its newest patch with
 `check-latest`, so every run is on the current 26.x and nobody has to bump a patch number.
 npm-publish, which checks nothing out, and a new module's own release workflow name the same major
@@ -642,9 +644,9 @@ themselves. The file never holds a patch, as that would hold back only the jobs 
 leave those two on a different Node, and `modules/test/host-check-workflow.test.ts` fails if it
 does or if any step goes its own way.
 
-The Minimum Node workflow is the one exception. It runs create-module's tests and a quick check of
-`bifrost-module` on 26.13.0, the oldest Node the packages accept, so a change that needs a newer
-one fails there rather than on an author's machine. Every package's `engines`, create-module's
+The SDK Compatibility workflow is the one exception. It runs create-module's tests and a quick
+check of `bifrost-module` on 26.13.0, the oldest Node the packages accept, so a change that needs a
+newer one fails there rather than on an author's machine. Every package's `engines`, create-module's
 `oldestNode` and that job's version have to agree, which
 `modules/test/minimum-node-workflow.test.ts` checks, so when the floor moves, change all three
 together.
@@ -723,9 +725,9 @@ These tests cover everything that doesn't need a secret:
   --frozen-lockfile` first, and CI runs it on every push.
 - `modules/test/release-workflow.test.ts` and `modules/test/packages.test.ts` run in `check.sh`'s
   `modules` step. The first reads the check-app job and the two npm jobs from `release.yml` and
-  checks their guards, permissions and pins, runs check-app's keychain step on fake apps, and runs
-  the steps that write the version and publish, with a fake npm for the publish, so nothing
-  reaches the registry. The second packs both packages as npm would
+  checks their guards, permissions and pins, tries the summary on made-up results, runs check-app's
+  keychain step on fake apps, and runs the steps that write the version and publish, with a fake
+  npm for the publish, so nothing reaches the registry. The second packs both packages as npm would
   take them and checks each tarball's files and `package.json`.
 
 Never run `build-app.sh` on a Mac: it builds the Release app, which has the Electron app's bundle

@@ -57,9 +57,9 @@ const ran = (result: ReturnType<typeof spawnSync>) => [
 // The script of a step in one of the repo's workflows, read and run with the workspace's own
 // workflow helpers, as GitHub runs it, so a test holds the step as written rather than a copy.
 const workflows = join(import.meta.dirname, '..', '..', '..', '.github', 'workflows')
-function stepScript(workflow: string, jobName: string, name: string): string {
-  const { run } = step(job(readFileSync(join(workflows, workflow), 'utf8'), jobName), name)
-  assert.ok(run !== undefined, `${name} has no run`)
+function stepScript(workflow: string, jobName: string, id: string): string {
+  const { run } = step(job(readFileSync(join(workflows, workflow), 'utf8'), jobName), id)
+  assert.ok(run !== undefined, `${id} has no run`)
   return run
 }
 
@@ -73,7 +73,7 @@ test('theReleaseStepStopsAReleaseButADryRunOnlyWarns', () => {
   const { root } = repo()
   withGenerator(root)
   git(root, 'tag', 'v1.8.0')
-  const script = stepScript('release.yml', 'check', 'Check the module release table')
+  const script = stepScript('release.yml', 'check', 'release-table')
   const onGitHub = (mode: string) =>
     ran(runScript(script, root, { MODE: mode, GITHUB_ACTIONS: 'true' }))
   assert.deepEqual(onGitHub('release'), [1, '', `::error::${missingRow('v1.8.0')}\n`])
@@ -139,7 +139,7 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
   const lower = { ...shipped, notes: 1 }
   writeTable(protocol, tableOf(lower, [{ ...row180, capabilities: lower }]))
   commit(root, 'a row typed by hand')
-  const script = stepScript('ci.yml', 'checks', 'Fetch the base of the wire lock check')
+  const script = stepScript('ci.yml', 'checks', 'baseline')
   const clone = () => ciClone(root)
   const ci = clone()
   const fetched = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
@@ -181,7 +181,7 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
 // before the first row, isn't fetched. It's a test for each of the three, as each starts dozens of
 // git processes.
 const afterCIFetches = (root: string) => {
-  const script = stepScript('ci.yml', 'checks', 'Fetch the base of the wire lock check')
+  const script = stepScript('ci.yml', 'checks', 'baseline')
   const ci = ciClone(root)
   const step = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
   assert.equal(step.status, 0, String(step.stderr))
@@ -244,7 +244,7 @@ test('ciStopsWhenTheReleaseTableIsntWhereItLooks', () => {
   git(root, 'tag', 'v1.8.0')
   writeTable(protocol, tableOf(shipped, [row180]))
   commit(root, 'record 1.8.0')
-  const script = stepScript('ci.yml', 'checks', 'Fetch the base of the wire lock check')
+  const script = stepScript('ci.yml', 'checks', 'baseline')
   const ciRun = () => {
     const ci = ciClone(root)
     return runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })

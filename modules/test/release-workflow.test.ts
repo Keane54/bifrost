@@ -57,7 +57,7 @@ test('theHeaderListsEveryJob', () => {
   assert.match(header, new RegExp(`has ${numbers[jobs.size]} jobs`))
   assert.deepEqual(
     [...jobs.keys()],
-    ['check', 'build', 'sign', 'check-app', 'publish', 'npm-pack', 'npm-publish'],
+    ['check', 'build', 'sign', 'check-app', 'publish', 'npm-pack', 'npm-publish', 'summary'],
   )
   for (const name of jobs.keys()) assert.match(header, new RegExp(`\\b${name}\\b`), name)
 })
@@ -87,27 +87,20 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
     found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])),
     ['actions/checkout', 'actions/download-artifact'],
   )
-  assert.deepEqual(step(checkApp, 'Checkout code').with, [
+  assert.deepEqual(step(checkApp, 'checkout').with, [
     'ref: ${{ needs.check.outputs.sha }}',
     'persist-credentials: false',
   ])
-  assert.deepEqual(step(checkApp, 'Download the release files').with, [
+  assert.deepEqual(step(checkApp, 'download').with, [
     'name: bifrost-files',
     'path: ${{ runner.temp }}/files',
   ])
   assert.deepEqual(
-    found.map(each => each.name),
-    [
-      'Checkout code',
-      'Download the release files',
-      'Unpack the update ZIP',
-      'Check the signature and the stapled ticket',
-      'Check the module host',
-      'Check the keychain round trip',
-    ],
+    found.map(each => each.id),
+    ['checkout', 'download', 'unpack', 'signature', 'host', 'keychain'],
   )
   // check-zip.sh before ditto unpacks anything, and check-unpack.sh right after it.
-  const unpack = (step(checkApp, 'Unpack the update ZIP').run ?? '').split('\n')
+  const unpack = (step(checkApp, 'unpack').run ?? '').split('\n')
   const zipCheck = unpack.indexOf('scripts/release/check-zip.sh "$zip" Bifrost.app')
   const ditto = unpack.indexOf('ditto -x -k "$zip" "$RUNNER_TEMP/app"')
   const unpackCheck = unpack.indexOf(
@@ -119,16 +112,16 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
   const unpacks = checkedUnpacks(workflow)
   assert.deepEqual(unpacks.problems, [])
   assert.deepEqual(unpacks.unpacked, ['sign', 'check-app'])
-  assert.deepEqual(
-    (step(checkApp, 'Check the signature and the stapled ticket').run ?? '').split('\n'),
-    ['codesign --verify --deep --strict --verbose=2 "$APP"', 'xcrun stapler validate "$APP"'],
-  )
+  assert.deepEqual((step(checkApp, 'signature').run ?? '').split('\n'), [
+    'codesign --verify --deep --strict --verbose=2 "$APP"',
+    'xcrun stapler validate "$APP"',
+  ])
   assert.equal(
-    step(checkApp, 'Check the module host').run,
+    step(checkApp, 'host').run,
     'scripts/release/host-check.sh "$APP/Contents/Helpers/bifrost-module-host"',
   )
   // An app that hangs can't hold the runner for the whole job.
-  assert.equal(step(checkApp, 'Check the keychain round trip').timeoutMinutes, '5')
+  assert.equal(step(checkApp, 'keychain').timeoutMinutes, '5')
 })
 
 // Runs check-app's keychain step on a fake app, whose main executable logs its arguments, prints
@@ -165,7 +158,7 @@ function runKeychainStep(t: TestContext, app: { line?: string; exit: number | 'k
   chmodSync(main, 0o755)
   const summary = join(root, 'summary.md')
   writeFileSync(summary, '')
-  const done = runStep(step(job('check-app'), 'Check the keychain round trip').run ?? '', {
+  const done = runStep(step(job('check-app'), 'keychain').run ?? '', {
     cwd: root,
     env: {
       PATH: process.env.PATH ?? '',
@@ -292,7 +285,7 @@ function runProfileStep(t: TestContext, secret: string) {
 }
 
 function profileStep() {
-  return step(job('sign'), 'Write the provisioning profile')
+  return step(job('sign'), 'profile')
 }
 
 test('theProfileStepTakesBase64AndNeverPrintsIt', t => {
@@ -375,26 +368,23 @@ test('theReleaseJobsKeepTheirRoles', () => {
   // Nothing above jobs: hands a job a secret either, such as a workflow-level env.
   assert.equal(namesSecrets(workflowHead(workflow)), false)
 
-  const checkout = step(pack, 'Checkout code')
+  const checkout = step(pack, 'checkout')
   assert.match(checkout.uses ?? '', /^actions\/checkout@/)
   assert.deepEqual(checkout.with, [
     'ref: ${{ needs.check.outputs.sha }}',
     'persist-credentials: false',
   ])
-  const node = step(pack, 'Setup Node.js')
+  const node = step(pack, 'node')
   assert.deepEqual(node.with, [
     'node-version-file: .node-version',
     'check-latest: true',
     'package-manager-cache: false',
   ])
   assert.equal(
-    step(pack, 'Install the module workspace').run,
+    step(pack, 'install').run,
     'pnpm --dir modules install --frozen-lockfile --ignore-scripts',
   )
-  assert.equal(
-    step(pack, 'Build and pack the packages').run,
-    'node modules/scripts/pack.ts --out "$RUNNER_TEMP/npm"',
-  )
+  assert.equal(step(pack, 'pack').run, 'node modules/scripts/pack.ts --out "$RUNNER_TEMP/npm"')
   // Each tarball's SHA-256 leaves as a job output, which npm-publish reads.
   assert.deepEqual(under(pack, 'outputs', 4), [
     'module_framework_sha256: ${{ steps.checksums.outputs.module_framework_sha256 }}',
@@ -403,11 +393,11 @@ test('theReleaseJobsKeepTheirRoles', () => {
   assert.match(pack, /^ {8}id: checksums$/m)
   assert.deepEqual(
     steps(pack)
-      .map(each => each.name)
+      .map(each => each.id)
       .slice(-3),
-    ['Build and pack the packages', "Record the packages' checksums", 'Upload the packages'],
+    ['pack', 'checksums', 'upload'],
   )
-  const upload = step(pack, 'Upload the packages')
+  const upload = step(pack, 'upload')
   assert.match(upload.uses ?? '', /^actions\/upload-artifact@/)
   assert.deepEqual(upload.with, [
     'name: npm-packages',
@@ -426,30 +416,23 @@ test('theReleaseJobsKeepTheirRoles', () => {
   // Only GitHub's own actions, and no checkout, so none of the repo's code is there to run.
   const actions = steps(publish).flatMap(each => (each.uses ? [each.uses.split('@')[0]] : []))
   assert.deepEqual(actions, ['actions/setup-node', 'actions/download-artifact'])
-  assert.deepEqual(step(publish, 'Setup Node.js').with, [
+  assert.deepEqual(step(publish, 'node').with, [
     'node-version: "26"',
     'check-latest: true',
     'registry-url: https://registry.npmjs.org',
     'package-manager-cache: false',
   ])
-  assert.deepEqual(step(publish, 'Download the packages').with, [
+  assert.deepEqual(step(publish, 'download').with, [
     'name: npm-packages',
     'path: ${{ runner.temp }}/npm',
   ])
   // The tarballs are checked against npm-pack's job outputs, which no other job can change,
   // before anything's published.
   assert.deepEqual(
-    steps(publish).map(each => each.name),
-    [
-      'Setup Node.js',
-      'Check npm can use trusted publishing',
-      'Download the packages',
-      'Check the packages are the ones npm-pack made',
-      "Check npm's latest is no newer than this release",
-      'Publish the packages',
-    ],
+    steps(publish).map(each => each.id),
+    ['node', 'npm-version', 'download', 'verify', 'npm-latest', 'publish'],
   )
-  assert.deepEqual(step(publish, 'Check the packages are the ones npm-pack made').env, [
+  assert.deepEqual(step(publish, 'verify').env, [
     'MODULE_FRAMEWORK_SHA256: ${{ needs.npm-pack.outputs.module_framework_sha256 }}',
     'CREATE_MODULE_SHA256: ${{ needs.npm-pack.outputs.create_module_sha256 }}',
   ])
@@ -506,7 +489,7 @@ test('everyActionIsPinnedToACommit', () => {
 })
 
 test('thePackJobWritesTheReleasesVersionAndRepository', t => {
-  const script = step(job('npm-pack'), 'Set the version and the repository').run ?? ''
+  const script = step(job('npm-pack'), 'package-version').run ?? ''
   const root = tempFolder(t)
   for (const name of ['framework', 'create-module']) {
     mkdirSync(join(root, 'modules', name), { recursive: true })
@@ -640,7 +623,7 @@ function runPublishStep(
 }
 
 test('anOldNpmStopsThePublishWithAClearLine', t => {
-  const step = 'Check npm can use trusted publishing'
+  const step = 'npm-version'
   for (const version of ['11.5.1', '11.6.2', '11.10.0', '12.0.0']) {
     assert.equal(runPublishStep(t, step, { npmVersion: version }).status, 0, version)
   }
@@ -656,7 +639,7 @@ test('anOldNpmStopsThePublishWithAClearLine', t => {
 })
 
 test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
-  const step = 'Publish the packages'
+  const step = 'publish'
   const framework = '@bifrost-modules/module-framework@1.4.0'
   const create = '@bifrost-modules/create-module@1.4.0'
   const view = (spec: string) => `view ${spec} version --userconfig /dev/null`
@@ -704,7 +687,7 @@ test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
 // published, and so does anything npm says that isn't a version or "not found", an npm that can't
 // be reached and a prerelease included.
 test('aLatestNewerThanTheReleaseStopsThePublish', t => {
-  const step = "Check npm's latest is no newer than this release"
+  const step = 'npm-latest'
   const framework = '@bifrost-modules/module-framework'
   const create = '@bifrost-modules/create-module'
   const asked = (name: string) => `view ${name} dist-tags.latest --userconfig /dev/null`
@@ -763,7 +746,7 @@ test('aLatestNewerThanTheReleaseStopsThePublish', t => {
 // asks again every 10 seconds, and after two minutes it stops with the scaffold unpublished, which
 // a re-run finishes. An npm that can't be reached counts as not listing it.
 test('theScaffoldWaitsUntilNpmListsItsFramework', t => {
-  const step = 'Publish the packages'
+  const step = 'publish'
   const view = (spec: string) =>
     `view @bifrost-modules/${spec}@1.4.0 version --userconfig /dev/null`
   const framework = view('module-framework')
@@ -860,7 +843,7 @@ function checkTarballs(
   const run = (script: string, more: Record<string, string>) =>
     runStep(script, { cwd: root, env: { ...env, ...more } })
 
-  const packed = run(step(job('npm-pack'), "Record the packages' checksums").run ?? '', {
+  const packed = run(step(job('npm-pack'), 'checksums').run ?? '', {
     GITHUB_OUTPUT: output,
   })
   assert.equal(packed.status, 0, packed.stderr)
@@ -873,7 +856,7 @@ function checkTarballs(
   if (change.swap !== undefined) writeFileSync(join(packages, change.swap), 'something else')
   if (change.drop !== undefined) rmSync(join(packages, change.drop))
   if (change.output !== undefined) outputs.delete(change.output)
-  const checkStep = step(job('npm-publish'), 'Check the packages are the ones npm-pack made')
+  const checkStep = step(job('npm-publish'), 'verify')
   const check = run(checkStep.run ?? '', {
     MODULE_FRAMEWORK_SHA256: outputs.get('module_framework_sha256') ?? '',
     CREATE_MODULE_SHA256: outputs.get('create_module_sha256') ?? '',
@@ -909,4 +892,114 @@ test('aTarballThatIsntWhatNpmPackMadeIsNeverPublished', t => {
   const noSum = checkTarballs(t, { output: 'module_framework_sha256' })
   assert.equal(noSum.status, 1)
   assert.match(noSum.stdout, /bifrost-modules-module-framework-1\.4\.0\.tgz isn't the file/)
+})
+
+// The summary job runs whatever became of the others, with a token that can do nothing and none of
+// the repo's code, and it can't change the run's result.
+test('theSummaryJobOnlyReads', () => {
+  const summary = job('summary')
+  const keys = jobKeys(summary)
+  assert.equal(keys.get('needs'), `[${[...jobs.keys()].slice(0, -1).join(', ')}]`)
+  assert.equal(keys.get('if'), "${{ !cancelled() && needs.check.result != 'skipped' }}")
+  assert.equal(keys.get('permissions'), '{}')
+  assert.equal(keys.has('environment'), false)
+  assert.equal(namesSecrets(summary), false)
+  assert.deepEqual(
+    steps(summary).map(each => [each.id, each.uses]),
+    [['summary', undefined]],
+  )
+  assert.match(summary, /^ {8}continue-on-error: true$/m)
+})
+
+// Runs the summary step on the results of a release that went well, changed as the case says.
+function summaryOf(t: TestContext, change: Record<string, string>): string {
+  const root = tempFolder(t)
+  const file = join(root, 'summary.md')
+  writeFileSync(file, '')
+  const done = runStep(step(job('summary'), 'summary').run ?? '', {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH ?? '',
+      GITHUB_STEP_SUMMARY: file,
+      GITHUB_SERVER_URL: 'https://github.com',
+      GITHUB_REPOSITORY: 'owner/repo',
+      GITHUB_RUN_ID: '42',
+      MODE: 'release',
+      NPM_WANTED: 'true',
+      NEXT: '1.4.0',
+      VERSION: '1.4.0',
+      PREVIOUS: '1.3.2',
+      ...Object.fromEntries(
+        ['PREPARE', 'BUILD', 'SIGN', 'VERIFY', 'PUBLISH', 'PACK', 'NPM'].map(e => [e, 'success']),
+      ),
+      ...change,
+    },
+  })
+  assert.equal(done.status, 0, done.stderr)
+  return readFileSync(file, 'utf8')
+}
+
+// test.for, as it hands each case the test's context, which the temp folder needs.
+const released = '[v1.4.0](https://github.com/owner/repo/releases/tag/v1.4.0)'
+test.for<{
+  when: string
+  change: Record<string, string>
+  title: string
+  rows: string[]
+}>([
+  {
+    when: 'a release with npm',
+    change: {},
+    title: 'Bifrost 1.4.0 published',
+    rows: [`| GitHub release | Published as ${released} |`, '| Previous version | 1.3.2 |'],
+  },
+  {
+    when: 'a release without npm',
+    change: { NPM_WANTED: 'false', NPM: 'skipped' },
+    title: 'Bifrost 1.4.0 published',
+    rows: ['| SDK packages | Packed |', '| npm | Not requested |'],
+  },
+  {
+    when: 'npm failing after the release is out',
+    change: { NPM: 'failure' },
+    title: 'Bifrost 1.4.0 published, but a later job failed',
+    rows: [`| GitHub release | Published as ${released} |`, '| npm | Failed |'],
+  },
+  {
+    when: 'signing failing',
+    change: { SIGN: 'failure', VERIFY: 'skipped', PUBLISH: 'skipped', NPM: 'skipped' },
+    title: 'Release failed',
+    rows: [
+      '| Signing and notarisation | Failed |',
+      '| Signed application checks | Not run |',
+      '| GitHub release | Not run |',
+    ],
+  },
+  {
+    when: 'a dry run with nothing new',
+    change: { MODE: 'dry-run', NEXT: '', PUBLISH: 'skipped', NPM: 'skipped' },
+    title: 'Dry run of 1.4.0 passed',
+    rows: ['| Mode | Dry run |', '| npm | Not published, as this is a dry run |'],
+  },
+  {
+    when: 'a version that is not one',
+    change: { VERSION: '<img src=x>' },
+    title: 'Bifrost unknown published',
+    rows: ['| Version | unknown |'],
+  },
+])('theReleaseSummarySaysWhatHappened ($when)', ({ change, title, rows }, t) => {
+  const text = summaryOf(t, change)
+  assert.equal(text.split('\n')[0], `### ${title}`)
+  for (const row of rows) assert.ok(text.includes(`${row}\n`), text)
+  assert.doesNotMatch(text, /<img/)
+})
+
+test('theReleaseSummaryIsShortWithNothingToRelease', t => {
+  const skipped = Object.fromEntries(
+    ['BUILD', 'SIGN', 'VERIFY', 'PUBLISH', 'PACK', 'NPM'].map(each => [each, 'skipped']),
+  )
+  assert.equal(
+    summaryOf(t, { NEXT: '', ...skipped }),
+    '### Nothing to release\n\nNo commit since 1.3.2 needs a new version.\n',
+  )
 })

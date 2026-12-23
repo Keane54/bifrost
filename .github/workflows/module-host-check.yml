@@ -1,4 +1,5 @@
-name: Module host check
+name: Heimdall Verification
+run-name: Signed module host verification
 
 # Checks the module host, the process Heimdall runs each module in, signed as a release signs it.
 # The renderer contract, which runs in an unsigned host, is a step of scripts/check.sh, so CI runs
@@ -6,9 +7,9 @@ name: Module host check
 #
 # The signed run proves the host works when it's built like a release: signed with the Developer
 # ID and the hardened runtime, notarised and stapled. It only runs by hand on main, from Actions >
-# Module host check > Run workflow or with "gh workflow run module-host-check.yml", and each macOS
-# image leaves an artifact with the stapled app and its report.json for seven days. Each of its
-# jobs checks the event as well as the branch, so a pull request or a push never starts it.
+# Heimdall Verification > Run workflow or with "gh workflow run module-host-check.yml", and each
+# macOS image leaves an artifact with the stapled app and its report.json for seven days. Each of
+# its jobs checks the event as well as the branch, so a pull request or a push never starts it.
 #
 # The signed run has three jobs for the same reason as the Release workflow: no third-party code
 # ever runs next to the signing keys (user decision, 2026-11-19, docs/release.md). The build job
@@ -28,7 +29,7 @@ permissions:
 
 jobs:
   build:
-    name: Build the check app (no secrets)
+    name: Build Host Test App
     # Only a run by hand on main can sign, as the "release" environment allows only main, so a run
     # from another branch, a pull request or a push stops here before any runner starts.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -38,12 +39,12 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Check the Xcode version
+      - name: Verify Xcode version
         run: |
           if [ ! -d "$DEVELOPER_DIR" ]; then
             message="The runner has no $DEVELOPER_DIR."
@@ -59,7 +60,7 @@ jobs:
 
       # The test module's build runs its TypeScript in Node, which strips the types, on the newest
       # patch of the major in .node-version. No cache, as the workflow only runs by hand.
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -67,18 +68,18 @@ jobs:
           package-manager-cache: false
 
       # With no identity the script signs ad hoc, and the sign job signs the app again for real.
-      - name: Build the check app
+      - name: Build host test app
         run: scripts/module-host-check/build.sh
 
       # An artifact keeps no file mode, so the app goes into a ZIP of ditto first.
-      - name: Pack the unsigned app
+      - name: Package unsigned app
         run: |
           out="$RUNNER_TEMP/unsigned"
           mkdir -p "$out"
           ditto -c -k --keepParent ".build/module-host-check/Bifrost Module Host Check.app" \
             "$out/module-host-check.zip"
 
-      - name: Upload the unsigned app
+      - name: Upload unsigned app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: module-host-check-unsigned
@@ -87,7 +88,7 @@ jobs:
           retention-days: 1
 
   sign:
-    name: Sign and notarise
+    name: Sign & Notarise
     needs: build
     # The build job's check again, so the secrets never depend on that job alone.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -101,12 +102,12 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Check the Xcode version
+      - name: Verify Xcode version
         run: |
           if [ ! -d "$DEVELOPER_DIR" ]; then
             message="The runner has no $DEVELOPER_DIR."
@@ -117,7 +118,7 @@ jobs:
           xcodebuild -version
           echo "macOS SDK $(xcrun --sdk macosx --show-sdk-version)"
 
-      - name: Download the unsigned app
+      - name: Download unsigned app
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: module-host-check-unsigned
@@ -126,7 +127,7 @@ jobs:
       # The artifact is only data: no step runs a file of it, check-zip.sh refuses an entry outside
       # the app before ditto unpacks it, check-unpack.sh refuses anything else that came out, and
       # build.sh --sign-only refuses an app with a symbolic link in it before it signs.
-      - name: Unpack the unsigned app
+      - name: Unpack unsigned app
         run: |
           zip="$RUNNER_TEMP/unsigned/module-host-check.zip"
           scripts/release/check-zip.sh "$zip" "Bifrost Module Host Check.app"
@@ -135,7 +136,7 @@ jobs:
           echo "APP=$RUNNER_TEMP/app/Bifrost Module Host Check.app" >> "$GITHUB_ENV"
 
       # notarytool reads the App Store Connect key from a file. A later step deletes it.
-      - name: Write the notarisation key
+      - name: Write notarisation key
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
@@ -146,7 +147,7 @@ jobs:
 
       # The keychain holds the Developer ID certificate of the CSC_LINK secret, and codesign finds
       # the identity in it (build.sh --keychain). A later step deletes it.
-      - name: Make the signing keychain
+      - name: Create signing keychain
         env:
           P12_BASE64: ${{ secrets.CSC_LINK }}
           P12_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -172,7 +173,7 @@ jobs:
       # The signing identity and the team ID are public, as every signed app shows them in its
       # code signature, so the workflow reads them from the certificate in the keychain and the repo
       # and the secrets hold no signing name.
-      - name: Read the signing identity
+      - name: Read signing identity
         shell: bash
         run: |
           security find-identity -v -p codesigning "$SIGNING_KEYCHAIN" |
@@ -180,14 +181,14 @@ jobs:
 
       # The host first, then the app, each with the hardened runtime, a secure timestamp and its
       # own identifier. --sign-only builds nothing.
-      - name: Sign the app
+      - name: Sign app
         run: >-
           scripts/module-host-check/build.sh --sign-only "$APP" --identity "$SIGNING_IDENTITY"
           --keychain "$SIGNING_KEYCHAIN"
 
       # notarise.sh sends a ZIP of the app, waits for the result, checks that it says Accepted and
       # staples the ticket to the app.
-      - name: Notarise and staple the app
+      - name: Notarise and staple app
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -195,7 +196,8 @@ jobs:
 
       # No later step needs a key. The step also runs after a failed step, and it removes the key
       # files first, so a failed delete-keychain under bash -e can't leave them behind.
-      - name: Remove the signing keychain and the key files
+      - name: Clean up signing credentials
+        id: cleanup
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/AuthKey.p8"
@@ -204,13 +206,13 @@ jobs:
             security delete-keychain "$keychain"
           fi
 
-      - name: Pack the stapled app
+      - name: Package stapled app
         run: |
           out="$RUNNER_TEMP/signed"
           mkdir -p "$out"
           ditto -c -k --keepParent "$APP" "$out/module-host-check.zip"
 
-      - name: Upload the stapled app
+      - name: Upload stapled app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: module-host-check-signed
@@ -219,36 +221,41 @@ jobs:
           retention-days: 1
 
   check:
-    name: Check the host on ${{ matrix.image }} (no secrets)
+    name: Verify Module Host · ${{ matrix.platform }}
     needs: sign
     # The same check as the build and sign jobs.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # It runs the signed app, so it has no environment and no secret.
     strategy:
       # One image failing shouldn't hide what the others found.
       fail-fast: false
       matrix:
         # The oldest macOS Bifrost runs on, and macOS 27, which GitHub's image named after Xcode 27
         # has. A newer macOS image goes into this list when GitHub offers one. The job pins no
-        # Xcode, as stapler from the image's default one is all it needs, so that's the only line
-        # to change.
-        image: [macos-26, xcode-27]
+        # Xcode, as stapler from the image's default one is all it needs, so that's all there is to
+        # change.
+        include:
+          - image: macos-26
+            platform: macOS 26
+          - image: xcode-27
+            platform: macOS 27
     runs-on: ${{ matrix.image }}
 
     steps:
       # Only for check-zip.sh and check-unpack.sh: nothing else from the repo runs here.
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # The stapled app and the report both go in out/, which the last step uploads.
-      - name: Download the stapled app
+      - name: Download stapled app
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: module-host-check-signed
           path: ${{ runner.temp }}/out
 
-      - name: Unpack the stapled app
+      - name: Unpack stapled app
         id: unpack
         run: |
           zip="$RUNNER_TEMP/out/module-host-check.zip"
@@ -257,7 +264,7 @@ jobs:
           scripts/release/check-unpack.sh "$RUNNER_TEMP/app" "Bifrost Module Host Check.app"
           echo "APP=$RUNNER_TEMP/app/Bifrost Module Host Check.app" >> "$GITHUB_ENV"
 
-      - name: Check the signature
+      - name: Verify signature
         run: codesign --verify --deep --strict --verbose=2 "$APP"
 
       # The same checks as scripts/release/verify-app.sh: the stapled ticket must always validate,
@@ -265,7 +272,7 @@ jobs:
       # spctl accepts any app, so that check is skipped and the ticket covers the notarisation. The
       # job summary says which case it was, and opening the download on a real Mac stays the real
       # Gatekeeper check.
-      - name: Check the stapled ticket and Gatekeeper
+      - name: Verify notarisation ticket and Gatekeeper
         env:
           IMAGE: ${{ matrix.image }}
         run: |
@@ -297,7 +304,7 @@ jobs:
           esac
 
       # codesign prints the entitlements on stdout, so the host has none when stdout is empty.
-      - name: Check that the host has no entitlements
+      - name: Verify host entitlements
         run: |
           entitlements=$(codesign -d --entitlements - "$APP/Contents/Helpers/bifrost-module-host")
           if [ -n "$entitlements" ]; then
@@ -309,7 +316,7 @@ jobs:
 
       # The checks run even when a check above failed, so a failed run still says how the host
       # did, and the failed step still fails the job. --ci exits 1 on any FAIL.
-      - name: Run the host checks
+      - name: Run module host checks
         if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         timeout-minutes: 10
         run: |
@@ -320,7 +327,7 @@ jobs:
           exit "$code"
 
       # Also after a failed step, so a failed run still gives its report.
-      - name: Upload the app and its report
+      - name: Upload app and report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

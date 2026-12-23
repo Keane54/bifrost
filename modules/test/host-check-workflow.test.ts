@@ -66,14 +66,13 @@ test('theSignedRunOnlyStartsByHandOnMain', () => {
 })
 
 // The renderer contract is a step of check.sh, which CI's checks job runs on every pull request and
-// push to main, so a failure stops a release and there's no second macOS runner to wait for.
+// push to main (ci-workflow.test.ts), so a failure stops a release and there's no second macOS
+// runner to wait for.
 test('theContractRunsInTheMainCi', () => {
   const on = under(workflow.split('\n'), 'on', 0)
   assert.deepEqual(on, ['workflow_dispatch:'])
   const check = readFileSync(join(repo, 'scripts', 'check.sh'), 'utf8')
   assert.match(check, /^run_step contract .*scripts\/module-host-check\/contract\.sh$/m)
-  const ci = readFileSync(join(workflows, 'ci.yml'), 'utf8')
-  assert.match(step(job(ci, 'checks'), 'Run the checks').run ?? '', /scripts\/check\.sh/)
 })
 
 // Every workflow that builds or signs pins one Xcode. CI runs the renderer contract on every
@@ -317,7 +316,7 @@ test('theSecretsCheckSeesEveryWayAJobCanReadOne', () => {
   for (const line of [
     '    # The job holds no secrets. It only builds.',
     '    name: Build the check app (no secrets)',
-    '      - name: Check the host on ${{ matrix.image }} (no secrets)',
+    '      - name: Check the host (no secrets)',
   ]) {
     assert.equal(namesSecrets(line), false, line)
   }
@@ -392,7 +391,7 @@ test('theSignJobsRemoveTheKeyFilesBeforeTheKeychain', t => {
     ['release.yml', release],
   ]) {
     const sign = job(text, 'sign')
-    const cleanup = step(sign, 'Remove the signing keychain and the key files')
+    const cleanup = step(sign, 'cleanup')
     assert.equal(cleanup.if, 'always()', file)
     const script = cleanup.run ?? ''
     const lines = script.split('\n')

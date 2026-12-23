@@ -1,4 +1,4 @@
-name: PR Title
+name: PR Validation
 
 # This check is separate from CI. A change to the PR title runs only this check, not the
 # full CI.
@@ -12,14 +12,14 @@ permissions:
 
 jobs:
   title:
-    name: Validate PR Title
+    name: Conventional Commit Title
     runs-on: ubuntu-latest
 
     permissions:
       pull-requests: read
 
     steps:
-      - name: Check PR title follows conventional commit format
+      - name: Validate pull request title
         uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

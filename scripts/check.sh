@@ -1,7 +1,8 @@
 #!/bin/sh
 # The check of the whole repo. CI runs it on each push, and you run it before each commit.
 #
-# Usage: scripts/check.sh [--clean] [--keep-going]
+# Usage: scripts/check.sh [--clean] [--keep-going] [--phase <phase>]
+#        scripts/check.sh --summary
 #
 # The script runs each step in order. It prints "ok <step>" or "FAIL <step>" for each step.
 # The steps tests and smoke-debug run in the test sandbox (scripts/run-sandboxed.sh), which refuses
@@ -16,6 +17,11 @@
 # that needs the output of an earlier step that failed prints "skip <step> (needs <steps>)". At
 # the end the script lists the failed and the skipped steps and exits 1.
 # After all steps pass, it prints "all checks passed" and exits 0.
+# With --phase, it runs only the steps of that phase, and for the steps those need it goes by what
+# the last run of the other phases found. CI runs each phase as a step of its own that way, so the
+# run's page shows where it is. A new phase needs its step in .github/workflows/ci.yml too, which
+# modules/test/ci-workflow.test.ts checks.
+# With --summary, it runs nothing and prints the results of the last run in Markdown, for CI.
 # With --clean, the script removes the .build folder when the run ends.
 #
 # The script never starts the Release build. It only builds that app.
@@ -25,15 +31,25 @@ set -u
 
 clean=no
 keep_going=no
-for arg in "$@"; do
-    case "$arg" in
+only_phase=""
+summarise=no
+usage() {
+    echo "usage: scripts/check.sh [--clean] [--keep-going] [--phase <phase>], or --summary"
+    exit 1
+}
+while [ $# -gt 0 ]; do
+    case "$1" in
         --clean) clean=yes ;;
         --keep-going) keep_going=yes ;;
-        *)
-            echo "usage: scripts/check.sh [--clean] [--keep-going]"
-            exit 1
+        --summary) summarise=yes ;;
+        --phase)
+            only_phase=${2:-}
+            [ -n "$only_phase" ] || usage
+            shift
             ;;
+        *) usage ;;
     esac
+    shift
 done
 
 # Go to the root of the repo, from any current folder.
@@ -64,39 +80,8 @@ finish() {
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
 
-# The names of the failed and the skipped steps of a run with --keep-going.
-failed=""
-
-# Runs one step. The first argument is the step name. A step that needs the output of earlier
-# steps names them after --after, in one argument with commas. The other arguments are the
-# command. A step whose needed step failed or was skipped does not run.
-run_step() {
-    name=$1
-    shift
-    if [ "${1:-}" = --after ]; then
-        missing=""
-        for need in $(printf '%s' "$2" | tr ',' ' '); do
-            case " $failed " in
-                *" $need "*) missing="$missing${missing:+, }$need" ;;
-            esac
-        done
-        shift 2
-        if [ -n "$missing" ]; then
-            echo "skip $name (needs $missing)"
-            failed="$failed $name"
-            return
-        fi
-    fi
-    if "$@" >"$logs/$name.log" 2>&1; then
-        echo "ok $name"
-    else
-        echo "FAIL $name (log: $logs/$name.log)"
-        if [ "$keep_going" = no ]; then
-            exit 1
-        fi
-        failed="$failed $name"
-    fi
-}
+. "$script_dir/check-steps.sh"
+begin_steps
 
 # Xcode asks a person one time to trust each build plug-in of a Swift package (SwiftTerm has one).
 # A CI runner has no person to answer, so the build stops at "Validate plug-in". Thus in CI only
@@ -303,6 +288,22 @@ modules_install() {
         pnpm --dir modules seed-offline
 }
 
+# The module workspace's build, type check and tests. On GitHub, Vitest also writes its results as
+# JSON for the total in the summary, and it doesn't write a summary of its own, as each Vitest that
+# a test starts would add another. The total is only for show: the exit status says what passed.
+# It's "run test", as pnpm takes --reporter for itself after a plain "test".
+modules_test() {
+    if [ "${GITHUB_ACTIONS:-}" != true ]; then
+        pnpm --dir modules test
+        return
+    fi
+    json="$root/$logs/modules-tests.json"
+    env -u GITHUB_STEP_SUMMARY pnpm --dir modules run test --reporter=default --reporter=json \
+        --outputFile.json="$json" || return 1
+    step_tests=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).numPassedTests' \
+        "$json") || step_tests=""
+}
+
 # Resolves the dependencies of the package, outside the test sandbox. The sandbox refuses the
 # network, so the test step needs the resolved package. The step uses the scratch folder of the
 # test step.
@@ -334,6 +335,10 @@ package_tests() {
         echo "failed test groups:$failed_groups"
         return 1
     fi
+    # How many tests ran, from the line each good run ends with, which test_group has counted.
+    step_tests=$(LC_ALL=C sed -n 's/.*Test run with \([0-9]*\) tests* .*passed after.*/\1/p' \
+        "$logs"/tests-no-window.log "$logs"/tests-heimdall.log "$logs"/tests-rest.log |
+        awk '{ sum += $1 } END { print sum }')
 }
 
 # Runs one group of the package's tests on the build that's there. The first argument is the
@@ -398,7 +403,7 @@ capabilities_check() {
 # they show in the output too, and on GitHub as warnings that the run's page lists. The generator
 # also puts them in GitHub's step summary.
 show_review() {
-    [ -f "$1" ] || return 0
+    in_phase && [ -f "$1" ] || return 0
     review=$(awk '/^Needs review/ { on = 1; print; next } on && /^  / { print; next } { on = 0 }' \
         "$1")
     [ -n "$review" ] || return 0
@@ -409,6 +414,7 @@ show_review() {
     fi
 }
 
+phase repository "Validate repository"
 run_step forbidden-selftest scripts/test-check-forbidden.sh
 run_step rules-selftest scripts/test-check-rules.sh
 run_step debug-names-selftest scripts/test-debug-only-names.sh
@@ -417,53 +423,77 @@ run_step forbidden python3 -I scripts/check_forbidden.py Packages App
 # Node strips the types of the mod's TypeScript and runs it as it is, so the test of the Live
 # details mod needs no build and no packages.
 run_step live-mod node --test scripts/test-live-mod.ts
+
+phase protocol "Verify protocol compatibility"
 # The capability specs in modules/protocol against what's generated from them: it fails when a
 # generated Swift or TypeScript file, or wire.lock.json, isn't what the specs make, and when a spec
 # change would break a module that's already installed. It writes nothing, and Node runs the
 # generator as it is, so it needs nothing installed.
 run_step capabilities capabilities_check
 show_review "$logs/capabilities.log"
-# The module workspace's build, type check and tests: the framework, the scaffold, the host check's
-# test module and the workspace's own tests of the Release and host check workflows.
+
+phase modules-install "Install module dependencies"
 run_step modules-install modules_install
+
+# The module workspace: the framework, the scaffold, the host check's test module and the
+# workspace's own tests of the workflows.
+phase modules "Lint and test TypeScript"
 # Biome's lint of the module workspace's TypeScript, with the rules in modules/biome.json. biome ci
 # only reads, and the log lists only the errors, which are what fail the step, so the warnings
 # can't push them past the 20 diagnostics Biome shows. Biome colours its output whenever the
 # terminal type allows it, even into a file, so the colours are off for a log that reads plainly.
 run_step modules-lint --after modules-install \
     pnpm --dir modules exec biome ci --colors=off --diagnostic-level=error
-run_step modules --after modules-install pnpm --dir modules test
+run_step modules --after modules-install modules_test
+
+phase resolve "Resolve Swift packages"
 run_step resolve resolve_package
+
+phase tests "Run Swift tests"
 run_step sandbox-selftest scripts/test-run-sandboxed.sh
 run_step tests --after resolve package_tests
+
+phase package-release "Check Release build warnings"
 run_step package-release --after resolve package_release
+
+phase module-host "Build module host"
 # The module host that Bifrost Dev's Settings > Modules runs a module in, built and signed ad hoc
 # into .build/module-host. It reuses the test step's build folder.
 run_step module-host --after resolve scripts/build-module-host.sh
+
+phase old-clients "Verify backwards compatibility"
 # The modules built with older SDKs in the real module host, with Heimdall's router answering their
 # calls, so a router change that breaks a module someone already built fails here. It runs the host
 # from the step above. It reuses the test step's build but doesn't need that step to pass, as it
 # builds the tests itself when they aren't there.
 run_step old-clients --after resolve,module-host scripts/module-host-check/old-clients.sh
+
+phase contract "Verify renderer contract"
 # The renderer's output in the real module host, through the host check app, so a React or
 # react-reconciler bump that breaks how modules draw fails here.
 run_step contract --after modules-install,resolve,module-host scripts/module-host-check/contract.sh
+
+phase build-debug "Build Debug app"
 run_step build-debug xcode_build Debug "$debug_data"
+
+phase release-scripts "Test release scripts"
 # The self-test of the release scripts. It needs the Sparkle tools that the Debug build resolves
 # into .build/spm. The test of the semantic-release config needs the pnpm packages, so CI runs it
 # (ci.yml).
 run_step release-selftest --after build-debug scripts/test-release.sh
+
+phase bundle "Verify app bundle"
 run_step bundled-selftest --after build-debug \
     scripts/test-check-bundled.sh "$debug_products/Bifrost Dev.app"
 run_step bundled --after build-debug scripts/check-bundled.sh "$debug_products/Bifrost Dev.app"
+
+phase build-release "Build Release app"
 run_step build-release build_release
+
+phase smoke "Run smoke tests"
 run_step fork-child --after build-debug,build-release fork_child
 run_step smoke-debug --after build-debug \
     scripts/run-sandboxed.sh scripts/smoke.sh "$debug_products/Bifrost Dev.app"
 run_step refuse-release --after build-release refuse_release
 
-if [ -n "$failed" ]; then
-    echo "failed or skipped:$failed"
-    exit 1
-fi
-echo "all checks passed"
+finish_steps

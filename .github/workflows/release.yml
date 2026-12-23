@@ -1,4 +1,7 @@
 name: Release
+run-name: >-
+  ${{ inputs.mode == 'dry-run' && 'Release dry run' ||
+  inputs.publish_npm && 'Release app and SDK' || 'Release app' }}
 
 # A person starts a release by hand (user decision, 2026-11-10): Actions > Release > Run workflow
 # on main, or "gh workflow run release.yml". So one release can hold many commits, and the slow
@@ -6,7 +9,7 @@ name: Release
 # from the commits, under docs/releases/<version>.md when that's there, so there's nothing to type.
 # docs/release.md tells how a release runs.
 #
-# The workflow has seven jobs (user decisions, 2026-11-19, 2026-12-08 and 2026-12-09). The check
+# The workflow has eight jobs (user decisions, 2026-11-19, 2026-12-08 and 2026-12-09). The check
 # job finds the next version and the release notes. The build job builds the app with no secrets,
 # because the build runs the Swift packages' code, their build plug-ins included. The sign job
 # holds the signing secrets, but it builds nothing, runs no package plug-in, no npm code and no
@@ -19,7 +22,7 @@ name: Release
 # and npm on the packed files. So no third-party code runs next to the signing keys or the npm
 # token. npm-publish only runs for a release with publish_npm ticked, and then waits for the npm
 # environment's approval (user decisions, 2026-12-21), so a release leaves npm alone unless both
-# say otherwise.
+# say otherwise. The summary job only writes what became of the others on the run's page.
 #
 # Each action is pinned by the SHA of its commit, because a tag can move. The comment gives the
 # tag of that commit.
@@ -54,7 +57,7 @@ permissions:
 
 jobs:
   check:
-    name: Check the next version
+    name: Prepare Release
     # Only main can release. The "release" environment also allows only main.
     if: github.ref == 'refs/heads/main'
     # This job is cheap. When no commit needs a release, the run stops here and no macOS runner
@@ -72,22 +75,23 @@ jobs:
       sha: ${{ steps.commit.outputs.sha }}
       version: ${{ steps.next.outputs.version }}
       app_version: ${{ steps.app.outputs.version }}
+      previous: ${{ steps.app.outputs.previous }}
       notes: ${{ steps.app.outputs.notes }}
 
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Record the commit
+      - name: Record release commit
         id: commit
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # A release must come from a commit that passed CI.
-      - name: Check that CI passed for this commit
+      - name: Verify CI result
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.commit.outputs.sha }}
@@ -105,7 +109,7 @@ jobs:
 
       # No cache: a job that runs the code of the Swift packages can write a cache entry, and this
       # job has a token that can write.
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -119,7 +123,8 @@ jobs:
       # generator installs nothing. On a failure it gives the command that adds each missing row.
       # A dry run only warns and carries on, as it rehearses the build rather than releasing, and
       # a release stops on the same lines.
-      - name: Check the module release table
+      - name: Verify module release table
+        id: release-table
         env:
           MODE: ${{ inputs.mode }}
         run: |
@@ -136,7 +141,7 @@ jobs:
       # The exec plugin writes the next version to .release-version and the release notes to
       # .release-notes.md (.releaserc.json, save-notes.sh). With no releasable commit, the files do
       # not exist and the version stays empty.
-      - name: Find the next version
+      - name: Determine next version
         id: next
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -153,7 +158,7 @@ jobs:
       # The version and the notes of the release files. A release uses the next version and the
       # notes of the dry run. A dry run with no release due uses the last version and says so in its
       # notes. The notes go to the sign job as base64 text on one line.
-      - name: Choose the version and the notes
+      - name: Set version and release notes
         id: app
         env:
           NEXT_VERSION: ${{ steps.next.outputs.version }}
@@ -167,12 +172,15 @@ jobs:
             version=$(git describe --tags --abbrev=0 | sed 's/^v//')
             notes=$(echo "A test build of $version, with nothing new." | openssl base64 -A)
           fi
+          # Only the summary shows this one, so a repo with no tag yet leaves it empty.
+          previous=$(git describe --tags --abbrev=0 | sed 's/^v//') || previous=""
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
           echo "The release files get the version $version."
 
   build:
-    name: Build the app (no secrets)
+    name: Build Application
     needs: check
     # A release needs a next version. A dry run always builds.
     if: needs.check.outputs.version != '' || inputs.mode == 'dry-run'
@@ -187,14 +195,14 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
 
       # The check job read the CI result of one commit. Build only that commit.
-      - name: Check main has not moved on
+      - name: Verify release commit
         env:
           CHECKED_SHA: ${{ needs.check.outputs.sha }}
         run: |
@@ -203,7 +211,7 @@ jobs:
             exit 1
           fi
 
-      - name: Check the Xcode version
+      - name: Verify Xcode version
         run: |
           if [ ! -d "$DEVELOPER_DIR" ]; then
             message="The runner has no $DEVELOPER_DIR."
@@ -216,7 +224,7 @@ jobs:
 
       # Apple ships the Metal compiler apart from Xcode and the runner image leaves it out, and the
       # shader of the background needs it.
-      - name: Install the Metal Toolchain
+      - name: Install Metal Toolchain
         run: |
           xcrun metal --version > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
           xcrun metal --version
@@ -227,19 +235,19 @@ jobs:
       # long as the project and Package.resolved are in step: xcodebuild would still resolve again
       # if they disagreed. GitHub sets CI=true, so the build skips the trust prompt of the package
       # build plug-ins.
-      - name: Build the Release app
+      - name: Build Release app
         env:
           APP_VERSION: ${{ needs.check.outputs.app_version }}
         run: scripts/release/build-app.sh "$APP_VERSION"
 
-      - name: Check the Sparkle settings of the Release app
+      - name: Verify Sparkle configuration
         run: >-
           scripts/release/check-sparkle.sh .build/xcode/Build/Products/Release/Bifrost.app
           Config/Release.xcconfig
 
       # An artifact keeps no symbolic link and no file mode, and Sparkle.framework has both. So the
       # app goes into a ZIP of ditto first, as the update ZIP does.
-      - name: Pack the unsigned app and its version
+      - name: Package unsigned app
         env:
           APP_VERSION: ${{ needs.check.outputs.app_version }}
         run: |
@@ -249,7 +257,7 @@ jobs:
             "$out/Bifrost.app.zip"
           printf '%s\n' "$APP_VERSION" > "$out/version.txt"
 
-      - name: Upload the unsigned app
+      - name: Upload unsigned app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-app
@@ -258,7 +266,7 @@ jobs:
           retention-days: 1
 
   sign:
-    name: Sign and notarise
+    name: Sign & Notarise
     needs: [check, build]
     runs-on: xcode-27
     # The signing secrets live only in this environment. It allows only main. This job builds
@@ -280,14 +288,14 @@ jobs:
       APP_VERSION: ${{ needs.check.outputs.app_version }}
 
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
 
       # The check job read the CI result of one commit. Sign only that commit.
-      - name: Check main has not moved on
+      - name: Verify release commit
         env:
           CHECKED_SHA: ${{ needs.check.outputs.sha }}
         run: |
@@ -296,7 +304,7 @@ jobs:
             exit 1
           fi
 
-      - name: Check the Xcode version
+      - name: Verify Xcode version
         run: |
           if [ ! -d "$DEVELOPER_DIR" ]; then
             message="The runner has no $DEVELOPER_DIR."
@@ -307,7 +315,7 @@ jobs:
           xcodebuild -version
           echo "macOS SDK $(xcrun --sdk macosx --show-sdk-version)"
 
-      - name: Download the unsigned app
+      - name: Download unsigned app
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-app
@@ -316,7 +324,7 @@ jobs:
       # The artifact is only data: no step runs a file of it. check-zip.sh makes sure every entry
       # stays inside Bifrost.app before ditto unpacks it, check-unpack.sh that nothing else came
       # out, and prepare.sh checks the symbolic links and the version of the app before it signs.
-      - name: Unpack the unsigned app
+      - name: Unpack unsigned app
         run: |
           unsigned="$RUNNER_TEMP/unsigned"
           built=$(cat "$unsigned/version.txt")
@@ -331,7 +339,7 @@ jobs:
 
       # The notes come from the check job, not from the artifact, so the build cannot change the
       # text of appcast.xml.
-      - name: Write the release notes
+      - name: Write release notes
         env:
           NOTES: ${{ needs.check.outputs.notes }}
         run: |
@@ -343,14 +351,14 @@ jobs:
       # revision, with no cache, so no other package comes into this job. The resolve runs only the
       # Package.swift of Sparkle, in the manifest sandbox. It builds no target and runs no plug-in
       # (sparkle-tools.sh).
-      - name: Get the Sparkle tools
+      - name: Fetch Sparkle tools
         run: |
           bin=$(scripts/release/sparkle-tools.sh "$RUNNER_TEMP/sparkle")
           echo "SPARKLE_BIN=$bin" >> "$GITHUB_ENV"
 
       # The bridge check needs the app of the last Electron release. The download needs no
       # secret, so it runs before the steps that use the secrets.
-      - name: Download the last Electron app
+      - name: Download last Electron app
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -358,7 +366,7 @@ jobs:
           echo "BRIDGE_APP=$app" >> "$GITHUB_ENV"
 
       # notarytool reads the App Store Connect key from a file. A later step deletes it.
-      - name: Write the notarisation key
+      - name: Write notarisation key
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
@@ -374,7 +382,8 @@ jobs:
       # profile in base64 stops here with the command to store it again. Neither the secret nor
       # the profile is ever printed. prepare.sh checks the plist and embeds the profile, and a
       # later step removes both files.
-      - name: Write the provisioning profile
+      - name: Write provisioning profile
+        id: profile
         env:
           BIFROST_PROFILE: ${{ secrets.BIFROST_PROFILE }}
         run: |
@@ -398,7 +407,7 @@ jobs:
 
       # The keychain holds the Developer ID certificate of the CSC_LINK secret. codesign finds the
       # identity in it (scripts/release/sign-app.sh). A later step deletes it.
-      - name: Make the signing keychain
+      - name: Create signing keychain
         env:
           P12_BASE64: ${{ secrets.CSC_LINK }}
           P12_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -424,7 +433,7 @@ jobs:
       # The signing identity and the team ID are public: each released app shows them in its code
       # signature. So the workflow reads them from the certificate in the keychain, and the repo
       # and the secrets hold no signing name.
-      - name: Read the signing identity
+      - name: Read signing identity
         shell: bash
         run: |
           security find-identity -v -p codesigning "$SIGNING_KEYCHAIN" |
@@ -434,7 +443,7 @@ jobs:
       # and the module host first, with the keychain group's entitlements, and notarises and
       # staples it. It runs the bridge check on the update ZIP, makes the DMG, latest-mac.yml and
       # appcast.xml, and signs the ZIP for Sparkle. Each mode runs this step.
-      - name: Sign, notarise and make the release files
+      - name: Sign, notarise and package release
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -444,7 +453,8 @@ jobs:
 
       # No later step needs a key or the profile. The step also runs after a failed step, and it
       # removes the files first, so a failed delete-keychain under bash -e can't leave them behind.
-      - name: Remove the signing keychain and the key files
+      - name: Clean up signing credentials
+        id: cleanup
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/AuthKey.p8" \
@@ -456,7 +466,7 @@ jobs:
 
       # Each mode keeps the files as a download. A release also gives them to the publish job.
       # When the publish fails, the signed files stay here.
-      - name: Upload the release files
+      - name: Upload release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bifrost-files
@@ -470,7 +480,7 @@ jobs:
           retention-days: 7
 
   check-app:
-    name: Check the signed app (no secrets)
+    name: Verify Signed Application
     # The check job's version and commit, and the files the sign job made. It runs in both modes,
     # so a dry run checks the app too.
     needs: [check, sign]
@@ -487,13 +497,15 @@ jobs:
 
     steps:
       # Only for check-zip.sh, check-unpack.sh and host-check.sh, from the app's own commit.
-      - name: Checkout code
+      - name: Check out code
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check.outputs.sha }}
           persist-credentials: false
 
-      - name: Download the release files
+      - name: Download release files
+        id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bifrost-files
@@ -501,7 +513,8 @@ jobs:
 
       # The update ZIP is the app as Sparkle installs it. check-zip.sh makes sure every entry stays
       # inside Bifrost.app before ditto unpacks it, and check-unpack.sh that nothing else came out.
-      - name: Unpack the update ZIP
+      - name: Unpack update ZIP
+        id: unpack
         run: |
           zip="$RUNNER_TEMP/files/Bifrost-$APP_VERSION-arm64-mac.zip"
           scripts/release/check-zip.sh "$zip" Bifrost.app
@@ -509,7 +522,8 @@ jobs:
           scripts/release/check-unpack.sh "$RUNNER_TEMP/app" Bifrost.app
           echo "APP=$RUNNER_TEMP/app/Bifrost.app" >> "$GITHUB_ENV"
 
-      - name: Check the signature and the stapled ticket
+      - name: Verify signature and notarisation ticket
+        id: signature
         run: |
           codesign --verify --deep --strict --verbose=2 "$APP"
           xcrun stapler validate "$APP"
@@ -517,14 +531,16 @@ jobs:
       # T4a: the bundled host turns its sandbox on and passes its self-test under the release
       # signature. Its hello comes before its JavaScript engine starts, so JavaScriptCore under the
       # signature is the signed run of module-host-check.yml's to check.
-      - name: Check the module host
+      - name: Verify module host
+        id: host
         run: scripts/release/host-check.sh "$APP/Contents/Helpers/bifrost-module-host"
 
       # macOS won't start an app whose keychain group its embedded profile doesn't allow, so this
       # also checks the profile. The app prints PASS, FAIL or SKIP and exits 0, 1 or 3. A runner's
       # data protection keychain can refuse the group or want a person, which is a SKIP in the job
       # summary, and the hands-on covers that on a real Mac. Anything else fails the job.
-      - name: Check the keychain round trip
+      - name: Verify keychain access
+        id: keychain
         timeout-minutes: 5
         run: |
           main=$(plutil -extract CFBundleExecutable raw -o - "$APP/Contents/Info.plist")
@@ -551,7 +567,7 @@ jobs:
           esac
 
   publish:
-    name: Publish the release (no secrets)
+    name: Publish GitHub Release
     needs: [check, sign, check-app]
     if: inputs.mode == 'release'
     # semantic-release and its plugins come from npm, so this job has no environment and no
@@ -566,7 +582,7 @@ jobs:
 
     steps:
       # semantic-release needs the full history and the tags.
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
@@ -574,7 +590,7 @@ jobs:
           persist-credentials: false
 
       # The check job read the CI result of one commit. Publish only that commit.
-      - name: Check main has not moved on
+      - name: Verify release commit
         env:
           CHECKED_SHA: ${{ needs.check.outputs.sha }}
         run: |
@@ -584,7 +600,7 @@ jobs:
             exit 1
           fi
 
-      - name: Download the release files
+      - name: Download release files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bifrost-files
@@ -594,7 +610,7 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # No cache: this job has a token that can write.
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -608,14 +624,14 @@ jobs:
       # check-dist.sh, which checks that dist/ holds the files of that version. Only then does
       # semantic-release push the tag, and its github plugin publishes the release with the files.
       # No commit goes back to main.
-      - name: Release
+      - name: Publish release
         run: pnpm exec semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # When main moved after the checkout, semantic-release makes no release and still exits 0.
       # So this step checks that the tag is on GitHub. The repo is public, so it needs no token.
-      - name: Check that the tag is on GitHub
+      - name: Verify release tag
         run: |
           if ! git ls-remote --exit-code --tags origin "refs/tags/v$APP_VERSION" > /dev/null; then
             message="There is no tag v$APP_VERSION on GitHub, so no release was made. main moved"
@@ -627,7 +643,7 @@ jobs:
           echo "The tag v$APP_VERSION is on GitHub."
 
   npm-pack:
-    name: Pack the npm packages (no secrets)
+    name: Package SDK
     needs: check
     # As for the build job, a release needs a next version, and a dry run always packs.
     if: needs.check.outputs.version != '' || inputs.mode == 'dry-run'
@@ -646,7 +662,8 @@ jobs:
 
     steps:
       # The commit whose CI result the check job read, so the packages match the app.
-      - name: Checkout code
+      - name: Check out code
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check.outputs.sha }}
@@ -656,21 +673,24 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # No cache, so nothing another run saved can end up in a package.
-      - name: Setup Node.js
+      - name: Set up Node.js
+        id: node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           check-latest: true
           package-manager-cache: false
 
-      - name: Install the module workspace
+      - name: Install module dependencies
+        id: install
         run: pnpm --dir modules install --frozen-lockfile --ignore-scripts
 
       # Every copy in the repo is 0.0.0, so the packages get the release's version here, and the
       # scaffold pins the framework at it. npm's provenance check wants each package's repository
       # to be the repo that publishes it, so it comes from GITHUB_REPOSITORY, which always names
       # the repo this run belongs to, rather than from a name written into the packages.
-      - name: Set the version and the repository
+      - name: Set package version and repository
+        id: package-version
         run: |
           for package in modules/framework modules/create-module; do
             (
@@ -681,12 +701,13 @@ jobs:
             )
           done
 
-      - name: Build and pack the packages
+      - name: Build and pack packages
+        id: pack
         run: node modules/scripts/pack.ts --out "$RUNNER_TEMP/npm"
 
       # Any job in the run can replace an artifact, so npm-publish checks the tarballs it downloads
       # against these before it publishes anything.
-      - name: Record the packages' checksums
+      - name: Record package checksums
         id: checksums
         run: |
           for package in module-framework create-module; do
@@ -695,7 +716,8 @@ jobs:
             echo "$(echo "$package" | tr - _)_sha256=$sum" >> "$GITHUB_OUTPUT"
           done
 
-      - name: Upload the packages
+      - name: Upload packages
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-packages
@@ -704,7 +726,7 @@ jobs:
           retention-days: 7
 
   npm-publish:
-    name: Publish the npm packages
+    name: Publish SDK to npm
     needs: [check, publish, npm-pack]
     # Only a release with publish_npm ticked, so a release leaves npm alone unless it's asked to
     # and a dry run never publishes, whatever the box says. The npm environment then waits for the
@@ -727,7 +749,8 @@ jobs:
     steps:
       # No cache, as this job holds a publish token. There's no checkout to read .node-version
       # from, so it names the same major.
-      - name: Setup Node.js
+      - name: Set up Node.js
+        id: node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
@@ -735,7 +758,8 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      - name: Check npm can use trusted publishing
+      - name: Verify trusted publishing support
+        id: npm-version
         run: |
           lowest=11.5.1
           found=$(npm --version)
@@ -746,7 +770,8 @@ jobs:
           fi
           echo "npm $found can use trusted publishing."
 
-      - name: Download the packages
+      - name: Download packages
+        id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-packages
@@ -754,7 +779,8 @@ jobs:
 
       # Another job in the run could have replaced the artifact, so each tarball has to match the
       # SHA-256 npm-pack wrote as a job output before anything goes to npm.
-      - name: Check the packages are the ones npm-pack made
+      - name: Verify package checksums
+        id: verify
         env:
           MODULE_FRAMEWORK_SHA256: ${{ needs.npm-pack.outputs.module_framework_sha256 }}
           CREATE_MODULE_SHA256: ${{ needs.npm-pack.outputs.create_module_sha256 }}
@@ -784,7 +810,8 @@ jobs:
       # here instead. Each package's latest has to be this release's version or older, or npm has
       # to say it has no such package yet, for a first publish. Anything else, an npm that can't
       # be reached included, stops the job with nothing published.
-      - name: Check npm's latest is no newer than this release
+      - name: Check for newer published versions
+        id: npm-latest
         run: |
           for package in module-framework create-module; do
             name="@bifrost-modules/$package"
@@ -822,7 +849,8 @@ jobs:
       # every 10 seconds for two minutes, and then stops with the scaffold unpublished, which a
       # re-run finishes. npm runs no lifecycle script for a tarball today, and --ignore-scripts
       # keeps it that way.
-      - name: Publish the packages
+      - name: Publish packages
+        id: publish
         run: |
           listed() {
             npm view "$1@$APP_VERSION" version --userconfig /dev/null 2> /dev/null || true
@@ -854,3 +882,98 @@ jobs:
             fi
             npm publish "$tarball" --access public --provenance --ignore-scripts
           done
+
+  summary:
+    name: Release Summary
+    needs: [check, build, sign, check-app, publish, npm-pack, npm-publish]
+    # It runs when a job failed too, but not for a run from another branch, which starts no job.
+    if: ${{ !cancelled() && needs.check.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    # It only puts the results GitHub has for the other jobs in a table, so its token can do
+    # nothing, and it checks nothing out.
+    permissions: {}
+
+    steps:
+      # A summary that can't be written never changes the result of the run.
+      - name: Write summary
+        id: summary
+        continue-on-error: true
+        env:
+          MODE: ${{ inputs.mode }}
+          NPM_WANTED: ${{ inputs.publish_npm }}
+          NEXT: ${{ needs.check.outputs.version }}
+          VERSION: ${{ needs.check.outputs.app_version }}
+          PREVIOUS: ${{ needs.check.outputs.previous }}
+          PREPARE: ${{ needs.check.result }}
+          BUILD: ${{ needs.build.result }}
+          SIGN: ${{ needs.sign.result }}
+          VERIFY: ${{ needs.check-app.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          PACK: ${{ needs.npm-pack.result }}
+          NPM: ${{ needs.npm-publish.result }}
+        run: |
+          # A version is digits and dots, so nothing else gets into the Markdown.
+          version() { case "$1" in "" | *[!0-9.]*) echo unknown ;; *) echo "$1" ;; esac; }
+          # What to show for a job's result, with the words for one that passed.
+          result() {
+            case "$1" in
+              success) echo "$2" ;;
+              failure) echo Failed ;;
+              cancelled) echo Cancelled ;;
+              *) echo "Not run" ;;
+            esac
+          }
+          version=$(version "$VERSION")
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          package="https://www.npmjs.com/package/@bifrost-modules"
+          app=$(result "$PUBLISH" "Published as [v$version]($repo/releases/tag/v$version)")
+          sdk="[module-framework]($package/module-framework/v/$version)"
+          sdk="$sdk and [create-module]($package/create-module/v/$version)"
+          sdk=$(result "$NPM" "Published $sdk")
+          if [ "$MODE" = dry-run ]; then
+            mode="Dry run"
+            app="Not published, as this is a dry run"
+            sdk=$app
+          else
+            mode=Release
+            [ "$NPM_WANTED" = true ] || sdk="Not requested"
+          fi
+
+          failed=no
+          for each in "$PREPARE" "$BUILD" "$SIGN" "$VERIFY" "$PUBLISH" "$PACK" "$NPM"; do
+            case "$each" in success | skipped) ;; *) failed=yes ;; esac
+          done
+          if [ "$failed" = yes ] && [ "$PUBLISH" = success ]; then
+            title="Bifrost $version published, but a later job failed"
+          elif [ "$failed" = yes ]; then
+            title="$mode failed"
+          elif [ "$MODE" = dry-run ]; then
+            title="Dry run of $version passed"
+          elif [ -z "$NEXT" ]; then
+            title="Nothing to release"
+          else
+            title="Bifrost $version published"
+          fi
+
+          {
+            printf '### %s\n\n' "$title"
+            if [ "$failed" = no ] && [ "$MODE" != dry-run ] && [ -z "$NEXT" ]; then
+              echo "No commit since $(version "$PREVIOUS") needs a new version."
+              exit
+            fi
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Version | $version |"
+            echo "| Previous version | $(version "$PREVIOUS") |"
+            echo "| Mode | $mode |"
+            echo "| Application build | $(result "$BUILD" Passed) |"
+            echo "| Signing and notarisation | $(result "$SIGN" Passed) |"
+            echo "| Signed application checks | $(result "$VERIFY" Passed) |"
+            echo "| GitHub release | $app |"
+            echo "| SDK packages | $(result "$PACK" Packed) |"
+            echo "| npm | $sdk |"
+            if [ "$SIGN" = success ] || [ "$PACK" = success ]; then
+              printf '\n[Files of this run](%s), kept for seven days\n' \
+                "$repo/actions/runs/$GITHUB_RUN_ID#artifacts"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
