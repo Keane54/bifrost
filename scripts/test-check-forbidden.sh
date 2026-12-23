@@ -366,7 +366,7 @@ expect_lines good/reviews-query.swift $reviews/Services/GitHub/GitHubClient.swif
 # github-never: no file of the sources, also not the files of the writes and the test support.
 for file in $reviews/Model/GitHub/GitHubWrite.swift $reviews/Model/GitHub/GitHubQuery.swift \
     $src/BifrostTestSupport/FakeGitHub.swift $src/BifrostSessions/Services/Info/Lookup.swift; do
-    expect_lines bad/github-never.swift "$file" github-never 7
+    expect_lines bad/github-never.swift "$file" github-never 9
 done
 expect_pass bad/github-never.swift "$tests"
 expect_pass bad/github-never.swift App/Bifrost/Fixture.swift

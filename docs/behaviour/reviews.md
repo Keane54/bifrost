@@ -471,7 +471,7 @@ code.
 | Rule | Where | Fails on |
 | --- | --- | --- |
 | `github-write` | String text in the package sources, the test support included | A mutation that Bifrost may send, or the word `mutation`, outside `GitHubWrite.swift` and `GitHubQuery.swift`; and in `BifrostReviews` and `BifrostWindows/UI/Reviews/`, a whole literal that's a flag of a write through `gh api` (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, or `-f` and `-F` with their value, as in `-fbody=x`) outside the same two files |
-| `github-never` | String text in the package sources, the test support included | A mutation that merges in another way than the Merge button and Update branch (auto-merge, the merge queue, a branch merge or a revert), dismisses, unresolves, closes, reopens or edits (for example `enablePullRequestAutoMerge`, `enqueuePullRequest`, `mergeBranch`, `revertPullRequest`, `unresolveReviewThread`, `deleteRef`), anywhere |
+| `github-never` | String text in the package sources, the test support included | A mutation that merges in another way than the Merge button and Update branch (auto-merge, the merge queue, a branch merge or a revert), dismisses, unresolves, closes, reopens or edits (for example `enablePullRequestAutoMerge`, `enqueuePullRequest`, `mergeBranch`, `revertPullRequest`, `unresolveReviewThread`, `deleteRef`), and `updateMethod` with anything but `MERGE`, anywhere |
 | `git-push` | Whole string literals in `BifrostReviews` and `BifrostWindows/UI/Reviews/` | The literal `"push"` outside `GitCommand.swift`, and anywhere a literal that starts with `--force`, `--mirror` or `alias.`, or is `send-pack` or `http-push` |
 | `user-click` | Code outside `BifrostWindows/UI/Reviews/` and the tests, also over several lines | Making a `UserClick` (a call, `.init`, `.self.init`, a declaration, an array or a return that makes one with `.init()`, or `click: .init()`), and a parameter of type `UserClick` whose label isn't `click`, so every call shows the label the rule reads |
 | `reviews-process` | Code in `BifrostReviews` | Making a `Command` outside `GHRunner.swift` and `RepoGit.swift` |
@@ -3629,14 +3629,16 @@ moment later:
 
 | The branch | What it means |
 | --- | --- |
-| Has a merge on top of the old commit, with a parent that isn't a commit of the PR | It's updated, also when somebody has pushed on top since |
-| Has something else on top | Somebody pushed first, and it wasn't updated |
+| Has a merge on top of the old commit, with a second parent that isn't a commit of the PR | It's updated, also when somebody has pushed on top since |
 | Is the same, and GitHub refused | It wasn't updated, with GitHub's reason |
-| Is the same, with a yes or no answer at all | Not confirmed. Each poll looks again, and after half a minute without a change it counts as not updated |
+| Has something else on top, and GitHub refused | Somebody pushed first, and it wasn't updated |
+| Is the same, with a yes or no answer at all | Not confirmed. Each poll looks again, and after half a minute without a change you can try again |
+| Has something else on top, with a yes or no answer at all, or the PR has another target by now | The branch has changed, and Bifrost can't tell whether the update is in it |
 
-One in doubt is never sent again by itself. If you click again, the same read comes first and finds
-the first one if it worked, also after a restart. Nothing of this is saved, since a second write
-expects the same old commit and so can't do it twice.
+One in doubt is never sent again by itself, and a click in that time only looks as well. It isn't
+known whether GitHub checks the commit it expects when it takes the call or when it merges, so two
+calls close together might make two merges. Nothing of this is saved. After a restart the read that
+comes before every write finds the first one if it worked.
 
 `BranchNow` decides when it's offered and what stops it, `UpdateHold` and `UpdateResult` hold the
 texts, `BranchQueries` reads, and `BranchFlow` sends and looks. `BranchFlowTests` and

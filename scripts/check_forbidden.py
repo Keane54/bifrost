@@ -277,7 +277,7 @@ GITHUB_WRITE_FILES = tuple(
 # github-never: the GraphQL mutations that merge in another way (auto-merge, the merge queue, a
 # branch merge or a revert), dismiss, unresolve, close, reopen or edit a PR, a ref or the comment
 # of another person, as whole words. No file of the sources holds them, also not the test support
-# module.
+# module. updateMethod can also have GitHub rebase a branch, so each use of it says MERGE.
 GITHUB_NEVER = re.compile(
     r"\b(?:dismissPullRequestReview|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch"
     r"|revertPullRequest"
@@ -285,6 +285,7 @@ GITHUB_NEVER = re.compile(
     r"|closePullRequest|reopenPullRequest|updatePullRequest"
     r"|convertPullRequestToDraft|markPullRequestReadyForReview|requestReviewsByLogin"
     r"|createRef|updateRef|deleteRef)\b"
+    r"|\bupdateMethod\b(?!\s*:\s*MERGE\b)"
 )
 
 # git-push: a whole string literal in the Reviews module and the Reviews panels. Only the file

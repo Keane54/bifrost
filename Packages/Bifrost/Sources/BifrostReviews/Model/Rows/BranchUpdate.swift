@@ -50,14 +50,14 @@ package struct BranchNow: Sendable, Equatable {
     // that came since wasn't named in it, and it may be dismissed too.
     package func hold(since shown: BranchNow) -> UpdateHold? {
         if state != .open { return .closed }
-        if head != shown.head { return pushed }
+        if head != shown.head { return .pushed(by: headAuthor) }
         if target != shown.target { return .target(target) }
         if let hold { return hold }
         return approvers.first { !shown.approvers.contains($0) }.map(UpdateHold.approved)
     }
 
-    // The branch has gone on from what was on the screen.
-    package var pushed: UpdateHold { .pushed(by: commits.first { $0.id == head }?.author) }
+    // Who wrote the newest commit, or nil when GitHub doesn't list it yet or doesn't know.
+    package var headAuthor: String? { commits.first { $0.id == head }?.author }
 
     // The merge that updated the branch from that commit, or nil. Its second parent comes from the
     // target. One that's a commit of the PR itself is the merge of some other branch.
@@ -141,7 +141,7 @@ package struct IncomingCommits: Sendable, Equatable {
     }
 }
 
-// Why the branch wasn't updated, or why it can't be.
+// Why the branch can't be updated, or why nothing went after a click.
 package enum UpdateHold: Sendable, Equatable {
     case closed, notYours, stack, unavailable
     case conflicts(String)
@@ -170,13 +170,13 @@ package enum UpdateHold: Sendable, Equatable {
         case .checking: "GitHub is still checking for conflicts. Try again in a moment."
         case .busy: "Bifrost is still working on this pull request. Try again when it's done."
         case .pushed(let author?):
-            "This branch has a new commit by \(author), so it wasn't updated."
-        case .pushed(nil): "This branch has changed, so it wasn't updated."
+            "This branch has a new commit by \(author), so nothing was sent."
+        case .pushed(nil): "This branch has changed, so nothing was sent."
         case .target(let target):
-            "This pull request now goes into \(withoutHiddenCharacters(target)), so it wasn't "
-                + "updated."
+            "This pull request now goes into \(withoutHiddenCharacters(target)), so nothing was "
+                + "sent."
         case .approved(let login):
-            "\(login) has approved since, and an update may dismiss that. It wasn't updated."
+            "\(login) has approved since, and an update may dismiss that. Nothing was sent."
         }
     }
 }
@@ -185,23 +185,32 @@ package enum UpdateHold: Sendable, Equatable {
 package enum UpdateResult: Sendable, Equatable {
     // The comparison of the two commits shows what came in.
     case updated(target: String, from: CommitID, to: CommitID)
-    // The branch is as it was, or has only what somebody else put there.
+    // Nothing was sent.
     case held(UpdateHold)
-    // GitHub refused it, or couldn't be asked. The branch is as it was.
+    // GitHub refused it, and the branch has a newer commit by this author.
+    case pushedFirst(by: String?)
+    // GitHub refused it, or couldn't be asked before anything went.
     case failed(GitHubError)
     // GitHub may still do it, or has done it and doesn't show it yet.
     case notConfirmed
-    // It was in doubt, and the branch hasn't changed since.
+    // It was in doubt, and the branch hasn't changed for half a minute.
     case notThere
+    // It was in doubt, and the branch has changed into something that isn't surely the update.
+    case cannotTell
 
     package var message: String {
         switch self {
         case .updated(let target, _, _):
-            "Updated with the latest \(withoutHiddenCharacters(target))."
+            "Updated with \(withoutHiddenCharacters(target))."
         case .held(let hold): hold.message
+        case .pushedFirst(let author?):
+            "This branch has a new commit by \(author), so it wasn't updated."
+        case .pushedFirst(nil): "This branch has changed, so it wasn't updated."
         case .failed(let error): error.message
         case .notConfirmed: "Update not confirmed. Click Refresh to check the branch."
-        case .notThere: "The branch hasn't changed, so the update didn't go through. Try again."
+        case .notThere: "The branch still hasn't changed. You can try again."
+        case .cannotTell:
+            "The branch has changed, and Bifrost can't tell whether the update is in it."
         }
     }
 }

@@ -499,10 +499,10 @@ extension Submission.Operation {
     // there of yours says nothing about somebody else who signs in, and an old review of theirs
     // would be taken for this one. A resolve needs none, since doing it twice does no harm.
     fileprivate func key(in submission: Submission) -> String? {
-        switch content {
-        case .reply(let reply):
-            "\(submission.account) reply \(reply.draft.uuidString.lowercased())"
-        case .review: "\(submission.account) review \(submission.commit.hex)"
+        let account = submission.account.lowercased()
+        return switch content {
+        case .reply(let reply): "\(account) reply \(reply.draft.uuidString.lowercased())"
+        case .review: "\(account) review \(submission.commit.hex)"
         case .push, .resolve, .request, nil: nil
         }
     }

@@ -214,22 +214,27 @@ struct BranchFlowTests {
         #expect(f.github.calls.count == 3 && f.flow.results[f.pr] == .failed(refused))
 
         try f.answer(.failure(refused), then: Branch().with("b", "a", by: "reviewer-b"))
-        #expect(try await f.click() == .held(.pushed(by: "reviewer-b")))
+        #expect(try await f.click() == .pushedFirst(by: "reviewer-b"))
         #expect(f.lines.values.isEmpty)
     }
 
     // An answer that got lost, or a yes that the branch doesn't show yet, is looked for and never
-    // sent again. It ends when the branch has it, also below a later push, when the branch has
-    // gone on without it, or when nothing has come for half a minute.
+    // sent again. It ends when the branch has it, also below a later push, or when nothing has
+    // come for half a minute. Anything else on the branch may have it or not, and nobody's told
+    // that it wasn't updated.
     @Test func oneInDoubtIsLookedForAndNeverRepeated() async throws {
         let ends: [(Branch, UpdateResult)] = [
             (Branch().updated, try updated()),
             (Branch().updated.with("f", "e", by: "reviewer-b"), try updated()),
-            (Branch().with("b", "a", by: "reviewer-b"), .held(.pushed(by: "reviewer-b"))),
+            (Branch().with("b", "a", by: "reviewer-b"), .cannotTell),
+            (Branch().with("e", "da", by: "viewer-a"), .cannotTell),
+            (Branch(target: "develop").updated, .cannotTell),
+            // GitHub never lists the new commit.
+            (Branch(head: "b"), .cannotTell),
             // The merge of another branch, whose own commit is in the PR too.
             (
                 Branch().with("c", "0", by: "reviewer-b").with("f", "ac", by: "reviewer-b"),
-                .held(.pushed(by: "reviewer-b"))
+                .cannotTell
             ),
         ]
         for answer in [took, .failure(.timedOut), .failure(.unknownOutcome(""))] {
@@ -241,7 +246,7 @@ struct BranchFlowTests {
                 #expect(f.flow.results[f.pr] == .notConfirmed)
                 // GitHub names the new commit and doesn't list it yet.
                 try f.show(Branch(head: branch.head))
-                await f.poll(60)
+                await f.poll(20)
                 f.github.answers[BranchQueries.nowName] = .failure(.timedOut)
                 await f.poll(70)
                 #expect(f.flow.results[f.pr] == .notConfirmed)
@@ -258,6 +263,22 @@ struct BranchFlowTests {
             await f.poll(90)
             #expect(f.github.calls.count == reads)
         }
+    }
+
+    // Two calls could make two merges, so a click while one is in doubt only looks. Once the branch
+    // hasn't changed for half a minute, the next one sends again.
+    @Test func aClickWhileOneIsInDoubtOnlyLooks() async throws {
+        let f = try Fixture()
+        try f.answer(.failure(.timedOut), then: Branch())
+        #expect(try await f.click() == .notConfirmed)
+        f.time = Rows.now.addingTimeInterval(10)
+        #expect(try await f.click() == .notConfirmed)
+        f.time = Rows.now.addingTimeInterval(40)
+        #expect(try await f.click() == .notThere)
+        #expect(f.writes == 1)
+        try f.answer(took, then: Branch().updated)
+        #expect(try await f.click() == updated())
+        #expect(f.writes == 2)
     }
 
     // Another click after a lost answer finds that the first one worked, also after a restart, and

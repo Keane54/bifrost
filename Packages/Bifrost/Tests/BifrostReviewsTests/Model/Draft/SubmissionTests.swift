@@ -680,7 +680,8 @@ struct SubmissionTests {
         #expect(other.before == nil)
         // With no try of theirs, nothing of theirs can be it.
         holds(!review.settle(other.id, .there("theirs")) && review.takeOut(other.id))
-        #expect(try #require(try start(Rows.viewer)).before == ["old"])
+        // GitHub doesn't mind the case of a login.
+        #expect(try #require(try start(Rows.viewer.uppercased())).before == ["old"])
     }
 
     // One that never went has nothing to be looked for.
