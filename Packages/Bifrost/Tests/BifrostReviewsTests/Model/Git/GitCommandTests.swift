@@ -372,7 +372,8 @@ struct GitCommandTests {
             GitCommand.onlyHere([try commit()], number: 7).arguments == [
                 "rev-list", "--ignore-missing", head, "--not", "--remotes",
                 "--glob=refs/bifrost/pr/*", "--glob=refs/bifrost/base/*",
-                "--glob=refs/bifrost/remote/*", "--glob=refs/bifrost/placed/7/*", "--",
+                "--glob=refs/bifrost/remote/*", "--glob=refs/bifrost/target/*",
+                "--glob=refs/bifrost/placed/7/*", "--",
             ])
         #expect(
             GitCommand.unsave(id: "7-a", try commit()).arguments == [

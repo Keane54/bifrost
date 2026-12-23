@@ -350,7 +350,7 @@ package enum GitCommand: Sendable, Equatable {
     // The refs that hold only what Bifrost fetched from GitHub.
     private static let fromGitHub = [
         "--remotes", "--glob=refs/bifrost/pr/*", "--glob=refs/bifrost/base/*",
-        "--glob=refs/bifrost/remote/*",
+        "--glob=refs/bifrost/remote/*", "--glob=refs/bifrost/target/*",
     ]
 
     private static func savedRef(_ id: String, _ commit: CommitID) -> String {
