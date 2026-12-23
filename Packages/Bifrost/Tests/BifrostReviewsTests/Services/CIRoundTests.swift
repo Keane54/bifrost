@@ -563,11 +563,11 @@ private final class CIFixture {
 
     // The state of a round that was posting its fix when Bifrost quit: the fix is committed in the
     // worktree, and the round keeps it. pushed: the fix is on GitHub already. The result is the
-    // fix.
-    func postingFix(pushed: Bool) async throws -> CommitID {
+    // fix. text: what the fix writes.
+    func postingFix(pushed: Bool, text: String = "line eleven fixed") async throws -> CommitID {
         let store = repos.store
         try await placeCopy()
-        try fix()
+        try fix(text)
         let fix = try await FixCommit.make(
             paths: [Self.file], message: "fix: correct line eleven", head: head, pr: pr,
             git: store.git)
@@ -867,6 +867,7 @@ extension CIRoundTests.Rounds {
         #expect(
             Set(names) == [
                 "input-\(id).json", "mode-\(id).md", "full-\(id).diff", "log-101-\(id).txt",
+                "access-\(id).json",
             ])
         let log = try String(
             contentsOf: CIInput.Files.log(files, job: try job(101)), encoding: .utf8)
@@ -1882,6 +1883,20 @@ extension CIRoundTests.Writes {
         await f.end()
     }
 
+    // The commit is saved before the look at what goes out, so a quit in between leaves a fix that
+    // nobody looked through. The start does it for the card, which Apply all then leaves out.
+    @Test func aFixFoundAtAStartIsLookedThroughForItsCard() async throws {
+        let f = try await CIFixture()
+        let token = "ghp_" + String(repeating: "a", count: 36)
+        let fix = try await f.postingFix(pushed: false, text: token)
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == f.head)
+        #expect(f.heldChange?.commit == fix && f.held?.mayHold == .token)
+        #expect(f.held?.checks == .unclear)
+        await f.end()
+    }
+
     // A re-run that was posting when Bifrost quit can be on GitHub: the next start sends nothing,
     // and the question of its head sends the user to GitHub. The row needs the user and doesn't
     // show Retrying CI, and no round starts on the head.
@@ -2350,6 +2365,36 @@ extension CIRoundTests.People {
 
 extension CIRoundTests.Held {
     // MARK: - Fixes that wait for the user
+
+    // A test fix that would go by itself waits when a line it adds may hold a token.
+    @Test func aFixThatMayHoldATokenWaits() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix("ghp_" + String(repeating: "a", count: 36))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(f.held?.line == "Pending review - may contain a token")
+        #expect(f.held?.mayHold == .token && f.held?.checks == .unclear)
+        #expect(f.heldChange?.paths == [CIFixture.file])
+        await f.end()
+    }
+
+    // A fix that waits for another reason keeps that reason, and still needs its own Apply when it
+    // may hold a token.
+    @Test func aHeldFixForAppCodeSaysThatItMayHoldAToken() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix("ghp_" + String(repeating: "a", count: 36))
+        try f.changeApp()
+        try await f.endTurn(result: f.result(paths: [CIFixture.app, CIFixture.file]))
+        await ended(round)
+        #expect(f.held?.line == "Pending review - changes src/app.ts and 1 more file")
+        #expect(f.held?.mayHold == .token)
+        await f.end()
+    }
 
     // A fix that changes app code waits as a held change on the head: nothing reaches the branch,
     // the commit sits under its held ref, the question names the first file that isn't a test,

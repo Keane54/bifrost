@@ -418,6 +418,12 @@ private final class RequestFixture {
         return try #require(try JSONDecoder().decode(JSONValue.self, from: data).object)
     }
 
+    // The file that says what the round can't use.
+    func accessFile() throws -> [String: JSONValue] {
+        let data = try Data(contentsOf: try files().file("access", "json"))
+        return try #require(try JSONDecoder().decode(JSONValue.self, from: data).object)
+    }
+
     // A result file of the round with the items, the commit and the checks. The token of the
     // round comes from its input file, as the session reads it. head: the head of the round, by
     // default the head of the PR at the start of the test.
@@ -474,7 +480,10 @@ private final class RequestFixture {
     // The names of the files of the round, with the full diff.
     func names(of files: RoundFiles) -> Set<String> {
         let id = files.id
-        return ["input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md"]
+        return [
+            "input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md",
+            "access-\(id).json",
+        ]
     }
 
     // A person works in the session: a change of a file that git tracks, and a new file.
@@ -717,6 +726,14 @@ private final class RequestFixture {
         return try #require(try held("PRRT_1"))
     }
 
+    // Claude Code's record of the session, with the lines.
+    func writeRecord(_ lines: [JSONValue]) throws {
+        let folder = home.plainPath + "/.claude/projects/a-project"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try lines.map { String(decoding: ReviewData.json($0), as: UTF8.self) + "\n" }.joined()
+            .write(toFile: folder + "/\(Self.id).jsonl", atomically: false, encoding: .utf8)
+    }
+
     // The items of the input file of the round that runs.
     func inputItems() throws -> [[String: JSONValue]] {
         try #require(try inputFile()["items"]?.array?.compactMap { $0.object })
@@ -811,7 +828,10 @@ extension RequestRoundTests.Rounds {
         #expect(start.args.last == prompt)
         #expect(
             f.inputNames
-                == ["input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md"])
+                == [
+                    "input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md",
+                    "access-\(id).json",
+                ])
         #expect(try String(contentsOf: files.file("mode", "md"), encoding: .utf8) == "The mode.\n")
         let input = try f.inputFile()
         let round1 = try #require(f.store.state.prs[f.pr]?.round)
@@ -845,6 +865,221 @@ extension RequestRoundTests.Rounds {
         #expect(f.notices.values.isEmpty && f.polls.values.count == 1)
         f.rounds.afterPoll(f.answer)
         #expect(f.store.state.queue.isEmpty && f.rounds.queue.task(of: f.pr) == nil)
+        await f.end()
+    }
+
+    // A check that a closed folder stopped never stops a good fix, but the row says so, with the
+    // folder that Claude Code's own record of the session shows. The next round of the PR hears of
+    // that folder before it runs anything, and a round with nothing to say clears the row.
+    @Test func aCheckThatCouldNotRunGoesOnTheRow() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        let files = try f.files()
+        #expect(try f.accessFile()["refusedBefore"] == [])
+        let refused = "cat: \(f.home.plainPath)/.foo/a: Operation not permitted"
+        try f.writeRecord([
+            ["type": "user", "message": ["content": .string("input-\(files.id).json")]],
+            [
+                "type": "user",
+                "message": ["content": [["type": "tool_result", "content": .string(refused)]]],
+            ],
+        ])
+        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        var fields = try #require(
+            try JSONDecoder().decode(
+                JSONValue.self,
+                from: f.result(
+                    [["id": "PRRT_1", "outcome": "fixed"]],
+                    commit: ["message": "fix: use the new name", "paths": ["src/a.swift"]],
+                    checks: "blocked")
+            ).object)
+        fields["couldNotRun"] = [
+            ["check": "make test", "path": .string(f.home.plainPath + "/.foo/a")]
+        ]
+        try await f.endTurn(result: ReviewData.json(.object(fields)))
+        await ended(round)
+        #expect(try await f.branch() != f.head)
+        #expect(f.store.state.prs[f.pr]?.lastError == nil)
+        let note = try #require(f.store.state.prs[f.pr]?.checksNote)
+        #expect(note.refused == [RefusedPlace(f.home.plainPath + "/.foo", .closed)])
+        #expect(
+            note.tip == "\"make test\" couldn't run, as ~/.foo is closed to rounds. You can open a "
+                + "folder in Settings > Reviews.")
+        let row = try #require(Rows.mine(f.answer, f.store.state).first)
+        #expect(row.checks == RowLabel(text: "Checks incomplete", tone: .amber, tip: note.tip))
+        try await f.followBranch()
+        let second = try await f.newThreads(["PRRT_1", "PRRT_2"])
+        await f.typedTurnWorks(sends: 1)
+        #expect(try f.accessFile()["refusedBefore"] == ["~/.foo"])
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_2", "outcome": "no-action"]], head: try await f.branch()))
+        await ended(second)
+        // The row says nothing now, and the round after this one still hears of the folder.
+        #expect(
+            f.store.state.prs[f.pr]?.checksNote == ChecksNote(tip: nil, refused: note.refused))
+        #expect(try #require(Rows.mine(f.answer, f.store.state).first).checks == nil)
+        // A folder that the user adds counts from the next turn on.
+        f.rounds.apply(ReviewsConfig(folders: ["~/.foo"]))
+        #expect(f.rounds.sessions.addedFolders == ["~/.foo"])
+        // Other settings give the PR a new session, and the list starts again with it, also for a
+        // place that's still closed: only a folder inside it is open now.
+        try FileManager.default.createDirectory(
+            atPath: f.home.plainPath + "/.foo/bin", withIntermediateDirectories: true)
+        f.rounds.apply(ReviewsConfig(folders: ["~/.foo/bin"]))
+        _ = try await f.newThreads(["PRRT_1", "PRRT_2", "PRRT_3"])
+        #expect(f.store.state.prs[f.pr]?.checksNote?.refused == note.refused)
+        await waitUntil { f.bgRuns.count == 2 }
+        #expect(f.store.state.prs[f.pr]?.checksNote == nil)
+        await f.end()
+    }
+
+    // The card of a held fix names the check that ran on it, from the record of the session. A
+    // file that changed after the check, here by no tool that the record shows, takes that away.
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func aHeldFixSaysWhatWasTested(changedLater: Bool, together: Bool) async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write(RequestFixture.workflow, "on: push\n")
+        if together { try f.write("a.txt", "one\n") }
+        let changed = try #require(await f.repos.store.lastChange(f.pr))
+        let time = changed.addingTimeInterval(changedLater ? -1 : 1)
+            .formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let files = try f.files()
+        try f.writeRecord([
+            ["type": "user", "message": ["content": .string("input-\(files.id).json")]],
+            [
+                "type": "assistant", "cwd": .string(try #require(RealPath.of(f.worktree))),
+                "message": [
+                    "content": [
+                        [
+                            "type": "tool_use", "id": "1", "name": "Bash",
+                            "input": ["command": "npm test"],
+                        ]
+                    ]
+                ],
+            ],
+            [
+                "type": "user", "timestamp": .string(time),
+                "message": [
+                    "content": [
+                        [
+                            "type": "tool_result", "tool_use_id": "1", "is_error": false,
+                            "content": "ok",
+                        ]
+                    ]
+                ],
+            ],
+            [
+                "type": "assistant",
+                "message": [
+                    "content": [
+                        [
+                            "type": "tool_use", "id": "2", "name": "Write",
+                            "input": ["file_path": .string(files.result.plainPath)],
+                        ]
+                    ]
+                ],
+            ],
+        ])
+        try await f.endTurn(
+            result: f.result(
+                [
+                    RequestFixture.proposal(
+                        "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow])),
+                    ["id": "PRRT_2", "outcome": .string(together ? "fixed" : "no-action")],
+                ],
+                commit: together ? ["message": "fix: add a", "paths": ["a.txt"]] : .null,
+                checks: "passed"))
+        await ended(round)
+        let question = f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")]
+        #expect(
+            question?.checks
+                == (changedLater ? .unclear : .passed(["npm test"], together: together)))
+        await f.end()
+    }
+
+    // A reply that may hold a token waits for the user as a held reply, and nothing is posted.
+    @Test func aReplyThatMayHoldATokenWaits() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        let reply = "It's set to ghp_" + String(repeating: "a", count: 36) + "."
+        try await f.endTurn(
+            result: f.result([["id": "PRRT_1", "outcome": "no-fix", "reply": .string(reply)]]))
+        await ended(round)
+        #expect(f.writes.isEmpty)
+        let question = try #require(f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")])
+        #expect(question.ask == .reply(reply))
+        #expect(question.line == "Check this before it's posted, as it may contain a token.")
+        #expect(question.mayHold == .token && question.checks == nil)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(ProposalRules.applicable(state) { _ in true }.isEmpty)
+        await f.end()
+    }
+
+    // A fix that adds a line with a token, or a path of the home, waits as a held change that both
+    // of its comments share: nothing reaches the branch, and the reply that's fine still goes.
+    @Test(arguments: [false, true])
+    func aFixThatMayHoldATokenWaits(inMessage: Bool) async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2", "PRRT_3"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        let secret = "ghp_" + String(repeating: "a", count: 36)
+        try (inMessage ? "fixed\n" : "let a = \"\(secret)\"\n").write(
+            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let message = "fix: use the new name" + (inMessage ? "\n\nIt was \(secret)." : "")
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"], ["id": "PRRT_2", "outcome": "fixed"],
+                    ["id": "PRRT_3", "outcome": "no-fix", "reply": "It's fine as it is."],
+                ],
+                commit: ["message": .string(message), "paths": ["src/a.swift"]], checks: "passed"))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        let state = try #require(f.store.state.prs[f.pr])
+        guard case .change(let change)? = state.questions[try f.node("PRRT_1")]?.ask,
+            case .change(let shared)? = state.questions[try f.node("PRRT_2")]?.ask
+        else {
+            Issue.record("The fix isn't held.")
+            return await f.end()
+        }
+        #expect(change.commit == shared.commit && change.paths == ["src/a.swift"])
+        // The fixture has no record of the session, so its word that they passed isn't enough.
+        for item in ["PRRT_1", "PRRT_2"] {
+            let question = state.questions[try f.node(item)]
+            #expect(question?.mayHold == .token && question?.checks == .unclear)
+        }
+        #expect(ProposalRules.applicable(state) { _ in true }.isEmpty)
+        #expect(state.heldCommits == [change.commit])
+        let reply = GitHubWrite.replyToThread(
+            thread: try f.node("PRRT_3"), body: "It's fine as it is.")
+        let fixed = try f.node("PRRT_1")
+        #expect(f.writes.first == reply && !f.writes.contains(.resolveThread(fixed)))
+        await f.end()
+    }
+
+    // A fix whose lines Bifrost can't read isn't sent, as nobody can say what's in it.
+    @Test func aFixThatCannotBeReadIsNotPushed() async throws {
+        let runner = LongDiffRunner()
+        let f = try await RequestFixture(runner: runner)
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        runner.arm()
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_1", "outcome": "fixed"]],
+                commit: ["message": "fix: use the new name", "paths": ["src/a.swift"]],
+                checks: "passed"))
+        await ended(round)
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.lastError == ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails))
+        #expect(state.held.contains(try f.node("PRRT_1")))
         await f.end()
     }
 
@@ -1400,7 +1635,10 @@ extension RequestRoundTests.Session {
         let id = two.id
         #expect(
             f.inputNames
-                == ["input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md"])
+                == [
+                    "input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md",
+                    "access-\(id).json",
+                ])
         #expect(try f.inputFile()["items"]?.array?.compactMap { $0.object?["id"] } == ["PRRT_2"])
         #expect(f.store.state.prs[f.pr]?.requestSession?.rounds == 2)
         try await f.endTurn(result: f.result([["id": "PRRT_2", "outcome": "no-action"]]))
@@ -3347,7 +3585,7 @@ extension RequestRoundTests.Edits {
         let round = try await f.poll()
         await f.sessionWorks()
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
-        runner.arm(file: f.worktree + "/src/a.swift", text: "person\n")
+        runner.arm(file: f.worktree + "/src/a.swift", text: "person\n", before: 2)
         try await f.endTurn(
             result: f.result(
                 [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
@@ -3560,7 +3798,9 @@ extension RequestRoundTests.Edits {
         let f = try await RequestFixture()
         let round = try await f.poll()
         await f.sessionWorks()
-        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let hit: OutgoingCheck.Hit? = how == "resolved" ? .token : nil
+        try (hit == nil ? "fixed\n" : "ghp_" + String(repeating: "a", count: 36)).write(
+            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         let mine = WritesData.Comment(
             id: "PRRC_M", login: WritesData.viewer, body: "Leave it.", at: Rows.at(-1))
         let resolved: Bool? = how == "unsaid" ? nil : how == "resolved"
@@ -3584,6 +3824,7 @@ extension RequestRoundTests.Edits {
             return await f.end()
         }
         #expect(held.paths == ["src/a.swift"] && question.text == "fix: use the new name")
+        #expect(question.checks == .unclear && question.mayHold == hit)
         let isQuiet = how == "resolved" || how == "deleted"
         #expect(question.isQuiet == isQuiet && f.notices.values.isEmpty == isQuiet)
         #expect(
@@ -3700,7 +3941,7 @@ extension RequestRoundTests.Edits {
         let round = try await f.poll()
         await f.sessionWorks()
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
-        runner.arm(file: f.worktree + "/src/a.swift", text: "person\n")
+        runner.arm(file: f.worktree + "/src/a.swift", text: "person\n", before: 2)
         runner.failMixedReset()
         try await f.endTurn(
             result: f.result(

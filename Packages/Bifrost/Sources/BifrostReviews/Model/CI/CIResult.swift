@@ -43,7 +43,8 @@ package enum CIResult {
     private static let needed = ["version", "pr", "headSha", "round", "outcome", "reason"]
     // Also the fields of the outcomes: commit, checks and changesBehaviour for fix, question for
     // needs-you.
-    private static let known = Set(needed + ["commit", "checks", "changesBehaviour", "question"])
+    private static let known = Set(
+        needed + ["commit", "checks", "changesBehaviour", "question", ChecksClaim.field])
 
     // Check the bytes of the file against the input of the round: the PR, the head, the token and
     // the allowed outcomes. changed holds the paths that changed in the worktree; with nil (the

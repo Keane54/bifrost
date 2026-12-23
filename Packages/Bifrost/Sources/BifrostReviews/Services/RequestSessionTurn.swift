@@ -60,6 +60,8 @@ struct RequestSessionTurn {
         var blocked: Bool
         // True when an own request file of the user waited at the end of the turn.
         var ownRequest: Bool
+        // Whether the fix was tested, or nil without a good result.
+        var checks: ChecksProof?
     }
 
     private static let logger = Logger(bifrost: "reviews")
@@ -73,6 +75,8 @@ struct RequestSessionTurn {
     // The home of the user in the user database, which holds the secret paths of the sandbox.
     let userHome: URL
     let model: ModelChoice
+
+    func outgoing() -> OutgoingCheck { sessions.outgoing(home: userHome) }
 
     // MARK: - Before the turn
 
@@ -111,7 +115,9 @@ struct RequestSessionTurn {
 
     // The sandbox of the turn. Claude Code compares real paths, so the rules name the real paths
     // of the folders and --add-dir gets the real path of the input folder. With no real path or
-    // no settings, a rule can miss its path, so the session does not start.
+    // no settings, a rule can miss its path, so the session does not start. A path that Claude
+    // Code would read as a pattern leaves the home open, so the round says that instead. The
+    // folders of the build tools come from the disk and the environment of the sessions of now.
     func sandboxTurn(
         worktree: WorktreePlace, resultFile: URL, prompt: String
     ) async throws(RoundFailure) -> MineTurn {
@@ -120,22 +126,41 @@ struct RequestSessionTurn {
             resultFile.deletingLastPathComponent().plainPath,
             repos.layout.folder.plainPath, userHome.plainPath
         )
-        let real = await BlockingExecutor.run {
-            (
-                RealPath.of(clonePath), RealPath.of(treePath), RealPath.of(folderPath),
-                RealPath.of(reviewsPath), RealPath.of(homePath)
-            )
+        let (environment, added) = (sessions.environment, sessions.addedFolders)
+        let found = await BlockingExecutor.run { () -> (SessionPaths, RoundAccess)? in
+            guard let clone = RealPath.of(clonePath), let tree = RealPath.of(treePath),
+                let folder = RealPath.of(folderPath), let reviews = RealPath.of(reviewsPath),
+                let home = RealPath.of(homePath)
+            else { return nil }
+            let paths = SessionPaths(
+                clone: clone, worktree: tree, inputFolder: folder, reviews: reviews, home: home)
+            let finder = RoundAccessFinder(home: home, environment: environment, added: added)
+            return (paths, finder.find())
         }
-        guard let clone = real.0, let tree = real.1, let folder = real.2, let reviews = real.3,
-            let home = real.4,
-            let settings = RequestSandbox.settings(
-                SessionPaths(
-                    clone: clone, worktree: tree, inputFolder: folder, reviews: reviews,
-                    home: home))
-        else { throw .startFailed }
-        return MineTurn(
-            pr: pr, model: model, inputFolder: URL(filePath: folder, directoryHint: .isDirectory),
+        guard let (paths, access) = found else { throw .startFailed }
+        guard paths.canCloseHome else { throw .homeStaysOpen }
+        guard let settings = RequestSandbox.settings(paths, access: access) else {
+            throw .startFailed
+        }
+        let turn = MineTurn(
+            pr: pr, model: model,
+            inputFolder: URL(filePath: paths.inputFolder, directoryHint: .isDirectory),
             skills: skills, settings: settings, prompt: prompt, worktree: worktree)
+        // The session reads what it can't use before it runs a check. With other settings a place
+        // that was refused may work, so the list starts again.
+        let round = Self.roundID(resultFile)
+        if sessions.hasOtherFlags(turn) { await sessions.forgetRefused(pr) }
+        let before = sessions.refusedBefore(pr)
+        guard let file = access.file(refusedBefore: before, home: paths.home) else {
+            throw .inputFailed
+        }
+        do throws(RepoError) {
+            try await repos.writeInput(pr, [("access-\(round).json", file)])
+        } catch {
+            Self.logger.error("\(error.message, privacy: .private)")
+            throw .inputFailed
+        }
+        return turn
     }
 
     // The turn in the one session of the PR. A prepared turn that waits again checks the worktree
@@ -201,11 +226,19 @@ struct RequestSessionTurn {
             let ownRequest = await afterTurn(listed: good.map(listed) ?? [])
             switch end {
             case .ended(let answer):
-                return TurnEnded(accepted: answer, blocked: false, ownRequest: ownRequest)
+                let checks =
+                    answer == nil
+                    ? nil : await noteChecks(session: session, resultFile: resultFile)
+                return TurnEnded(
+                    accepted: answer, blocked: false, ownRequest: ownRequest, checks: checks)
             case .blocked(let answer):
                 // A session of a round must never ask. Its result counts only when it is good.
                 await sessions.stop(id: session)
-                return TurnEnded(accepted: answer, blocked: true, ownRequest: ownRequest)
+                let checks =
+                    answer == nil
+                    ? nil : await noteChecks(session: session, resultFile: resultFile)
+                return TurnEnded(
+                    accepted: answer, blocked: true, ownRequest: ownRequest, checks: checks)
             }
         } catch .timeout {
             await sessions.stop(id: session)
@@ -219,14 +252,75 @@ struct RequestSessionTurn {
         }
     }
 
+    // The most of Claude Code's record of a session that Bifrost reads for one turn, from its end.
+    private static let recordLimit = 16 * 1024 * 1024
+
+    // The ID of the round in the names of its files (RoundFiles).
+    private static func roundID(_ resultFile: URL) -> String {
+        String(resultFile.deletingPathExtension().lastPathComponent.dropFirst("result-".count))
+    }
+
+    // What the user should know about the checks of the turn (ChecksNote), from the result file and
+    // from Claude Code's own record of the session. It reads the result again only for this note,
+    // and nothing it finds changes what the round does with a fix. The result is whether the fix
+    // was tested, for its card.
+    private func noteChecks(session: String, resultFile: URL) async -> ChecksProof {
+        let limit = RequestResult.maxBytes
+        guard case .data(let data) = await repos.readResult(at: resultFile, limit: limit) else {
+            return .unclear
+        }
+        let claim = ChecksClaim(data)
+        let text = await record(of: session)
+        let (environment, added) = (sessions.environment, sessions.addedFolders)
+        let (homePath, marker) = (userHome.plainPath, "input-\(Self.roundID(resultFile)).json")
+        let before = sessions.refusedBefore(pr)
+        let (changed, outgoing) = (await repos.lastChange(pr), outgoing())
+        let treePath = repos.layout.worktree(pr.repo, number: pr.number).plainPath
+        let (note, proof) = await BlockingExecutor.run { () -> (ChecksNote?, ChecksProof) in
+            guard let home = RealPath.of(homePath) else { return (nil, .unclear) }
+            let access = RoundAccessFinder(home: home, environment: environment, added: added)
+                .find()
+            let fix = RealPath.of(treePath).map {
+                CheckedFix(worktree: $0, changed: changed, outgoing: outgoing)
+            }
+            let record = text.flatMap {
+                RoundRecord($0, marker: marker, access: access, home: home, fix: fix) {
+                    FileManager.default.fileExists(atPath: $0)
+                }
+            }
+            return (
+                ChecksNote(claim, record: record, access: access, home: home, before: before),
+                claim.proof(record, access: access, home: home)
+            )
+        }
+        await sessions.keepNote(note, for: pr)
+        return proof
+    }
+
+    // The end of Claude Code's record of the session, or nil when Bifrost can't read it.
+    private func record(of session: String) async -> String? {
+        let projects = userHome.appending(path: ".claude/projects", directoryHint: .isDirectory)
+        guard let row = sessions.anyRow(id: session),
+            let file = await TranscriptReader.transcript(of: row, projects: projects),
+            let size = await TranscriptReader.size(of: file)
+        else {
+            Self.logger.notice("Bifrost couldn't find the record of a round's session.")
+            return nil
+        }
+        // The file can grow a little between the two reads.
+        let start = max(size - Self.recordLimit, 0)
+        return try? await TranscriptReader.tail(of: file, after: start, limit: Self.recordLimit * 2)
+            .text
+    }
+
     // At the end of the turn, the files that the result lists (and the conflicted files, for a
-    // conflict round) are changes of the round, so a reset can remove them (RepoStore.markTurn).
-    // A reset never removes any other change, as a person may have saved it while the turn ran. An
-    // own request file shows that a request of the user ran in the
-    // turn. Then no change counts as a change of the round, no reset removes the changes of the
-    // user, and the result is true. A request round and a CI round also tell the own requests
-    // that the file came from a round: the file goes as an own request after the round (a CI
-    // round then does not commit its fix). A conflict round refuses the file itself.
+    // conflict round) are changes of the round, so a reset can remove them (RepoStore.markTurn). A
+    // reset never removes any other change, as a person may have saved it while the turn ran. An
+    // own request file shows that a request of the user ran in the turn. Then no change counts as a
+    // change of the round, no reset removes the changes of the user, and the result is true. A
+    // request round and a CI round also tell the own requests that the file came from a round: the
+    // file goes as an own request after the round (a CI round then does not commit its fix). A
+    // conflict round refuses the file itself.
     func afterTurn(listed: Set<String>) async -> Bool {
         guard await own.waits(pr) else {
             let files =

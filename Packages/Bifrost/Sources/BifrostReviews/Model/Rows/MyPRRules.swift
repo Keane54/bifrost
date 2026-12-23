@@ -219,6 +219,7 @@ enum MyPRRules {
                     unused == 0 ? nil : RowText.unusedFixes(unused),
                     asks.quiet == 0 ? nil : RowText.unusedProposals(asks.quiet),
                 ].compactMap { $0 },
+                checks: pr.ci == .passed ? nil : prState.checksNote.flatMap(RowText.checksNote),
                 status: RowText.claude(claude), checksNote: note, waiting: waiting,
                 laterCopilot: later,
                 questions: asks.proposals + asks.questions, unusedFixes: unused,

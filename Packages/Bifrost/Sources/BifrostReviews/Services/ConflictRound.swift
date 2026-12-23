@@ -511,6 +511,7 @@ final class ConflictRound {
             branches = Names(base: read.baseRef, branch: read.headRef)
         }
         let merge = try await commit(turn, branches)
+        try await checkOutgoing(merge, turn)
         let read = try await readAgain(turn)
         return try await post(merge, head: turn.head, base: turn.base, read: read)
     }
@@ -585,6 +586,23 @@ final class ConflictRound {
         try checkHalt()
         try await checkNoPersonWork()
         return merge
+    }
+
+    // The outgoing check of the lines that neither side had. Nothing holds a merge for the user
+    // yet, so one with a hit isn't pushed and the worktree goes back to the head. A patch that git
+    // can't hand over stops it as well.
+    private func checkOutgoing(_ merge: CommitID, _ turn: Turn) async throws(Stop) {
+        let diff = await repos.git.run(.mergeDiff(merge), in: .clone(pr.repo))
+        try checkHalt()
+        let found: (hit: OutgoingCheck.Hit, path: String)?
+        if diff.end != .overflow && diff.succeeded {
+            found = shared.outgoing().hit(merge: diff.stdout)
+        } else {
+            found = (.unread, "")
+        }
+        guard let found else { return }
+        await resetWorktree(to: turn.head)
+        throw .failed(.mayHold(found.hit, path: found.path))
     }
 
     // An own request file, or a change of the worktree that no round made, stops the round with

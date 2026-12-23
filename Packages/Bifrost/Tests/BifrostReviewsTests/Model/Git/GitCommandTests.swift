@@ -39,7 +39,8 @@ private func samples() throws -> [GitCommand] {
         .lsFilesStage(["src/a.swift"]), .headTree, .checkAttrFilter(["src/a.swift"]),
         .hashObject("src/a.swift"), .diff(try commit(), try commit(other)),
         .pathDiff(try commit(), try commit(other), ["src/a.swift"]),
-        .changedPaths(try commit(), try commit(other)), .push(try push()),
+        .changedPaths(try commit(), try commit(other)), .mergeDiff(try commit()),
+        .push(try push()),
         .isAncestor(try commit(), of: try commit(other)),
         .commitsBetween(try commit(), try commit(other)),
         .mergeBase(try commit(), try commit(other)), .unpublished(number: 7),
@@ -86,6 +87,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .diff: "diff"
     case .pathDiff: "pathDiff"
     case .changedPaths: "changedPaths"
+    case .mergeDiff: "mergeDiff"
     case .push: "push"
     case .isAncestor: "isAncestor"
     case .commitsBetween: "commitsBetween"
@@ -104,7 +106,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 43)
+        #expect(Set(try samples().map(caseName)).count == 44)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {

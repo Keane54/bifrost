@@ -31,6 +31,11 @@ package enum SubmissionDecision: Sendable, Equatable {
 
 // Why a draft can't be submitted as it is. Nothing went.
 package enum SubmissionProblem: Error, Sendable, Equatable {
+    // The text of notLooked. You're looking at a comparison by then, so it doesn't say you haven't.
+    package static let otherChanges =
+        "The changes aren't the ones you chose to approve. Look through them and choose Approve "
+        + "again."
+
     case nothingToSend
     // It has comments or a summary, and nobody chose what they are.
     case noDecision
@@ -330,9 +335,15 @@ extension SavedReview {
     // Each step is a change for ReviewFiles.save, and gives false when the list isn't where the
     // caller thinks it is. Then nothing changes and nothing may go.
 
-    // You clicked Submit. A second click finds the first one's list.
+    // You clicked Submit. A second click finds the first one's list. Something you took out of a
+    // list after a try counts as tried in this one too, so it's looked for before it goes.
     package mutating func start(_ list: Submission) -> Bool {
         guard submission?.isOpen != true, case .notSent = list.next else { return false }
+        var list = list
+        for index in list.operations.indices {
+            guard let key = list.operations[index].key(on: list.commit) else { continue }
+            list.operations[index].before = tried[key]
+        }
         send(list)
         return true
     }
@@ -427,6 +438,9 @@ extension SavedReview {
             operation.state == .notSent, let content = operation.content
         else { return false }
         if case .push = content { return false }
+        if let key = operation.key(on: submission.commit), let before = operation.before {
+            tried[key] = before
+        }
         var left = submission
         left.operations.removeAll { other in
             if other.id == id { return true }
@@ -459,6 +473,9 @@ extension SavedReview {
     // went, so it stays.
     private mutating func leaveDraft(_ operation: Submission.Operation, asEarlier: Bool) {
         func isWord(_ text: String) -> Bool { !text.trimmed().isEmpty }
+        if let commit = submission?.commit, let key = operation.key(on: commit) {
+            tried[key] = nil
+        }
         switch operation.content {
         case .reply(let reply):
             draft.replies.removeAll { $0.id == reply.draft && $0.text == reply.text }
@@ -472,6 +489,19 @@ extension SavedReview {
             if draft.summary == review.body { draft.summary = "" }
             if asEarlier { earlier += review.texts.filter(isWord) }
         case .push, .request, nil: break
+        }
+    }
+}
+
+extension Submission.Operation {
+    // Its name in SavedReview.tried: a reply by the one of the draft it was, and a review by its
+    // commit, as a late one can only be on the same commit. A resolve needs none, since doing it
+    // twice does no harm.
+    fileprivate func key(on commit: CommitID) -> String? {
+        switch content {
+        case .reply(let reply): reply.draft.uuidString.lowercased()
+        case .review: "review \(commit.hex)"
+        case .push, .resolve, .request, nil: nil
         }
     }
 }

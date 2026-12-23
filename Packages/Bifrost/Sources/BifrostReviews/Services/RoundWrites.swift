@@ -102,13 +102,17 @@ package final class RoundWrites {
     // The co-author of a commit now, from "Add an AI co-author line to commits"
     // (commitMessage).
     private let coAuthor: () -> CoAuthor?
+    // The look for something private in a fix that goes on a card (holdFix).
+    private let outgoing: () -> OutgoingCheck
 
     package init(
         store: ReviewsStore, github: GitHubClient, repos: RepoStore, clock: any Clock<Duration>,
         now: @escaping () -> Date, viewer: @escaping () -> String?,
         eventLine: @escaping (String) -> Void, inUse: @escaping (PRKey) -> Bool = { _ in false },
-        coAuthor: @escaping () -> CoAuthor? = { nil }
+        coAuthor: @escaping () -> CoAuthor? = { nil },
+        outgoing: @escaping () -> OutgoingCheck = { OutgoingCheck(environment: [:], homes: []) }
     ) {
+        self.outgoing = outgoing
         self.store = store
         self.github = github
         self.repos = repos
@@ -482,6 +486,7 @@ package final class RoundWrites {
             }
         }
         await takeBack(fix, paths: paths, to: outbox.headSHA, pr)
+        let hit = await outgoing().hit(held, of: pr, in: repos)
         var rest = outbox
         rest.posts.removeAll { post in
             switch post.write {
@@ -497,6 +502,8 @@ package final class RoundWrites {
                 prState.questions[item] = RequestRound.question(
                     subject, ask: .change(held), line: line, item: item, full: full, at: time,
                     seenUntil: outbox.seen[item] ?? time)
+                prState.questions[item]?.mayHold = hit
+                prState.questions[item]?.checks = outbox.checks ?? .unclear
             }
             prState.hear(full.prThreads)
             prState.held.removeAll { items.contains($0) }
