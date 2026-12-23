@@ -16,6 +16,9 @@
 // it, each with a Remove button. The field holds a draft: Enter and Add save it at once, and Save
 // saves it too. A refused entry shows its reason (IgnoreRule.refusal) on the row.
 //
+// Folders that rounds may read works the same way, with the reasons of AddedFolder. It's the only
+// way to open one more folder to a round.
+//
 // Saved copies lists what Bifrost kept of the pull requests it's finished with (SavedCopies): the
 // pull request, why, the size, Show in Finder and Delete, which asks first.
 //
@@ -54,6 +57,9 @@ package struct ReviewsLinks {
     // Read the scopes of the gh login again and wait for the answer. The turn-on of a setting that
     // pushes to the branch calls it before its confirm.
     package var readScopes: @MainActor () async -> Void
+    // The home folder of the user, which a folder for the rounds to read is checked against, or
+    // nil while the Reviews services don't run.
+    package var userHome: @MainActor () -> URL?
     // The user confirmed Remove all clones. The Reviews services delete the clones. The result
     // is the friendly text of a failure or of the clones that stay, or nil when all of them went.
     package var removeClones: @MainActor () async -> String?
@@ -67,7 +73,8 @@ package struct ReviewsLinks {
         removeClones: @escaping @MainActor () async -> String? = { nil },
         copies: SavedCopiesLinks = SavedCopiesLinks(),
         workflowScopeMissing: @escaping @MainActor () -> Bool = { false },
-        readScopes: @escaping @MainActor () async -> Void = {}
+        readScopes: @escaping @MainActor () async -> Void = {},
+        userHome: @escaping @MainActor () -> URL? = { nil }
     ) {
         self.confirmAutoFix = confirmAutoFix
         self.confirmResolveConflicts = confirmResolveConflicts
@@ -76,6 +83,7 @@ package struct ReviewsLinks {
         self.copies = copies
         self.workflowScopeMissing = workflowScopeMissing
         self.readScopes = readScopes
+        self.userHome = userHome
     }
 }
 
@@ -277,6 +285,14 @@ package struct ReviewsSection: View {
     // The ID of the draft of the field of the ignore list.
     nonisolated package static let ignoreDraftID = 2
 
+    nonisolated package static let foldersHint =
+        "Rounds can read these as well as the folders of your build tools. Known places that hold "
+        + "logins stay closed."
+    nonisolated package static let folderFieldLabel = "New folder that rounds may read"
+    nonisolated package static let folderPlaceholder = "~/.foo"
+    // The ID of the draft of the field of the folders.
+    nonisolated package static let folderDraftID = 3
+
     nonisolated package static func minutesText(_ minutes: Int) -> String {
         if minutes < 60 { return "\(minutes) minutes" }
         let hours = minutes / 60
@@ -435,6 +451,40 @@ package struct ReviewsSection: View {
         }
     }
 
+    // The user changed the text of the field of the folders.
+    package func editFolder(_ text: String) {
+        model.editDraft(
+            Self.folderDraftID, row: ReviewsSettingsRow.folders.row, text: text,
+            save: Self.folderSave(model))
+    }
+
+    // Enter or Add, as for the ignore list.
+    @discardableResult
+    package func addFolder() -> Task<Bool, Never>? {
+        model.saveDraft(Self.folderDraftID)
+    }
+
+    @discardableResult
+    package func removeFolder(_ entry: String) -> Task<Bool, Never> {
+        model.save(ReviewsSettingsRow.folders.row) { $0.reviewsFolders.removeAll { $0 == entry } }
+    }
+
+    // What the text of the field saves: the folder at the end of the list, or why it can't be
+    // opened. It looks at where the path leads, so a link to a closed place is refused here too.
+    package static func folderSave(_ model: SettingsModel) -> (String) -> TextSave {
+        { [store = model.store, home = model.links.reviews.userHome] text in
+            guard let home = home().flatMap({ RealPath.of($0.path(percentEncoded: false)) }) else {
+                return .refused(AddedFolder.notNow)
+            }
+            switch AddedFolder.entry(
+                text, list: store.settings.reviewsFolders, home: home, realPath: RealPath.of)
+            {
+            case .success(let entry): return .edit { $0.reviewsFolders.append(entry) }
+            case .failure(let refusal): return .refused(refusal.message)
+            }
+        }
+    }
+
     // MARK: - The view
 
     package var body: some View {
@@ -466,6 +516,7 @@ package struct ReviewsSection: View {
                 $0.reviewsReviewModel = $1
             }
             ticketEditsRow(style)
+            foldersRow(settings.reviewsFolders, style)
             ignoreRow(settings.reviewsIgnore, style)
             ClonesRows(section: self, style: style)
         }
@@ -591,20 +642,44 @@ package struct ReviewsSection: View {
                 .disabled(model.isSaving || full)
         } detail: {
             ForEach(list, id: \.self) { entry in
-                ignoreEntry(entry, style)
+                listEntry(entry, style) { removeIgnore(entry) }
             }
         }
     }
 
-    // One entry of the ignore list with its Remove button.
-    private func ignoreEntry(_ entry: String, _ style: PanelStyle) -> some View {
+    // The row of the folders that rounds may read, laid out like the ignore list.
+    private func foldersRow(_ list: [String], _ style: PanelStyle) -> some View {
+        let row = ReviewsSettingsRow.folders
+        return SettingRow(
+            model: model, row: row.row, label: row.rawValue, hint: Self.foldersHint
+        ) {
+            SettingsTextField(
+                text: { model.draftText(Self.folderDraftID) }, label: Self.folderFieldLabel,
+                placeholder: Self.folderPlaceholder, enabled: !model.isSaving,
+                font: style.nsFont, onChange: { editFolder($0) }, onEnter: { addFolder() }
+            )
+            .fieldLook(style, width: 176)
+            Button("Add") { addFolder() }
+                .buttonStyle(DialogButtonStyle(style: style))
+                .disabled(model.isSaving || list.count >= AddedFolder.maxEntries)
+        } detail: {
+            ForEach(list, id: \.self) { entry in
+                listEntry(entry, style) { removeFolder(entry) }
+            }
+        }
+    }
+
+    // One entry of a list with its Remove button.
+    private func listEntry(
+        _ entry: String, _ style: PanelStyle, remove: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: style.points(4)) {
             Text(entry)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
-                removeIgnore(entry)
+                remove()
             } label: {
                 ButtonIcon(icon: .x, size: style.points(14))
                     .frame(width: style.points(20), height: style.points(20))

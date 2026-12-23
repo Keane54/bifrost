@@ -38,7 +38,8 @@ private func samples() throws -> [GitCommand] {
         .lsFilesStage(["src/a.swift"]), .headTree, .checkAttrFilter(["src/a.swift"]),
         .hashObjects(["src/a.swift"]), .diff(try commit(), try commit(other)),
         .pathDiff(try commit(), try commit(other), ["src/a.swift"]),
-        .changedPaths(try commit(), try commit(other)), .push(try push()),
+        .changedPaths(try commit(), try commit(other)), .mergeDiff(try commit()),
+        .push(try push()),
         .isAncestor(try commit(), of: try commit(other)),
         .commitsBetween(try commit(), try commit(other)),
         .mergeBase(try commit(), try commit(other)), .onlyHere([try commit()], number: 7),
@@ -87,6 +88,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .diff: "diff"
     case .pathDiff: "pathDiff"
     case .changedPaths: "changedPaths"
+    case .mergeDiff: "mergeDiff"
     case .push: "push"
     case .isAncestor: "isAncestor"
     case .commitsBetween: "commitsBetween"

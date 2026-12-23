@@ -23,6 +23,8 @@ package struct ReviewsConfig: Sendable, Equatable {
     package var requestModel: ModelChoice
     package var reviewModel: ModelChoice
     package var ignore: [IgnoreEntry]
+    // "Folders that rounds may read", as the settings keep them ("~/.foo").
+    package var folders: [String]
 
     package init(
         watch: Bool = false, autoFix: Bool = true, resolveConflicts: Bool = false,
@@ -31,7 +33,7 @@ package struct ReviewsConfig: Sendable, Equatable {
         maxSessions: Int = 3, pause: Duration = .seconds(3600),
         pollInterval: Duration = .seconds(120),
         requestModel: ModelChoice = .standard, reviewModel: ModelChoice = .standard,
-        ignore: [IgnoreEntry] = []
+        ignore: [IgnoreEntry] = [], folders: [String] = []
     ) {
         self.watch = watch
         self.autoFix = autoFix
@@ -48,6 +50,7 @@ package struct ReviewsConfig: Sendable, Equatable {
         self.requestModel = requestModel
         self.reviewModel = reviewModel
         self.ignore = ignore
+        self.folders = folders
     }
 
     // The co-author of each commit of a round, which runs on the model for request sessions: the

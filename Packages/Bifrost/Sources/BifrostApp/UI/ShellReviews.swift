@@ -84,7 +84,8 @@ extension ReviewsConfig {
             pause: .seconds(settings.reviewsPauseMinutes * 60),
             pollInterval: .seconds(settings.reviewsPollMinutes * 60),
             requestModel: settings.reviewsRequestModel, reviewModel: settings.reviewsReviewModel,
-            ignore: settings.reviewsIgnore.compactMap(IgnoreEntry.init))
+            ignore: settings.reviewsIgnore.compactMap(IgnoreEntry.init),
+            folders: settings.reviewsFolders)
     }
 }
 
@@ -179,6 +180,8 @@ package final class ReviewsParts {
     @ObservationIgnored private let trustHome: URL?
     // The parts of the PR sessions. With none, no round runs.
     @ObservationIgnored private let sessionParts: SessionParts?
+    // The home folder of the user that the rounds close, for the check of a folder in Settings.
+    package var userHome: URL? { sessionParts?.userHome }
     // The board that ticket proposals edit, for the rounds. With none, no ticket text is read.
     @ObservationIgnored private let board: (any TicketBoard)?
     // The one worker of the opens and the closes of the store, the removals with no open store

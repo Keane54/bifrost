@@ -428,12 +428,18 @@ struct ReviewsStateTests {
             handledHead: try commit("d"), handled: [try job(101), try job(135_562_930_272)],
             retrying: try commit("d"), question: question, userHandles: try commit("e"))
         prState.resolveNow = true
+        prState.checksNote = ChecksNote(
+            tip: "Some checks couldn't run.", refused: [RefusedPlace("/Users/me/.foo", .closed)])
         prState.round = ActiveRound(
             phase: .running, startedAt: at, at: at, headSHA: try commit("a"),
             baseSHA: try commit("b"), kind: .conflict, token: "t1", startSHA: try commit("f"))
         var dropped = DroppedFields()
         #expect(PRState(stored: prState.stored, dropped: &dropped) == prState)
         #expect(dropped.sorted.isEmpty)
+        // The note belongs to the session, so it goes with the copy, and the marks stay.
+        var left = prState
+        left.clearCopy()
+        #expect(left.checksNote == nil && left.ci == prState.ci && left.conflict != nil)
         let fields = try #require(prState.stored.object)
         #expect(fields["resolveNow"] == true)
         #expect(
