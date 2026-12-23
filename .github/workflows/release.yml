@@ -1,9 +1,10 @@
 name: Release
 
 # A person starts a release by hand (user decision, 2026-11-10): Actions > Release > Run workflow
-# on main, or "gh workflow run release.yml -f summary='<text>'". So one release can hold many
-# commits, and the slow signed build runs only when a new version is wanted. CI still runs on each
-# push. docs/release.md tells how a release runs.
+# on main, or "gh workflow run release.yml". So one release can hold many commits, and the slow
+# signed build runs only when a new version is wanted. CI still runs on each push. The notes come
+# from the commits, under docs/releases/<version>.md when that's there, so there's nothing to type.
+# docs/release.md tells how a release runs.
 #
 # The workflow has seven jobs (user decisions, 2026-11-19, 2026-12-08 and 2026-12-09). The check
 # job finds the next version and the release notes. The build job builds the app with no secrets,
@@ -25,13 +26,6 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      # The summary is required in each mode (user decision, 2026-11-10). It goes at the top of the
-      # release notes (scripts/release/summary.sh). The app shows it in What's new, and Sparkle
-      # shows the notes in its update window.
-      summary:
-        description: A short summary for the release notes
-        type: string
-        required: true
       mode:
         description: >-
           release: publish the next version with a signed DMG, the update ZIP, latest-mac.yml and
@@ -88,14 +82,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # GitHub accepts a required summary of only spaces. So this step checks the summary before
-      # each other step. semantic-release runs the same script again for the release notes. The
-      # summary comes only through the env, so the shell never runs it as code.
-      - name: Check the release summary
-        env:
-          RELEASE_SUMMARY: ${{ inputs.summary }}
-        run: scripts/release/summary.sh > /dev/null
-
       - name: Record the commit
         id: commit
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -149,12 +135,11 @@ jobs:
 
       # The exec plugin writes the next version to .release-version and the release notes to
       # .release-notes.md (.releaserc.json, save-notes.sh). With no releasable commit, the files do
-      # not exist and the version stays empty. The notes start with the summary.
+      # not exist and the version stays empty.
       - name: Find the next version
         id: next
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_SUMMARY: ${{ inputs.summary }}
         run: |
           rm -f .release-version .release-notes.md
           pnpm exec semantic-release --dry-run
@@ -166,13 +151,12 @@ jobs:
           fi
 
       # The version and the notes of the release files. A release uses the next version and the
-      # notes of the dry run. A dry run with no release due uses the last version, with only the
-      # summary as its notes. The notes go to the sign job as base64 text on one line.
+      # notes of the dry run. A dry run with no release due uses the last version and says so in its
+      # notes. The notes go to the sign job as base64 text on one line.
       - name: Choose the version and the notes
         id: app
         env:
           NEXT_VERSION: ${{ steps.next.outputs.version }}
-          RELEASE_SUMMARY: ${{ inputs.summary }}
         # bash with pipefail: a failed command of a pipe stops the step.
         shell: bash
         run: |
@@ -181,7 +165,7 @@ jobs:
             notes=$(openssl base64 -A < .release-notes.md)
           else
             version=$(git describe --tags --abbrev=0 | sed 's/^v//')
-            notes=$(scripts/release/summary.sh | openssl base64 -A)
+            notes=$(echo "A test build of $version, with nothing new." | openssl base64 -A)
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
@@ -621,7 +605,6 @@ jobs:
         run: pnpm exec semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_SUMMARY: ${{ inputs.summary }}
 
       # When main moved after the checkout, semantic-release makes no release and still exits 0.
       # So this step checks that the tag is on GitHub. The repo is public, so it needs no token.

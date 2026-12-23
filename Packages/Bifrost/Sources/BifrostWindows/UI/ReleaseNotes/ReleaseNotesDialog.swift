@@ -1,9 +1,10 @@
 // The release notes dialog (docs/behaviour/updates.md, "Release notes"). It opens by itself after
 // an update as "What's new", with the releases since the last seen version, and Updates in Settings
 // opens it as "Release notes", with the last 10 releases. The source reads GitHub only when the
-// dialog opens. Each text shows as plain text with only bold and code. Esc, the Close button and a
-// click on the backdrop close it. The page of a release opens in the default browser, and only the
-// page of a release of the answer or the Releases page can open.
+// dialog opens. What somebody wrote about a release shows as Markdown, and the items made from the
+// commits as plain text with only bold and code. Esc, the Close button and a click on the backdrop
+// close it. The buttons only open the page of a release of the answer or the Releases page, in the
+// default browser, where a link in the Markdown goes too when you click it.
 import AppKit
 import BifrostLook
 import Observation
@@ -175,9 +176,7 @@ private struct ReleaseBlock: View {
                 }
             }
             if !release.summary.isEmpty {
-                Text(InlineText.attributed(release.summary))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                Prose(release.summary, label: "About this release")
             }
             ForEach(release.sections, id: \.title) { section in
                 SectionBlock(style: style, section: section)

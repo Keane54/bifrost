@@ -1,8 +1,8 @@
 // The release notes (docs/behaviour/updates.md, "Release notes"): the types of a release, the
 // texts of the dialog, and the reading of the answer of the GitHub releases API. The release
-// workflow writes each body: a summary, a "## <version>" heading, and a "### <Title>" heading
-// for each section. Each item of a section is a line "* **scope:** text ([hash](url))", or the
-// same line with no scope.
+// workflow writes each body: what somebody wrote about the release, if anything, in Markdown, then
+// a "## <version> (<date>)" heading, and a "### <Title>" heading for each section. Each item of a
+// section is a line "* **scope:** text ([hash](url))", or the same line with no scope.
 import Foundation
 
 // One line of a section. The scope is the part in bold before the colon, or nil.
@@ -33,7 +33,7 @@ package struct Release: Sendable, Equatable {
     package var date: Date
     // The page of the release on GitHub.
     package var page: URL
-    // The text before the first heading of the body. It can be empty.
+    // What somebody wrote about it, as Markdown with headings of its own. It can be empty.
     package var summary: String
     package var sections: [ReleaseSection]
 
@@ -111,15 +111,20 @@ package enum ReleaseNotes {
         return (summary, shownSections(sections))
     }
 
-    // Split a body into the summary and the sections with their original titles. A line that is
-    // not an item is dropped.
+    // Split a body into the summary and the sections with their original titles. The summary is all
+    // that comes before the heading with the version, or before the first heading in a body without
+    // one. A line that is not an item is dropped.
     static func split(_ body: String) -> (summary: String, sections: [ReleaseSection]) {
         var summary: [Substring] = []
         var sections: [ReleaseSection] = []
         var inSummary = true
         var inSection = false
-        for line in body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
-            if line.hasPrefix("### ") {
+        let lines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let heading = lines.lastIndex(where: isVersionHeading)
+        for (index, line) in lines.enumerated() {
+            if let heading, index < heading {
+                summary.append(line)
+            } else if line.hasPrefix("### ") {
                 inSummary = false
                 inSection = true
                 let title = line.dropFirst(4).trimmingCharacters(in: .whitespaces)
@@ -135,6 +140,11 @@ package enum ReleaseNotes {
         }
         let text = summary.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return (text, sections)
+    }
+
+    // "## 1.2.0 (2026-11-10)", or with the version as a link to what changed.
+    private static func isVersionHeading(_ line: Substring) -> Bool {
+        line.wholeMatch(of: /## \[?\d+\.\d+\.\d+.*\(\d{4}-\d{2}-\d{2}\)\s*/) != nil
     }
 
     // The sections that the dialog shows, with their friendly titles, in the order of `shown`.

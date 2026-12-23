@@ -28,6 +28,22 @@ struct ReleaseNotesTests {
         #expect(parts.sections[2].items == [ReleaseItem(scope: "keys", text: "fix one")])
     }
 
+    // The headings and the lists somebody wrote are theirs, whatever they're called, and what the
+    // commits gave comes after them.
+    @Test(arguments: [
+        "## 2.0.0 (2026-12-23)",
+        "## [2.0.0](https://x.invalid/compare/v1.7.0...v2.0.0) (2026-12-23)",
+    ])
+    func whatSomebodyWroteStaysWhole(heading: String) {
+        let written =
+            "It's here.\n\n## Version 2.0.0\n\n### Features\n\n- A [link](https://x.invalid)"
+        let parts = ReleaseNotes.parseBody(
+            "\(written)\n\n\(heading)\n\n### Features\n\n* **chat:** one\n")
+        #expect(parts.summary == written)
+        #expect(parts.sections.map(\.title) == ["New"])
+        #expect(parts.sections.first?.items == [ReleaseItem(scope: "chat", text: "one")])
+    }
+
     @Test func aBodyWithNoHeadingIsOnlyASummary() {
         let parts = ReleaseNotes.parseBody("Just a note.\n\nSecond paragraph.")
         #expect(parts.summary == "Just a note.\n\nSecond paragraph.")

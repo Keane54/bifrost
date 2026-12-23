@@ -28,7 +28,8 @@ instead, so a test run never reaches the network.
 
 Bifrost keeps the ten newest releases, newest version first. It drops drafts, pre-releases, a tag
 that isn't a version, an entry it can't read, and any release whose page isn't below the Releases
-page. Each body is split into a summary (the text before the first heading) and its sections. The
+page. Each body is split into the introduction somebody wrote, which is everything before the
+heading with the version and isn't always there, and the sections made from the commits. The
 release workflow writes the section titles, and Bifrost shows only some of them, under friendlier
 names:
 
@@ -43,16 +44,18 @@ names:
 Every other section, such as Documentation, Code Refactoring and Tests, stays hidden. Each item is a
 line that starts with `*` or `-`. A bold word followed by a colon at the start of the line is the
 item's scope, and the commit link at the end of the line is cut off along with everything after
-it. Only **bold** and `code` have a format in the text. Everything else, including a link or an
-HTML tag, shows as plain text.
+it. Only **bold** and `code` have a format in an item. Everything else, including a link or an
+HTML tag, shows as plain text. The introduction is Markdown, drawn like the texts in the review
+window, with its headings, lists and links (`Prose`).
 
 ### The dialog
 
 The dialog is a Bifrost box in the window, like the other dialogs. It shows a version heading, the
-date ("10 Nov 2026"), a "View on GitHub" button, the summary and the sections of each release. A
-release with no summary and no shown section says "Small internal changes." The dialog never opens
-an address of its own choosing: "View on GitHub" opens the page of a release from the answer, and
-the other button opens the Releases page. Esc, a click outside the box and "Close" all close it.
+date ("10 Nov 2026"), a "View on GitHub" button, the introduction and the sections of each release.
+A release with neither says "Small internal changes." The dialog never opens an address of its own
+choosing, only a link you click in an introduction: "View on GitHub" opens the page of a release
+from the answer, and the other button opens the Releases page. Esc, a click outside the box and
+"Close" all close it.
 
 | State | What it shows |
 | --- | --- |

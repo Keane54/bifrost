@@ -3,7 +3,7 @@
 #
 # Usage: scripts/test-release.sh
 #
-# The cases: summary.sh (with sh and with dash), signing-identity.sh with fixture outputs of
+# The cases: signing-identity.sh with fixture outputs of
 # "security find-identity", latest-mac.sh with a fixture ZIP, appcast.sh with fixture notes,
 # check-dist.sh with fixture release files, check-sparkle.sh with fixture apps and with the real
 # Release settings, sparkle-sign.sh with a new test key, sparkle-tools.sh with fixture pins (only
@@ -96,35 +96,6 @@ info_plist() {
         printf '%s\n' '</dict>' '</plist>'
     } >"$plist_app/Contents/Info.plist" || fail "cannot write the Info.plist of $plist_app"
 }
-
-# --- summary.sh ---------------------------------------------------------------------------------
-
-shells='sh'
-command -v dash >/dev/null 2>&1 && shells="sh dash"
-python3 -I -c 'print("é" * 600, end="")' >"$tmp/600.txt" || fail "python3 cannot write a text"
-python3 -I -c 'print("é" * 601, end="")' >"$tmp/601.txt" || fail "python3 cannot write a text"
-for shell in $shells; do
-    summary() {
-        RELEASE_SUMMARY=$1 "$shell" "$release/summary.sh"
-    }
-    RELEASE_SUMMARY='
-  Bifrost is native now.
-  It keeps your data.	 ' "$shell" "$release/summary.sh" >"$tmp/summary.out" ||
-        fail "summary ($shell): a good summary failed"
-    printf 'Bifrost is native now.\n  It keeps your data.\n\n' >"$tmp/summary.expected"
-    expect_same "summary ($shell): the trimmed text and a blank line" "$tmp/summary.out" \
-        "$tmp/summary.expected"
-    expect_ok "summary ($shell): a \"#\" inside a line" summary 'Fixes #12 and the rest.'
-    expect_ok "summary ($shell): 600 characters of two bytes" summary "$(cat "$tmp/600.txt")"
-    expect_error "summary ($shell): 601 characters" "has 601 characters" summary \
-        "$(cat "$tmp/601.txt")"
-    expect_error "summary ($shell): empty" "is empty" summary ''
-    expect_error "summary ($shell): only white space" "is empty" summary "$(printf ' \t\n ')"
-    expect_error "summary ($shell): a heading" 'starts with "#"' summary "$(printf 'One.\n  # Two')"
-done
-GITHUB_ACTIONS=true RELEASE_SUMMARY='' "$release/summary.sh" 2>"$tmp/annotation.txt"
-grep -q '^::error::The release summary is empty' "$tmp/annotation.txt" ||
-    fail "summary: no error annotation in GitHub Actions: $(cat "$tmp/annotation.txt")"
 
 # --- signing-identity.sh ------------------------------------------------------------------------
 

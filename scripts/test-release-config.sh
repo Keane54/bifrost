@@ -11,8 +11,9 @@
 # and the real prepareCmd of the exec plugin, and nothing builds or signs an app.
 # The cases: the cutover commit ("feat!:" with a BREAKING CHANGE footer) after v0.9.0 gives 1.0.0;
 # after that, fix gives a patch, feat a minor, a breaking change a major, and chore a patch; a
-# commit of another type gives no release; an empty summary stops the release; a dry run saves
-# the full notes (the summary, then the notes of the commits) to .release-notes.md; a full run
+# commit of another type gives no release, nor does docs(release-notes), which changes only the
+# written notes; a dry run saves the notes of the commits to .release-notes.md, under
+# docs/releases/<version>.md when that's there, and a full run says the same; a full run
 # with the files of the version in dist/ pushes the tag; and a full run with the files of another
 # version stops before the tag.
 # semantic-release runs with a clean environment, so the CI variables of GitHub Actions and the
@@ -99,7 +100,7 @@ commit() {
 release() {
     rm -f "$repo/.release-version" "$repo/.release-notes.md"
     out=$(cd "$repo" && env -i PATH="$PATH" HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1 \
-        RELEASE_SUMMARY="${summary-A summary.}" "$semantic" --no-ci "$@" 2>&1)
+        "$semantic" --no-ci "$@" 2>&1)
     code=$?
 }
 
@@ -165,29 +166,24 @@ commit "Merge branch 'main' into work"
 expect_version "a merge message" ""
 
 new_repo
-commit "fix: a fix"
-summary=' '
-release --dry-run
-[ "$code" -ne 0 ] || fail "an empty summary: semantic-release did not stop: $out"
-printf '%s\n' "$out" | grep -q -F "The release summary is empty" ||
-    fail "an empty summary: no reason in the output: $out"
-unset summary
+commit "docs(release-notes): correct the notes"
+expect_version "only the written notes changed" ""
+commit "docs: explain a thing"
+expect_version "other docs" 0.9.1
 
-# The notes in .release-notes.md must start with the summary and hold the notes of the commits
-# once. The first argument names the case.
+# The notes in .release-notes.md must be the notes of the commits, once. The first argument names
+# the case.
 expect_notes() {
     notes="$repo/.release-notes.md"
     [ -f "$notes" ] || fail "$1: no .release-notes.md: $out"
-    [ "$(sed -n 1,2p "$notes")" = "$summary" ] ||
-        fail "$1: the notes start with: $(sed -n 1,3p "$notes")"
     for text in '## [1.0.0]' '### ⚠ BREAKING CHANGES' '### Features' '### Bug Fixes' \
         '* **updates:** a fix with "quotes", $(no command) and a `tick`'; do
         grep -q -F -- "$text" "$notes" || fail "$1: no \"$text\" in the notes: $(cat "$notes")"
     done
-    for text in 'The native app is here.' '## [1.0.0]'; do
-        count=$(grep -c -F -- "$text" "$notes")
-        [ "$count" -eq 1 ] || fail "$1: \"$text\" is $count times in the notes: $(cat "$notes")"
-    done
+    head -n 1 "$notes" | grep -q -F '## [1.0.0]' ||
+        fail "$1: something comes before the notes of the commits: $(head -n 3 "$notes")"
+    count=$(grep -c -F '## [1.0.0]' "$notes")
+    [ "$count" -eq 1 ] || fail "$1: the heading is $count times in the notes: $(cat "$notes")"
 }
 
 # Returns 0 when the remote has the tag $1.
@@ -200,10 +196,8 @@ commit "feat!: replace the Electron app with the native app
 
 BREAKING CHANGE: Bifrost is a native macOS app now."
 commit "fix(updates): a fix with \"quotes\", \$(no command) and a \`tick\`"
-summary='The native app is here.
-It keeps your data.'
 
-# The dry run of the check job saves the full notes and makes no tag.
+# The dry run of the check job saves the notes and makes no tag.
 expect_version "the notes of a dry run" 1.0.0
 expect_notes "the notes of a dry run"
 ! has_tag v1.0.0 || fail "the notes of a dry run: the dry run made the tag v1.0.0"
@@ -223,5 +217,40 @@ release
 [ "$code" -eq 0 ] || fail "a full run: semantic-release failed with $code: $out"
 expect_notes "a full run"
 has_tag v1.0.0 || fail "a full run: no tag v1.0.0 on the remote"
+
+# What somebody wrote about the next version comes first, exactly as it is, and the notes of the
+# commits follow it, in a dry run and in a release. What's there for another version isn't used.
+commit "feat: another thing"
+mkdir -p "$repo/docs/releases" || fail "cannot make docs/releases"
+cat >"$repo/docs/releases/1.1.0.md" <<'EOF'
+It's **here**, with `code` and $(no command).
+
+## Highlights
+
+- A [link](https://example.invalid/a?b=1&c=2) and "quotes"
+  - One further in
+
+Press `E`. 100% of it…
+EOF
+echo "Not this one." >"$repo/docs/releases/1.2.0.md"
+g add docs
+commit "docs(release-notes): write about 1.1.0"
+expect_written() {
+    notes="$repo/.release-notes.md"
+    lines=$(wc -l <"$repo/docs/releases/1.1.0.md")
+    head -n "$lines" "$notes" | cmp -s - "$repo/docs/releases/1.1.0.md" ||
+        fail "$1: the notes don't start with what was written: $(cat "$notes")"
+    tail -n "+$((lines + 1))" "$notes" | sed -n '/./{p;q;}' | grep -q '^## \[1\.1\.0\]' ||
+        fail "$1: the notes of the commits don't follow what was written: $(cat "$notes")"
+    grep -q '^\* another thing (\[' "$notes" || fail "$1: a commit is missing: $(cat "$notes")"
+    ! grep -q -e 'Not this one' -e undefined "$notes" || fail "$1: too much in: $(cat "$notes")"
+}
+expect_version "a dry run with something written" 1.1.0
+expect_written "a dry run with something written"
+fake_dist 1.1.0
+release
+[ "$code" -eq 0 ] || fail "a full run with something written: failed with $code: $out"
+expect_written "a full run with something written"
+has_tag v1.1.0 || fail "a full run with something written: no tag v1.1.0 on the remote"
 
 echo PASS

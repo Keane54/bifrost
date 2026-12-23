@@ -13,6 +13,7 @@
           { "type": "perf", "release": "patch" },
           { "type": "revert", "release": "patch" },
           { "type": "docs", "release": "patch" },
+          { "type": "docs", "scope": "release-notes", "release": false },
           { "type": "style", "release": "patch" },
           { "type": "chore", "release": "patch" },
           { "type": "refactor", "release": "patch" },
@@ -26,7 +27,7 @@
       "@semantic-release/exec",
       {
         "verifyReleaseCmd": "echo ${nextRelease.version} > .release-version",
-        "generateNotesCmd": "scripts/release/summary.sh",
+        "generateNotesCmd": "scripts/release/summary.sh ${nextRelease.version}",
         "prepareCmd": "scripts/release/check-dist.sh ${nextRelease.version}"
       }
     ],

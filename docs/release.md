@@ -50,15 +50,32 @@ keep in step.
 Start a release from Actions > Release > Run workflow on `main`, or with the GitHub CLI:
 
 ```sh
-gh workflow run release.yml -R Keane54/bifrost -f mode=dry-run -f summary="<text>"
+gh workflow run release.yml -R Keane54/bifrost -f mode=dry-run
 ```
 
 Use `-f mode=release` for a real release, and add `-f publish_npm=true` to publish the module
 packages to npm as well, which is the form's "Publish module packages to npm" box and is off unless
-you tick it. The summary is required in both modes. It can have at
-most 600 characters, and no line can start with `#`, because the release notes use `#` for their
-headings. It goes at the top of the release notes, where the app's What's new dialog and Sparkle's
-update window both show it (`scripts/release/summary.sh` checks it).
+you tick it. There's nothing to type.
+
+### Release notes
+
+semantic-release makes the notes from the commits, by category, with their links and the breaking
+changes, and most releases need no more than that. For a release that deserves an introduction, put
+one in `docs/releases/<version>.md`, such as `docs/releases/2.1.0.md`. `scripts/release/summary.sh`
+puts it above those notes, and without the file they simply go out alone.
+
+The introduction is about what's in it for the people who use Bifrost, not a second list of the
+commits. It's Markdown, and GitHub, Sparkle's update window and the app's What's new dialog all show
+it:
+
+- Start with a paragraph and use `##` for the headings. A Bifrost from before 2.0 only shows what's
+  above the first heading, and then the notes of the commits.
+- Keep each paragraph and each item on one line, as GitHub makes a line break of every new line.
+- Headings, lists, bold, `code` and links show well everywhere. Leave out pictures, tables and HTML.
+- Leave out the version as a title and a link to the release, as both are there already.
+
+Commit it as `docs(release-notes): …`. That's the one kind of commit that never makes a release, so
+writing or correcting an introduction doesn't bring out a new version.
 
 The workflow has seven jobs, and they're split for one reason: no third-party code ever runs next
 to the signing keys or the npm token. Building the app runs code from its Swift packages, including
@@ -68,13 +85,13 @@ reach every secret that job holds, so the jobs that build, pack and publish have
 the job that holds the signing secrets builds nothing and runs no npm code, and the job that
 publishes to npm runs nothing but GitHub's own actions and npm itself.
 
-1. **Check** runs on a cheap Linux runner. It checks the summary, checks that CI passed for the
+1. **Check** runs on a cheap Linux runner. It checks that CI passed for the
    commit at the top of `main`, checks the module release table has a row for every release that
    bundles the module host and that the specs keep what every release has shipped
    (`node modules/protocol/generate.ts --check-release`, which prints the command that adds each
    missing row, and only warns in a dry run; see "After a release"), and asks semantic-release for
-   the next version in a dry run. The dry run also writes the full release notes, the summary
-   followed by the notes of the commits, to `.release-notes.md` (`scripts/release/save-notes.sh`).
+   the next version in a dry run. The dry run also writes the full release notes, with the
+   introduction if there is one, to `.release-notes.md` (`scripts/release/save-notes.sh`).
    When no commit since the last release needs a new version, the run stops there and no macOS
    runner starts. The dry run stays in this job because semantic-release checks that it could push a
    tag even in a dry run, and the build job's token can only read.
@@ -194,7 +211,7 @@ again, and its exec plugin runs `check-dist.sh` as the prepare step, which check
 holds the files of exactly that version. If anything changed since the check job, the release stops
 before the tag. Otherwise semantic-release pushes the tag and its github plugin publishes the
 release with the four files. No commit goes back to `main`. The text of the GitHub release comes
-from this run and the appcast's text from the dry run, both made from the same commits and summary,
+from this run and the appcast's text from the dry run, both made from the same commit,
 so they only differ if the date in the heading changes in between.
 
 If someone pushes to `main` while the release runs, semantic-release quietly makes no release and
@@ -206,8 +223,8 @@ The exec plugin passes the release notes to `save-notes.sh` as base64, so the te
 message never reaches the shell as code.
 
 A dry run goes through the first three jobs and npm-pack, with the next version, or the last one
-when no release is due. Its notes are the full notes of the dry run, or only the summary when no
-release is due. It keeps the files and the two npm tarballs as downloads on the workflow run for
+when no release is due. Its notes are the full notes of the dry run, or a line that says so when
+no release is due. It keeps the files and the two npm tarballs as downloads on the workflow run for
 seven days, and makes no tag, no release and nothing on npm, whatever `publish_npm` says. Start
 with a dry run before each release, and never skip it before the first one that publishes to npm.
 
@@ -467,10 +484,10 @@ update can still install it when Bifrost quits.
 
 So the way out is forward. Fix it on `main`, or revert the commit, and start the Release workflow
 again: semantic-release counts from the tag of the pulled release, so after 1.8.0 the next fix is
-1.8.1, and every copy takes it. Its notes only cover the commits since that tag, so use the summary
-to say what the pulled release brought as well. If the pulled release has a row in
-`modules/protocol/releases.json`, keep it, and if it doesn't have one yet, add it as usual, as some
-Macs run that version and the next release's check goes by its tag.
+1.8.1, and every copy takes it. Its notes only cover the commits since that tag, so say what the
+pulled release brought as well in an introduction (see "Release notes"). If the pulled release has a
+row in `modules/protocol/releases.json`, keep it, and if it doesn't have one yet, add it as usual,
+as some Macs run that version and the next release's check goes by its tag.
 
 If the release published the npm packages too, npm's `latest` still points at them, and drafting
 the GitHub release doesn't change that. If the run is still waiting for the `npm` approval, press
@@ -686,8 +703,8 @@ npm deprecate @bifrost-modules/create-module@0.0.1 "Set-up version, use a newer 
 
 These tests cover everything that doesn't need a secret:
 
-- `scripts/test-release.sh` is a step of `check.sh`. It tests the summary rules, the reading of
-  the signing identity, `latest-mac.yml` against a fixture ZIP, the appcast item, the check of the
+- `scripts/test-release.sh` is a step of `check.sh`. It tests the reading of the
+  signing identity, `latest-mac.yml` against a fixture ZIP, the appcast item, the check of the
   release files before publishing, the Sparkle settings (with the real resolved values of
   `Config/Release.xcconfig`), the Sparkle signature with a new test key, the checks of the Sparkle
   pin, the bridge check with ad hoc signed test apps, the signing order and the `Downloader.xpc`
@@ -701,9 +718,9 @@ These tests cover everything that doesn't need a secret:
   network.
 - `scripts/test-release-config.sh` runs semantic-release with a copy of `.releaserc.json` in
   temporary repos, with no network. Besides the version rules, it checks that a dry run saves the
-  full notes, that a run with the files of the right version pushes the tag, and that files of
-  another version stop it first. It needs `pnpm install --frozen-lockfile` first, and CI runs it on
-  every push.
+  full notes, with and without an introduction, that a run with the files of the right version
+  pushes the tag, and that files of another version stop it first. It needs `pnpm install
+  --frozen-lockfile` first, and CI runs it on every push.
 - `modules/test/release-workflow.test.ts` and `modules/test/packages.test.ts` run in `check.sh`'s
   `modules` step. The first reads the check-app job and the two npm jobs from `release.yml` and
   checks their guards, permissions and pins, runs check-app's keychain step on fake apps, and runs

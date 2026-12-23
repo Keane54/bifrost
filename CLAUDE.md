@@ -62,6 +62,10 @@ corrections that ship quickly. The engineering is rigorous and the release proce
   anything that needs the owner's credentials.
 - **Building a feature that writes isn't leave to use it.** Agents never review, approve, push or
   change anything in somebody's real repositories while they test.
+- **The introduction to a big release is yours to write.** When you prepare one, draft
+  `docs/releases/<version>.md` from the finished work, as polished notes for the people who use
+  Bifrost, and show it to the owner. semantic-release's own notes follow it. Small releases don't
+  need one, and it never holds up a release ("Release notes" in `docs/release.md`).
 - **The owner says yes to merging and publishing,** unless they've already said so for that release.
 - The report at the end is short: what's in and on, what was tested, the real risks left, what's put
   off, and what's still needed to publish.
