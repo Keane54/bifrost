@@ -561,7 +561,7 @@ package struct CloneReader: Sendable {
 
     // The items in parts whose paths fit on one command line, which macOS limits to 1 MiB with the
     // environment.
-    private static func parts<Item>(_ items: [Item], path: (Item) -> String) -> [ArraySlice<Item>] {
+    static func parts<Item>(_ items: [Item], path: (Item) -> String) -> [ArraySlice<Item>] {
         var parts: [ArraySlice<Item>] = []
         var (start, bytes) = (0, 0)
         for (index, item) in items.enumerated() {

@@ -195,6 +195,31 @@ extension CloneReader {
             from: from, shown: shown)
     }
 
+    // The comparison as one text for an agent, or nil when it's over git's output limit. After what
+    // changed since the review comes the full diff of each file that's shown whole.
+    func text(of comparison: Comparison) async throws -> String? {
+        guard let from = CommitID(comparison.from),
+            let base = comparison.bases.base.mergeBases.first
+        else { throw Self.unreadable }
+        let head = comparison.bases.head
+        var commands = [GitCommand.diff(from, head)]
+        let whole = comparison.files.filter { file in
+            if case .fullDiff = file.state { true } else { false }
+        }
+        // Both paths of a move, or git shows it as a new file.
+        let paths = whole.flatMap { [$0.path, $0.oldPath].compactMap(\.self) }
+        for part in Self.parts(paths, path: \.self) {
+            commands.append(.pathDiff(base, head, Array(part)))
+        }
+        var text = ""
+        for command in commands {
+            let result = await git.run(command, in: .clone(repo))
+            if result.end == .overflow { return nil }
+            text += try Self.checked(result).stdout
+        }
+        return text
+    }
+
     private static func says(_ answer: SinceAnswer, _ pr: PRNow, _ bases: FullBases)
         -> ComparisonSays
     {

@@ -1645,15 +1645,18 @@ A round goes like this:
 5. **The result.** Bifrost checks `result.json` strictly, then saves the result on your Mac (see
    "What's saved of your review") and shows it on the row.
 
-The input file tells the session what kind of review to do, based on your last submitted review
-of the PR (a pending review, or a review made only of replies, doesn't count):
+The input file tells the session what kind of review to do, based on your last review of the PR (a
+pending review, or a review made only of replies, doesn't count). What changed since then is worked
+out by the same function as in the review window (see
+[Since last review](review-diff.md#since-last-review)), so the session never gets less than you'd
+see:
 
 | Your last review | What the session reviews |
 | --- | --- |
 | None | The full diff |
 | On the current head | The full diff, noted as unchanged |
-| On an ancestor of the head | The changes since that commit, plus a check of your earlier threads and summaries |
-| On a commit that's gone (a rewritten history) or that Bifrost can't find | The full diff, plus the same check of your earlier points |
+| On an earlier version | What the author changed since then, without the target's changes, plus a check of your earlier threads and summaries. A file where the two can't be told apart comes with its full diff |
+| On a version Bifrost can't compare with | The full diff, noted as not compared, plus the same check of your earlier points |
 
 The result lists every finding as its own item, whichever way Claude recommends: its kind (a
 bug, a minor point or a nit), its place (a file and a line or a range of lines, or no place for a

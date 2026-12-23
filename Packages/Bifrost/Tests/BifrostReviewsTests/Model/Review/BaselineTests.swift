@@ -15,45 +15,57 @@ struct BaselineTests {
             commit: hex.flatMap(CommitID.init))
     }
 
-    // No submitted review: a first review of the full diff.
+    private func saved(_ hex: String) throws -> ReviewedVersion {
+        ReviewedVersion(
+            commit: try ReviewData.commit(hex), base: nil, at: Date(timeIntervalSince1970: 0))
+    }
+
     @Test func noReviewGivesAFirstReview() throws {
         let head = try ReviewData.commit()
-        #expect(Baseline.of(last: nil, head: head, isAncestor: false) == Baseline(kind: .first))
-        #expect(Baseline.ancestorToCheck(last: nil, head: head) == nil)
+        for isCompared in [true, false] {
+            let baseline = Baseline.of(last: nil, saved: nil, head: head, isCompared: isCompared)
+            #expect(baseline == Baseline(kind: .first) && !baseline.checksEarlier)
+        }
     }
 
-    // The last review is on the head: the full diff, unchanged.
+    // Your last review is on the head, whichever of the two says so.
     @Test func theHeadGivesTheFullDiffUnchanged() throws {
         let head = try ReviewData.commit()
-        let last = review(ReviewData.headHex)
-        #expect(Baseline.ancestorToCheck(last: last, head: head) == nil)
+        let unchanged = Baseline(kind: .first, note: .unchanged)
+        let (now, old) = (ReviewData.headHex, ReviewData.oldHex)
         #expect(
-            Baseline.of(last: last, head: head, isAncestor: false)
-                == Baseline(kind: .first, note: .unchanged))
+            Baseline.of(last: review(now), saved: nil, head: head, isCompared: false) == unchanged)
+        #expect(
+            Baseline.of(last: review(now), saved: try saved(old), head: head, isCompared: true)
+                == unchanged)
+        #expect(
+            Baseline.of(last: nil, saved: try saved(now), head: head, isCompared: false)
+                == unchanged)
     }
 
-    // The last review is on an ancestor of the head: a re-review since that commit, with the
-    // earlier threads and summaries.
-    @Test func anAncestorGivesAReReview() throws {
+    // What the window can compare is a re-review since that commit, also after a newer review
+    // whose base nobody knows, as you'd see the same.
+    @Test func aComparisonGivesAReReview() throws {
         let head = try ReviewData.commit()
-        let last = review(ReviewData.oldHex)
-        let old = try ReviewData.commit(ReviewData.oldHex)
-        #expect(Baseline.ancestorToCheck(last: last, head: head) == old)
-        let baseline = Baseline.of(last: last, head: head, isAncestor: true)
-        #expect(baseline == Baseline(kind: .reReview, since: old))
-        #expect(baseline.checksEarlier)
+        let old = try saved(ReviewData.oldHex)
+        for last in [nil, review(ReviewData.oldHex), review(ReviewData.baseHex)] {
+            let baseline = Baseline.of(last: last, saved: old, head: head, isCompared: true)
+            #expect(baseline == Baseline(kind: .reReview, since: old.commit))
+            #expect(baseline.checksEarlier)
+        }
     }
 
-    // A rewritten history, or a commit that git cannot find, or a review with no commit: the
-    // full diff, with the earlier threads and summaries.
-    @Test func aRewriteGivesTheFullDiffWithTheEarlierPoints() throws {
+    // When it can't be compared, it's the full diff with the earlier threads and summaries.
+    @Test func whatCantBeComparedGivesTheFullDiff() throws {
         let head = try ReviewData.commit()
-        let rewritten = Baseline.of(last: review(ReviewData.oldHex), head: head, isAncestor: false)
-        #expect(rewritten == Baseline(kind: .first, note: .rewritten))
-        #expect(rewritten.checksEarlier)
-        #expect(
-            Baseline.of(last: review(nil), head: head, isAncestor: true)
-                == Baseline(kind: .first, note: .rewritten))
+        for (last, saved) in [
+            (review(ReviewData.oldHex), nil), (review(nil), nil),
+            (review(ReviewData.oldHex), try saved(ReviewData.oldHex)),
+        ] {
+            let baseline = Baseline.of(last: last, saved: saved, head: head, isCompared: false)
+            #expect(baseline == Baseline(kind: .first, note: .notCompared))
+            #expect(baseline.checksEarlier)
+        }
     }
 
     // The baseline is the newest submitted review: a pending review and a review with only

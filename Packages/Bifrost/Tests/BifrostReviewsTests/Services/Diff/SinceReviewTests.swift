@@ -325,6 +325,38 @@ struct SinceReviewTests {
         }
     }
 
+    // An agent gets the author's change without the target's, and the full diff of a file where the
+    // two can't be told apart.
+    @Test(.tags(.realProcess)) func theTextForAnAgent() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        for name in ["own.txt", "both.txt"] { try repo.write(name, Self.numbered(1...30)) }
+        let start = try await repo.commit()
+        try await repo.run(["checkout", "-q", "-b", "pr"])
+        try repo.write("both.txt", "seen\n" + Self.numbered(2...30))
+        try repo.write("own.txt", Self.numbered(1...29) + "seen\n")
+        let seen = try await repo.commit()
+        try await repo.run(["checkout", "-q", "main"])
+        try repo.write("both.txt", "target\n" + Self.numbered(2...30))
+        try repo.write("own.txt", "target\n" + Self.numbered(2...30))
+        let tip = try await repo.commit()
+        try await repo.run(["checkout", "-q", "-B", "pr", "main"])
+        try repo.write("both.txt", "seen and target\n" + Self.numbered(2...30))
+        try repo.write("own.txt", "target\n" + Self.numbered(2...28) + "new\nseen\n")
+        let head = try await repo.commit()
+        try await repo.fetch()
+        let (since, states) = try await Self.since(
+            Self.review(seen, [start]), try repo.pr(head, tip), in: repo)
+        #expect(states == ["both.txt": .fullDiff(.notSeparated), "own.txt": .changed])
+        let text = try #require(try await repo.reader.text(of: since))
+        let parts = text.components(separatedBy: "diff --git ")
+        let own = parts.filter { $0.hasPrefix("a/own.txt") }
+        #expect(own.count == 1 && own[0].contains("\n-line 29\n+new\n"))
+        #expect(!own[0].contains("+target") && !own[0].contains("+seen"))
+        // The whole of it, against the merge base of now.
+        #expect(parts.contains { $0.contains("\n-target\n+seen and target\n") })
+    }
+
     // After a rebase over a target that changed the same files elsewhere: a file that only became
     // executable, one that lost its last newline, a binary, a move, and one nobody touched again.
     @Test(.tags(.realProcess)) func everyKindOfChangeAfterARebase() async throws {

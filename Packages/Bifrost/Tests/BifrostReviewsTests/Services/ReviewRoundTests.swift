@@ -333,6 +333,34 @@ extension ReviewRoundTests.Rounds {
         await f.end()
     }
 
+    // After a review of yours, the session gets what the review window would show since then.
+    @Test func aRoundAfterAReviewGetsWhatChanged() async throws {
+        let f = try await RoundFixture()
+        let source = f.repos.root + "/sources/" + f.pr.repo.key + ".git"
+        let read = await ProcessRunner().run(
+            Command(
+                testGit, ["-C", source, "rev-parse", "HEAD"], environment: f.repos.env,
+                timeout: .seconds(30)))
+        let start = try #require(CommitID(read.stdout.trimmed()))
+        let saved = await f.store.files.save(f.pr) {
+            $0.lastReview = ReviewedVersion(
+                commit: start, base: ReviewedBase(branch: "main", mergeBases: [start]),
+                at: Rows.now)
+        }
+        #expect(saved)
+        let round = try await f.review()
+        await f.sessionWorks()
+        let input = try JSONDecoder().decode(
+            JSONValue.self, from: Data(contentsOf: URL(filePath: f.input + "/input.json")))
+        #expect(input.object?["review"]?.object?["kind"] == "re-review")
+        #expect(input.object?["review"]?.object?["since"] == .string(start.hex))
+        let since = try String(contentsOfFile: f.input + "/since.diff", encoding: .utf8)
+        #expect(since.contains("+line eleven"))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        await f.end()
+    }
+
     // The round follows the row and the result file, with no poll: a good result written while
     // the session works does not end the round, and the only timer is the time limit. The idle
     // row then ends the turn at once, with no settle time.

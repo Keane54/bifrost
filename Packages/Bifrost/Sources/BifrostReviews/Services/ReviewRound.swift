@@ -319,32 +319,45 @@ final class ReviewRound {
         return value
     }
 
+    // What changed since your last review, as the review window would show it. nil when there's no
+    // review, nothing was pushed, or it can't be told, and the agent then gets the full diff.
+    private func sinceDiff(
+        _ saved: SavedReview, _ context: ReviewContext, _ fetched: FetchedPR
+    ) async -> String? {
+        guard let seen = saved.reviewed, seen.commit != fetched.head else { return nil }
+        let reader = CloneReader(git: repos.git, repo: pr.repo)
+        let now = PRNow(
+            key: pr, head: fetched.head, target: context.baseRef, tip: fetched.base)
+        do {
+            let comparison = try await reader.compare(now, .sinceReview, saved: saved)
+            guard comparison.scope == .sinceReview,
+                let text = try await reader.text(of: comparison),
+                text.utf8.count <= ReviewInput.maxDiffBytes
+            else { return nil }
+            return text
+        } catch {
+            Self.logger.error("\(error.localizedDescription, privacy: .private)")
+            return nil
+        }
+    }
+
     // Step 3: the input folder. The diffs come from git in the clone, the rules from the skills.
     private func writeInput(
         context: ReviewContext, fetched: FetchedPR, viewer: String, token: String
     ) async throws(Stop) -> ReviewInput {
         let (pr, repos) = (pr, repos)
-        let last = context.lastSubmittedReview
-        var ancestor = false
-        if let commit = Baseline.ancestorToCheck(last: last, head: fetched.head) {
-            ancestor = await repos.isAncestor(commit, of: fetched.head, in: pr.repo)
-        }
-        let baseline = Baseline.of(last: last, head: fetched.head, isAncestor: ancestor)
+        // Read once, as a poll can bring a newer review while git works.
+        let saved = parts.store.files[pr]
+        let since = await sinceDiff(saved, context, fetched)
+        try checkHalt()
+        let baseline = Baseline.of(
+            last: context.lastSubmittedReview, saved: saved.reviewed,
+            head: fetched.head, isCompared: since != nil)
         let full = try await git { () async throws(RepoError) in
             try await repos.diff(pr.repo, from: fetched.mergeBase, to: fetched.head)
         }
         guard let full, full.utf8.count <= ReviewInput.maxDiffBytes else {
             throw .failed(.tooLarge)
-        }
-        var since: String?
-        if let commit = baseline.since {
-            let text = try await git { () async throws(RepoError) in
-                try await repos.diff(pr.repo, from: commit, to: fetched.head)
-            }
-            guard let text, text.utf8.count <= ReviewInput.maxDiffBytes else {
-                throw .failed(.tooLarge)
-            }
-            since = text
         }
         let folder = try await git { () async throws(RepoError) in
             try await repos.inputFolder(pr)
