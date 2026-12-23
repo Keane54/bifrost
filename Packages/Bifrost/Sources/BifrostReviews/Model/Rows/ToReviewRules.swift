@@ -185,15 +185,18 @@ enum ToReviewRules {
         let approve = approveOffer(pr, rowState, mark)
         let local = localMark(state.prs[pr.key])
         let findings = findingsPanel(rowState, local)
+        let note = RowText.oldTarget(pr.checks, base: pr.baseRef)
+        var status = Self.status(pr, rowState, mark, result, now: now)
+        status.tip = RowText.joined(status.tip, note)
         return ReviewRow(
             id: pr.key, state: .toReview(rowState), repo: pr.key.repo.name, title: pr.title,
             dot: result?.dot, tag: pr.isDirectRequest ? nil : RowText.team, review: nil,
-            reviewers: [], notes: notes, status: status(pr, rowState, mark, result, now: now),
+            reviewers: [], notes: notes, status: status,
             reviewable: reviewable(rowState, pr.ci), approve: approve,
             draft: draftOffer(rowState, pendingMark(pr, state.prs[pr.key]) ?? local),
             approveCheck: approve == nil ? nil : approveCheck(mark), pendingOnGitHub: pending,
             findingsPanel: findings, nits: findings ? local?.findings.count(.nit) ?? 0 : 0,
-            ci: pr.ci)
+            ci: pr.ci, checksNote: note)
     }
 
     // The note of a row whose user has a pending review on GitHub, whoever made it.
@@ -247,7 +250,8 @@ enum ToReviewRules {
     // latest opinion of the user is not an approval of that commit. A result on this Mac has none
     // while the user has a pending review on GitHub, which would stop it. Failing CI gives no
     // button, and only a pass gives one that acts: while CI runs, with no checks, or with a result
-    // Bifrost can't read, it's off and says why. The click reads CI again.
+    // Bifrost can't read, it's off and says why. ApproveGuard.refusal(of:) decides, as it does at
+    // the click, which reads CI again.
     static func approveOffer(
         _ pr: PullRequest, _ rowState: ToReviewState, _ mark: RecommendationMark?
     ) -> ApproveOffer? {
@@ -256,12 +260,13 @@ enum ToReviewRules {
             mark.headSHA.hex == pr.headSHA,
             !approvedOnHead(pr.viewerReviews, head: pr.headSHA), pr.ci != .failing
         else { return nil }
-        return switch pr.checks.verdict {
-        case .passed: .ready
-        case .running: .waitsForCI
-        case .failing: nil
-        case .noChecks: .noChecks
-        case .unread: pr.ci == .running ? .waitsForCI : .checksUnread
+        return switch ApproveGuard.refusal(of: pr.checks) {
+        case nil: .ready
+        case .ciRunning?: .waitsForCI
+        case .ciFailing?: nil
+        case .mergeUnsettled?: .waitsForMerge
+        case .noChecks?: .noChecks
+        default: pr.ci == .running ? .waitsForCI : .checksUnread
         }
     }
 

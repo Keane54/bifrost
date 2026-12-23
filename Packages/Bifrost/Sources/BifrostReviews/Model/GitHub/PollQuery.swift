@@ -3,7 +3,8 @@
 
 package enum PollQuery {
     package static let name = "poll"
-    package static let toReviewSearch = "is:pr is:open review-requested:@me archived:false"
+    package static let toReviewSearch =
+        "is:pr is:open review-requested:@me -author:@me archived:false"
     package static let mineSearch = "is:pr is:open author:@me archived:false"
     // Someone else's PRs that you've reviewed, open and closed, newest update first. GitHub drops
     // a PR from the review-requested search once you review it, and these keep it in sight.
@@ -66,21 +67,34 @@ package enum PollQuery {
                     __typename
                     ... on CheckRun {
                       name status conclusion databaseId detailsUrl
-                      checkSuite { app { slug } workflowRun { databaseId } }
+                      startedAt
+                      checkSuite {
+                        createdAt app { slug } workflowRun { databaseId createdAt }
+                      }
                     }
-                    ... on StatusContext { context state targetUrl }
+                    ... on StatusContext { context state targetUrl createdAt }
                   }
                 }
               }
             }
           }
         }
+        mergeable
+        potentialMergeCommit { oid statusCheckRollup { state } }
+        retarget: timelineItems(
+          last: 1, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]
+        ) {
+          nodes {
+            ... on BaseRefChangedEvent { createdAt }
+            ... on AutomaticBaseChangeSucceededEvent { createdAt }
+          }
+        }
         headRefName headRefOid baseRefName isCrossRepository
         """
     }
 
-    // The merge state and the base commit: only a PR of the user reads them.
-    static let mergeState = "mergeable baseRefOid"
+    // The base commit: only a PR of the user reads it.
+    static let baseCommit = "baseRefOid"
 
     // What the Merge button needs (MergeRule): GitHub's merge status and the merge settings of
     // the base repository as the viewer sees them. Only a PR of the user reads them, and they're
@@ -160,7 +174,7 @@ package enum PollQuery {
         fragment ReviewedFields on PullRequest { \(reviewed) }
         fragment ToReviewFields on PullRequest { \(head) \(opinions) \(checks(checksLimit)) }
         fragment MineFields on PullRequest {
-          \(head) \(opinions) \(conversation) \(checks(mineChecksLimit)) \(mergeState)
+          \(head) \(opinions) \(conversation) \(checks(mineChecksLimit)) \(baseCommit)
           \(mergeButton)
         }
         """

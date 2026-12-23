@@ -92,6 +92,10 @@ struct MergeRuleTests {
         #expect(
             MergeTexts.confirm(.squash, pr: pr, base: "ma\u{200B}in\u{202E}").title
                 == "Squash and merge Owner-A/Repo-A#7 into main?")
+        // What the row says about its checks goes under the question.
+        #expect(
+            MergeTexts.confirm(.squash, pr: pr, base: "main", note: "2 of 5 checks.").body
+                == "2 of 5 checks.")
         #expect(
             MergeTexts.mergedEvent(pr, base: "ma\u{2066}in")
                 == "Reviews: Merged Owner-A/Repo-A#7 into main.")
@@ -166,6 +170,8 @@ struct MergeRuleTests {
             { _, pr in pr["state"] = "MERGED" }, { _, pr in pr["state"] = "CLOSED" },
             { _, pr in pr["isDraft"] = true }, { _, pr in pr["mergeStateStatus"] = "BLOCKED" },
             { _, pr in pr["mergeStateStatus"] = "UNKNOWN" },
+            { _, pr in pr["mergeStateStatus"] = "BEHIND" },
+            { _, pr in pr["mergeStateStatus"] = "UNSTABLE" },
             { _, pr in pr["headRefOid"] = .string(String(repeating: "c", count: 40)) },
             { _, pr in pr["baseRefName"] = "release/1.0" },
             { repository, _ in repository["squashMergeAllowed"] = false },

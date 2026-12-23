@@ -96,11 +96,14 @@ struct MergeFlowTests {
     @Test func aPRThatChangedSinceThePollIsNotMerged() async throws {
         let f = try Fixture()
         f.answer(merged: true)
-        f.answerFresh(status: "BLOCKED")
-        #expect(await f.merge(.squash) == .notReady)
+        // UNSTABLE is a PR with a check that failed or still runs, though no rule asks for it.
+        for status in ["BLOCKED", "BEHIND", "UNSTABLE"] {
+            f.answerFresh(status: status)
+            #expect(await f.merge(.squash) == .notReady, "\(status)")
+        }
         f.github.answers[MergeQueries.freshName] = .failure(.refused("Not Found"))
         #expect(await f.merge(.squash) == .failed(.refused("Not Found")))
-        #expect(f.github.calls == [.read(MergeQueries.freshName), .read(MergeQueries.freshName)])
+        #expect(f.github.calls == Array(repeating: .read(MergeQueries.freshName), count: 4))
         #expect(f.asked.values.isEmpty && f.lines.values.isEmpty)
     }
 

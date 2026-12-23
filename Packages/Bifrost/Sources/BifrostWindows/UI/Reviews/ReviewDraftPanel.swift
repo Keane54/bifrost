@@ -351,8 +351,13 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     }
 
     // The line above the three buttons: what a button posts now. It counts the ticked findings,
-    // and a summary that is all white space counts as no summary.
+    // and a summary that is all white space counts as no summary. The note about the checks of an
+    // older target follows it, as Approve is one of the buttons.
     package var postHint: String {
+        [postedNow, row?.checksNote ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private var postedNow: String {
         guard let findings, findings.shown != nil else { return "" }
         let count = findings.ticked.count
         let summary = !findings.summary.trimmed().isEmpty

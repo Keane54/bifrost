@@ -319,15 +319,19 @@ final class FlowFixture {
 enum CIAnswer: CaseIterable, CustomTestStringConvertible {
     case failing, running, expected, passedWithAJobRunning, passedWithAStatusExpected
     case noChecks, unknownWord, anotherCommit
+    // The head passed in all of these, and GitHub's test merge didn't, or isn't settled.
+    case mergeFails, mergeRuns, mergeUnread, mergeInTheWorks, targetChanged
 
     var testDescription: String { "\(self)" }
 
     var refusal: ApproveRefusal {
         switch self {
-        case .failing: .ciFailing
-        case .running, .expected, .passedWithAJobRunning, .passedWithAStatusExpected: .ciRunning
+        case .failing, .mergeFails: .ciFailing
+        case .running, .expected, .passedWithAJobRunning, .passedWithAStatusExpected, .mergeRuns:
+            .ciRunning
         case .noChecks: .noChecks
-        case .unknownWord: .checksUnread
+        case .unknownWord, .mergeUnread: .checksUnread
+        case .mergeInTheWorks, .targetChanged: .mergeUnsettled
         case .anotherCommit: .checksBehind
         }
     }
@@ -342,7 +346,18 @@ enum CIAnswer: CaseIterable, CustomTestStringConvertible {
                 f.pr, head: f.head, ci: ci, checks: checks, checked: checked, pending: pending)
         }
         let done = DraftAnswers.job("build", conclusion: "SUCCESS")
+        func merge(_ testMerge: JSONValue, _ mergeable: String = "MERGEABLE") -> Data {
+            DraftAnswers.fresh(
+                f.pr, head: f.head, checks: [done], pending: pending, mergeable: mergeable,
+                testMerge: testMerge)
+        }
         return switch self {
+        case .mergeFails: merge(DraftAnswers.testMerge("FAILURE"))
+        case .mergeRuns: merge(DraftAnswers.testMerge("PENDING"))
+        case .mergeUnread: merge(["oid": "c"])
+        case .mergeInTheWorks: merge(.null, "UNKNOWN")
+        // GitHub can still list the test merge for the old target, which passed.
+        case .targetChanged: merge(DraftAnswers.testMerge("SUCCESS"), "UNKNOWN")
         case .failing: answer("FAILURE", checks: [DraftAnswers.job("test", conclusion: "FAILURE")])
         case .running: answer("PENDING")
         case .expected: answer("EXPECTED")
@@ -369,7 +384,7 @@ enum CIAnswer: CaseIterable, CustomTestStringConvertible {
 enum StillToCome: CaseIterable, CustomTestStringConvertible {
     case queuedJob, waitingJob, protectedCheck, rulesetCheck
     case unknownStatus, unknownApp, cutSuites, noSuites, cutRules, noBase
-    case namelessCheck, emptyRule
+    case namelessCheck, emptyRule, stackForAnotherBranch, unreadStack
 
     var testDescription: String { "\(self)" }
 
@@ -378,7 +393,7 @@ enum StillToCome: CaseIterable, CustomTestStringConvertible {
         case .queuedJob, .waitingJob: .ciRunning
         case .protectedCheck, .rulesetCheck: .checksMissing(["deploy"])
         case .unknownStatus, .unknownApp, .cutSuites, .noSuites, .cutRules, .noBase,
-            .namelessCheck, .emptyRule:
+            .namelessCheck, .emptyRule, .stackForAnotherBranch, .unreadStack:
             .checksUnread
         }
     }
@@ -387,11 +402,11 @@ enum StillToCome: CaseIterable, CustomTestStringConvertible {
     func fresh(_ f: FlowFixture) -> Data {
         func answer(
             suites: JSONValue = DraftAnswers.suites([]),
-            required: JSONValue = DraftAnswers.required()
+            required: JSONValue = DraftAnswers.required(), stack: JSONValue = .null
         ) -> Data {
             DraftAnswers.fresh(
                 f.pr, head: f.head, checks: [DraftAnswers.job("build", conclusion: "SUCCESS")],
-                suites: suites, required: required)
+                suites: suites, required: required, stack: stack)
         }
         func suite(_ app: String?, _ status: String) -> Data {
             answer(suites: DraftAnswers.suites([DraftAnswers.suite(app, status)]))
@@ -408,6 +423,9 @@ enum StillToCome: CaseIterable, CustomTestStringConvertible {
         case .noSuites: answer(suites: .null)
         case .cutRules: answer(required: DraftAnswers.required(cut: true))
         case .noBase: answer(required: .null)
+        // The rules that count are those of the branch the stack is for, not of the one below.
+        case .stackForAnotherBranch: answer(stack: ["baseRefName": "release"])
+        case .unreadStack: answer(stack: [:])
         // The schema lets a name in the list, and a rule, be null. Bifrost can't say then what's
         // missing.
         case .namelessCheck:

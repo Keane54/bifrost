@@ -50,9 +50,10 @@ where they deliberately differ from the Electron app.
 
 - Project shows the last two parts of the folder, or of the repository for a folder in a Claude
   worktree (`<repo>/.claude/worktrees/<name>`).
-- Cost shows `≈$` and two decimals, because Claude Code's cost is an estimate from token counts
-  and public API prices. Above zero and below one cent it shows `<$0.01`, and a cost exactly
-  halfway between two cents rounds up.
+- Cost shows `≈` and US dollars the way your region writes them, such as `≈$1.23` or `≈US$1.23`.
+  The mark is there because Claude Code's cost is an estimate from token counts and public API
+  prices, always in US dollars. Above zero and below one cent it shows `<$0.01`, and a cost halfway
+  between two cents rounds up.
 - Context % is a whole percent, with a half rounding up. Its bar is low below 40, mid from 40 and
   high from 70, judged on the rounded number, so 39.6 shows 40% in the mid colour.
 - Activity shows the age in whole units (`59 s`, `1 min`, `1 h`, `1 d`), and the table gets the

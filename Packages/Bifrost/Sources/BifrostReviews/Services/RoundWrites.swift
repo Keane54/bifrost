@@ -199,17 +199,18 @@ package final class RoundWrites {
         // next own request commits on it. A pushed fix stays. A held commit was never in the
         // worktree, so an applying outbox leaves the worktree alone.
         let posts = sending.outbox.posts
-        let committed = posts.contains { post in
+        let fix = posts.lazy.compactMap { post -> (commit: CommitID, paths: [String])? in
             // The commit ID is there once the commit was made (a dropped fix keeps it).
-            if case .commit(_, _, let made) = post.write { made != nil } else { false }
-        }
+            guard case .commit(let paths, _, let made?) = post.write else { return nil }
+            return (made, paths)
+        }.first
         let pushed = posts.contains { post in
             if case .push = post.write { post.state == .done } else { false }
         }
-        if !outbox.own && !outbox.applying && end == .drop && committed && !pushed
+        if let fix, !outbox.own && !outbox.applying && end == .drop && !pushed
             && !sending.resetBlocked
         {
-            await resetWorktree(pr, to: outbox.headSHA, own: false)
+            await takeBack(fix.commit, paths: fix.paths, to: outbox.headSHA, pr)
         }
         if let failure {
             Self.logger.notice(
@@ -439,13 +440,12 @@ package final class RoundWrites {
 
     // Reset the worktree of the PR to the head of the round, also when a refused fix commit is
     // its HEAD, unless a person uses the session now. The worktree of an own request keeps its
-    // files, and only a commit that git made goes back to changes.
-    fileprivate func resetWorktree(_ pr: PRKey, to head: CommitID, own: Bool) async {
-        if own {
-            await repos.uncommit(pr, to: head)
-            return
-        }
-        await RequestSessionTurn.resetUnlessInUse(
+    // files, and only a commit that git made goes back to changes. The result is true when the
+    // worktree is at the head.
+    @discardableResult
+    fileprivate func resetWorktree(_ pr: PRKey, to head: CommitID, own: Bool) async -> Bool {
+        if own { return await repos.uncommit(pr, to: head) }
+        return await RequestSessionTurn.resetUnlessInUse(
             pr, to: head, repos: repos, inUse: inUse(pr), stoppedIt: false)
     }
 
@@ -455,6 +455,13 @@ package final class RoundWrites {
     fileprivate func keepFiles(_ paths: [String], head: CommitID, _ pr: PRKey) async -> Bool {
         repos.forget(pr, paths: paths)
         return await repos.uncommit(pr, to: head, staged: true)
+    }
+
+    // A round's made fix that doesn't go leaves the copy: the reset takes it, or else only the fix
+    // goes back and whatever has to stay does (RepoStore.takeBack).
+    private func takeBack(_ fix: CommitID, paths: [String], to head: CommitID, _ pr: PRKey) async {
+        if await resetWorktree(pr, to: head, own: false) { return }
+        await repos.takeBack(pr, fix, paths: paths, to: head)
     }
 
     // A round's made fix that doesn't go by itself any more: each item it was for gets the card
@@ -483,7 +490,7 @@ package final class RoundWrites {
                 throw .keep(.commitFailed)
             }
         }
-        await resetWorktree(pr, to: outbox.headSHA, own: false)
+        await takeBack(fix, paths: paths, to: outbox.headSHA, pr)
         let hit = await outgoing().hit(held, of: pr, in: repos)
         var rest = outbox
         rest.posts.removeAll { post in

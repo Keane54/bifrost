@@ -4,7 +4,8 @@ import Observation
 
 // Polls the usage endpoint of the account while account usage is on in Settings
 // (docs/behaviour/usage.md, "The account values"): at the start, then each 5 minutes, and when
-// the Usage HUD opens, at most one time in a minute.
+// the Usage HUD opens, at most one time in a minute. When a limit is reached with extra usage on,
+// one poll comes sooner.
 //
 // SECURITY: the token lives in memory for one request. Each poll reads it again from the
 // Keychain, gives it to the fetcher and drops it. The poller never keeps it in a property, never
@@ -33,6 +34,10 @@ package final class AccountPoller {
     // The values of the last good answer. nil before it, and after a stop, a refused Keychain read,
     // an expired login or a bad answer.
     package private(set) var value: AccountUsage?
+    // Whether extra usage was on in the last good answer. Unlike the values it stays after an
+    // expired login or a bad answer, as it shows with its time. nil when that answer didn't say,
+    // and after a stop or a refused Keychain read.
+    package private(set) var extraUsage: ExtraUsageStatus?
     // The result of the last poll. nil before the first poll and after a stop.
     package private(set) var lastResult: PollResult?
 
@@ -68,6 +73,10 @@ package final class AccountPoller {
     @ObservationIgnored private var lastPollAt: Duration?
     // The end of the wait after a 429 on the timeline. The wait holds across a stop.
     @ObservationIgnored private var waitUntil: Duration?
+    // The time of the early poll after a limit was reached, until a poll at or after it starts. And
+    // the reset time of that limit, so each period gets one early poll. A stop forgets both.
+    @ObservationIgnored private var limitPollAt: Duration?
+    @ObservationIgnored private var limitSeen: Int?
     // The task of the last request. It can outlive its poll after the deadline or a stop, until
     // it sees the cancel. A test waits for it.
     @ObservationIgnored package private(set) var requestTask: Task<Outcome, Never>?
@@ -119,9 +128,12 @@ package final class AccountPoller {
         phase = .stopped
         timer.stop()
         lastPollAt = nil
+        limitPollAt = nil
+        limitSeen = nil
         lastResult = nil
         problem = nil
         value = nil
+        extraUsage = nil
     }
 
     // The Usage HUD opened. Poll now, but not during a poll, not within a minute of the last
@@ -134,11 +146,27 @@ package final class AccountPoller {
         poll()
     }
 
+    // A session reported that a limit with this reset time is at 100%. With extra usage on, the
+    // account may start to spend credits, so the next poll comes in a minute, one time for each
+    // period. Not at once, as nothing would be spent yet. And not every minute from then on: the
+    // endpoint is known to answer 429 to that, and then Bifrost would see nothing for 15 minutes.
+    package func limitReached(resetsAt: Int) {
+        guard extraUsage?.on == true, UsageAlertRules.isNewPeriod(resetsAt, kept: limitSeen) else {
+            return
+        }
+        limitSeen = resetsAt
+        limitPollAt = timeline.now() + Self.hudGap
+        // A poll that runs starts the timer at its end.
+        if case .waiting = phase { schedule() }
+    }
+
     // Start one poll. The poll starts the timer of the next poll at its end.
     private func poll() {
         guard case .waiting = phase else { return }
         timer.stop()
-        lastPollAt = timeline.now()
+        let now = timeline.now()
+        lastPollAt = now
+        if let limitPollAt, limitPollAt <= now { self.limitPollAt = nil }
         phase = .polling(Task { [weak self] in await self?.run() })
     }
 
@@ -208,12 +236,14 @@ package final class AccountPoller {
         switch outcome {
         case .values(let usage):
             value = ExtraUsageRules.next(usage, after: value)
+            extraUsage = usage.extraUsage.map { ExtraUsageStatus(on: $0, at: usage.fetchedAt) }
             problem = nil
             result = .ok
         case .problem(let event):
             log.record(event)
             if event == .rateLimited { waitUntil = timeline.now() + Self.rateLimitWait }
             if event.clearsValues { value = nil }
+            if event == .denied { extraUsage = nil }
             problem = event.problem
             result = event.result
             dropOldRise()
@@ -231,11 +261,14 @@ package final class AccountPoller {
         if problem == .notAllowed || !ExtraUsageRules.isRecent(rise, now: now) { value?.rise = nil }
     }
 
-    // Start the timer of the next poll: after 5 minutes, or at the end of the wait after a 429
-    // when that is later.
+    // Start the timer of the next poll: after 5 minutes, or sooner for the early poll of a limit,
+    // though never within a minute of the poll before. Or at the end of the wait after a 429 when
+    // that is later.
     private func schedule() {
+        let now = timeline.now()
         var wait = Self.interval
-        if let waitUntil { wait = max(wait, waitUntil - timeline.now()) }
+        if let limitPollAt { wait = min(wait, max(Self.hudGap, limitPollAt - now)) }
+        if let waitUntil { wait = max(wait, waitUntil - now) }
         timer.start(after: wait) { [weak self] in self?.poll() }
     }
 }

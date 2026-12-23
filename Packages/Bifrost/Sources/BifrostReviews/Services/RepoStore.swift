@@ -27,10 +27,11 @@
 //   worktree must be clean at the head after its reset, else placeWorktree makes it again and
 //   logs it. inputFolder and prepareWorktree make the folders again at each round.
 // - The safety net of the worktree (docs/behaviour/reviews.md, "Your own requests"): at the end
-//   of the turn of a round, markLeftovers keeps each change of the worktree with the stamp of its
+//   of the turn of a round, markTurn keeps each change that its result lists with the stamp of its
 //   file, and a reset keeps what stays after it. unknownChanges gives each change that is not in
-//   that record: a change after the turn, which a person made in the session. The record is in
-//   memory only, so after a restart each change counts as a change of a person.
+//   that record: one after the turn, or one in it that the result doesn't list, which a person may
+//   have made. A file that git ignores counts too, unless its whole folder is ignored. The record
+//   is in memory only, so after a restart each change counts as a change of a person.
 // - An own request of the user: the file in the input folder (OwnRequestFile), and uncommit, which
 //   makes a commit that did not reach GitHub changes in the worktree again.
 import BifrostFoundation
@@ -407,21 +408,25 @@ package final class RepoStore {
         return true
     }
 
-    // At the end of the turn of a round: each change of the worktree of the PR is a change of the
-    // round. A failed read keeps no change, so each change counts as a change of a person.
+    // At the end of the turn of a round: the changes that its result lists are the round's. Any
+    // other one stays unknown, as a person may have saved it while the turn ran. The files git
+    // ignores count as the round's too, because a result can't list them and most turns leave some
+    // (a cache of a tool). A failed read adds nothing, so each change counts as a person's.
+    package func markTurn(_ pr: PRKey, listed: Set<String>) async {
+        let (changed, ignored) = (await changedPaths(pr) ?? [], await looseIgnored(pr) ?? [])
+        await add(changed.intersection(listed).union(ignored), to: pr)
+    }
+
+    // Each change of the worktree of the PR is a change of the round, for a round whose turn ended
+    // in a version that kept no record of it (RoundWrites.commit).
     package func markLeftovers(_ pr: PRKey) async {
         known[pr] = await stamps(pr) ?? [:]
     }
 
-    // After a turn with no record (a time out): the changes of the paths are changes of the round.
-    // The record keeps its other entries, so a change of another path stays unknown.
+    // The changes of the paths are changes of the round.
     package func markLeftovers(_ pr: PRKey, only paths: Set<String>) async {
         guard let changed = await changedPaths(pr) else { return }
-        var record = known[pr] ?? [:]
-        for (path, stamp) in await stamps(of: changed.intersection(paths), in: pr) {
-            record[path] = stamp
-        }
-        known[pr] = record
+        await add(changed.intersection(paths), to: pr)
     }
 
     // The changes of the paths don't count as the round's any more, for a fix that Bifrost couldn't
@@ -431,9 +436,49 @@ package final class RepoStore {
         for path in paths { known[pr]?[path] = nil }
     }
 
-    // The changes in the worktree of the PR that no round made, sorted: each changed path that
-    // Bifrost does not know (markLeftovers, a reset), or whose file changed since then. None when
-    // the worktree is not in its place. nil when git fails.
+    // Add the paths to the record of the PR, with their stamps now. Its other entries stay.
+    private func add(_ paths: Set<String>, to pr: PRKey) async {
+        let now = await stamps(of: paths, in: pr)
+        known[pr] = (known[pr] ?? [:]).merging(now) { _, new in new }
+    }
+
+    // The files of the worktree of the PR that git ignores and that a reset would delete, or nil
+    // when git fails. A folder that's ignored whole isn't looked into: it holds what a build or an
+    // install put there, and that would stop every round.
+    private func looseIgnored(_ pr: PRKey) async -> Set<String>? {
+        let read = await git.run(.ignored, in: .worktree(pr))
+        return read.succeeded ? Self.ignoredPaths(read.stdout) : nil
+    }
+
+    // The single files among the entries of GitCommand.ignored, without the ones Finder makes.
+    nonisolated static func ignoredPaths(_ output: String) -> Set<String> {
+        let entries = output.utf8.split(separator: 0).filter {
+            $0.starts(with: "!! ".utf8) && $0.last != UInt8(ascii: "/")
+        }
+        let paths = entries.map { String(decoding: $0.dropFirst(3), as: UTF8.self) }
+        return Set(paths.filter { $0.split(separator: "/").last != ".DS_Store" })
+    }
+
+    // The files that Discard these changes would delete or put back, for its question: each change,
+    // and each single file that git ignores. nil when git fails.
+    package func pathsToDiscard(_ pr: PRKey) async -> Set<String>? {
+        guard let changed = await changedPaths(pr), let ignored = await looseIgnored(pr)
+        else { return nil }
+        return changed.union(ignored)
+    }
+
+    // A fix of a round that doesn't go to GitHub, in a copy that can't be reset: HEAD and the
+    // index go back to the head, and so do the files of the fix that nobody edited since. Left
+    // where it is, the next own request would sit on top of the fix and push it too.
+    package func takeBack(_ pr: PRKey, _ fix: CommitID, paths: [String], to head: CommitID) async {
+        guard fix != head, await worktreeHead(pr) == fix, await uncommit(pr, to: head)
+        else { return }
+        _ = await putBack(pr, paths: paths, to: head)
+    }
+
+    // The changes in the worktree of the PR that no round made, sorted: each changed path and each
+    // single ignored file that Bifrost does not know (markTurn, a reset), or whose file changed
+    // since then. None when the worktree is not in its place. nil when git fails.
     package func unknownChanges(_ pr: PRKey) async -> [String]? {
         await readUnknownChanges(pr).unknown
     }
@@ -448,8 +493,8 @@ package final class RepoStore {
         guard await BlockingExecutor.run({ folders.isFolder(path) && git.belongsToClone(pr) })
         else { return ([], nil) }
         let status = await git.run(.status, in: .worktree(pr))
-        guard status.succeeded else { return (nil, status) }
-        let now = await stamps(of: Self.statusPaths(status.stdout), in: pr)
+        guard status.succeeded, let ignored = await looseIgnored(pr) else { return (nil, status) }
+        let now = await stamps(of: Self.statusPaths(status.stdout).union(ignored), in: pr)
         let before = known[pr] ?? [:]
         return (now.filter { before[$0.key] != $0.value }.map(\.key).sorted(), status)
     }
@@ -472,7 +517,7 @@ package final class RepoStore {
         return now.filter { before[$0.key] != $0.value }.map(\.key).sorted()
     }
 
-    // The stamp that the record of the PR holds for each of the paths (markLeftovers), as the
+    // The stamp that the record of the PR holds for each of the paths (markTurn), as the
     // round saves it with its outbox at the end of the turn. A path with no entry in the record
     // gets none, so it counts as changed at the later compare. nil when the PR has no record.
     package func recordedStamps(_ pr: PRKey, _ paths: [String]) -> [String: PathStamp]? {
@@ -480,12 +525,13 @@ package final class RepoStore {
         return record.filter { paths.contains($0.key) }
     }
 
-    // True when the PR has a record of its worktree (markLeftovers, a reset).
+    // True when the PR has a record of its worktree (markTurn, a reset).
     package func hasRecord(_ pr: PRKey) -> Bool { known[pr] != nil }
 
-    // Each change of the worktree of the PR with the stamp of its file, or nil when git fails.
+    // Each change of the worktree of the PR, and each single ignored file, with the stamp of its
+    // file, or nil when git fails.
     private func stamps(_ pr: PRKey) async -> [String: PathStamp]? {
-        guard let paths = await changedPaths(pr) else { return nil }
+        guard let paths = await pathsToDiscard(pr) else { return nil }
         return await stamps(of: paths, in: pr)
     }
 
@@ -560,7 +606,7 @@ package final class RepoStore {
     // Put these paths of the worktree of the PR back as they are at the head: a path the head has
     // comes back from it, and one it doesn't have (a new file) goes. A round calls it for the files
     // of its held changes, which sit in commits of their own by then, so only its fix stays in the
-    // worktree. Each path's file is checked against the turn's record (markLeftovers) right before
+    // worktree. Each path's file is checked against the turn's record (markTurn) right before
     // it goes back, so a file a person edited since then stays as it is, and with no record, or a
     // worktree that isn't on the head, nothing changes. One path that fails doesn't stop the rest,
     // and the record keeps the failed ones as the round's. The result is the failed paths, for the

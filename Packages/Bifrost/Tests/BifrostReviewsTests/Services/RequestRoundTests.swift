@@ -1495,9 +1495,9 @@ extension RequestRoundTests.Reads {
         let item = try f.node("PRRT_1")
         #expect(state.round == nil && state.held == [item])
         #expect(f.writes.isEmpty && f.notices.values.isEmpty)
-        // The worktree goes back to the head: the change of the session is gone.
+        // With no result, nothing says who changed the file, so it stays.
         let file = try String(contentsOfFile: f.worktree + "/src/a.swift", encoding: .utf8)
-        #expect(file != "changed\n")
+        #expect(file == "changed\n")
         await f.end()
     }
 
@@ -1850,42 +1850,61 @@ extension RequestRoundTests.Session {
         await f.end()
     }
 
-    // A round that fixed a file and left another file that it did not list: with nobody in the
-    // session, the reset after the commit removes it. With a person in the session at that time,
-    // the reset waits, and the next round still resets the leftover, because the round made it:
-    // the safety net does not stop the round.
-    @Test(arguments: [false, true])
-    func theUnlistedLeftoversOfAFinishedRoundStillReset(_ inUse: Bool) async throws {
+    // A file that was saved while the round ran, and that its result doesn't list: the fix goes
+    // without it, the file stays, and the next round stops and names it. After Discard changes the
+    // round runs.
+    @Test func aFileSavedDuringTheTurnStays() async throws {
         let f = try await RequestFixture()
         let round = try await f.poll()
         await f.sessionWorks()
         let leftover = f.worktree + "/leftover.txt"
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         try "left\n".write(toFile: leftover, atomically: false, encoding: .utf8)
-        if inUse {
-            // The person types into the session while Bifrost reads the PR after the turn.
-            f.github.onRead = { _ in
-                f.github.onRead = nil
-                await f.show(.busy)
-            }
-        }
         try await f.endTurn(
             result: f.result(
                 [["id": "PRRT_1", "outcome": "fixed"]],
                 commit: ["message": "fix: use the new name", "paths": ["src/a.swift"]],
                 checks: "passed"))
         await ended(round)
-        #expect(FileManager.default.fileExists(atPath: leftover) == inUse)
-        #expect(try await f.branch() != f.head)
-        // The person is done, with no change.
-        if inUse { await f.show(.idle) }
-        let second = try await f.newThreads(["PRRT_1", "PRRT_2"])
-        await f.typedTurnWorks(sends: 1)
+        let fix = try await f.branch()
+        #expect(await f.sourceGit(["diff", "--name-only", f.head.hex, fix.hex]) == "src/a.swift")
+        #expect(FileManager.default.fileExists(atPath: leftover))
+        #expect(f.store.state.prs[f.pr]?.waiting == nil)
+        await ended(try await f.newThreads(["PRRT_1", "PRRT_2"]))
+        #expect(f.store.state.prs[f.pr]?.waiting?.files == ["leftover.txt"])
+        #expect(f.prompts.sends.isEmpty && FileManager.default.fileExists(atPath: leftover))
+        #expect(await f.rounds.discardChanges(f.pr, click: UserClick()) == .discarded)
         #expect(!FileManager.default.fileExists(atPath: leftover))
-        #expect(f.store.state.prs[f.pr]?.waitsForYou == nil)
+        await f.rounds.handle(f.pr, copilot: false)
+        let again = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
         try await f.endTurn(result: f.result([["id": "PRRT_2", "outcome": "no-action"]]))
-        await ended(second)
+        await ended(again)
         #expect(f.store.state.prs[f.pr]?.lastError == nil)
+        await f.end()
+    }
+
+    // A file that git ignores (here by the clone's own exclude file) and that somebody put in the
+    // copy between two rounds: the next round stops and names it, and Discard changes lists it.
+    @Test func anIgnoredFileStopsTheNextRound() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.firstRound()
+        let info = f.repos.clone(f.pr.repo) + ".git/info"
+        try FileManager.default.createDirectory(atPath: info, withIntermediateDirectories: true)
+        try ".env\n".write(toFile: info + "/exclude", atomically: false, encoding: .utf8)
+        try await f.personTurn { try f.write(".env", "KEY=1\n") }
+        await ended(try await f.newThreads(["PRRT_1", "PRRT_2"]))
+        #expect(f.store.state.prs[f.pr]?.waiting?.files == [".env"])
+        #expect(f.prompts.sends.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/.env"))
+        // A poll that finds no other change in the copy doesn't take the reason away.
+        f.rounds.afterPoll(try f.answer(threads: ["PRRT_1", "PRRT_2"]))
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
+        #expect(f.store.state.prs[f.pr]?.waiting?.files == [".env"])
+        #expect(await f.rounds.changesToDiscard(f.pr) == .files([".env"]))
+        #expect(await f.rounds.discardChanges(f.pr, click: UserClick()) == .discarded)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/.env"))
+        #expect(f.store.state.prs[f.pr]?.waiting == nil)
         await f.end()
     }
 
@@ -2140,9 +2159,9 @@ extension RequestRoundTests.OwnRequests {
         await f.end()
     }
 
-    // Stop session in the turn of a round: with no own request file, the reset of the stop
-    // removes the changes of the turn as before. With an own request file (a person asked for a
-    // change in the turn), the change stays, and it goes as an own request after the round.
+    // Stop session in the turn of a round: with no result, nothing says whose the changes are, so
+    // they stay and don't go. With an own request file (a person asked for a change in the turn),
+    // the change goes as an own request after the round.
     @Test(arguments: [false, true])
     func stopSessionInATurnKeepsAChangeThatAPersonAskedFor(_ file: Bool) async throws {
         let f = try await RequestFixture()
@@ -2160,14 +2179,9 @@ extension RequestRoundTests.OwnRequests {
         #expect(state.lastError == RoundFailure.stopped.message(for: .request))
         // The session no longer works.
         await f.show(.idle)
-        if file {
-            await f.ownEnded()
-            #expect(f.fileA == changed)
-            #expect(try await f.branch() != f.head)
-        } else {
-            #expect(f.fileA == RequestFixture.lineEleven("line eleven"))
-            #expect(try await f.branch() == f.head)
-        }
+        if file { await f.ownEnded() }
+        #expect(f.fileA == changed)
+        #expect(try await (f.branch() != f.head) == file)
         await f.end()
     }
 }
@@ -3163,10 +3177,10 @@ extension RequestRoundTests.DropDetails {
         f.rounds.afterPoll(Rows.answer(mine: []))
         await waitUntil { f.rounds.drops[f.pr] == nil }
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
-        let line = "Reviews: Bifrost deleted its copy of \(f.pr.text) with 1 change that no "
+        let line = "Reviews: Bifrost deleted its copy of \(f.pr.text) with 1 change that isn't "
         #expect(f.events.values.count == 1)
         #expect(f.events.values.first?.hasPrefix(line) == true)
-        #expect(f.events.values.first?.hasSuffix("are not on GitHub: mine.txt.") == true)
+        #expect(f.events.values.first?.hasSuffix("on GitHub: mine.txt.") == true)
         await f.end()
     }
 
@@ -3467,8 +3481,8 @@ extension RequestRoundTests.Gone {
     }
 
     // A close stops the round that runs, and nothing else goes: the card of an earlier round, the
-    // session and the copy stay, and what the round wrote in the copy goes. After a reopen the
-    // round's comment is work again.
+    // session and the copy stay, with what the turn left in it, since no result says whose it is.
+    // After a reopen the round's comment is work again.
     @Test func aCloseStopsTheRoundAndKeepsTheCards() async throws {
         let f = try await RequestFixture()
         let held = try await f.heldRound()
@@ -3486,7 +3500,7 @@ extension RequestRoundTests.Gone {
         #expect(try f.held("PRRT_1") == held)
         #expect(await f.heldRefs().count == 1)
         #expect(FileManager.default.fileExists(atPath: f.worktree))
-        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/half.txt"))
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/half.txt"))
         #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
         #expect(f.writes.isEmpty && f.store.state.queue.isEmpty)
         goes(f, "OPEN")
@@ -3784,6 +3798,26 @@ extension RequestRoundTests.Edits {
         await f.end()
     }
 
+    // A fix that can't go, in a copy that keeps a file saved during the turn: the fix still leaves
+    // the copy, so an own request never commits on top of it and takes it along.
+    @Test func aFixThatDidntGoLeavesACopyThatStays() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("src/a.swift", RequestFixture.lineEleven("line eleven fixed"))
+        try f.write("notes.txt", "work\n")
+        let theirs = try await f.otherPush(lineEleven: "line eleven, theirs")
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
+        await ended(round)
+        #expect(try await f.branch() == theirs)
+        #expect(f.store.state.prs[f.pr]?.outbox == nil)
+        #expect(await f.worktreeHead() == f.head)
+        #expect(await f.repos.store.changedPaths(f.pr) == ["notes.txt"])
+        await f.end()
+    }
+
     // The stamps of an outbox are part of the stored file.
     @Test func theStampsOfAnOutboxSurviveTheStoredForm() async throws {
         let (head, item) = (try ReviewData.commit(), try ReviewData.node("PRRT_1"))
@@ -3868,14 +3902,39 @@ extension RequestRoundTests.Edits {
         await f.end()
     }
 
+    // Such a fix leaves the copy too when a file saved during the turn keeps it from its reset, so
+    // an own request never takes it along.
+    @Test func aFixKeptForAFinishedConversationLeavesACopyThatStays() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("src/a.swift", "fixed\n")
+        try f.write("notes.txt", "work\n")
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", replies: [], resolved: true)]))
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(await f.heldRefs().count == 1)
+        #expect(await f.worktreeHead() == f.head)
+        #expect(await f.repos.store.changedPaths(f.pr) == ["notes.txt"])
+        await f.end()
+    }
+
     // GitHub refuses the fix. The reply that has nothing to do with it still goes, and the fix
     // waits on a card with the reason, in the one notification of the round. Once GitHub takes it,
-    // one click sends it, with no new session and no new turn.
-    @Test func aFixThatGitHubRefusesGoesLaterWithOneClick() async throws {
+    // one click sends it, with no new session and no new turn. A file saved during the turn keeps
+    // the copy from its reset, and the fix leaves it all the same, so an own request can't take it
+    // along.
+    @Test(arguments: [false, true])
+    func aFixThatGitHubRefusesGoesLaterWithOneClick(copyStays: Bool) async throws {
         let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
         let round = try await f.poll()
         await f.sessionWorks()
-        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        try f.write("src/a.swift", "fixed\n")
+        if copyStays { try f.write("notes.txt", "work\n") }
         let hook = try f.refusePushes()
         try await f.endTurn(
             result: f.result(
@@ -3897,7 +3956,7 @@ extension RequestRoundTests.Edits {
         #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
         #expect(f.events.values.contains { $0.contains("protected branch") })
         #expect(await f.worktreeHead() == f.head)
-        #expect(await f.repos.store.changedPaths(f.pr) == [])
+        #expect(await f.repos.store.changedPaths(f.pr) == (copyStays ? ["notes.txt"] : []))
         let held = try #require(try f.held("PRRT_1"))
 
         try FileManager.default.removeItem(atPath: hook)

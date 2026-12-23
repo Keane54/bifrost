@@ -27,9 +27,9 @@ struct RequestSessionTurn {
     // default: a new kind must name its rule in each switch.
     enum Kind {
         case request
-        // The conflicted files of the merge: only these changes count as changes of the round.
+        // The conflicted files of the merge. They count as the round's however its turn ends, as
+        // the round made them on a merge of its own.
         case conflict(Set<String>)
-        // A CI round: each change counts as a change of the round, as for a request round.
         case ci
     }
 
@@ -199,10 +199,12 @@ struct RequestSessionTurn {
     // the wait. The record runs in a task of its own, so git still runs, and the reset of the
     // stop can use it. A time out gets its record before the stop of the session, or after it
     // (a conflict round: Claude can still write until the stop). reset runs after a time out and
-    // after a cancel that is not a halt (stoppedIt: true after a time out).
+    // after a cancel that is not a halt (stoppedIt: true after a time out). listed: the files that
+    // a good answer says the turn changed. With no good answer none are, so what the turn left
+    // stays in the copy like the work of a person.
     func waitForEnd<Answer: Sendable>(
         session: String, startedAt: Duration, resultFile: URL, begun: SessionRow?,
-        check: @escaping @Sendable (Data) -> Answer?,
+        check: @escaping @Sendable (Data) -> Answer?, listed: (Answer) -> Set<String>,
         reset: (_ stoppedIt: Bool) async -> Void
     ) async throws(Stopped) -> TurnEnded<Answer> {
         do throws(RoundFailure) {
@@ -213,11 +215,15 @@ struct RequestSessionTurn {
                     limit: ReviewRounds.limit, begun: begun, check: check)
             } catch {
                 if !(recordsAfterStop && error == .timeout) {
-                    _ = await Task { await self.afterTurn() }.value
+                    _ = await Task { await self.afterTurn(listed: []) }.value
                 }
                 throw error
             }
-            let ownRequest = await afterTurn()
+            let good =
+                switch end {
+                case .ended(let answer), .blocked(let answer): answer
+                }
+            let ownRequest = await afterTurn(listed: good.map(listed) ?? [])
             switch end {
             case .ended(let answer):
                 let checks =
@@ -236,7 +242,7 @@ struct RequestSessionTurn {
             }
         } catch .timeout {
             await sessions.stop(id: session)
-            if recordsAfterStop { _ = await afterTurn() }
+            if recordsAfterStop { _ = await afterTurn(listed: []) }
             await reset(true)
             throw .timeout
         } catch {
@@ -307,19 +313,22 @@ struct RequestSessionTurn {
             .text
     }
 
-    // At the end of the turn, each change of the worktree (of the conflicted files only, for a
-    // conflict round) is a change of the round, so a reset can remove it
-    // (RepoStore.markLeftovers). An own request file shows that a request of the user ran in the
-    // turn. Then no change counts as a change of the round, no reset removes the changes of the
-    // user, and the result is true. A request round and a CI round also tell the own requests
-    // that the file came from a round: the file goes as an own request after the round (a CI
-    // round then does not commit its fix). A conflict round refuses the file itself.
-    func afterTurn() async -> Bool {
+    // At the end of the turn, the files that the result lists (and the conflicted files, for a
+    // conflict round) are changes of the round, so a reset can remove them (RepoStore.markTurn). A
+    // reset never removes any other change, as a person may have saved it while the turn ran. An
+    // own request file shows that a request of the user ran in the turn. Then no change counts as a
+    // change of the round, no reset removes the changes of the user, and the result is true. A
+    // request round and a CI round also tell the own requests that the file came from a round: the
+    // file goes as an own request after the round (a CI round then does not commit its fix). A
+    // conflict round refuses the file itself.
+    func afterTurn(listed: Set<String>) async -> Bool {
         guard await own.waits(pr) else {
-            switch kind {
-            case .request, .ci: await repos.markLeftovers(pr)
-            case .conflict(let conflicted): await repos.markLeftovers(pr, only: conflicted)
-            }
+            let files =
+                switch kind {
+                case .request, .ci: listed
+                case .conflict(let conflicted): conflicted
+                }
+            await repos.markTurn(pr, listed: files)
             return false
         }
         switch kind {

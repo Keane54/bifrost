@@ -19,7 +19,7 @@ package enum HeadQueries {
               state
               author { login }
               repository { defaultBranchRef { name } }
-              \(PollQuery.mergeState)
+              \(PollQuery.baseCommit)
               \(PollQuery.checks(PollQuery.mineChecksLimit))
             }
           }

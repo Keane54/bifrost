@@ -90,6 +90,10 @@ package enum GitCommand: Sendable, Equatable {
     // submodules are not looked at: git would run the status of a submodule in its folder, with
     // the config and the filters of that folder.
     case status
+    // The files git ignores, with a whole ignored folder as one entry that ends in "/", next to the
+    // entries of status. Only the look for work that a reset would delete reads it, so a commit
+    // never sees one.
+    case ignored
     // Add these paths to the index. A path is a literal path, never a pattern.
     case add([String])
     // The same add for a held commit, so the paths follow the held rule of CommitFileRule: a
@@ -112,6 +116,8 @@ package enum GitCommand: Sendable, Equatable {
     case revParse(String)
     // The raw form of a commit: its tree, its parents and its message.
     case catFile(String)
+    // Whether the clone has the object: exit 1 says it doesn't, and any other failure says nothing.
+    case hasObject(CommitID)
     // The bytes of a blob as git keeps them: no filter, no change of the line ends and no other
     // attribute. RepoGit keeps the bytes of its stdout (ExecResult.stdoutBytes).
     case blob(String)
@@ -195,6 +201,7 @@ package enum GitCommand: Sendable, Equatable {
                 "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all",
                 "--no-renames", "--ignore-submodules=all",
             ]
+        case .ignored: Self.status.arguments + ["--ignored=matching"]
         case .add(let paths), .addHeld(let paths):
             ["--literal-pathspecs", "add", "-A", "--"] + paths
         case .commit(let message):
@@ -219,6 +226,7 @@ package enum GitCommand: Sendable, Equatable {
         case .revParse(let revision):
             ["rev-parse", "--verify", "--quiet", "--end-of-options", revision]
         case .catFile(let object): ["cat-file", "commit", "--end-of-options", object]
+        case .hasObject(let commit): ["cat-file", "-e", commit.hex]
         case .blob(let object): ["cat-file", "blob", "--end-of-options", object]
         case .configGetAll(let key): ["config", "--get-all", "--end-of-options", key]
         case .remoteURLs(let push):
@@ -285,7 +293,8 @@ package enum GitCommand: Sendable, Equatable {
     // worktree (GitPlace.worktree).
     package var needsWorkTree: Bool {
         switch self {
-        case .resetHard, .resetIndex, .clean, .checkoutPaths, .status, .add, .addHeld, .commit,
+        case .resetHard, .resetIndex, .clean, .checkoutPaths, .status, .ignored, .add, .addHeld,
+            .commit,
             .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObject:
             true
         default: false

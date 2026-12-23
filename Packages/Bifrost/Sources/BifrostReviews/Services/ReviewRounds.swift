@@ -150,6 +150,9 @@ package final class ReviewRounds {
     // text, and the time of that end. The poll waits WorkRule.readRetry after it
     // (waitsAfterQuietCI).
     var quietCI: [PRKey: (head: CommitID, key: [JobID], at: Duration)] = [:]
+    // The finished fix of each PR that git couldn't read, and how many polls have tried it again
+    // (retryUnreadFixes).
+    var unreadFixes: [PRKey: (fix: CommitID, count: Int)] = [:]
     private(set) var config: ReviewsConfig
     // Remove all clones while it runs (removeAll). Its result is the failure of the removal of
     // the folders.
@@ -207,14 +210,15 @@ package final class ReviewRounds {
 
     // Take the rounds of the state: a posting review round fails, a posting request round sends
     // the rest of its writes, a preparing round goes back to the queue (or fails when the user
-    // stopped it), and a running round waits for its session. A request round that fails holds
-    // its items. A conflict round that runs or posts goes on in its job, which also ends a round
-    // that the user stopped; its failures go to its conflict mark. A CI round never writes
-    // lastError: a posting fix pushes again, a posting re-run is never sent again and its head
-    // gets the question that sends the user to GitHub, a running round waits for its session, a
-    // stopped round gets the stop question on its head, and a preparing round goes back to the
-    // queue with the job key of its head cleared (it never got its turn). Then queue each entry
-    // of the file, oldest first.
+    // stopped it), and a running round waits for its session. A request round that fails holds its
+    // items. A conflict round that runs goes on in its job, which also ends a round that the user
+    // stopped; its failures go to its conflict mark. A posting merge or CI fix is looked for on
+    // the branch and never pushed again by itself: one that isn't there is kept for a click. A CI
+    // round never writes lastError: a posting re-run is never sent again and its head gets the
+    // question that sends the user to GitHub, a running round waits for its session, a stopped
+    // round gets the stop question on its head, and a preparing round goes back to the queue with
+    // the job key of its head cleared (it never got its turn). Then queue each entry of the file,
+    // oldest first.
     package func start() {
         // The end of a turn of a request session: an own request of the user can go now.
         sessions.requestFree = { [weak self] pr in self?.checkOwnRequest(pr) }
@@ -396,7 +400,7 @@ package final class ReviewRounds {
         for pr in keys where !open.contains(pr) && drops[pr] == nil {
             // A round that posts, an own request or an Apply ends its writes first. The next poll
             // drops the PR.
-            if state.prs[pr]?.round?.phase == .posting || ownRuns[pr] != nil
+            if Self.endsItself(state.prs[pr]?.round) || ownRuns[pr] != nil
                 || applies[pr] != nil || discards[pr] != nil
             {
                 continue
@@ -452,7 +456,7 @@ package final class ReviewRounds {
         let ended = merged || lifecycle == .closed
         let since = merged ? now() : kept ?? noteLeftOut(pr)
         // A round that posts, an own request or an Apply ends its writes first.
-        if store.state.prs[pr]?.round?.phase == .posting || ownRuns[pr] != nil
+        if Self.endsItself(store.state.prs[pr]?.round) || ownRuns[pr] != nil
             || applies[pr] != nil || discards[pr] != nil
         {
             leftOutReads[pr] = nil
@@ -484,6 +488,13 @@ package final class ReviewRounds {
         } else if away >= Self.seconds(WorkRule.leftOutLimit) {
             await leftOutDrop(pr, lifecycle, since: since)
         }
+    }
+
+    // True for a round that nothing may stop halfway: it posts, or it's a CI round that has made
+    // its fix. That one reads the PR before it pushes, so it finds out by itself that the PR merged
+    // or closed, and keeps or drops the fix.
+    private static func endsItself(_ round: ActiveRound?) -> Bool {
+        round?.phase == .posting || (round?.kind == .ci && round?.fixSHA != nil)
     }
 
     private static func seconds(_ limit: Duration) -> TimeInterval {
@@ -526,8 +537,8 @@ package final class ReviewRounds {
             let more = files.count > 3 ? ", and more" : ""
             eventLine(
                 "Reviews: Bifrost deleted its copy of \(pr.text) with \(files.count) "
-                    + "\(files.count == 1 ? "change" : "changes") that no round made and that "
-                    + "are not on GitHub: \(names)\(more).")
+                    + "\(files.count == 1 ? "change that isn't" : "changes that aren't") on "
+                    + "GitHub: \(names)\(more).")
         }
         let copy = hasCopy && files.isEmpty
         if copy || proposals > 0 {
@@ -536,11 +547,12 @@ package final class ReviewRounds {
     }
 
     // True when the copy of the PR is at a commit of a person that GitHub may not have. The merge
-    // with the markers that a conflict round starts from is Bifrost's own. A failed read counts as
-    // true.
+    // with the markers that a conflict round starts from is Bifrost's own, and so is the commit
+    // that the round of the PR made. A failed read counts as true.
     private func hasOwnCommit(_ pr: PRKey) async -> Bool {
         guard await repos.hasUnpublishedCommit(pr) else { return false }
-        return await repos.worktreeCommit(pr)?.conflictHead == nil
+        guard let at = await repos.worktreeCommit(pr) else { return true }
+        return at.conflictHead == nil && at.commit != store.state.prs[pr]?.round?.fixSHA
     }
 
     // The PR of the user stayed away for WorkRule.leftOutLimit. A clean copy goes, and the cards

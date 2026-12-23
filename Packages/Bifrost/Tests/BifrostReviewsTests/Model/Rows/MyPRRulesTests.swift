@@ -35,6 +35,21 @@ private func ids(_ list: [OpenItems.Item]) -> [String] {
 
 @Suite("the My PRs rows", .testTimeLimit)
 struct MyPRRulesTests {
+    // Checks that began before the PR got its target are named after what the checks' mark says,
+    // and go to the question before a merge.
+    @Test func theChecksMarkNamesChecksOfAnOlderTarget() throws {
+        let checks = HeadChecks(
+            rollup: .passed,
+            checks: [HeadCheck(name: "lint", outcome: .passed, source: .status, began: R.at(-9))],
+            onHead: true, testMerge: .none, targetChanged: R.at(-5))
+        let pr = try R.pull("owner-a/repo-a#1", ci: .passed, base: "main", checks: checks)
+        let row = try #require(R.mine(R.answer(mine: [pr]), ReviewsState()).first)
+        let note =
+            "The only check started before the target changed to main. It may not have tested "
+            + "these changes against it."
+        #expect(row.checksNote == note && row.tag?.tip == "CI passed. " + note)
+    }
+
     @Test func copilotCanShowCommentsButNeverApproved() throws {
         let first = try R.review("PRR_c1", by: R.copilot, .commented, at: R.at(-300))
         let later = try R.review("PRR_c2", by: R.copilot, .commented, at: R.at(-100))

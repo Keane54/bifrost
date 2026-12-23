@@ -96,7 +96,7 @@ struct SubmissionTests {
             account: Rows.viewer, id: try ReviewData.node("PR_node7"),
             url: "https://github.com/Owner-A/Repo-A/pull/7", author: "user-a",
             headSHA: try ReviewData.commit(headHex), target: "main",
-            checks: HeadChecks(rollup: .passed, onHead: true), toCome: .none)
+            checks: HeadChecks(rollup: .passed, onHead: true, testMerge: .none), toCome: .none)
         change(&fresh)
         return fresh
     }
@@ -977,8 +977,8 @@ struct SubmissionTests {
         let checks: [(HeadChecks, PendingChecks, ApproveRefusal)] = [
             (HeadChecks(rollup: .failing, onHead: true), .none, .ciFailing),
             (HeadChecks(rollup: .running, onHead: true), .none, .ciRunning),
-            (HeadChecks(rollup: .passed, onHead: true), .unread, .checksUnread),
-            (HeadChecks(rollup: .passed, onHead: true), .running, .ciRunning),
+            (HeadChecks(rollup: .passed, onHead: true, testMerge: .none), .unread, .checksUnread),
+            (HeadChecks(rollup: .passed, onHead: true, testMerge: .none), .running, .ciRunning),
         ]
         for (checks, toCome, refusal) in checks {
             let reading = try reading {
