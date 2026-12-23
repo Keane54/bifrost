@@ -39,7 +39,10 @@ out=.build/module-host
 host=$out/bifrost-module-host
 
 echo "build the host"
-set -- -c debug --package-path Packages/Bifrost --scratch-path .build/pkg
+# CI's flags, as in check.sh's package_swift, so this shares the build of the tests.
+# shellcheck disable=SC2086
+set -- -c debug --package-path Packages/Bifrost --scratch-path .build/pkg \
+    ${BIFROST_SWIFT_FLAGS:-}
 swift build "$@" --product bifrost-module-host -Xswiftc -warnings-as-errors ||
     fail "The host build failed."
 bin=$(swift build "$@" --show-bin-path) || fail "SwiftPM gave no build folder for the host."

@@ -55,7 +55,7 @@ out=.build/check/old-clients-swift-test.log
 code=0
 BIFROST_TEST_MODULE_HOST=$host swift test --package-path Packages/Bifrost \
     --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
-    --test-product HeimdallTests \
+    ${BIFROST_SWIFT_FLAGS:-} --test-product HeimdallTests \
     --filter 'HeimdallTests\.(OldClient|(ModuleRuntime|SameBundle|RuntimeContract)RealHostTests)' \
     >"$out" 2>&1 || code=$?
 cat "$out"

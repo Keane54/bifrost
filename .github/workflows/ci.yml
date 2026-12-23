@@ -15,6 +15,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Nobody opens CI's builds in an editor or a debugger, and leaving out the index and the debug
+  # information took about a fifth off a build.
+  BIFROST_SWIFT_FLAGS: --disable-index-store -debug-info-format none
+
 # The Mac's checks run on four runners at once, and GitHub gives a repo like this five. Each job
 # has some of the phases of scripts/check.sh, named in its CHECK_PHASES, and its own build cache.
 # modules/test/ci-workflow.test.ts checks that together they have every phase and every test

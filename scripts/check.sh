@@ -326,22 +326,26 @@ resolve_package() {
 }
 
 # Runs swift build or swift test on the package in the test sandbox, with the flags both need to
-# share one build. The first argument is the command and the rest are its own.
+# share one build. The first argument is the command and the rest are its own. CI adds flags in
+# BIFROST_SWIFT_FLAGS (ci.yml), and every script that builds into .build/pkg needs the same ones, or
+# it builds it all again.
 package_swift() {
     swift_command=$1
     shift
     scripts/run-sandboxed.sh swift "$swift_command" --package-path Packages/Bifrost \
-        --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors "$@"
+        --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
+        ${BIFROST_SWIFT_FLAGS:-} "$@"
 }
 
 # Builds the modules of the app in the release configuration with SwiftPM, with warnings as
 # errors. Xcode builds the targets of the package with -suppress-warnings, so no Xcode build shows
 # a warning of the package. This build finds a warning in the code of a Release build, for example
-# a value that only a #if DEBUG branch reads. The target BifrostApp needs each module of the app.
-# The test support module is not in it: it uses Debug-only code.
+# in a branch of its own (#if !DEBUG). The target BifrostApp needs each module of the app.
+# The test support module is not in it: it uses Debug-only code. Nobody runs this build, so it skips
+# the optimiser, which finds no warnings of its own and took over half the time, and the index.
 package_release() {
     swift build --package-path Packages/Bifrost --scratch-path .build/pkg -c release \
-        --target BifrostApp -Xswiftc -warnings-as-errors
+        --target BifrostApp --disable-index-store -Xswiftc -Onone -Xswiftc -warnings-as-errors
 }
 
 # The generator's check, against wire.lock.json as the commit in BIFROST_PROTOCOL_BASE has it
