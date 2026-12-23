@@ -37,7 +37,13 @@ struct OverviewSnapshotTests {
         // A still flash: the image shows the brackets at full opacity.
         p.model.rowFlash = false
         await p.settle()
-        snapshot.check(p.body, named: "overview-three-rows", background: ground)
+        // AppKit in macOS 27.0, which GitHub's runner has, draws a thin line of its own under the
+        // column titles. Neither 26 nor 27.3 does, so 27.0 has a picture of its own.
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        let name = "overview-three-rows"
+        let hasLine = system.majorVersion == 27 && system.minorVersion == 0
+        snapshot.check(
+            p.body, named: hasLine ? name + "-macos-27-0" : name, background: ground)
     }
 
     // The Overview Settings panel of overview:1 on the Columns part: the All tab in the picker,

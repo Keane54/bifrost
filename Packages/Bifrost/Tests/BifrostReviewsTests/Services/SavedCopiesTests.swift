@@ -47,12 +47,33 @@ extension OpenFiles {
     // The tests also start programs all the time, side by side. Until such a child runs its own
     // program it's a copy of the test process, with whatever file that had open, so it can hold the
     // note of a copy for a moment. In the app the copy then waits for the next poll.
+    // A program that was there before the tests can't be in a folder one of them made, so it counts
+    // as ended and nobody reads its files. There are hundreds of those, with thousands of files.
     static let inTests = OpenFiles(
-        folder: { isStarting($0) ? .path("") : elsewhere(readFolder($0)) },
+        folder: { pid in
+            if isOlder(pid) { return .failed(ESRCH) }
+            return isStarting(pid) ? .path("") : elsewhere(readFolder(pid))
+        },
         file: { isStarting($0) ? .path("") : elsewhere(readFile($0, $1)) })
 
+    private static let ownStart = start(getpid())
+    private static let ownProgram = program(getpid())
+
+    private static func isOlder(_ pid: pid_t) -> Bool {
+        guard let ownStart, let start = start(pid) else { return false }
+        return start < ownStart
+    }
+
+    // When the program started, in microseconds, or nil when macOS doesn't say.
+    private static func start(_ pid: pid_t) -> UInt64? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+    }
+
     private static func isStarting(_ pid: pid_t) -> Bool {
-        pid != getpid() && program(pid) == program(getpid())
+        pid != getpid() && program(pid) == ownProgram
     }
 
     private static func program(_ pid: pid_t) -> String {
