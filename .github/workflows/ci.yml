@@ -65,12 +65,13 @@ jobs:
           restore-keys: spm-${{ runner.os }}-
 
       # The builds of check.sh, SwiftPM's in .build/pkg and Xcode's Debug and Release builds, stay
-      # between runs: each run restores the newest earlier build and a passing run saves its own,
-      # about 1 GB compressed. The name starts with the Xcode build and the package versions, so a
-      # new compiler or a dependency update builds from scratch, and then has the files that hold
-      # build settings. A settings change, like a new target, falls back to the newest build with
-      # the same Xcode and packages, and SwiftPM and Xcode rebuild only what the change touches.
-      # The Release workflow never uses it.
+      # between runs: each run restores the newest earlier build and saves its own at the end,
+      # about 1 GB compressed. A failing run saves too, or the run with the fix would build it all
+      # again. The name starts with the Xcode build and the package versions, so a new compiler or
+      # a dependency update builds from scratch, and then has the files that hold build settings. A
+      # settings change, like a new target, falls back to the newest build with the same Xcode and
+      # packages, and SwiftPM and Xcode rebuild only what the change touches. The Release workflow
+      # never uses it.
       - name: Generate build cache key
         id: build-cache
         env:
@@ -92,8 +93,8 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "prefix=$base$SETTINGS_HASH-" >> "$GITHUB_OUTPUT"
 
-      - name: Cache build outputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore build outputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .build/pkg
@@ -271,10 +272,21 @@ jobs:
           scripts/release/check-sparkle.sh
           .build/xcode-release/Build/Products/Release/Bifrost.app Config/Release.xcconfig
 
-      # The cache saves after the last step, so this writes the file times it needs first.
       - name: Save build timestamps
         id: save-times
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: python3 -I scripts/ci_build_times.py save
+
+      - name: Save build outputs
+        if: ${{ !cancelled() && steps.save-times.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/pkg
+            .build/xcode
+            .build/xcode-release
+            .build/ci-build-times.json
+          key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
 
       - name: Upload check logs
         id: logs

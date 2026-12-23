@@ -48,13 +48,13 @@ test('ciRunsEveryPhaseOfCheckSh', () => {
     lenient.map(each => /^ {8}id: (.*)$/m.exec(each)?.[1]),
     ['summary'],
   )
-  // The check of all the results comes right after the phases and stops the job, and the build is
-  // only kept from a good run, as neither step has an if of its own.
+  // The check of all the results comes right after the phases and stops the job, as it has no if of
+  // its own. The build is kept from a failed run too.
   const confirm = step(checks, 'confirm')
   assert.deepEqual([confirm.if, confirm.run], [undefined, 'scripts/check.sh --summary'])
   assert.equal(found[baseline + 1 + phases.length]?.id, 'confirm')
   assert.match(step(checks, 'summary').run ?? '', /^scripts\/check\.sh --summary >> /)
-  assert.equal(step(checks, 'save-times').if, undefined)
+  assert.match(step(checks, 'save-times').if ?? '', /^\$\{\{ !cancelled\(\) && /)
   assert.equal(step(checks, 'logs').if, 'failure()')
 })
 

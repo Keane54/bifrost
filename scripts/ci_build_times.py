@@ -7,7 +7,7 @@ CI keeps the builds of check.sh in its cache (SwiftPM's in .build/pkg, Xcode's D
 file the time of the checkout, and SwiftPM, the Swift driver and Xcode decide what to rebuild
 mostly by modification time, so a restored build would compile everything again.
 
-save runs at the end of a passing run, just before the cache saves. It writes
+save runs at the end of a run, just before the cache saves. It writes
 .build/ci-build-times.json with git's blob hash, mode and modification time for each tracked
 file, and the number and total size of the files in the build folders.
 
