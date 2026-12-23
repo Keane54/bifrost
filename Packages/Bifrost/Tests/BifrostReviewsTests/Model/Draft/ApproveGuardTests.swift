@@ -18,12 +18,13 @@ struct ApproveGuardTests {
 
     private func fresh(
         author: String = "user-a", ci: Rollup = .passed, pending: PendingDraft? = nil,
-        opinions: [ViewerOpinion] = [], url: String = "https://github.com/Owner-A/Repo-A/pull/7"
+        opinions: [ViewerOpinion] = [], url: String = "https://github.com/Owner-A/Repo-A/pull/7",
+        testMerge: TestMerge = .made(.absent)
     ) throws -> FreshPR {
         FreshPR(
             account: Rows.viewer, id: try ReviewData.node("PR_node7"), url: url, author: author,
             headSHA: try ReviewData.commit(), target: "main",
-            checks: HeadChecks(rollup: ci, onHead: true),
+            checks: HeadChecks(rollup: ci, onHead: true, testMerge: testMerge),
             toCome: .none, pending: pending, opinions: opinions)
     }
 
@@ -108,6 +109,26 @@ struct ApproveGuardTests {
             "data": ["repository": ["pullRequest": ["id": "PR_1", "state": "OPEN"]]]
         ])
         #expect(FreshPR.decode(noHead) == .failure(.badAnswer))
+    }
+
+    // Once the head has passed, GitHub's test merge decides too. Without a result of its own, or
+    // with no such commit at all, it stops nothing. While GitHub still works it out, or when
+    // Bifrost can't read it, nothing goes. It never makes up for a head that hasn't passed.
+    @Test func theTestMergeHasToPassToo() throws {
+        let (pr, click, mark) = (try ReviewData.pr(), UserClick(), try mark(.approve))
+        let table: [(TestMerge, ApproveRefusal?)] = [
+            (.none, nil), (.made(.absent), nil), (.made(.passed), nil),
+            (.made(.failing), .ciFailing), (.made(.running), .ciRunning),
+            (.beingMade, .mergeUnsettled), (.made(.unread), .checksUnread),
+            (.unread, .checksUnread),
+        ]
+        for (merge, expected) in table {
+            let read = try fresh(testMerge: merge)
+            #expect(try refusal(read, mark) == expected, "\(merge)")
+            #expect((try write(read, pr: pr, mark: mark, click: click) != nil) == (expected == nil))
+            #expect(try refusal(try fresh(ci: .failing, testMerge: merge), mark) == .ciFailing)
+            #expect(try refusal(try fresh(ci: .absent, testMerge: merge), mark) == .noChecks)
+        }
     }
 
     // The first rule that holds wins: closed, own PR, no Approve mark, a moved head, CI, an

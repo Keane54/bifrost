@@ -151,12 +151,14 @@ final class OwnRequests {
 
     // After a poll: the row waits for changes in the copy that weren't on GitHub. When the copy has
     // none any more and is at the head GitHub has, somebody committed and pushed them, or undid
-    // them, so the reason goes. Anything git can't answer keeps it.
+    // them, so the reason goes. A file that git ignores counts while no round made it, and anything
+    // git can't answer keeps the reason.
     func endWaiting(_ pr: PRKey, head: CommitID) async {
         guard let prState = store.state.prs[pr], let waiting = prState.waiting,
             waiting.kind != .askAgain, !waiting.files.isEmpty, prState.outbox == nil,
             let at = await repos.worktreeCommit(pr), at.commit == head, at.conflictHead == nil,
-            await repos.changedPaths(pr)?.isEmpty == true
+            await repos.changedPaths(pr)?.isEmpty == true,
+            await repos.unknownChanges(pr)?.isEmpty == true
         else { return }
         await store.update { state in
             if state.prs[pr]?.waiting == waiting { state.prs[pr]?.waiting = nil }

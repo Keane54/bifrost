@@ -204,9 +204,13 @@ enum MyPRRules {
             let later = items.laterCopilot.count
             let unused = CIHold.hasUnused(in: prState) ? 1 : 0
             let waiting = items.older.count + (autoFix ? 0 : items.work.count)
+            let note = RowText.oldTarget(pr.checks, base: pr.baseRef)
+            var checks = RowText.checksMark(failed: pr.failedChecks, ci: pr.ci)
+            let tip = RowText.joined(checks?.tip, note)
+            checks?.tip = tip
             let row = ReviewRow(
                 id: pr.key, state: .mine(status, claude), repo: pr.key.repo.name, title: pr.title,
-                dot: nil, tag: RowText.checksMark(failed: pr.failedChecks, ci: pr.ci),
+                dot: nil, tag: checks,
                 review: RowText.status(status, cut: isCut(pr)),
                 reviewers: reviewers(pr, viewer: answer.viewer),
                 notes: [
@@ -216,7 +220,8 @@ enum MyPRRules {
                     asks.quiet == 0 ? nil : RowText.unusedProposals(asks.quiet),
                 ].compactMap { $0 },
                 checks: pr.ci == .passed ? nil : prState.checksNote.flatMap(RowText.checksNote),
-                status: RowText.claude(claude), waiting: waiting, laterCopilot: later,
+                status: RowText.claude(claude), checksNote: note, waiting: waiting,
+                laterCopilot: later,
                 questions: asks.proposals + asks.questions, unusedFixes: unused,
                 unusedProposals: asks.quiet,
                 unsentUpdates: Self.hasUnsentUpdates(prState),
@@ -354,7 +359,7 @@ enum MyPRRules {
     // 6. A re-run of the failed jobs of the head waits for its result.
     // 7. The PR comes from a fork.
     // 8. GitHub says that the PR has conflicts. The row gives the reason of the failed attempt
-    //    only when that attempt was on this head and this base.
+    //    only when that attempt was on this head and this base, or keeps a merge for this head.
     // 9. GitHub says that the PR can merge now and no writes of Bifrost's own wait or run in an
     //    outbox (a round's, an Apply's or an own request's): the row offers the Merge button
     //    (MergeRule).
@@ -396,11 +401,12 @@ enum MyPRRules {
         return .waiting
     }
 
-    // The reason of a failed conflict attempt on the head and the base of the PR, or nil. A
+    // The reason of a failed conflict attempt on the head and the base of the PR, or of one that
+    // keeps a finished merge for the head (ConflictMark.holds), or nil. A
     // failure with no reason (a mark that Bifrost could not read in full) gives nil, so the row
     // shows the tip of Resolve now.
     private static func conflictFailure(_ pr: PullRequest, _ mark: ConflictMark?) -> String? {
-        guard let mark, mark.matches(pr), case .failed(let reason) = mark.outcome,
+        guard let mark, mark.holds(pr), case .failed(let reason) = mark.outcome,
             !reason.isEmpty
         else { return nil }
         return reason

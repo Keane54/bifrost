@@ -18,6 +18,9 @@ package enum CIStop: Error, Sendable, Equatable {
     case push(PushRefusal)
     // A re-run write of the failed jobs failed.
     case rerun(GitHubError)
+    // git couldn't read a finished fix at a start, so the question keeps it for the next poll
+    // (CIQuestion.fix). The text is git's line.
+    case unread(String)
 
     // The stop of a re-run that GitHub may have made, with no line (for example, Bifrost quit
     // during the writes).
@@ -43,6 +46,9 @@ package enum CIStop: Error, Sendable, Equatable {
             let line: String
             if case .refused(let text) = error { line = text } else { line = error.message }
             return "GitHub didn't re-run the failed jobs: \(Self.sentence(line))" + next
+        case .unread:
+            return "There's a finished fix for this, but git couldn't read it just now. Bifrost "
+                + "will keep trying, or you can tell it what to try next."
         }
     }
 
@@ -54,6 +60,7 @@ package enum CIStop: Error, Sendable, Equatable {
         case .push(let refusal): refusal.detail
         case .commit(.git(let line)): line.isEmpty ? nil : line
         case .rerun(let error): Self.line(error)
+        case .unread(let line): line.isEmpty ? nil : line
         default: nil
         }
     }
@@ -66,6 +73,7 @@ package enum CIStop: Error, Sendable, Equatable {
             switch self {
             case .commit: "Bifrost couldn't commit Claude's CI fix on \(pr.text)"
             case .rerun: "Bifrost couldn't re-run the failed jobs of \(pr.text)"
+            case .unread: "Bifrost couldn't read its finished CI fix for \(pr.text)"
             case .push, .limits, .session: "Bifrost couldn't push Claude's CI fix to \(pr.text)"
             }
         return "Reviews: \(start): \(detail)"

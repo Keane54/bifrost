@@ -646,14 +646,16 @@ package final class ReviewsPanelModel {
                 return ApproveRefusal.waitsForPoll.message
             }
             if let refusal = row.approve?.refusal { return refusal.message }
-            switch row.approveCheck {
-            case .findings?: return "Check Claude's findings before you approve."
-            case .draft?: return Self.pendingTip
-            case nil:
-                return row.nits > 0
-                    ? "Approve this pull request on GitHub without posting nits."
-                    : "Approve this pull request on GitHub."
-            }
+            let tip =
+                switch row.approveCheck {
+                case .findings?: "Check Claude's findings before you approve."
+                case .draft?: Self.pendingTip
+                case nil:
+                    row.nits > 0
+                        ? "Approve this pull request on GitHub without posting nits."
+                        : "Approve this pull request on GitHub."
+                }
+            return RowText.joined(tip, row.checksNote)
         case .comment, .requestChanges: return row.offersDraft ? Self.pendingTip : Self.draftTip
         case .remove: return Self.removeTip
         case .clear: return Self.clearTip
@@ -825,12 +827,12 @@ package final class ReviewsPanelModel {
         guard canMerge(pr), let offer = mergeOffer(pr) else { return }
         let method = method ?? offer.method
         guard offer.methods.contains(method) else { return }
-        let links = links
+        let (links, note) = (links, row(pr)?.checksNote)
         error = nil
         merging.insert(pr)
         mergeTask = Task { [weak self] in
             let confirmed = await links.confirm(
-                MergeTexts.confirm(method, pr: pr, base: offer.base))
+                MergeTexts.confirm(method, pr: pr, base: offer.base, note: note))
             guard let self else { return }
             defer { merging.remove(pr) }
             guard confirmed else { return }

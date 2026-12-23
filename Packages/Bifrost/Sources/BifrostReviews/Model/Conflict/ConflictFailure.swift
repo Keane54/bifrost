@@ -7,6 +7,8 @@ import BifrostFoundation
 package enum ConflictFailure: Error, Sendable, Equatable {
     // git merged the base branch with no conflict: GitHub may not have the new state yet.
     case noConflict
+    // GitHub hadn't worked out whether the PR still has conflicts when the user chose Resolve now.
+    case notWorkedOut
     // The merge has conflicts in more than MergeStart.maxFiles (50) files.
     case tooMany
     // A conflict is not a change of plain text: a file was deleted or renamed, or it is binary,
@@ -31,6 +33,11 @@ package enum ConflictFailure: Error, Sendable, Equatable {
     case session(RoundFailure)
     // The merge did not go to GitHub, or Bifrost can't tell.
     case push(PushRefusal)
+    // A quit cut off the push of the merge, which is kept for Resolve now (ConflictMark.kept). It
+    // isn't on the branch, so it never got there or somebody took it off again.
+    case notOnBranch
+    // The same, while Bifrost can't look on the branch, so the merge may be there.
+    case maybePushed
 
     // The text for the Event log, or nil.
     package var detail: String? {
@@ -50,6 +57,9 @@ package enum ConflictFailure: Error, Sendable, Equatable {
         case .noConflict:
             return "Bifrost merged the base branch without any conflicts, so GitHub may not have "
                 + "caught up yet. Click Refresh, or choose Resolve now to try again."
+        case .notWorkedOut:
+            return "GitHub hasn't worked out yet whether this pull request still has conflicts. "
+                + "Choose Resolve now to try again in a moment."
         case .tooMany:
             return "This merge has conflicts in more than 50 files, which is too many for Claude. "
                 + "Resolve them yourself."
@@ -82,6 +92,12 @@ package enum ConflictFailure: Error, Sendable, Equatable {
             return "Bifrost couldn't make the merge. The Event log has the details." + again
         case .session(let failure): return Self.message(failure, again)
         case .push(let refusal): return Self.message(refusal, again)
+        case .notOnBranch:
+            return "This merge isn't on the branch now, and Bifrost can't tell whether it was "
+                + "removed or never got there. Choose Resolve now to push it."
+        case .maybePushed:
+            return "Bifrost couldn't tell whether this merge reached GitHub. Choose Resolve now to "
+                + "check again, and push it if it isn't there."
         }
     }
 

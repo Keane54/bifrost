@@ -69,6 +69,18 @@ package enum CIState: Sendable, Equatable {
         }
         if !head.isEmpty && commit != head { self = .running }
     }
+
+    // The state with GitHub's test merge: a pass of the head isn't one while the test merge failed
+    // or still runs, just as for an approval (ApproveGuard.refusal(of:)). Any other test merge
+    // changes nothing here.
+    func with(_ testMerge: TestMerge) -> CIState {
+        guard self == .passed, case .made(let rollup) = testMerge else { return self }
+        return switch rollup {
+        case .failing: .failing
+        case .running: .running
+        case .passed, .absent, .unread: self
+        }
+    }
 }
 
 package struct PRComment: Sendable, Equatable {

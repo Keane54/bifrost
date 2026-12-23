@@ -1,5 +1,6 @@
 // The texts, the tips and the colours of the rows (docs/behaviour/reviews.md, "The rows"). The
 // texts are in-app texts: friendly, plain English.
+import BifrostSessions
 import Foundation
 
 package enum RowText {
@@ -392,6 +393,34 @@ package enum RowText {
         if ci == .running { return ciRunningMark }
         if ci == .passed { return passedMark }
         return failed > 0 ? failedChecks(failed) : nil
+    }
+
+    // The note about checks that began before the PR got the target it has now, or nil when there
+    // are none. It says what's known: when they began, not what they tested. A re-run of a workflow
+    // keeps the merge it first tested.
+    static func oldTarget(_ checks: HeadChecks, base: String) -> String? {
+        let old = checks.beforeTarget
+        guard !old.isEmpty else { return nil }
+        let (one, all) = (old.count == 1, checks.checks.count)
+        let counted =
+            if checks.cut {
+                "At least \(count(old.count, "check", "checks"))"
+            } else if old.count < all {
+                "\(old.count) of \(all) checks"
+            } else {
+                one ? "The only check" : "All \(all) checks"
+            }
+        let they = one ? "It" : "They"
+        let again = one ? "Re-running it" : "Re-running them"
+        return "\(counted) started before the target changed to \(withoutHiddenCharacters(base)). "
+            + "\(they) may not have tested these changes against it."
+            + (old.contains { $0.job != nil } ? " \(again) tests the old target again." : "")
+    }
+
+    // A tip with a note after it, or the one that's there.
+    package static func joined(_ tip: String?, _ note: String?) -> String? {
+        let parts = [tip, note].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     static func laterCopilot(_ count: Int) -> String {

@@ -947,6 +947,13 @@ struct ReviewsStateTests {
         }
         #expect(read { $0["head"] = "bad" }.0 == nil)
         #expect(read { $0["base"] = nil }.0 == nil)
+        let (waiting, lost) = read { $0["kept"] = .string(head.hex) }
+        #expect(waiting?.kept == head && lost.isEmpty)
+        var none = DroppedFields()
+        #expect(waiting.flatMap { ConflictMark(stored: $0.stored, dropped: &none) } == waiting)
+        let (unread, bad) = read { $0["kept"] = "abc" }
+        #expect(unread?.outcome == .failed("It failed.") && unread?.kept == nil)
+        #expect(bad == ["prs.conflict.kept"])
         let (kept, _) = read { $0["outcome"] = "rebased" }
         let mark = try #require(kept)
         var dropped = DroppedFields()

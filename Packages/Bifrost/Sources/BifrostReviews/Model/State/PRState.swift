@@ -607,15 +607,18 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // later Apply posts them a second time. One whose answer may have gone keeps its card with the
     // outbox's start (Question.sentFrom), so its next Apply looks on GitHub before it posts. A
     // held CI fix that went adds the commit the branch now has to the CI chain it was made in, so
-    // it keeps counting in that chain's budget, as a fix a round pushes does. Any other outbox
-    // changes nothing.
+    // it keeps counting in that chain's budget, as a fix a round pushes does, and takes the
+    // question about the head it was made for. Any other outbox changes nothing.
     package mutating func dropApplied(_ outbox: Outbox) {
         guard outbox.applying else { return }
         let applied = OutboxRules.applied(outbox)
         if applied.contains(CIHold.item), let pushed = OutboxRules.pushedHead(outbox),
-            var mark = ci, mark.chain.contains(outbox.headSHA), !mark.chain.contains(pushed)
+            var mark = ci
         {
-            mark.chain.append(pushed)
+            if mark.chain.contains(outbox.headSHA), !mark.chain.contains(pushed) {
+                mark.chain.append(pushed)
+            }
+            mark.dropAsked(about: outbox.headSHA)
             ci = mark
         }
         for item in applied { questions[item] = nil }
@@ -625,8 +628,9 @@ package struct PRState: Sendable, Equatable, StoredValue {
         }
     }
 
-    // The held commits the PR still needs: each one a question holds, and the one an applying
-    // outbox has yet to push. Every other held ref of the PR can go (HeldChanges.prune).
+    // The held commits the PR still needs: each one a question holds, the one an applying outbox
+    // has yet to push, the merge a conflict mark keeps and the fix a CI question keeps. Every other
+    // held ref of the PR can go (HeldChanges.prune).
     package var heldCommits: Set<CommitID> {
         var commits: Set<CommitID> = []
         for question in questions.values {
@@ -635,6 +639,8 @@ package struct PRState: Sendable, Equatable, StoredValue {
         for post in outbox?.posts ?? [] where outbox?.applying == true {
             if case .commit(_, _, let commit?) = post.write { commits.insert(commit) }
         }
+        if let merge = conflict?.kept { commits.insert(merge) }
+        if let fix = ci?.question?.fix { commits.insert(fix) }
         return commits
     }
 

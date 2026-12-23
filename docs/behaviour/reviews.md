@@ -485,14 +485,15 @@ out of scope, so a test can name the writes it checks.
 
 Each poll asks GitHub for everything in one call, a single GraphQL query (`PollQuery`) that `gh`
 sends through the same read path as every other read. The query has four searches, written as
-variables so nothing changes the query text: the open pull requests that ask for your review
-(`is:pr is:open review-requested:@me archived:false`), the open ones you wrote (`is:pr is:open
-author:@me archived:false`), and for Reviewed and Closed the open and the closed PRs of other
-people that you've reviewed (`is:pr is:open reviewed-by:@me -author:@me archived:false
-sort:updated-desc`, and the same with `is:closed`). The answer comes back as a `PollAnswer`, which
-`GitHubClient.poll` reads off the main thread, so a busy account never stalls the app. The two
-searches for the PRs you've reviewed add about two points of GitHub's GraphQL rate limit to each
-poll.
+variables so nothing changes the query text: the open pull requests that ask for your review (`is:pr
+is:open review-requested:@me -author:@me archived:false`, so one of your own that a team of yours is
+asked to review is only in My PRs), the open ones you wrote (`is:pr is:open author:@me
+archived:false`), and for Reviewed and Closed the open and the closed PRs of other people that
+you've reviewed (`is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc`, and
+the same with `is:closed`). The answer comes back as a `PollAnswer`, which `GitHubClient.poll` reads
+off the main thread, so a busy account never stalls the app. The two searches for the PRs you've
+reviewed add about two points of GitHub's GraphQL rate limit to each poll, and the last change of
+each PR's target branch about one more.
 
 A search gives at most 50 PRs, and each list inside a PR has a limit too. When GitHub has more, the
 list is marked cut, so the rows know that a missing PR may only be on the next page. A list that
@@ -574,8 +575,35 @@ result first and then the list, since GitHub can still list an old failure next 
 | No checks | GitHub says the head has none |
 | Unread | The result belongs to another commit, is missing or is a word Bifrost doesn't know, or the head failed and part of the list is missing |
 
-Only the first one is ever a pass. `CIRule.need` answers the narrower question, whether the jobs a
-round took still fail, by their job IDs, so a new attempt of a job is never taken for the old one.
+GitHub also makes a test merge of the head into the target branch (`potentialMergeCommit`). Hardly
+anything puts a result there, as the jobs of a workflow report on the head, but when something does,
+GitHub wants that commit to pass too. So Bifrost reads its combined result with the checks, as
+`HeadChecks.testMerge`, and goes by GitHub's own `mergeable` for the rest:
+
+| GitHub says | Bifrost takes it as |
+| --- | --- |
+| The merge is settled, and the test merge has no checks | Nothing to wait for |
+| The merge is settled, and there's no test merge, for a conflict say | The same |
+| The test merge has a result | That has to be a pass as well. A failure or a run shows on the row as CI failing or running |
+| `mergeable` is `UNKNOWN`, whatever commit is still listed | Not known yet, as after a push or a new target. The next poll or read settles it |
+| The answer leaves it out, or Bifrost can't read it | Unread |
+
+It's not part of the verdict, because a CI round can only fix or re-run what's on the head.
+`ApproveGuard.refusal(of:)` is the one place that puts the head and the test merge together, for the
+button on the row, its tip and the click.
+
+A check also brings the time it began: when its run was created, so a re-run keeps the first time,
+or its own start when it has no run. Together with the last change of the target branch, by hand or
+when a PR below it merged, that tells which checks began before the PR got the target it has now.
+Those get one note, "2 of 5 checks started before the target changed to main. They may not have
+tested these changes against it. Re-running them tests the old target again.", with the last
+sentence only when one of them is a GitHub Actions run. It's in the tip of the checks' mark on My
+PRs and of the state on To review, in the tip of Approve, above the buttons of the Review panel and
+in the question before a merge (`RowText.oldTarget`). It stops nothing, as GitHub takes those
+results too, and no note is no promise that a check did test the new target.
+
+Only the first verdict is ever a pass. `CIRule.need` answers the narrower question, whether the jobs
+a round took still fail, by their job IDs, so a new attempt of a job is never taken for the old one.
 
 A conflict or CI round doesn't trust a poll that may be a minute old, so it reads the head of the PR
 again first (`HeadQueries`, the read `pr-head`). That read asks for the state, the author, the
@@ -624,12 +652,12 @@ last reply, so a newer trusted comment makes it work again), the items held back
 Claude's open questions, the writes of the last request round (the outbox), the reviewers it asked
 for a new review, and a Handle now or Handle Copilot comments click that's waiting for its round.
 The record also keeps Bifrost's attempt at the merge conflicts of the last head and base
-(`conflict`), the CI budget of the current chain of commits with the failure it took and its
-question for you (`ci`), and a Resolve now click that's waiting for its round, or whose round is
-still running (`resolveNow`). Bifrost writes these fields only when they have a value, so a file
-from an older release reads without them. The types are in `BifrostReviews/Model/State/`, and the
-store in `Services/ReviewsStore.swift`. Its lock is the shared `FileLock` of BifrostFoundation,
-which the Daily update store uses too.
+(`conflict`, with the finished merge that waits for Resolve now as `kept`), the CI budget of the
+current chain of commits with the failure it took and its question for you (`ci`), and a Resolve now
+click that's waiting for its round, or whose round is still running (`resolveNow`). Bifrost writes
+these fields only when they have a value, so a file from an older release reads without them. The
+types are in `BifrostReviews/Model/State/`, and the store in `Services/ReviewsStore.swift`. Its lock
+is the shared `FileLock` of BifrostFoundation, which the Daily update store uses too.
 
 Bifrost adds a few fields of its own. A review request has `noticeWaitsForCI` while its
 notification waits for its CI to stop failing (see "What each poll records"). A PR's record has
@@ -1406,42 +1434,40 @@ lower case:
 | `<clone>/.bifrost-worktrees/<number>` | The worktree of one PR, detached at the head that the round looks at, with mode 0700. It's the folder the PR session works in. A review round makes it afresh each time, while a request round keeps it from round to round and moves it to the new head |
 | `<clone>/.bifrost-io/<number>` | The input folder of one PR, with mode 0700. A review round makes it afresh each time. A request round keeps the folder but empties it, and gives each file the round's ID in its name, such as `input-0f8a2c1e5b7d.json` |
 
-A clone first goes to a temporary folder of its own, `<clone>~cloning-<random>`, and only moves
-into place once git has finished, so a stop half way never leaves something that looks like a
-clone, and two gits never write into one folder. A clone also removes any temporary folder of its
-repository that an earlier run left. Only one clone runs at a time. Turning Watch GitHub off, or
-quitting, stops a clone that's running: git gets a terminate signal (and a kill one second later
-if it's still there), and its temporary folder goes. That fits inside the two seconds a quit waits,
-and the Reviews state is saved and its lock freed at the same time, so no git outlives Bifrost. A
-stopped clone doesn't count as a failure. A clone that fails writes one line to the log and the
-repository is left alone for an hour; the next poll after that tries again, and a click on Review
-tries straight away. After a round, Bifrost counts
-the changes the session made in its worktree, logs the count, resets the worktree to its head,
-removes everything git doesn't track (ignored files included) and writes the worktree's `.git`
-file back, since a session can change it. The removal runs only after a reset that worked. If the
-reset fails, for example because of a lock file, every file stays where it is. Because the
-request session of a PR works in the same folders from round to round, and you can use that
-session yourself, a request round never touches
-those folders while the session is working or showing a box: it waits until the session is idle
-with no box, has stopped, or is gone (see "PR sessions"), so it never changes them while you're
-using the session. A reset after a request round is skipped in the same way while you're using
-the session. After its wait, the next round looks at what's in the worktree first: a change you
-asked Claude for goes to GitHub before the round, and a change that no round made stops the round
-rather than being reset away (see "Your own requests"). What's left over from the last round
-itself is reset as usual. Then the round keeps the worktree of the last round when it's still in
-place (a real folder, not a link, that belongs to the clone): it resets it to the new head and
-cleans it the same way. If the reset fails, `git status` still lists a file that git doesn't
-track, or the worktree's `HEAD` isn't the new head, Bifrost makes the worktree again instead and
-logs why, and the round then starts a new session. A folder at that place that doesn't belong to
-the clone (its admin folder is damaged) can't be checked for changes, so Bifrost never deletes
-it: it moves the folder next to the worktree as `<worktree>~kept-<time>`, with all its files, and
-the log gives the new path. A request that goes (merged or closed) follows the same rule. Use the
-kept folder only to copy files out: its `.git` file names the admin folder of the new
-worktree. Remove all clones deletes it too, and you can delete it earlier yourself. When a
-review request goes, its worktree and input folder go too. The clones themselves stay until you use
-Remove all clones in Settings. Every removal first checks that the path really is below the repos
-folder, also after resolving the links above it, and a link inside it is removed as a link, never
-followed.
+A clone first goes to a temporary folder of its own, `<clone>~cloning-<random>`, and only moves into
+place once git has finished, so a stop half way never leaves something that looks like a clone, and
+two gits never write into one folder. A clone also removes any temporary folder of its repository
+that an earlier run left. Only one clone runs at a time. Turning Watch GitHub off, or quitting,
+stops a clone that's running: git gets a terminate signal (and a kill one second later if it's still
+there), and its temporary folder goes. That fits inside the two seconds a quit waits, and the
+Reviews state is saved and its lock freed at the same time, so no git outlives Bifrost. A stopped
+clone doesn't count as a failure. A clone that fails writes one line to the log and the repository
+is left alone for an hour; the next poll after that tries again, and a click on Review tries
+straight away. After a round, Bifrost counts the changes the session made in its worktree, logs the
+count, resets the worktree to its head, removes everything git doesn't track (ignored files
+included, see "The safety net") and writes the worktree's `.git` file back, since a session can
+change it. The removal runs only after a reset that worked. If the reset fails, for example because
+of a lock file, every file stays where it is. Because the request session of a PR works in the same
+folders from round to round, and you can use that session yourself, a request round never touches
+those folders while the session is working or showing a box: it waits until the session is idle with
+no box, has stopped, or is gone (see "PR sessions"), so it never changes them while you're using the
+session. A reset after a request round is skipped in the same way while you're using the session.
+After its wait, the next round looks at what's in the worktree first: a change you asked Claude for
+goes to GitHub before the round, and a change that no round made stops the round rather than being
+reset away (see "Your own requests"). The files the last round's result listed are reset as usual.
+Then the round keeps the worktree of the last round when it's still in place (a real folder, not a
+link, that belongs to the clone): it resets it to the new head and cleans it the same way. If the
+reset fails, `git status` still lists a file that git doesn't track, or the worktree's `HEAD` isn't
+the new head, Bifrost makes the worktree again instead and logs why, and the round then starts a new
+session. A folder at that place that doesn't belong to the clone (its admin folder is damaged) can't
+be checked for changes, so Bifrost never deletes it: it moves the folder next to the worktree as
+`<worktree>~kept-<time>`, with all its files, and the log gives the new path. A request that goes
+(merged or closed) follows the same rule. Use the kept folder only to copy files out: its `.git`
+file names the admin folder of the new worktree. Remove all clones deletes it too, and you can
+delete it earlier yourself. When a review request goes, its worktree and input folder go too. The
+clones themselves stay until you use Remove all clones in Settings. Every removal first checks that
+the path really is below the repos folder, also after resolving the links above it, and a link
+inside it is removed as a link, never followed.
 
 Claude Code won't start a background session in a folder you haven't trusted, and it keeps that
 trust per folder in `~/.claude.json`. Bifrost never accepts the trust prompt for you and never
@@ -2286,8 +2312,9 @@ the Event log names them.
 
 Nothing goes while a session is in use, whatever GitHub says, and Bifrost looks again at the next
 read. A merge or a close does stop the PR's running or queued round, with nothing more posted. A PR
-that's open or not found keeps its round. If you made a commit in the copy while that round ran, the
-copy stays as it is.
+that's open or not found keeps its round, and so does a CI round that has just finished its fix.
+That one reads the PR itself before it pushes, then keeps the fix after a close or drops it after a
+merge (see "CI"). If you made a commit in the copy while that round ran, the copy stays as it is.
 
 Each deletion gets one line in the Event log, with the proposals that went: "Reviews: owner/repo#7
 was merged, so Bifrost deleted its copy and 2 proposals." There's no line when there was neither a
@@ -2296,8 +2323,8 @@ copy nor a proposal.
 No round or own request of the PR starts while its drop runs, and Remove all clones waits for the
 drop. When the copy of a merged PR had changes that no round made (the safety net's files, the files
 of the row, or an own request that didn't go), the line names the PR, the count and the first three
-files instead: "Reviews: Bifrost deleted its copy of owner/repo#7 with 2 changes that no round made
-and that are not on GitHub: a.swift, b.swift."
+files instead: "Reviews: Bifrost deleted its copy of owner/repo#7 with 2 changes that aren't on
+GitHub: a.swift, b.swift."
 
 At the next start, a round that was getting ready goes back to the queue, one whose session was
 running waits for it again, and one that was posting sends the rest of its writes. Remove all clones
@@ -2644,12 +2671,15 @@ result) stops the fix: Bifrost makes no commit, or moves a commit it made back t
 The other replies still go. When Claude wrote an own request file in that turn, every listed file
 counts as changed, so the fix stops and your own request goes alone, on the head of the round. A fix
 that is committed but doesn't reach GitHub (a conflict, for example) also moves the worktree back to
-the head of the round, unless you are using the session, so the next own request pushes. Each outbox
-keeps the stamp of every listed file from the end of the turn (or, for an own request, from the read
-of its file), so this holds also after Bifrost quit: a clean fix commits and pushes again, and an
-edit after the result still stops it. A round that finds no record of the copy (Bifrost restarted in
-a turn that left an own request file) stops the fix too. Only an outbox saved by an older version,
-with no stamps, counts the files that are there as the round's.
+the head of the round, so the next own request pushes. When the copy can't be reset, because you're
+using the session or a file of yours is in it, only the files of the fix go back (`takeBack`), and a
+CI fix that waits on a card leaves the copy the same way. That way your own request never sits on
+top of a fix that didn't go, which would push it along. Each outbox keeps the stamp of every listed
+file from the end of the turn (or, for an own request, from the read of its file), so this holds
+also after Bifrost quit: a clean fix commits and pushes again, and an edit after the result still
+stops it. A round that finds no record of the copy (Bifrost restarted in a turn that left an own
+request file) stops the fix too. Only an outbox saved by an older version, with no stamps, counts
+the files that are there as the round's.
 
 **The commit and the push.** Bifrost reads the file and removes it straight away, so nothing reads
 it twice. Then it saves an outbox with just two writes, the commit and the push, and sends them
@@ -2689,17 +2719,29 @@ the merge, so the next request works on the real branch.
 
 **The safety net.** A change with no file, because Claude didn't write one or you edited the
 worktree yourself, would otherwise be reset away by the next round. So before a round resets the
-worktree, Bifrost compares what's there with what it knows about: whatever the last round left at
-the end of its turn, and whatever stayed after Bifrost's own last reset. Anything else counts as
-yours. The round then doesn't start, its items wait for Handle now, and the row shows "Needs you".
-Once you've asked Claude in the session to commit the changes (it writes the file) or to undo them,
-Handle now starts the round again. A round checks again before it sends its prompt a second time,
-for example after a box at the send that you answered, and the resets after a round's turn and
-after its fix commit skip a worktree that holds a change of yours. Files that the last round itself
-left behind without listing them are still reset as before. The comparison works on `git status`,
-which leaves out the files git ignores, so an ignored file you asked for (a local `.env`, say) still
-goes with the round's clean. Bifrost keeps its record in memory only, so after a restart every
-change in the worktree counts as yours.
+worktree, Bifrost compares what's there with what it knows about: the files the last round's result
+listed, as they were at the end of its turn, and whatever stayed after Bifrost's own last reset.
+Anything else counts as yours. The round then doesn't start, its items wait for Handle now, and the
+row shows "Needs you". Once you've asked Claude in the session to commit the changes (it writes the
+file) or to undo them, Handle now starts the round again. A round checks again before it sends its
+prompt a second time, for example after a box at the send that you answered, and the resets after a
+round's turn and after its fix commit skip a worktree that holds a change of yours.
+
+A file that changed while the turn ran, and that the result doesn't list, counts as yours too, since
+nothing says who saved it. The fix still goes without it, the file stays, and the next round stops
+and names it. Now and then that's something the agent left behind, and then Discard changes is all
+it takes. A turn that ends with no good result (it was stopped, ran out of time or showed a prompt,
+or its result can't be used) lists nothing, and neither does one that only asks you something, so
+whatever it had changed stays in the same way. A conflict round's conflicted files are the
+exception, as the round made those on a merge of its own.
+
+A file that git ignores, such as a local `.env`, counts as well, because the round's clean would
+delete it. Two kinds don't. One is anything in a folder that's ignored as a whole, like `build/` or
+`node_modules/`, because an install or a build you ran there would stop every round, so **a file you
+keep in such a folder still goes**. The other is an ignored file that was there when a turn ended,
+because a result can't list those and tools leave their caches there, so one you save while a turn
+runs still goes with it. Finder's `.DS_Store` never counts. Bifrost keeps its record in memory only,
+so after a restart every change in the worktree counts as yours.
 
 When a round would need a new session (the old one is gone, or isn't the PR's any more), it runs
 the same check before it removes the old session, so a session that's still there stays for you to
@@ -2890,14 +2932,16 @@ and how it ends.
 
 **When a round starts.** After each good poll, a PR of yours gets a round by itself only when
 "Resolve merge conflicts automatically" is on and you confirmed it in this app, GitHub says the PR
-conflicts, and Bifrost hasn't tried this head and base before (`ConflictRule`). Nothing else may be
-going on with the PR either: no round of any kind running or queued, no own request or drop
-running, no Discard these changes in progress, nobody using its request session, no unsent updates,
-and none of your own work waiting for you. Resolve now queues one round on a row that conflicts,
-isn't from a fork, and has no round, no queued round of its own and no unsent updates. It works with
-the setting off and on a pair that was already tried, and the click is kept in the state until its
-round ends, so a restart in between doesn't lose it. It's the "Resolve now" item of the row menu
-(see "The panel"), and it shows only while the row is resolvable (`MyPRRules.isResolvable`).
+conflicts, Bifrost hasn't tried this head and base before, and no finished merge for this head waits
+for your click (`ConflictRule`). Nothing else may be going on with the PR either: no round of any
+kind running or queued, no own request or drop running, no Discard these changes in progress, nobody
+using its request session, no unsent updates, and none of your own work waiting for you. Resolve now
+queues one round on a row that conflicts, isn't from a fork, and has no round, no queued round of
+its own and no unsent updates. It works with the setting off and on a pair that was already tried,
+and the click is kept in the state until its round ends, so a restart in between doesn't lose it.
+It's the "Resolve now" item of the row menu (see "The panel"), and it shows only while the row is
+resolvable (`MyPRRules.isResolvable`). When a finished merge is waiting, Resolve now pushes that one
+instead (see "A merge that a quit cut off" below).
 
 **A round step by step.**
 
@@ -2935,6 +2979,7 @@ round ends, so a restart in between doesn't lose it. It's the "Resolve now" item
 | --- | --- | --- |
 | The merge reached GitHub | Kept with the merge, which also joins the CI chain of the head; the worktree moves to the merge, and a poll runs at once | The next poll shows the new head |
 | A failure | Kept with the reason, which only Resolve now or a new head or base clears | "Has conflicts" in red, with the reason |
+| A quit cut off the push, and the merge isn't on the branch or Bifrost can't look | Kept with the reason and the merge, which joins the CI chain of the head | "Has conflicts" in red, with the reason |
 | A quiet end (closed, no conflict now, a moved head or branch, the setting off) | Dropped, so the pair counts as not tried | As GitHub shows the PR |
 | Your work in the way (the safety net, an own request in the turn) | Dropped, and the worktree stays as it is | "Unpushed changes" or "Ask again" in amber, with Discard changes or Discard edits |
 
@@ -2946,10 +2991,31 @@ Stop session during a round records "You stopped Claude, so Bifrost pushed nothi
 now to try again." on the attempt. When the PR merges, the round stops and its session, worktree,
 attempt and click go, along with the rest of the PR's work. When it closes, the round stops and the
 attempt counts as never tried, so a reopen starts it again. Remove all clones stops the round and
-drops its attempt. At the next start, a round that was getting ready goes back to the
-queue, one whose session was running waits for it and goes on with the merge it saved, one that
-was posting pushes again (the push checks the branch first, so a merge that already landed isn't
-pushed twice), and one you stopped before the quit fails with the stop text.
+drops its attempt. At the next start, a round that was getting ready goes back to the queue, one
+whose session was running waits for it and goes on with the merge it saved, one that was posting
+looks for its merge on the branch, and one you stopped before the quit fails with the stop text.
+
+**A merge that a quit cut off.** It goes by the same rule as a CI fix (see "A restart" under failing
+CI, and `PushedLook`), so Bifrost never pushes it a second time by itself. A merge that's on the
+branch is recorded, even with the setting off by now. One that isn't there never got there, or it
+did and somebody took it off again, and nothing tells those apart. So the row says "This merge isn't
+on the branch now, and Bifrost can't tell whether it was removed or never got there. Choose Resolve
+now to push it." When Bifrost can't read the PR or fetch the branch, it says "Bifrost couldn't tell
+whether this merge reached GitHub. Choose Resolve now to check again, and push it if it isn't
+there." Either way Bifrost keeps the merge under a held ref and in the attempt, and no conflict
+round starts on that head by itself, not even when the base branch gets new commits.
+
+Resolve now looks on the branch once more, then pushes that same merge with no new session, also
+while GitHub is still working out whether there are conflicts. While Bifrost can't look, it sends
+nothing and keeps the merge. A new head lets the merge go, since it's a new pair, and so does a
+clone that has lost it: Resolve now then resolves the conflicts afresh. A merge that nobody needs
+any more at the start (the PR closed, the head moved, the conflicts are gone, the setting is off
+with no click) ends quietly. An older Bifrost doesn't know about the kept merge. It shows the same
+reason, and its Resolve now makes a new merge in the session.
+
+With no merge kept, a click that finds GitHub still working it out starts nothing, and the row says
+"GitHub hasn't worked out yet whether this pull request still has conflicts. Choose Resolve now to
+try again in a moment."
 
 A session that ends by itself during a round (its row goes, and nobody stopped it) records "Claude's
 session ended before the round finished, so Bifrost pushed nothing." in the same way. A request
@@ -3118,7 +3184,8 @@ asks whether one of the jobs the round took still fails (`CIRule.need`):
 | One of those jobs still fails, whatever the others do | It goes, or waits, by the rule above |
 | The head passed, even with the old failure still listed, or the PR has a newer commit | Nothing is pushed. The fix is kept as a held change that's out of date from the start, with one line in the Event log and no notification |
 | CI is running again, only another job fails, a job of the same name failed again in a new attempt, there are no checks, or Bifrost can't read them or gets no answer | It waits as a held change you can still apply, and its card says which of these it was |
-| The PR isn't open or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log |
+| The PR was closed without a merge | Nothing is pushed. The fix is kept as out of date, like after a pass, and it stays as long as the PR's other cards (30 days). When the PR is reopened and still fails, it gets a round as usual |
+| The PR was merged or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log |
 
 A kept fix counts as one of the chain's two, the same as a pushed one. When only the push finds the
 newer commit on the branch, the fix is kept in the same way. CI can still pass in the moment between
@@ -3191,11 +3258,11 @@ round to redo then, so the card only offers I'll handle it, and it stops holding
 failure there gets a round, and a fix that round holds takes the old card's place. Its line then
 ends "It replaces an earlier fix that wasn't used." A fix that reached GitHub after all isn't
 unused, though. When the poll's new head is the fix itself, the card goes and the fix is recorded in
-the chain. When it's another commit and the fix may have been pushed, Bifrost looks for it on the
-branch first, under newer commits or as GitHub's signed commit, and only a fix that isn't there goes
-out of date. While it can't look, the card stays as it is until the next poll. The row stops
-counting the old card as pending and says "1 unused fix" instead, so a PR that passed can offer
-Merge.
+the chain, and an open CI question about the old head goes with it, as it does after Apply. When
+it's another commit and the fix may have been pushed, Bifrost looks for it on the branch first,
+under newer commits or as GitHub's signed commit, and only a fix that isn't there goes out of date.
+While it can't look, the card stays as it is until the next poll. The row stops counting the old
+card as pending and says "1 unused fix" instead, so a PR that passed can offer Merge.
 
 When the commit of a held CI fix is gone from the clone, after Remove all clones say, and it hadn't
 gone out of date, nothing can push it but CI may well still need it. So Bifrost doesn't call it
@@ -3203,6 +3270,13 @@ unused: the card says "This fix isn't in Bifrost's clone any more, so it'll make
 still fails.", the Event log gets the same, and the next poll that shows the failure starts a round
 for it. The lost fix still counts as one of the chain's two. It's found at a click on Apply, by an
 Apply that goes on by itself, or when the panel reads the patch.
+
+A lost fix whose push may have begun is different, as somebody may have taken it off the branch on
+purpose. Bifrost doesn't make that one again by itself, not even once the failed job has run again.
+The card and the Event log say "It may have been taken off the branch on purpose, so Bifrost won't
+make another one by itself.", and the row counts a CI question that says the same. An answer there
+starts a round with one more fix, as for any CI question, and I'll handle it leaves the failure to
+you. A new commit on the branch gets rounds as usual.
 
 Ask for changes reads the head first in the same way, and after a pass or a newer commit it keeps
 the fix, out of date, and starts nothing. A round only starts on a head that failed, so while CI
@@ -3221,6 +3295,15 @@ still in the chain, it also stops the CI rounds on that head, as it does on the 
 keeps the PR's request session from the idle stop until you've dealt with it, just like a comment's
 held change (see "PR sessions").
 
+**A fix that was taken off.** Once Bifrost has made a commit to go on top of another one, a fix or a
+merge, no CI round starts by itself on that lower commit again. When the branch is back on it,
+somebody probably took the fix off on purpose. So a failure there, even one of a new run, asks
+"Bifrost already made a commit to go on top of this one, but it isn't on the branch now. It may have
+been taken off on purpose, so Bifrost won't make another one by itself. Say what to try next to
+start one, or fix it yourself." An answer starts a round with one more fix, as for any CI question.
+It goes by the commits Bifrost keeps for the chain, so a new push of yours that gets a round of its
+own starts a new chain and forgets it.
+
 **When a round can't go on.** Each stop that isn't quiet becomes the CI question of the PR, so you
 can tell Claude what to try next. Hitting the limits asks with no new session turn: "Claude has
 already made two fixes and Bifrost has re-run the failed jobs once for this commit, but CI is still
@@ -3234,8 +3317,10 @@ since the new head is a new chain, and a finished fix is kept (see above). When 
 line, the Event log keeps it, such as "Bifrost couldn't push Claude's CI fix to acme/app#12: hook
 declined".
 
-**The safety net.** Changes in the worktree that no round made, found before the turn or just
-before the commit, stop the round and push nothing. The row shows "Unpushed changes" in amber with
+**The safety net.** Changes in the worktree that no round made stop the round before its turn, and
+so does an edit of one of the fix's files just before the commit. Nothing is pushed then. Any other
+file that turned up during the turn stays out of the fix, which goes as usual, and stops the next
+round. The row shows "Unpushed changes" in amber with
 the tip "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask Claude to commit
 them, or discard them." and the buttons Open session and Discard changes. After Discard, the next
 poll tries again. An own request of yours goes first or right after the round, as in the other
@@ -3252,13 +3337,25 @@ files, whatever "Sign commits through GitHub" says by then:
 | Isn't on the branch, and it's still needed or may be | Pushes nothing. The fix waits on a card with "Pending review - this isn't on the branch now, and Bifrost can't tell whether it was removed or never got there", with what CI does after it when that's unclear, and it joins the chain. One click on Apply sends it |
 | Isn't on the branch, and it isn't needed or allowed any more | Keeps it as out of date or drops it, like a fix that's just been finished (see "Whether the fix is still needed") |
 | May be there, because Bifrost can't read the PR or fetch the branch | Pushes nothing. The fix waits on a card with "Pending review - Bifrost couldn't tell whether this reached GitHub", and it joins the chain, so a failure on it keeps the budget. When it's the PR that Bifrost can't read, it asks about that as well. Apply on the card looks on the branch first, so it never sends the fix twice |
-| Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Drops it, with one line in the Event log |
+| Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Keeps it as out of date when the PR was closed, and drops it when it was merged, with one line in the Event log |
+| Should wait on a card, but git can't read it just now | Keeps it in the CI question, which says "There's a finished fix for this, but git couldn't read it just now. Bifrost will keep trying, or you can tell it what to try next.", and it joins the chain. The next three polls do the same look again, and once git answers the fix is on its card. If it never does, the question changes to "There's a finished fix for this, but git can't read it, so Bifrost has stopped trying. Say what to try next to start another one, or fix it yourself.", with one line in the Event log, and a new commit gets its rounds as usual. A restart gives it another three polls |
 
 Bifrost can't tell a push that never arrived from a fix that arrived and was then taken off the
 branch, as the branch looks the same after both, and the round only saves that it's about to push.
 So a quit in the moment between that save and the push also ends on a card, although nothing went.
-The same limit works the other way when somebody rebased the fix onto something else: Bifrost only
-knows its own commit and GitHub's signed one, so a rebased copy reads as not on the branch.
+The start looks through the fix for something private like any other one that goes on a card (see
+"The check on what goes out"), but whether it was tested is gone with the quit, so its card says
+that Bifrost couldn't confirm it. The same limit works the other way when somebody rebased the fix
+onto something else: Bifrost only knows its own commit and GitHub's signed one, so a rebased copy
+reads as not on the branch.
+
+A fix that git can't read isn't given up on. It keeps its place through a pass or a new head, so it
+still ends up as unused rather than lost, and the retries add no further lines to the Event log. An
+answer you give takes over from it, like an answer to any CI question, though not in the moment a
+retry runs: the answer isn't taken then and you send it again. Only a commit that git says isn't in
+the clone any more ends the round for good, with "Bifrost couldn't push Claude's fix, the Event log
+has the details." and the usual offer. An older Bifrost shows the question and doesn't try again by
+itself.
 
 The fix was counted just before its push, so none of these count it again, and the worktree goes
 back to the head unless the fix is on the branch. If the setting is off by then and the fix never
@@ -3390,20 +3487,21 @@ a line in the Event log.
 
 ### Approve
 
-Approve is the quick way to agree with Claude. It shows on a To review row where Claude
-suggests approving the commit you'd be approving: a Looks good row, a Draft ready row with an old
-Approve draft on GitHub, or a row where you deleted a draft with Approve instead in an older
-Bifrost. It doesn't show while a pending review on GitHub would stop it, or once your latest opinion
-on GitHub already approves the head commit, and a PR with failing CI gets none. While CI is running
-the button is there but greyed out, with the tip "CI is still running. Approve when it has
-passed.", and it stays out of the row menu. The same goes for a commit with no CI results and for a
-result Bifrost can't read, each with its own tip from the table below.
+Approve is the quick way to agree with Claude. It shows on a To review row where Claude suggests
+approving the commit you'd be approving: a Looks good row, a Draft ready row with an old Approve
+draft on GitHub, or a row where you deleted a draft with Approve instead in an older Bifrost. It
+doesn't show while a pending review on GitHub would stop it, or once your latest opinion on GitHub
+already approves the head commit, and a PR with failing CI gets none. While CI is running the button
+is there but greyed out, with the tip "CI is still running. Approve when it has passed.", and it
+stays out of the row menu. The same goes for a commit with no CI results, for a result Bifrost can't
+read, and while GitHub still works out its test merge, each with its own tip from the table below.
 
 An approval needs a fresh, explicit pass for the exact commit. The row goes by the last poll, which
 may be a few minutes old, so a click reads CI again together with the rest of the PR, and only
 GitHub's own word that the head commit passed counts. It counts as still running while any check in
 the list is, even when GitHub already gives a pass. The list has at most 100 checks, so with more of
-them only GitHub's word speaks for the rest.
+them only GitHub's word speaks for the rest. When GitHub's test merge has a result of its own, that
+has to be a pass too (see "The GitHub data").
 
 GitHub's pass only covers the checks that are there. A job that waits for another one isn't there
 until that one ends, and a required check nobody has reported isn't there at all. So the same read
@@ -3412,8 +3510,10 @@ branch requires, by its branch protection and its rulesets. It doesn't look at a
 for a whole workflow or a deployment. While Actions is busy, CI is still running, and while a
 required check is missing, the reason names it. Another app can open a check suite on every commit
 and never use it, so an unfinished one of another app doesn't hold an approval back. If the answer
-doesn't say, Bifrost can't tell and doesn't approve. Only an approval asks for all this, so an
-account that may not read it can still comment and request changes.
+doesn't say, Bifrost can't tell and doesn't approve. That goes for a PR in one of GitHub's stacks
+too, when the stack is for another branch than the PR itself, because the rules that count are then
+those of a branch this read doesn't have. Only an approval asks for all this, so an account that may
+not read it can still comment and request changes.
 
 An approval also needs a review that surely was of every change. The saved result says which branch
 it was compared with and every merge base of that moment, and an approval only goes with exactly
@@ -3492,6 +3592,7 @@ panel:
 | CI failing, or still running | "CI is failing on this pull request, so Bifrost didn't approve it." or "CI is still running. Approve when it has passed." |
 | The commit has no CI results | "This commit has no CI results, and Bifrost only approves when CI has passed. If the repository has no CI, approve on GitHub." |
 | GitHub's CI result is for another commit | "GitHub has no CI result for the latest commit yet. Approve when it has passed." |
+| GitHub is still working out the test merge | "GitHub is still working out whether this pull request can be merged, and there may be checks on the result. Try again in a moment." |
 | A required check hasn't reported | "CI has passed so far, but the required check deploy hasn't reported yet. Approve when it has passed.", or "CI has passed so far, but 2 required checks haven't reported yet. Approve when they have passed." |
 | Bifrost can't read the CI result | "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, or approve on GitHub." |
 | The review has no merge base or more than one, or was for another branch | "This review may not cover every change for the pull request's current target branch, so Bifrost can't approve it. Start a new review, or approve on GitHub." |
@@ -3552,10 +3653,11 @@ pushing to a branch that's already merged.
 
 Nothing merges without asking. A click on Merge, or on a method in the menu, opens Bifrost's own
 dialog naming the method, the PR and its base branch, such as "Squash and merge owner/repo#12 into
-main?", and only its Merge button goes ahead; Cancel changes nothing. The base name loses any
-hidden character, so a branch named to look like `main` can't pass for it. A poll can land while
-the dialog is open, so Bifrost then checks the row still offers the same merge: the same head into
-the same base, with the method still allowed.
+main?", and only its Merge button goes ahead; Cancel changes nothing. Under the question it says
+when checks began before the PR got its target (see "The GitHub data"). The base name loses any
+hidden character, so a branch named to look like `main` can't pass for it. A poll can land while the
+dialog is open, so Bifrost then checks the row still offers the same merge: the same head into the
+same base, with the method still allowed.
 
 The poll behind the row can be minutes old, so after the confirm Bifrost reads the PR from GitHub
 once more, as Approve does (`MergeQueries`, the read `mergeCheck`), and only merges when GitHub

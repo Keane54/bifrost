@@ -36,12 +36,19 @@ package struct HeadCheck: Sendable, Equatable {
     package var source: CheckSource
     // The page of the check on GitHub or on the CI service. Only an http or https address.
     package var url: URL?
+    // When its run was created, so a re-run keeps the first time, as it tests the same commit
+    // again. A check with no run has its own start. nil when GitHub didn't say.
+    package var began: Date?
 
-    package init(name: String, outcome: CheckOutcome, source: CheckSource, url: URL? = nil) {
+    package init(
+        name: String, outcome: CheckOutcome, source: CheckSource, url: URL? = nil,
+        began: Date? = nil
+    ) {
         self.name = name
         self.outcome = outcome
         self.source = source
         self.url = url
+        self.began = began
     }
 
     // The job ID of a job of GitHub Actions, or nil.
@@ -80,6 +87,20 @@ package enum Rollup: Sendable, Equatable {
     }
 }
 
+// GitHub's test merge of the head into the base (potentialMergeCommit). When something puts a
+// result on that commit, GitHub asks for a pass there too.
+package enum TestMerge: Sendable, Equatable {
+    // GitHub has settled the merge and there's no such commit, for a conflict as a rule.
+    case none
+    // GitHub is still working it out (mergeable is UNKNOWN), as it does after a new commit or a
+    // changed target. A commit it still lists then is the old one.
+    case beingMade
+    // The combined result of the test merge. It's absent when nothing ran there, as is usual.
+    case made(Rollup)
+    // The answer doesn't say, or says it in a way Bifrost can't read.
+    case unread
+}
+
 // How the checks of the head are, as one answer (HeadChecks.verdict). A round, an Apply, an
 // approval and the rows all ask this rather than reading the list their own way. Only passed means
 // passed, and noChecks and unread are never taken for it.
@@ -109,14 +130,29 @@ package struct HeadChecks: Sendable, Equatable {
     package var cut: Bool
     // True when the checks are of the head commit of the PR.
     package var onHead: Bool
+    // The test merge, which an approval asks for as well (ApproveGuard.refusal(of:)). It isn't part
+    // of the verdict, as a CI round can only act on the head.
+    package var testMerge: TestMerge
+    // When the PR last got another target branch, or nil when it never did.
+    package var targetChanged: Date?
 
     package init(
-        rollup: Rollup = .unread, checks: [HeadCheck] = [], cut: Bool = false, onHead: Bool = false
+        rollup: Rollup = .unread, checks: [HeadCheck] = [], cut: Bool = false, onHead: Bool = false,
+        testMerge: TestMerge = .unread, targetChanged: Date? = nil
     ) {
         self.rollup = rollup
         self.checks = checks
         self.cut = cut
         self.onHead = onHead
+        self.testMerge = testMerge
+        self.targetChanged = targetChanged
+    }
+
+    // The checks of the head that began before the PR got the target it has now. They may have
+    // tested the changes against the old one. A check with no time isn't one of them.
+    package var beforeTarget: [HeadCheck] {
+        guard onHead, let targetChanged else { return [] }
+        return checks.filter { check in check.began.map { $0 < targetChanged } == true }
     }
 
     // The one answer to how the checks of the head are. The combined result decides it, as GitHub

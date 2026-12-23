@@ -1001,6 +1001,7 @@ struct ReviewsPanelTests {
             head: try #require(CommitID(head)), base: "main", method: .squash,
             methods: [.merge, .squash])
         p.feed.snapshot.mine = [try mine(pr.text, .readyToMerge(offer))]
+        p.feed.snapshot.mine[0].checksNote = "1 of 2 checks."
         let github = FakeGitHub()
         let fresh = #"{"data":{"repository":{"squashMergeAllowed":true,"mergeCommitAllowed":true,"#
             + #""rebaseMergeAllowed":false,"pullRequest":{"id":"PR_1","state":"OPEN","#
@@ -1025,7 +1026,10 @@ struct ReviewsPanelTests {
         model.merge(pr, click: UserClick())
         #expect(model.merging == [pr] && !model.canMerge(pr))
         await model.mergeTask?.value
-        #expect(asked.values == [MergeTexts.confirm(.squash, pr: pr, base: "main")])
+        #expect(
+            asked.values
+                == [MergeTexts.confirm(.squash, pr: pr, base: "main", note: "1 of 2 checks.")])
+        p.feed.snapshot.mine[0].checksNote = nil
         #expect(asked.values.first?.title == "Squash and merge owner-a/repo-a#1 into main?")
         #expect(github.calls.isEmpty && model.merging.isEmpty)
         answers.record(true)
@@ -1523,6 +1527,11 @@ struct ReviewsPanelTests {
         #expect(
             model.tip(.approve, try row(.findings, ci: true))
                 == "CI is still running. Approve when it has passed.")
+        // The note about the checks of an older target follows what a click does.
+        var noted = try row(nil)
+        noted.checksNote = "1 of 2 checks."
+        #expect(
+            model.tip(.approve, noted) == "Approve this pull request on GitHub. 1 of 2 checks.")
     }
 
     // While a review write of the PR may have gone and no read has settled it, the row's Approve

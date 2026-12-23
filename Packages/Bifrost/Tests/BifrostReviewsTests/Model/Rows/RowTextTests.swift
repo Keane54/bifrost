@@ -208,7 +208,8 @@ struct RowTextTests {
         }
         for review in [nil, "PRR_d1"] {
             let pr = try R.pull(
-                key.text, pending: review, checks: HeadChecks(rollup: .passed, onHead: true))
+                key.text, pending: review,
+                checks: HeadChecks(rollup: .passed, onHead: true, testMerge: .none))
             let stale = try row(pr) {
                 $0.prs[key, default: PRState()].recommendation = try old(review)
             }
@@ -227,6 +228,39 @@ struct RowTextTests {
             #expect(!failing.reviewable)
         }
         #expect(RowText.toReview(.newCommits, now: R.now) == "New commits")
+    }
+
+    // The note counts the checks that began before the target changed, and only a run of GitHub
+    // Actions brings up a re-run. A check from later, one with no time and a target that never
+    // changed give none.
+    @Test func theNoteOfAnOlderTargetCountsItsChecks() throws {
+        let source = CheckSource.actions(
+            job: try #require(JobID(1)), run: try #require(RunID(1)))
+        func check(_ began: Date?, _ source: CheckSource = .status) -> HeadCheck {
+            HeadCheck(name: "test", outcome: .passed, source: source, began: began)
+        }
+        func note(_ checks: [HeadCheck], cut: Bool = false, base: String = "main") -> String? {
+            RowText.oldTarget(
+                HeadChecks(
+                    rollup: .passed, checks: checks, cut: cut, onHead: true,
+                    targetChanged: R.at(-5)),
+                base: base)
+        }
+        let (old, new) = (R.at(-9), R.at(-1))
+        #expect(
+            note([check(old, source), check(old), check(new), check(nil), check(new)])
+                == "2 of 5 checks started before the target changed to main. They may not have "
+                + "tested these changes against it. Re-running them tests the old target again.")
+        #expect(
+            note([check(old), check(new)])
+                == "1 of 2 checks started before the target changed to main. It may not have "
+                + "tested these changes against it.")
+        #expect(note([check(old), check(old)])?.hasPrefix("All 2 checks started") == true)
+        #expect(note([check(old)], cut: true)?.hasPrefix("At least 1 check started") == true)
+        #expect(note([check(old)], base: "ma\u{200B}in")?.contains("to main.") == true)
+        #expect(note([check(new), check(nil)]) == nil && note([]) == nil)
+        #expect(
+            RowText.oldTarget(HeadChecks(checks: [check(old)], onHead: true), base: "main") == nil)
     }
 
     @Test func approvedByOthersSaysHowManyApproved() throws {
