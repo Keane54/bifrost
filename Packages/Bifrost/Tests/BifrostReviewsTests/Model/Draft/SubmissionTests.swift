@@ -71,11 +71,12 @@ struct SubmissionTests {
 
     private func list(
         _ draft: ReviewDraft, _ decision: SubmissionDecision?, isOwn: Bool = false,
-        base: String? = nil, push: CommitID? = nil, request: [String] = [], shows: Bool = true
+        base: String? = nil, push: CommitID? = nil, request: [String] = [], shows: Bool = true,
+        account: String = Rows.viewer
     ) throws -> Result<Submission, SubmissionProblem> {
         Submission.list(
             draft, decision, on: try now(), base: try ReviewData.commit(base ?? baseHex),
-            account: Rows.viewer, isOwn: isOwn, known: ["r0"], push: push, request: request,
+            account: account, isOwn: isOwn, known: ["r0"], push: push, request: request,
             at: Rows.now, shows: { _ in shows })
     }
 
@@ -653,6 +654,33 @@ struct SubmissionTests {
         #expect(sight == .there("late"))
         holds(review.settle(again.id, .there("late")))
         #expect(review.submission?.next == .done && review.tried.isEmpty && review.isSpent)
+    }
+
+    // What was there of yours says nothing about somebody else who signs in. Their own old review
+    // with the same words would be taken for the new one, which then never went. Yours is still
+    // looked for when you're back.
+    @Test(arguments: [false, true]) func anotherAccountHasNoTriesOfYours(_ isReview: Bool) throws {
+        var review = SavedReview()
+        if isReview {
+            review.draft.comments = [try note("Use `<`.")]
+        } else {
+            review.draft.replies = [try reply("t1", "Done.")]
+        }
+        let decision: SubmissionDecision? = isReview ? .comment : nil
+        func start(_ account: String) throws -> Submission.Operation? {
+            holds(review.start(try list(review.draft, decision, account: account).get()))
+            guard case .notSent(let next)? = review.submission?.next else { return nil }
+            return next
+        }
+        let first = try #require(try start(Rows.viewer))
+        holds(review.willSend(first.id, before: ["old"], at: Rows.now))
+        holds(review.settle(first.id, .missing) && review.takeOut(first.id))
+
+        let other = try #require(try start("user-b"))
+        #expect(other.before == nil)
+        // With no try of theirs, nothing of theirs can be it.
+        holds(!review.settle(other.id, .there("theirs")) && review.takeOut(other.id))
+        #expect(try #require(try start(Rows.viewer)).before == ["old"])
     }
 
     // One that never went has nothing to be looked for.

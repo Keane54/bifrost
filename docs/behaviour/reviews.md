@@ -768,7 +768,7 @@ alone.
 | `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed` or `submitted` |
 | `earlier` | Texts an earlier build kept without the review they belong to, until you delete them |
 | `submission` | What one click sent, or is still sending: when you clicked, the account, the commit, and a list of `operations`, each with its `state`, exactly what goes, what you already had there before its first try (`before`), and the ID GitHub gave it. A click in the Review panel makes a list of one review, and the state `differs` without that ID means only you can settle it. A submission of your draft has several (see "A submission") |
-| `tried` | For each reply or review that went without an answer and that you then took out of its submission: what you already had there before its first try. A reply goes by its `id` in the draft, a review by its commit (see "A submission") |
+| `tried` | For each reply or review that went without an answer and that you then took out of its submission: what you already had there before its first try. A reply goes by its `id` in the draft, a review by its commit, and both by the account that sent them, so an old review by somebody else who signs in is never taken for yours (see "A submission") |
 | `goneSince` | When a poll first said that the PR has closed or left every list |
 
 A new round adds its result beside the earlier ones, so nothing you edited or ticked is replaced.

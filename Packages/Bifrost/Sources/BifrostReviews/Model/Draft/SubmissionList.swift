@@ -341,7 +341,7 @@ extension SavedReview {
         guard submission?.isOpen != true, case .notSent = list.next else { return false }
         var list = list
         for index in list.operations.indices {
-            guard let key = list.operations[index].key(on: list.commit) else { continue }
+            guard let key = list.operations[index].key(in: list) else { continue }
             list.operations[index].before = tried[key]
         }
         send(list)
@@ -438,7 +438,7 @@ extension SavedReview {
             operation.state == .notSent, let content = operation.content
         else { return false }
         if case .push = content { return false }
-        if let key = operation.key(on: submission.commit), let before = operation.before {
+        if let key = operation.key(in: submission), let before = operation.before {
             tried[key] = before
         }
         var left = submission
@@ -473,7 +473,7 @@ extension SavedReview {
     // went, so it stays.
     private mutating func leaveDraft(_ operation: Submission.Operation, asEarlier: Bool) {
         func isWord(_ text: String) -> Bool { !text.trimmed().isEmpty }
-        if let commit = submission?.commit, let key = operation.key(on: commit) {
+        if let submission, let key = operation.key(in: submission) {
             tried[key] = nil
         }
         switch operation.content {
@@ -495,12 +495,14 @@ extension SavedReview {
 
 extension Submission.Operation {
     // Its name in SavedReview.tried: a reply by the one of the draft it was, and a review by its
-    // commit, as a late one can only be on the same commit. A resolve needs none, since doing it
-    // twice does no harm.
-    fileprivate func key(on commit: CommitID) -> String? {
+    // commit, as a late one can only be on the same commit. The account is in it too. What was
+    // there of yours says nothing about somebody else who signs in, and an old review of theirs
+    // would be taken for this one. A resolve needs none, since doing it twice does no harm.
+    fileprivate func key(in submission: Submission) -> String? {
         switch content {
-        case .reply(let reply): reply.draft.uuidString.lowercased()
-        case .review: "review \(commit.hex)"
+        case .reply(let reply):
+            "\(submission.account) reply \(reply.draft.uuidString.lowercased())"
+        case .review: "\(submission.account) review \(submission.commit.hex)"
         case .push, .resolve, .request, nil: nil
         }
     }
