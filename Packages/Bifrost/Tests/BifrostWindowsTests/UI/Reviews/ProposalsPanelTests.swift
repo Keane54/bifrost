@@ -487,6 +487,39 @@ struct ProposalsPanelTests {
         await f.end()
     }
 
+    // A card that goes quiet while the panel is open stays where it is, and moves to the resolved
+    // section at the next open. The section starts closed beside other cards and open without any.
+    @Test func aQuietCardMovesToItsSectionAtTheNextOpen() async throws {
+        let f = try await ProposalsPanelFixture()
+        await f.open()
+        let (pr, third) = (f.pr, try f.node("PRRT_3"))
+        await f.store.update { $0.prs[pr]?.questions[third]?.thread = .resolved }
+        #expect(f.proposals.openCards.count == 3 && f.proposals.resolvedCards.isEmpty)
+        #expect(f.proposals.intro == ProposalTexts.intro(comments: 2, allProposals: true))
+        #expect(try f.labels(f.card("PRRT_3")) == ["Bring back", "Clear"])
+        f.panels.releaseBody(for: .answer)
+        await f.open()
+        #expect(f.proposals.openCards.count == 2)
+        #expect(f.proposals.resolvedCards.map(\.id) == [.item(third)])
+        #expect(!f.proposals.showsResolved && !f.proposals.isOpen(.proposal, of: .item(third)))
+        f.proposals.bringBack(.item(third))
+        await f.proposals.task?.value
+        #expect(f.proposals.openCards.count == 3 && f.proposals.resolvedCards.isEmpty)
+
+        await f.store.update { state in
+            for id in state.prs[pr]?.questions.keys.map({ $0 }) ?? [] {
+                state.prs[pr]?.questions[id]?.thread = .resolved
+            }
+        }
+        f.panels.releaseBody(for: .answer)
+        await f.open()
+        #expect(f.proposals.openCards.isEmpty && f.proposals.showsResolved)
+        #expect(f.proposals.intro == nil && f.proposals.showsFooterLine)
+        f.proposals.toggleResolved()
+        #expect(!f.proposals.showsResolved)
+        await f.end()
+    }
+
     // Apply on a card whose proposal leaves the store before the Apply starts: the panel keeps the
     // card it showed at the click, which says the proposal has changed in place of its body, with
     // no buttons, and the intro stops counting it. Nothing goes to the rounds.

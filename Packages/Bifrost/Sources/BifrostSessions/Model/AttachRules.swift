@@ -58,21 +58,21 @@ package struct CheckedAttach: Sendable, Equatable {
 
 package enum AttachRules {
     // The attach of the chat window of a row. loaded is false until the first session list
-    // comes. A row with no folder gets the root folder.
+    // comes.
     package static func target(_ row: SessionRow?, loaded: Bool) -> AttachTarget {
         guard loaded else { return .refused(.waitingForList) }
         guard let row else { return .refused(.gone) }
         if row.kind == .external { return .refused(.external) }
         if row.state == .parked { return .refused(.parked) }
         guard let shortId = row.shortId else { return .refused(.waitingForID) }
-        return .ready(shortId: shortId, directory: row.cwd.isEmpty ? "/" : row.cwd)
+        return .ready(shortId: shortId, directory: row.attachFolder)
     }
 
     // The check of a PTY open with the rows of now (D1). The short ID must be the short ID of
     // one owned row that is not parked, and the first row of the session of the view must have
     // it, so the input of the view goes to that session. The folder comes from the row, never
-    // from the caller: a chat attaches in the folder of the row (the root folder for a row with
-    // no folder), and the hidden attach of the session input attaches in the root folder.
+    // from the caller: a chat attaches in the attachFolder of the row, and the hidden attach of
+    // the session input attaches in the root folder.
     package static func check(_ rows: [SessionRow], view: PTYView, shortId: ShortID)
         throws(AttachRefusal) -> CheckedAttach
     {
@@ -85,7 +85,7 @@ package enum AttachRules {
         }
         let directory =
             switch view {
-            case .chat: row.cwd.isEmpty ? "/" : row.cwd
+            case .chat: row.attachFolder
             case .input: "/"
             }
         return CheckedAttach(view: view, shortId: shortId, directory: directory)
@@ -95,4 +95,9 @@ package enum AttachRules {
 extension SessionRow {
     // An owned row that is not parked: its chat opens, and Bifrost can attach to its session.
     package var isOwnedAndNotParked: Bool { kind == .owned && state != .parked }
+
+    // Where a chat attaches: the folder of the row, or the root folder when it has none. A PR
+    // session attaches in the root folder too, because its own folder holds the files of the PR's
+    // author, and claude attach doesn't have the --restricted that keeps their settings out.
+    fileprivate var attachFolder: String { cwd.isEmpty || prSession ? "/" : cwd }
 }

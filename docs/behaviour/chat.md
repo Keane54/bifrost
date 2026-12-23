@@ -27,7 +27,9 @@ can't attach.
 - Just before the PTY opens, a final check refuses a short ID that two rows share, and an attach
   for a different session from the one the window shows.
 - The folder always comes from the row, never from whoever asked for the open. A row with no
-  folder attaches in the root folder (`/`).
+  folder attaches in the root folder (`/`), and so does a PR session. Its own folder holds the
+  files of the pull request's author, and `claude attach` runs without the `--restricted` that keeps
+  their settings out of the session.
 - A window that waits attaches by itself as soon as its row can attach, except while Take control
   of its session runs (see "The Take control loader").
 - A failed open isn't retried, which stops a loop of errors. You close the window and open it

@@ -40,9 +40,10 @@ package struct SignedPusher {
     }
 
     // Send the fix of the round on the head, with its listed paths, to the branch of the target
-    // as a commit that GitHub signs.
+    // as a commit that GitHub signs. sends: as Pusher.push has it.
     package func push(
-        _ fix: CommitID, head: CommitID, paths: [String], pr: PRKey, to target: PushTarget
+        _ fix: CommitID, head: CommitID, paths: [String], pr: PRKey, to target: PushTarget,
+        sends: Bool = true
     ) async throws(PushRefusal) -> PushResult {
         if target.isFork { throw .fork }
         try await pusher.checkTarget(fix, head: head, pr: pr, target: target)
@@ -56,6 +57,7 @@ package struct SignedPusher {
             guard try await pusher.isAncestor(head, of: remote, pr: pr) else { throw .rewritten }
             throw .moved
         }
+        guard sends else { throw .unknown("") }
         let failure: GitHubError?
         do throws(GitHubError) {
             _ = try await github.write(.createSignedCommit(commit))

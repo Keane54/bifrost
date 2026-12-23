@@ -1,7 +1,7 @@
 // The send box of the Selected Item panel (docs/behaviour/actions.md, "The send box"): an AppKit
 // text view of three lines in a scroll view, with the send box mark, so the keys of the window
 // know the zone. SendBoxModel has the drafts, the sends and the line. The box shows no line of its
-// own: the panel shows the line in its status icon.
+// own: the panel shows the line in its info icon, or under its name line for an error.
 //
 // - The box shows the draft of the selected session of now. It follows the selection and the
 //   model with Observations while it is in a window.
