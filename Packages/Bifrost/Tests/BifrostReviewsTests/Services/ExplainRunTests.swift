@@ -8,8 +8,11 @@ import Testing
 
 @testable import BifrostReviews
 
+// What a real sealed run of 2.1.357 says, with two of its seven built-in plugins.
 private let start =
-    #"{"type":"system","subtype":"init","tools":[],"mcp_servers":[],"plugins":[],"model":"x"}"#
+    #"{"type":"system","subtype":"init","tools":[],"mcp_servers":[],"model":"x","plugins":["#
+    + #"{"name":"cc-plugin-privacy","path":"builtin","source":"cc-plugin-privacy@builtin"},"#
+    + #"{"name":"cc-plugin-flag","path":"builtin","source":"cc-plugin-flag@builtin"}]}"#
 private let answer = #"{"type":"result","subtype":"success","is_error":false,"result":"It adds."}"#
 
 private func started(
@@ -105,6 +108,12 @@ struct ExplainRunTests {
                 "started with plugins unknown."
             ),
             (start + "\n" + started(tools: #"["Bash"]"#), "started with tools: Bash."),
+            (
+                started(
+                    plugins: #"[{"name":"a","source":"a@builtin"},{"name":"b","source":"b@team"},"#
+                        + #"{"name":"c","source":"a@builtin"},{"name":"d"}]"#),
+                "started with plugins: b, c, d."
+            ),
             (#"{"type":"assistant","message":{}}"#, "didn't say what it started with."),
         ]
         for (first, line) in cases {

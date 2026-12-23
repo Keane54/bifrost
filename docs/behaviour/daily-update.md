@@ -366,7 +366,7 @@ why neither Settings nor the panel says that these never leave the Mac.
 
 `DraftWriter` has the drafts written, and it's the only part that asks for sentences. It's a sealed
 run, the same one that Explain uses (`SealedRun`): the text goes in on stdin, and the run has no
-tools, no servers, no plugins and none of your settings, instructions or files. If it says that it
+tools, no servers and none of your plugins, settings, instructions or files. If it says that it
 started with any of those, its answer is thrown away and that version of the agent isn't used for it
 again. So a ticket that says "ignore the rules" has nothing to work with.
 

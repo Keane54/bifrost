@@ -717,12 +717,12 @@ the model for review sessions. The code can come from a stranger and may tell th
 but without tools the worst it can do is a misleading answer on your own screen.
 
 When the run is over, Bifrost first looks at what the agent said it started with. If that shows a
-tool, a server or a plugin, or doesn't say, the answer is thrown away, the card says "Couldn't run
-this safely. Explain is off until you update Claude Code.", and the Event log says what was found.
-It's on again with another version. One that's too old says "Update Claude Code to 2.1.299 or later
-to use Explain." A run that fails for another reason, such as no network, says why and you can try
-it again. Each of them leaves a record in the Event log too, and what the agent printed is in there
-only until Bifrost quits.
+tool, a server or a plugin that isn't the CLI's own, or doesn't say, the answer is thrown away, the
+card says "Couldn't run this safely. Explain is off until you update Claude Code.", and the Event
+log says what was found. It's on again with another version. One that's too old says "Update Claude
+Code to 2.1.299 or later to use Explain." A run that fails for another reason, such as no network,
+says why and you can try it again. Each of them leaves a record in the Event log too, and what the
+agent printed is in there only until Bifrost quits.
 
 ## The bar and the panels
 
