@@ -1,0 +1,207 @@
+// Update branch (docs/behaviour/reviews.md, "Updating a branch"): the PR as it's read for it, when
+// it's offered and why not, and what became of a click. GitHub does the merge, and only when the
+// branch still has the commit that was on the screen.
+import BifrostFoundation
+import BifrostSessions
+import Foundation
+
+// The PR as GitHub gives it (BranchQueries.now): for the sheet, right after its button, and again
+// after the write.
+package struct BranchNow: Sendable, Equatable {
+    package struct Commit: Sendable, Equatable {
+        package var id: CommitID
+        package var parents: [CommitID]
+        package var author: String?
+    }
+
+    package var id: NodeID
+    package var state: PRLifecycle
+    package var isOwn: Bool
+    package var head: CommitID
+    // The PR's branch, and the one it goes into, which can be another PR's.
+    package var branch: String
+    package var target: String
+    // GitHub says BEHIND, so the PR can't merge until it's updated.
+    package var isRequired: Bool
+    // nil while GitHub hasn't worked it out.
+    package var conflicts: Bool?
+    package var hasQueue: Bool
+    package var inStack: Bool
+    // GitHub says no when the branch is up to date and when you can't update it, and doesn't say
+    // which.
+    package var canUpdate: Bool
+    // Whose approval an update may dismiss.
+    package var approvers: [String]
+    // The newest commits of the PR.
+    package var commits: [Commit]
+
+    // Why Update branch isn't offered, or nil when it is. What GitHub hasn't worked out is no yes.
+    package var hold: UpdateHold? {
+        if state != .open { return .closed }
+        if !isOwn { return .notYours }
+        if conflicts == true { return .conflicts(target) }
+        if hasQueue { return .queue(target) }
+        if inStack { return .stack }
+        if !canUpdate { return .unavailable }
+        return conflicts == nil ? .checking : nil
+    }
+
+    // Why nothing goes after a click on a sheet that showed the PR as it was then. An approval
+    // that came since wasn't named in it, and it may be dismissed too.
+    package func hold(since shown: BranchNow) -> UpdateHold? {
+        if state != .open { return .closed }
+        if head != shown.head { return pushed }
+        if target != shown.target { return .target(target) }
+        if let hold { return hold }
+        return approvers.first { !shown.approvers.contains($0) }.map(UpdateHold.approved)
+    }
+
+    // The branch has gone on from what was on the screen.
+    package var pushed: UpdateHold { .pushed(by: commits.first { $0.id == head }?.author) }
+
+    // The merge that updated the branch from that commit, or nil. Its second parent comes from the
+    // target. One that's a commit of the PR itself is the merge of some other branch.
+    package func update(of old: CommitID) -> CommitID? {
+        commits.first { commit in
+            commit.parents.count == 2 && commit.parents[0] == old
+                && !commits.contains { $0.id == commit.parents[1] }
+        }?.id
+    }
+
+    // An answer that lacks something decides nothing, so nothing goes.
+    package static func decode(_ data: Data) -> Result<BranchNow, GitHubError> {
+        ReviewAnswer.pullRequest(data).flatMap { node in
+            guard let id = node["id"]?.string.flatMap(NodeID.init),
+                let state = node["state"]?.string.flatMap(PRLifecycle.init(rawValue:)),
+                case .bool(let isOwn)? = node["viewerDidAuthor"],
+                let head = node["headRefOid"]?.string.flatMap(CommitID.init),
+                let branch = node["headRefName"]?.string, let target = node["baseRefName"]?.string,
+                let mergeable = node["mergeable"]?.string,
+                let status = node["mergeStateStatus"]?.string,
+                case .bool(let hasQueue)? = node["isMergeQueueEnabled"], let stack = node["stack"],
+                case .bool(let canUpdate)? = node["viewerCanUpdateBranch"],
+                node["approvals"]?.object?["nodes"]?.array != nil
+            else { return .failure(.badAnswer) }
+            let conflicts =
+                mergeable == "CONFLICTING" || status == MergeStatus.dirty.rawValue
+                ? true : mergeable == "MERGEABLE" ? false : nil
+            return .success(
+                BranchNow(
+                    id: id, state: state, isOwn: isOwn, head: head, branch: branch, target: target,
+                    isRequired: status == MergeStatus.behind.rawValue, conflicts: conflicts,
+                    hasQueue: hasQueue, inStack: stack != .null, canUpdate: canUpdate,
+                    approvers: node["approvals"].nodes.compactMap { review in
+                        guard review["state"]?.string == "APPROVED" else { return nil }
+                        return login(review["author"]) ?? "ghost"
+                    },
+                    commits: node["commits"].nodes.compactMap { item in
+                        guard let commit = item["commit"]?.object,
+                            let id = commit["oid"]?.string.flatMap(CommitID.init)
+                        else { return nil }
+                        return Commit(
+                            id: id,
+                            parents: commit["parents"].nodes.compactMap {
+                                $0["oid"]?.string.flatMap(CommitID.init)
+                            }, author: login(commit["author"]?.object?["user"]))
+                    }))
+        }
+    }
+
+    private static func login(_ person: JSONValue?) -> String? {
+        person?.object?["login"]?.string
+    }
+}
+
+// The commits that an update would bring in now, for the sheet (BranchQueries.incoming). The target
+// can move on before the click, so it's never a promise.
+package struct IncomingCommits: Sendable, Equatable {
+    package struct Commit: Sendable, Equatable {
+        package var id: CommitID
+        package var headline: String
+        package var author: String?
+    }
+
+    package var count: Int
+    // The newest of them, oldest first.
+    package var commits: [Commit]
+
+    package static func decode(_ data: Data) -> Result<IncomingCommits, GitHubError> {
+        ReviewAnswer.pullRequest(data).flatMap { node in
+            guard let compared = node["headRef"]?.object?["compare"]?.object,
+                let count = compared["aheadBy"]?.wholeNumber
+            else { return .failure(.badAnswer) }
+            let commits = compared["commits"].nodes.compactMap { commit -> Commit? in
+                guard let id = commit["oid"]?.string.flatMap(CommitID.init) else { return nil }
+                return Commit(
+                    id: id, headline: commit["messageHeadline"]?.string ?? "",
+                    author: commit["author"]?.object?["name"]?.string)
+            }
+            return .success(IncomingCommits(count: count, commits: commits))
+        }
+    }
+}
+
+// Why the branch wasn't updated, or why it can't be.
+package enum UpdateHold: Sendable, Equatable {
+    case closed, notYours, stack, unavailable
+    case conflicts(String)
+    case queue(String)
+    // GitHub hasn't worked out yet whether there are conflicts.
+    case checking
+    // Bifrost has work of its own on the PR.
+    case busy
+    // The branch has a newer commit than the one on the screen, by this author.
+    case pushed(by: String?)
+    // The PR goes into this branch now.
+    case target(String)
+    // This person approved it since.
+    case approved(String)
+
+    package var message: String {
+        switch self {
+        case .closed: "This pull request isn't open any more."
+        case .notYours: "You can only update your own pull requests here."
+        case .stack: "This pull request is in a stack. Update the stack on GitHub."
+        case .unavailable: "This branch is up to date, or you can't update it."
+        case .conflicts(let target):
+            "This branch has conflicts with \(withoutHiddenCharacters(target))."
+        case .queue(let target):
+            "\(withoutHiddenCharacters(target)) has a merge queue, so there's no need to update."
+        case .checking: "GitHub is still checking for conflicts. Try again in a moment."
+        case .busy: "Bifrost is still working on this pull request. Try again when it's done."
+        case .pushed(let author?):
+            "This branch has a new commit by \(author), so it wasn't updated."
+        case .pushed(nil): "This branch has changed, so it wasn't updated."
+        case .target(let target):
+            "This pull request now goes into \(withoutHiddenCharacters(target)), so it wasn't "
+                + "updated."
+        case .approved(let login):
+            "\(login) has approved since, and an update may dismiss that. It wasn't updated."
+        }
+    }
+}
+
+// What became of a click on Update branch.
+package enum UpdateResult: Sendable, Equatable {
+    // The comparison of the two commits shows what came in.
+    case updated(target: String, from: CommitID, to: CommitID)
+    // The branch is as it was, or has only what somebody else put there.
+    case held(UpdateHold)
+    // GitHub refused it, or couldn't be asked. The branch is as it was.
+    case failed(GitHubError)
+    // GitHub may still do it, or has done it and doesn't show it yet.
+    case notConfirmed
+    // It was in doubt, and the branch hasn't changed since.
+    case notThere
+
+    package var message: String {
+        switch self {
+        case .updated(let target, _, _):
+            "Updated with the latest \(withoutHiddenCharacters(target))."
+        case .held(let hold): hold.message
+        case .failed(let error): error.message
+        case .notConfirmed: "Update not confirmed. Click Refresh to check the branch."
+        case .notThere: "The branch hasn't changed, so the update didn't go through. Try again."
+        }
+    }
+}

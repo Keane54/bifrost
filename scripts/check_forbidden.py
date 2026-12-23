@@ -37,7 +37,7 @@ The rules of Reviews keep each GitHub write and each git command in closed types
 read the text of the string literals (not the code and not the comments) of the sources of
 Packages/Bifrost, the test support module included, with whole-word or whole-literal matches:
 github-write (a GraphQL mutation, or the word "mutation", outside GitHubWrite.swift and
-GitHubQuery.swift), github-never (a mutation that merges in another way than the Merge button,
+GitHubQuery.swift), github-never (a mutation that merges in another way than the two buttons,
 dismisses, unresolves, closes or edits, in each file) and git-push (in the Reviews module and the
 Reviews panels: the literal "push" outside GitCommand.swift, and a literal that starts with
 --force, --mirror or alias., or that is send-pack or http-push, in each file). Two rules read the
@@ -251,13 +251,14 @@ REVIEWS_UI = os.path.join("Bifrost", "Sources", "BifrostWindows", "UI", "Reviews
 
 # github-write: the GraphQL mutations that Bifrost can send, and the word "mutation", as whole
 # words. Only the file of the closed set of writes and the file of the reads (its check of the
-# word "mutation") can hold them. mergePullRequest is the Merge button's write, which needs the
-# click of the user.
+# word "mutation") can hold them. mergePullRequest is the Merge button's write and
+# updatePullRequestBranch is Update branch's, and each needs the click of the user.
 GITHUB_MUTATIONS = (
     "addPullRequestReviewThread", "updatePullRequestReview", "addPullRequestReviewThreadReply",
     "resolveReviewThread", "addComment", "requestReviews", "createCommitOnBranch",
     "addPullRequestReview", "submitPullRequestReview", "updatePullRequestReviewComment",
     "deletePullRequestReviewComment", "deletePullRequestReview", "mergePullRequest",
+    "updatePullRequestBranch",
 )
 GITHUB_WRITE = re.compile(r"\b(?:mutation|" + "|".join(GITHUB_MUTATIONS) + r")\b")
 # github-write also refuses a flag of a write through gh api, as a whole literal, in the Reviews
@@ -281,7 +282,7 @@ GITHUB_NEVER = re.compile(
     r"\b(?:dismissPullRequestReview|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch"
     r"|revertPullRequest"
     r"|unresolveReviewThread|deleteIssueComment|updateIssueComment|minimizeComment"
-    r"|closePullRequest|reopenPullRequest|updatePullRequest|updatePullRequestBranch"
+    r"|closePullRequest|reopenPullRequest|updatePullRequest"
     r"|convertPullRequestToDraft|markPullRequestReadyForReview|requestReviewsByLogin"
     r"|createRef|updateRef|deleteRef)\b"
 )

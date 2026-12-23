@@ -1,10 +1,11 @@
 // Every write that Bifrost can make on GitHub (docs/behaviour/reviews.md, "Safety"). This file is
 // the only code that names a GraphQL mutation or builds the argv of a write (the forbidden rule
-// github-write). Only the Merge button's write merges. No case turns on auto-merge, dismisses,
-// unresolves, closes or reopens a PR, edits a PR or a ref, or edits or deletes a comment (the rule
+// github-write). Only the Merge button's write merges a PR, and only Update branch has GitHub merge
+// the target into a branch. No case rebases a branch, turns on auto-merge, dismisses, unresolves,
+// closes or reopens a PR, edits a PR or a ref, or edits or deletes a comment (the rule
 // github-never), and none makes, adds to, edits or submits a pending review. An approve, a review
-// of a commit, a merge or the delete of an old pending review needs a UserClick, which only the
-// Reviews panels make (the rule user-click).
+// of a commit, a merge, an update or the delete of an old pending review needs a UserClick, which
+// only the Reviews panels make (the rule user-click).
 //
 // Each value goes in a variable of the JSON on the stdin of gh, never in the text of a mutation
 // and never in the argv. The event of an approve and of a review of a commit is a part
@@ -118,6 +119,10 @@ package enum GitHubWrite: Sendable, Equatable {
     // refuses it unless the PR's head is still the one the row showed, so a PR that moved since
     // isn't merged. It never deletes the branch.
     case mergePR(pr: NodeID, head: CommitID, method: MergeMethod, click: UserClick)
+    // updatePullRequestBranch: GitHub merges the newest commit of the target into the PR's branch,
+    // if that still has the head that was on the screen. The same mutation can rebase, which would
+    // replace commits, so its method is fixed in the text and there's no value for it here.
+    case updateBranch(pr: NodeID, head: CommitID, click: UserClick)
 
     // The GraphQL field of the write, or nil for the one REST write.
     package var mutation: String? {
@@ -132,6 +137,7 @@ package enum GitHubWrite: Sendable, Equatable {
         case .reviewCommit: "addPullRequestReview"
         case .discardDraft: "deletePullRequestReview"
         case .mergePR: "mergePullRequest"
+        case .updateBranch: "updatePullRequestBranch"
         }
     }
 
@@ -193,6 +199,17 @@ package enum GitHubWrite: Sendable, Equatable {
                     "pr": .string(pr.text), "head": .string(head.hex),
                     "method": .string(method.rawValue),
                 ]
+            )
+        case .updateBranch(let pr, let head, _):
+            Self.request(
+                """
+                mutation UpdateBranch($pr: ID!, $head: GitObjectID!) {
+                  updatePullRequestBranch(input: {
+                    pullRequestId: $pr, expectedHeadOid: $head, updateMethod: MERGE
+                  }) { pullRequest { id } }
+                }
+                """,
+                ["pr": .string(pr.text), "head": .string(head.hex)]
             )
         case .replyToThread(let thread, let body):
             Self.request(

@@ -74,20 +74,22 @@ which runs `gh`, and `FakeGitHub`, which the tests use instead.
 - A job log is one more read, `GET repos/<owner>/<repo>/actions/jobs/<id>/logs`, which the CI
   round uses.
 - A write is one case of `GitHubWrite`, and nothing else can write. The table below lists them
-  all. Only the Merge button's write merges, and only after your click, a confirm and a fresh read
-  of the PR (see "Merging"). No case turns on auto-merge, queues a merge, merges a branch, reverts,
-  dismisses, unresolves, closes or reopens a PR, edits a PR or a branch, or edits, hides or deletes
-  anyone's comment or review. The one exception is Delete draft in the Review panel, which deletes a
-  pending review of yours after you confirm it.
+  all. Only the Merge button's write merges a PR, and only after your click, a confirm and a fresh
+  read of the PR (see "Merging"). Update branch has GitHub merge the target into your branch, also
+  after your click and a fresh read (see "Updating a branch"), and nothing can make it rebase. No
+  case turns on auto-merge, queues a merge, merges any other branch, reverts, dismisses, unresolves,
+  closes or reopens a PR, edits a PR or a branch, or edits, hides or deletes anyone's comment or
+  review. The one exception is Delete draft in the Review panel, which deletes a pending review of
+  yours after you confirm it.
 - No case adds to a pending review, changes one or submits one, and none leaves a new one behind:
   every review Bifrost makes has its event in the same write. So what an agent finds in a review
   round can't reach GitHub before you send it.
 - Every value goes in a variable of the JSON body that `gh` reads on stdin, never in the text of a
   mutation and never in the command line. The event of an approval or a review is fixed in the
   text of its mutation, so no value can turn a comment into an approval.
-- An approval, a review, a merge and the delete of a draft need a `UserClick`. Only the buttons of
-  the Reviews panels and Approve in the row menu make one, so nothing in the background can approve,
-  merge or submit.
+- An approval, a review, a merge, an update of a branch and the delete of a draft need a
+  `UserClick`. Only the buttons of the Reviews panels and Approve in the row menu make one, so
+  nothing in the background can approve, merge, update or submit.
 
 | Write | What it does | On GitHub | Needs a click |
 | --- | --- | --- | --- |
@@ -101,6 +103,7 @@ which runs `gh`, and `FakeGitHub`, which the tests use instead.
 | `reviewCommit` | Posts your review of the reviewed commit, with the text and the line comments you chose in the Review panel, in one write | `addPullRequestReview`, event `APPROVE`, `COMMENT` or `REQUEST_CHANGES` fixed in the text, with `body` and `threads` | Yes |
 | `discardDraft` | Deletes the pending review the Review panel shows | `deletePullRequestReview` | Yes |
 | `mergePR` | Merges your PR with the method you picked and GitHub's default commit message, after a fresh read shows it still ready, and only if its head is still the one the row showed | `mergePullRequest` with `mergeMethod` and `expectedHeadOid` | Yes |
+| `updateBranch` | Merges the newest commit of the target into your PR's branch, only if that branch still has the commit that was on the screen | `updatePullRequestBranch` with `expectedHeadOid`, and `updateMethod: MERGE` fixed in the text | Yes |
 
 `gh` always runs in the Reviews folder, `~/.bifrost/reviews`, and never in a clone or a worktree,
 because a PR's branch can hold a git config and `gh` reads the config of the folder it runs in. It
@@ -468,7 +471,7 @@ code.
 | Rule | Where | Fails on |
 | --- | --- | --- |
 | `github-write` | String text in the package sources, the test support included | A mutation that Bifrost may send, or the word `mutation`, outside `GitHubWrite.swift` and `GitHubQuery.swift`; and in `BifrostReviews` and `BifrostWindows/UI/Reviews/`, a whole literal that's a flag of a write through `gh api` (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, or `-f` and `-F` with their value, as in `-fbody=x`) outside the same two files |
-| `github-never` | String text in the package sources, the test support included | A mutation that merges in another way than the Merge button (auto-merge, the merge queue, a branch merge or a revert), dismisses, unresolves, closes, reopens or edits (for example `enablePullRequestAutoMerge`, `enqueuePullRequest`, `mergeBranch`, `revertPullRequest`, `unresolveReviewThread`, `deleteRef`), anywhere |
+| `github-never` | String text in the package sources, the test support included | A mutation that merges in another way than the Merge button and Update branch (auto-merge, the merge queue, a branch merge or a revert), dismisses, unresolves, closes, reopens or edits (for example `enablePullRequestAutoMerge`, `enqueuePullRequest`, `mergeBranch`, `revertPullRequest`, `unresolveReviewThread`, `deleteRef`), anywhere |
 | `git-push` | Whole string literals in `BifrostReviews` and `BifrostWindows/UI/Reviews/` | The literal `"push"` outside `GitCommand.swift`, and anywhere a literal that starts with `--force`, `--mirror` or `alias.`, or is `send-pack` or `http-push` |
 | `user-click` | Code outside `BifrostWindows/UI/Reviews/` and the tests, also over several lines | Making a `UserClick` (a call, `.init`, `.self.init`, a declaration, an array or a return that makes one with `.init()`, or `click: .init()`), and a parameter of type `UserClick` whose label isn't `click`, so every call shows the label the rule reads |
 | `reviews-process` | Code in `BifrostReviews` | Making a `Command` outside `GHRunner.swift` and `RepoGit.swift` |
@@ -3397,6 +3400,59 @@ still allows the write, and `MergeTexts` holds its texts. `MyPRRules.claude` giv
 `MergeFlowTests`, `GitHubWriteTests`, `PollAnswerTests`,
 `ProposalApplyTests.theMergeButtonWaitsForBifrostsOwnWork` and
 `ReviewsPanelTests.theMergeButtonAsksFirst` cover them.
+
+### Updating a branch
+
+There's no button for this yet: the review window gets it. What's here is everything below that
+button (`BranchFlow`).
+
+GitHub updates the branch itself, by merging the newest commit of the target into it. So the merge,
+the permissions and any signature are GitHub's, nobody's commits are replaced, and Bifrost needs no
+clone for it. It only ever goes after your click, and it never rebases.
+
+It's offered on your own open PR when GitHub says the branch can be updated
+(`viewerCanUpdateBranch`), and the target can be the branch of another PR. When GitHub's merge state
+is `BEHIND`, the PR can't merge without it. Otherwise there's a reason:
+
+| Why not | Because |
+| --- | --- |
+| The PR is closed, or somebody else's | There's nothing of yours to update |
+| It has conflicts | GitHub can't merge it by itself, so that's for Resolve now |
+| The target has a merge queue | The queue tests your PR with the newest target anyway |
+| It's in one of GitHub's stacks | A stack needs a straight history, and a merge could stop it from merging |
+| GitHub says it can't be updated | The branch is up to date, or you may not. GitHub doesn't say which |
+| GitHub is still checking for conflicts | It isn't known yet, and that's no yes |
+| Bifrost works on the PR itself | Its push or its reply would meet a branch that's just changed |
+
+An update can cost approvals. Where the repository dismisses stale ones, GitHub does that when a
+push changes the PR's diff, and its documentation names Update branch as one way that happens.
+Bifrost can't tell beforehand, so it knows who has approved and says that an update may dismiss
+approvals. The checks run again as well.
+
+After the click the PR is read once more. If somebody pushed, the target changed, or somebody
+approved who wasn't named, nothing goes and you see why. The write then has the commit that was on
+the screen, so GitHub refuses it if somebody pushes in the last moment. That only protects your own
+branch: the target can move on at any time, so what comes in is the newest of it and not
+necessarily the list you saw. The two commits before and after are kept in the result, so the
+comparison between them shows what did come in.
+
+What happened is read from the branch and never taken from GitHub's answer, as an update can land a
+moment later:
+
+| The branch | What it means |
+| --- | --- |
+| Has a merge on top of the old commit, with a parent that isn't a commit of the PR | It's updated, also when somebody has pushed on top since |
+| Has something else on top | Somebody pushed first, and it wasn't updated |
+| Is the same, and GitHub refused | It wasn't updated, with GitHub's reason |
+| Is the same, with a yes or no answer at all | Not confirmed. Each poll looks again, and after half a minute without a change it counts as not updated |
+
+One in doubt is never sent again by itself. If you click again, the same read comes first and finds
+the first one if it worked, also after a restart. Nothing of this is saved, since a second write
+expects the same old commit and so can't do it twice.
+
+`BranchNow` decides when it's offered and what stops it, `UpdateHold` and `UpdateResult` hold the
+texts, `BranchQueries` reads, and `BranchFlow` sends and looks. `BranchFlowTests` and
+`GitHubWriteTests` cover them.
 
 ### The Review panel
 

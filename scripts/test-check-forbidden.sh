@@ -354,7 +354,7 @@ tests=Bifrost/Tests/BifrostReviewsTests/Model/GitHub/T.swift
 # writes and the reads. The test support module counts too.
 for file in $reviews/Services/GitHub/GitHubClient.swift $src/BifrostTestSupport/FakeGitHub.swift \
     $src/BifrostSessions/Services/Info/Lookup.swift $panels/ReviewPanel.swift; do
-    expect_lines bad/github-write.swift "$file" github-write 5
+    expect_lines bad/github-write.swift "$file" github-write 6
 done
 for file in $reviews/Model/GitHub/GitHubWrite.swift $reviews/Model/GitHub/GitHubQuery.swift \
     "$tests" App/Bifrost/Fixture.swift; do

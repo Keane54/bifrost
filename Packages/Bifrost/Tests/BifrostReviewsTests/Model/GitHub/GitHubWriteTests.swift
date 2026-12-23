@@ -10,11 +10,12 @@ import Testing
 
 private let head = "f7698d38614ba22b41f996fab73124361d2fe389"
 
-// The 8 mutations that Bifrost may send. Only the Merge button's write, with the click of the user,
-// merges.
+// The 9 mutations that Bifrost may send. Only the Merge button's write merges a PR and only Update
+// branch's updates one, each with the click of the user.
 private let allowed: Set<String> = [
     "addPullRequestReviewThreadReply", "resolveReviewThread", "addComment", "requestReviews",
     "createCommitOnBranch", "addPullRequestReview", "deletePullRequestReview", "mergePullRequest",
+    "updatePullRequestBranch",
 ]
 
 // The mutations that Bifrost never sends: they merge in another way (auto-merge, the merge queue,
@@ -24,7 +25,7 @@ private let never: Set<String> = [
     "dismissPullRequestReview", "enablePullRequestAutoMerge", "enqueuePullRequest", "mergeBranch",
     "revertPullRequest",
     "unresolveReviewThread", "deleteIssueComment", "updateIssueComment", "minimizeComment",
-    "closePullRequest", "reopenPullRequest", "updatePullRequest", "updatePullRequestBranch",
+    "closePullRequest", "reopenPullRequest", "updatePullRequest",
     "convertPullRequestToDraft", "markPullRequestReadyForReview", "requestReviewsByLogin",
     "createRef", "updateRef", "deleteRef",
     "addPullRequestReviewThread", "addPullRequestReviewComment", "updatePullRequestReview",
@@ -77,6 +78,7 @@ private func samples() throws -> [GitHubWrite] {
             threads: [], click: click),
         .rerunFailedJobs(try repo(), try #require(RunID(55)), consent: try consent()),
         .mergePR(pr: try node("PR_1"), head: try commit(), method: .squash, click: click),
+        .updateBranch(pr: try node("PR_1"), head: try commit(), click: click),
     ]
 }
 
@@ -94,6 +96,7 @@ private func caseName(_ write: GitHubWrite) -> String {
     case .reviewCommit: "reviewCommit"
     case .rerunFailedJobs: "rerunFailedJobs"
     case .mergePR: "mergePR"
+    case .updateBranch: "updateBranch"
     }
 }
 
@@ -121,7 +124,7 @@ private func names(_ text: String) -> [String] {
 struct GitHubWriteTests {
     @Test func eachWriteNamesOnlyItsOwnMutation() throws {
         let writes = try samples()
-        #expect(Set(writes.map(caseName)).count == 10)
+        #expect(Set(writes.map(caseName)).count == 11)
         for write in writes {
             guard let mutation = write.mutation else {
                 #expect(caseName(write) == "rerunFailedJobs")
@@ -187,6 +190,17 @@ struct GitHubWriteTests {
             #expect(!words.contains(method.rawValue))
         }
         #expect(MergeMethod.allCases.map(\.rawValue) == ["MERGE", "SQUASH", "REBASE"])
+    }
+
+    // Update branch sends the head that was on the screen, and the text itself says it's a merge.
+    // The same mutation can rebase, so no value can say how.
+    @Test func theUpdateIsAlwaysAMergeOfTheHeadOnTheScreen() throws {
+        let write = GitHubWrite.updateBranch(
+            pr: try node("PR_1"), head: try commit(), click: UserClick())
+        #expect(try variables(write) == ["pr": "PR_1", "head": .string(head)])
+        let text = try query(write)
+        #expect(text.contains("expectedHeadOid: $head, updateMethod: MERGE\n"))
+        #expect(!text.uppercased().contains("REBASE"))
     }
 
     // GitHub keeps a review with no event pending. So every review Bifrost makes says its event,
