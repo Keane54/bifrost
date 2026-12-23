@@ -143,6 +143,10 @@ struct CloneReaderTests {
                 continue
             }
             // The patch of a new type has the file twice.
+        #expect(files["run.sh"]?.oldMode == "100644" && files["run.sh"]?.newMode == "100755")
+        #expect(files["gone.txt"]?.oldMode == "100644" && files["gone.txt"]?.newMode == nil)
+        #expect(files["added.txt"]?.oldMode == nil && files["added.txt"]?.newMode == "100644")
+        #expect(files["sub"]?.newMode == "160000")
             if file.path == "type.txt" {
                 #expect(diff.asPatch == "@@\n-one\n-two\n+a.txt\n\\ No newline at end of file\n")
                 #expect(
@@ -360,14 +364,78 @@ struct CloneReaderTests {
         try await repo.fetch()
 
         let viewed = try await repo.all(first, start).files[0]
-        let mark = ViewedMark(old: viewed.old, new: viewed.new)
+        func diff(_ file: ChangedFile, since mark: ViewedMark) async throws -> String {
+            let viewed = try await repo.reader.diff(file, since: mark)
+            #expect(viewed.whole == nil)
+            return viewed.diff.asPatch
+        }
         let changed = try await repo.all(second, start).files[0]
-        #expect(try await repo.reader.diff(changed, since: mark).asPatch == "@@\n a\n B\n-c\n+C\n")
-        #expect(try await repo.reader.diff(viewed, since: mark).changes.isEmpty)
+        #expect(try await diff(changed, since: viewed.mark) == "@@\n a\n B\n-c\n+C\n")
+        #expect(try await diff(viewed, since: viewed.mark).isEmpty)
         let gone = try await repo.all(third, start).files[0]
-        #expect(try await repo.reader.diff(gone, since: mark).asPatch == "@@\n-a\n-B\n-c\n")
-        let back = ViewedMark(old: gone.old, new: gone.new)
-        #expect(try await repo.reader.diff(viewed, since: back).asPatch == "@@\n+a\n+B\n+c\n")
+        #expect(try await diff(gone, since: viewed.mark) == "@@\n-a\n-B\n-c\n")
+        #expect(try await diff(viewed, since: gone.mark) == "@@\n+a\n+B\n+c\n")
+    }
+
+    // The contents are the ones you viewed, and the mark is still gone: the script became
+    // executable, the file comes from another path, or the target changed it. You then see the
+    // whole diff with the reason, and never an empty one.
+    @Test(.tags(.realProcess)) func aMarkGoesWithTheSameContents() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        let text = Self.numbered(1...30)
+        for path in ["run.sh", "one.txt", "two.txt"] { try repo.write(path, text) }
+        try repo.write("both.txt", "a\nb\n")
+        let start = try await repo.commit()
+        try repo.write("both.txt", "A\nb\n")
+        let later = try await repo.commit()
+
+        // From the start: one.txt moves, and then two.txt does in its place.
+        func head(from base: CommitID, moved: String, mode: Int) async throws -> CommitID {
+            try await repo.run(["checkout", "-q", "-f", "--detach", base.hex])
+            try repo.write("run.sh", text + "more\n")
+            try repo.write("both.txt", "A\nB\n")
+            try repo.remove(moved)
+            try repo.write("now.txt", text + "moved\n")
+            try FileManager.default.setAttributes(
+                [.posixPermissions: mode], ofItemAtPath: repo.work + "/run.sh")
+            return try await repo.commit()
+        }
+        let first = try await head(from: start, moved: "one.txt", mode: 0o644)
+        let second = try await head(from: later, moved: "two.txt", mode: 0o755)
+        try await repo.run(["branch", "-f", "first", first.hex])
+        try await repo.run(["branch", "-f", "second", second.hex])
+        try await repo.fetch()
+
+        let then = try await repo.all(first, start).files
+        let now = try await repo.all(second, later).files
+        let reasons: [String: ViewedDiff.WholeReason] = [
+            "run.sh": .modeChanged, "now.txt": .movedFromElsewhere, "both.txt": .targetChanged,
+        ]
+        for (path, reason) in reasons {
+            let was = try #require(then.first { $0.path == path })
+            let file = try #require(now.first { $0.path == path })
+            #expect(was.new == file.new && was.mark != file.mark, "\(path)")
+            let viewed = try await repo.reader.diff(file, since: was.mark)
+            #expect(viewed.whole == reason, "\(path)")
+            #expect(!viewed.diff.changes.isEmpty, "\(path)")
+            #expect(
+                viewed.diff.asPatch == (try await repo.plainDiff(file.old, file.new)), "\(path)")
+        }
+    }
+
+    // A new executable or link has no line that says so.
+    @Test func theModeOfAFile() {
+        func mode(_ old: String?, _ new: String?) -> ModeChange? {
+            ChangedFile(path: "a", old: nil, new: nil, oldMode: old, newMode: new, kind: .text).mode
+        }
+        #expect(mode(nil, "100755") == ModeChange(old: nil, new: .executable))
+        #expect(mode(nil, "120000") == ModeChange(old: nil, new: .link))
+        #expect(mode("100755", "100644") == ModeChange(old: .executable, new: .file))
+        let nothing: [(String?, String?)] = [
+            (nil, "100644"), (nil, "160000"), ("100755", nil), ("100755", "100755"), (nil, nil),
+        ]
+        for (old, new) in nothing { #expect(mode(old, new) == nil) }
     }
 
     // Fifty comments over a push, with the same line all over the file. Each is on its own line
@@ -558,8 +626,7 @@ struct CloneReaderTests {
         let before = try await repo.all(head, base).files
         var placed = 0
         for (file, now) in zip(before, try await repo.all(next, base).files) {
-            let mark = ViewedMark(old: nil, new: file.new)
-            let diff = try await repo.reader.diff(now, since: mark)
+            let diff = try await repo.reader.diff(now, since: file.mark).diff
             let number = try #require(Int(file.path.dropLast(4)))
             for index in files[number].indices {
                 guard let moved = diff.moved((index + 1)...(index + 1)) else { continue }

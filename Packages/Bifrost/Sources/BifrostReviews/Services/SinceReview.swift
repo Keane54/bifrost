@@ -290,7 +290,9 @@ extension CloneReader {
             files.append(
                 ChangedFile(
                     path: path, oldPath: shown[path]?.oldPath, old: moved?.old ?? version?.id,
-                    new: version?.id, kind: version?.isSubmodule == true ? .submodule : .text,
+                    new: version?.id, oldMode: moved?.oldMode ?? version?.mode.rawValue,
+                    newMode: version?.mode.rawValue,
+                    kind: version?.mode == .submodule ? .submodule : .text,
                     state: moved == nil ? .noLongerChanged : .changed,
                     generated: GeneratedFile.reason(path, marked: nil)))
         }

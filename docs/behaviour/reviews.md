@@ -765,7 +765,7 @@ alone.
 | --- | --- |
 | `version`, `pr` | 1, and the PR as `Owner/Repo#12` |
 | `draft` | Everything you've typed for GitHub and not sent (see "Your draft") |
-| `viewed` | The files you've marked as viewed, by path, each with the blobs of its two sides at that moment (`old` and `new`). The mark holds while the file still has these two |
+| `viewed` | The files you've marked as viewed, by path, each as it was at that moment: the blobs of its two sides (`old` and `new`), their modes (`oldMode` and `newMode`) and the path it was moved from (`oldPath`). The mark holds while the file still has all five |
 | `place` | The line you left: its `path`, `side` and `line` |
 | `runs` | The result of each review round, oldest first: its `id`, the `commit` it looked at, the `base` at that moment (its `branch` and all the `mergeBases`), the time, the verdict with its reason, the private note, the summary with your version of it (`editedSummary`), the findings, and whether you've `sent` a review of it |
 | `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed` or `submitted` |

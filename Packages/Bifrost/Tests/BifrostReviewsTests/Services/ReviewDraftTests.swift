@@ -91,7 +91,9 @@ struct ReviewDraftTests {
             $0.draft.replies = [reply]
             $0.draft.summary = "Two points."
             $0.viewed = [
-                "src/a.swift": ViewedMark(old: ReviewData.oldHex, new: ReviewData.headHex),
+                "src/a.swift": ViewedMark(
+                    old: ReviewData.oldHex, new: ReviewData.headHex, oldMode: "100644",
+                    newMode: "100755", oldPath: "src/before.swift"),
                 "new.txt": ViewedMark(old: nil, new: ReviewData.headHex),
             ]
             $0.place = LinePlace(path: "src/a.swift", side: .left, line: 3)

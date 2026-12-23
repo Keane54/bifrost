@@ -40,8 +40,9 @@ nothing to draw, and say what they are:
 
 None of these takes a comment on a line, and none of them stops the others from showing.
 
-A file that was moved has its old path as well. One that only became executable, or turned into a
-link, has no lines to show for it, so that's a fact of its own (`ModeChange`).
+A file that was moved has its old path as well. One that became executable or turned into a link, or
+that's new and is one of the two, has no lines to show for it, so that's a fact of its own
+(`ModeChange`).
 
 A PR whose whole diff is over the limit is read some files at a time, with the same answer.
 
@@ -132,7 +133,11 @@ If the changes Git gave don't fit the text they belong to, the file doesn't show
 error, as every number after that would be wrong.
 
 **Changed since viewed** compares a file with how it was when you marked it as viewed. The mark
-keeps both versions of the file by their Git IDs, so it can say this after any push.
+keeps both versions of the file by their Git IDs, their modes and the path it was moved from
+(`ViewedMark`), and it only holds while all five are the same. So a script that became executable
+has to be viewed again. When the file still has the contents you viewed, a comparison with them
+would be empty. You then see the file's whole diff and the reason: the target changed the file, it's
+moved from another path, or its mode changed (`ViewedDiff`).
 
 ## Find
 

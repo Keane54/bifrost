@@ -38,7 +38,8 @@ package struct CloneReader: Sendable {
         let files = compared.map { file in
             ChangedFile(
                 path: file.path, oldPath: file.oldPath, old: file.old, new: file.new,
-                mode: file.mode, kind: file.kind, hunks: file.hunks,
+                oldMode: file.oldMode?.rawValue, newMode: file.newMode?.rawValue,
+                kind: file.kind, hunks: file.hunks,
                 generated: GeneratedFile.reason(file.path, marked: marks[file.path]))
         }
         let says: ComparisonSays =
@@ -165,12 +166,27 @@ package struct CloneReader: Sendable {
         return try await diff(shown.old, shown.new, shown.changes)
     }
 
-    // The file as you viewed it against the file of now.
+    // The file as you viewed it against the file of now. When its contents are the same, something
+    // else took your mark away. That comparison would be empty, so it's the whole diff of the file
+    // and the reason.
     @concurrent package func diff(_ file: ChangedFile, since mark: ViewedMark) async throws
         -> FileDiff
     {
-        guard file.kind == .text else { return FileDiff(file.kind) }
-        return try await diff(from: mark.new, to: file.new)
+        var (from, whole): (String?, ViewedDiff.WholeReason?) = (mark.new, nil)
+        if mark.new == file.new, mark != file.mark {
+            from = file.old
+            whole =
+                if mark.old != file.old {
+                    .targetChanged
+                } else if mark.oldPath != file.oldPath {
+                    .movedFromElsewhere
+                } else {
+                    .modeChanged
+                }
+        }
+        let diff =
+            file.kind == .text ? try await diff(from: from, to: file.new) : FileDiff(file.kind)
+        return ViewedDiff(diff: diff, whole: whole)
     }
 
     // Two blobs with git's own changes between them. nil: the file isn't there.
@@ -198,7 +214,7 @@ package struct CloneReader: Sendable {
     }
 
     private func diff(_ old: String?, _ new: String?, _ changes: [LineChange]) async throws
-        -> FileDiff
+        -> ViewedDiff
     {
         async let before = contents(old)
         let after = try await contents(new)
@@ -410,26 +426,26 @@ package struct CloneReader: Sendable {
     // The blob of the file in the commit, or nil when it has none there.
     private func blob(_ path: String, in commit: CommitID) async throws -> String? {
         let version = try await versions([path], in: commit)[path]
-        return version?.isSubmodule == true ? nil : version?.id
+        return version?.mode == .submodule ? nil : version?.id
     }
 
     // What each path is in the commit: a blob, or the commit of a submodule. A path that isn't
     // there, or that's a folder, has none.
     func versions(_ paths: [String], in commit: CommitID) async throws
-        -> [String: (id: String, isSubmodule: Bool)]
+        -> [String: (id: String, mode: FileMode)]
     {
         let asked = Set(paths)
-        var versions: [String: (id: String, isSubmodule: Bool)] = [:]
+        var versions: [String: (id: String, mode: FileMode)] = [:]
         for part in Self.parts(paths, path: \.self) {
             // <mode> <type> <id>, a tab and the path
             let listed = try await mustRun(.treeEntries(commit, Array(part)))
             for entry in listed.stdout.nulFields {
                 let sides = entry.split(separator: "\t", maxSplits: 1)
                 let fields = sides[0].split(separator: " ")
-                guard sides.count == 2, fields.count == 3, asked.contains(String(sides[1])) else {
-                    continue
-                }
-                versions[String(sides[1])] = (String(fields[2]), fields[1] == "commit")
+                guard sides.count == 2, fields.count == 3, asked.contains(String(sides[1])),
+                    let mode = FileMode(git: fields[0])
+                else { continue }
+                versions[String(sides[1])] = (String(fields[2]), mode)
             }
         }
         return versions

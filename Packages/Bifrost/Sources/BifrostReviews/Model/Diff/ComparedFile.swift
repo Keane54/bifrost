@@ -89,11 +89,6 @@ struct ComparedFile: Sendable, Equatable {
     var hunks: [Hunk]
     var changes: [LineChange]
 
-    var mode: ModeChange? {
-        guard let oldMode, let newMode, oldMode != newMode else { return nil }
-        return ModeChange(old: oldMode, new: newMode)
-    }
-
     // tooLarge: the size of a file whose patch is over Git's limit by itself.
     init(_ entry: RawEntry, _ sections: ArraySlice<PatchSection>, tooLarge: Int? = nil) {
         path = entry.path

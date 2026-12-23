@@ -99,12 +99,12 @@ package enum FileMode: String, Sendable, Equatable {
     }
 }
 
-// A change that no line shows, such as a script that's now executable.
+// A fact that no line shows, such as a script that's now executable. old is nil for a new file.
 package struct ModeChange: Sendable, Equatable {
-    package let old: FileMode
+    package let old: FileMode?
     package let new: FileMode
 
-    package init(old: FileMode, new: FileMode) {
+    package init(old: FileMode?, new: FileMode) {
         self.old = old
         self.new = new
     }
@@ -118,7 +118,9 @@ package struct ChangedFile: Sendable, Equatable {
     // when the file isn't there on that side.
     package var old: String?
     package var new: String?
-    package var mode: ModeChange?
+    // Git's own modes, such as 100755. nil when the file isn't there on that side.
+    package var oldMode: String?
+    package var newMode: String?
     // What the list could tell. A file whose contents turn out too large says so in its FileDiff.
     package var kind: FileKind
     // Where GitHub takes a comment.
@@ -129,19 +131,50 @@ package struct ChangedFile: Sendable, Equatable {
 
     package init(
         path: String, oldPath: String? = nil, old: String?, new: String?,
-        mode: ModeChange? = nil, kind: FileKind = .text, hunks: [Hunk] = [],
+        oldMode: String? = nil, newMode: String? = nil, kind: FileKind = .text, hunks: [Hunk] = [],
         state: FileState = .changed, generated: String? = nil
     ) {
         self.path = path
         self.oldPath = oldPath
         self.old = old
         self.new = new
-        self.mode = mode
+        self.oldMode = oldMode
+        self.newMode = newMode
         self.kind = kind
         self.hunks = hunks
         self.state = state
         self.generated = generated
     }
+}
+
+extension ChangedFile {
+    // nil when there's nothing to say: the mode is the same, or it's a new and ordinary file.
+    package var mode: ModeChange? {
+        guard let new = newMode.flatMap(FileMode.init(git:)) else { return nil }
+        guard let old = oldMode.flatMap(FileMode.init(git:)) else {
+            return new == .executable || new == .link ? ModeChange(old: nil, new: new) : nil
+        }
+        return old == new ? nil : ModeChange(old: old, new: new)
+    }
+
+    // The mark you leave when you view the file as it is now. An older mark holds while it's equal.
+    package var mark: ViewedMark {
+        ViewedMark(old: old, new: new, oldMode: oldMode, newMode: newMode, oldPath: oldPath)
+    }
+}
+
+// A file against how you viewed it.
+package struct ViewedDiff: Sendable, Equatable {
+    // Why it's the whole diff of the file, as what you viewed has the same contents.
+    package enum WholeReason: Sendable, Equatable {
+        // The target changed the file, so the diff is another one.
+        case targetChanged
+        case movedFromElsewhere, modeChanged
+    }
+
+    package let diff: FileDiff
+    // nil: the diff has only what changed since you viewed the file.
+    package let whole: WholeReason?
 }
 
 package struct Comparison: Sendable, Equatable {

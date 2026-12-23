@@ -49,13 +49,23 @@ package struct Anchor: Sendable, Equatable {
     }
 }
 
-// A file you've viewed: its two blobs at that moment. The mark holds while the file has these two.
+// A file you've viewed, as it was at that moment: its two blobs, their modes and the path it was
+// moved from. The mark holds while the file still has all five (ChangedFile.mark).
 package struct ViewedMark: Sendable, Equatable {
     package let old: String?
     package let new: String?
+    package let oldMode: String?
+    package let newMode: String?
+    package let oldPath: String?
 
-    package init(old: String?, new: String?) {
+    package init(
+        old: String?, new: String?, oldMode: String? = nil, newMode: String? = nil,
+        oldPath: String? = nil
+    ) {
         self.old = old
         self.new = new
+        self.oldMode = oldMode
+        self.newMode = newMode
+        self.oldPath = oldPath
     }
 }

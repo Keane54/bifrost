@@ -355,7 +355,8 @@ struct SinceReviewTests {
                 "logo.png": .changed,
             ])
         #expect(since.shown["to.txt"]?.oldPath == "from.txt")
-        #expect(since.shown["run.sh"]?.mode == ModeChange(old: .file, new: .executable))
+        #expect(since.shown["run.sh"]?.oldMode == .file)
+        #expect(since.shown["run.sh"]?.newMode == .executable)
         func patch(_ path: String) async throws -> String {
             let file = try #require(since.files.first { $0.path == path })
             return try await repo.reader.diff(file, in: since).asPatch

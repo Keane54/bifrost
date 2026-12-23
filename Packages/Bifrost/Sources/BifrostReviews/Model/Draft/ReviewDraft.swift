@@ -319,16 +319,22 @@ extension ViewedMark {
         guard let fields = value.object, fields["old"] != nil || fields["new"] != nil else {
             return nil
         }
-        for name in ["old", "new"] where fields[name] != nil {
+        for name in ["old", "new", "oldMode", "newMode", "oldPath"] where fields[name] != nil {
             guard fields[name]?.string != nil else { return nil }
         }
-        self.init(old: fields["old"]?.string, new: fields["new"]?.string)
+        self.init(
+            old: fields["old"]?.string, new: fields["new"]?.string,
+            oldMode: fields["oldMode"]?.string, newMode: fields["newMode"]?.string,
+            oldPath: fields["oldPath"]?.string)
     }
 
     var json: JSONValue {
         var fields: [String: JSONValue] = [:]
         if let old { fields["old"] = .string(old) }
         if let new { fields["new"] = .string(new) }
+        if let oldMode { fields["oldMode"] = .string(oldMode) }
+        if let newMode { fields["newMode"] = .string(newMode) }
+        if let oldPath { fields["oldPath"] = .string(oldPath) }
         return .object(fields)
     }
 }
