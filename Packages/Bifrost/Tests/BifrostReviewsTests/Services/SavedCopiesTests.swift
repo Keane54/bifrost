@@ -242,14 +242,15 @@ extension SavedCopiesTests.Reasons {
     }
 
     // With git-lfs set up, an LFS file goes through a filter, which can hide an edit from git
-    // status. As long as the file has the very bytes of the repository, git can give it again.
-    // The filter here is a stand-in that always gives the pointer.
+    // status when the size stays the same. As long as the file has the very bytes of the
+    // repository, git can give it again. The filter here is a stand-in that always gives the
+    // pointer.
     @Test(arguments: [false, true])
     func aFileWithAFilterGoesOnlyAsItIsInTheRepository(_ isEdited: Bool) async throws {
         let c = try await Copy(
-            files: [".gitattributes": "*.bin filter=lfs -text\n", "x.bin": "pointer\n"])
+            files: [".gitattributes": "*.bin filter=lfs -text\n", "x.bin": "text\n"])
         defer { c.f.folder.remove() }
-        try await c.git("config", "filter.lfs.clean", "echo pointer", in: c.clone)
+        try await c.git("config", "filter.lfs.clean", "echo text", in: c.clone)
         if isEdited { try c.write("x.bin") }
         #expect(await c.f.gitOutput(["status", "-s"], in: c.path).isEmpty)
         let saved = await c.finish()
@@ -320,8 +321,9 @@ extension SavedCopiesTests.Reasons {
     @Test(arguments: Work.allCases)
     func workKeepsTheCopy(_ work: Work) async throws {
         let c = try await Copy(
-            files: work == .filter ? [".gitattributes": "*.bin filter=other\n", "x.bin": "x"] : [:])
-        let whole = PathStamp(c.path + "/dir/b.txt")
+            files: work == .filter
+                ? [".gitattributes": "*.bin filter=other\n", "x.bin": "text\n"] : [:])
+        var whole = PathStamp(c.path + "/dir/b.txt")
         defer { c.f.folder.remove() }
         let fm = FileManager.default
         var file = "a.txt"
@@ -361,8 +363,9 @@ extension SavedCopiesTests.Reasons {
             try await c.addSubmodule()
             try c.write("modules/module/HEAD", in: c.record)
         case .filter:
-            // It gives git the old text whatever is in the file, so git status sees no change.
-            try await c.git("config", "filter.other.clean", "printf x", in: c.clone)
+            // It gives git the old text whatever is in the file, so git status sees no change as
+            // long as the size is the same.
+            try await c.git("config", "filter.other.clean", "echo text", in: c.clone)
             try mine("x.bin")
         case .ownNestedRepository:
             try await c.git("init", "-q", in: c.path + "/dir")
@@ -390,6 +393,8 @@ extension SavedCopiesTests.Reasons {
             try c.write("closed/x.txt")
             #expect(chmod(c.path + "/closed", 0) == 0)
         }
+        // A submodule needs a new copy.
+        if work.kind == .submodule { whole = PathStamp(c.path + "/dir/b.txt") }
         let saved = await c.finish()
         #expect(saved.count == 1 && saved.first?.pr == c.pr && saved.first?.isWaiting == false)
         #expect(
@@ -725,6 +730,27 @@ extension SavedCopiesTests.Clearing {
         #expect(!c.f.exists(folder + "/dir/new.tmp"))
     }
 
+    // The next round needs a new copy, and a file lands in the old one while Bifrost makes it. The
+    // round gets its clean copy, and the old one is saved with the file.
+    @Test(arguments: ["late.txt", ".env"], [false, true])
+    func lateWorkWhileARoundIsPreparedIsKept(_ late: String, _ isAtTheDelete: Bool) async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let step: @Sendable (String) -> Void = { folder in
+            _ = FileManager.default.createFile(
+                atPath: folder + "/" + late, contents: Data("late\n".utf8))
+        }
+        if isAtTheDelete { c.beforeTheDelete(step) } else { c.atTheSecondLook(step) }
+        _ = try await c.f.store.prepareWorktree(c.pr, head: c.head)
+        await c.saved.idle()
+        let saved = await c.saved.list()
+        #expect(saved.map(\.reasons) == [[CopyReason(late == ".env" ? .ignored : .files, [late])]])
+        let folder = try #require(saved.first?.folder?.plainPath)
+        #expect(c.text(folder + "/" + late) == "late\n" && c.text(folder + "/a.txt") == "one\n")
+        #expect(!c.f.exists(c.path + "/" + late) && c.text(c.path + "/a.txt") == "one\n")
+        #expect(await c.f.gitOutput(["status", "-s", "--ignored"], in: c.path).isEmpty)
+    }
+
     // A file that only got a new date, or was written with the same text, isn't the one that the
     // look saw. Bifrost can't tell what somebody is doing there, so it stays.
     @Test func aFileThatOnlyLooksChangedIsLeftAlone() async throws {
@@ -924,7 +950,7 @@ extension SavedCopiesTests.Stops {
     // Bifrost was deleting the copy when it stopped: some files are gone, with the .git file, and
     // somebody saved a file since. What went comes back from git's index, so only that file counts,
     // and the copy is a whole checkout again. Without such a file the rest goes.
-    @Test(arguments: [nil, "late.txt", "a.txt"])
+    @Test(arguments: [nil, "late.txt", "a.txt", ".env"])
     func aStopHalfwayThroughTheDelete(_ late: String?) async throws {
         let c = try await Copy()
         defer { c.f.folder.remove() }
@@ -950,7 +976,7 @@ extension SavedCopiesTests.Stops {
             #expect(await c.isGone())
             return
         }
-        #expect(saved.first?.reasons == [CopyReason(.files, [late])])
+        #expect(saved.first?.reasons == [CopyReason(late == ".env" ? .ignored : .files, [late])])
         #expect(c.text(folder + "/" + late) == "late\n" && c.text(folder + "/dir/b.txt") == "two\n")
     }
 
