@@ -1661,7 +1661,8 @@ extension CIRoundTests.Writes {
     }
 
     // The commit is gone from the clone, so no later try could find it: the round ends with the
-    // question it always had, and no poll tries again.
+    // question it always had, and no poll tries again. It may have been on the branch, so a pass
+    // that ends the question frees no later failure for a round either.
     @Test func aPostingFixThatsGoneFromTheCloneIsntTriedAgain() async throws {
         let f = try await CIFixture()
         _ = try await f.postingFix(pushed: false)
@@ -1671,8 +1672,15 @@ extension CIRoundTests.Writes {
         await ended(f.rounds.queue.task(of: f.pr))
         #expect(f.mark?.question?.text.hasPrefix("Bifrost couldn't push Claude's fix") == true)
         #expect(f.mark?.question?.fix == nil && f.held == nil)
+        #expect(f.mark?.chain == [f.head, gone])
         f.rounds.afterPoll(f.poll)
         #expect(f.rounds.queue.task(of: f.pr) == nil)
+        try f.passes(polled: true)
+        f.rounds.afterPoll(f.poll)
+        try #require(f.mark?.question == nil)
+        try f.github(head: f.head, jobs: [CIJob(id: 202, run: 9001, name: "test")])
+        await ended(try f.pollNow())
+        #expect(f.mark?.question?.text == ProposalTexts.ciFixTakenOff && f.bgRuns.isEmpty)
         await f.end()
     }
 
@@ -1931,24 +1939,45 @@ extension CIRoundTests.Writes {
     }
 
     // A fix that was posting when Bifrost quit meets a closed gate at the next start: nothing is
-    // pushed, the copy goes back to the head, and the key of the failure goes back. When the gate
-    // opens again, the next poll starts a round, and the fix stays counted.
-    @Test func aPostingFixThatMeetsAClosedGateStartsAgainWhenItOpens() async throws {
+    // pushed and the copy goes back to the head. Its push may have begun, so when the gate opens
+    // again and the same failure still stands, Bifrost asks and starts no round.
+    @Test func aPostingFixThatMeetsAClosedGateAsksWhenItOpens() async throws {
         let f = try await CIFixture()
-        _ = try await f.postingFix(pushed: false)
+        let fix = try await f.postingFix(pushed: false)
         await f.store.update { $0.ciConsent = nil }
         await f.restart()
         await ended(f.rounds.queue.task(of: f.pr))
         #expect(try await f.branch() == f.head)
         #expect(await f.worktreeHead() == f.head)
-        #expect(f.mark?.handledHead == nil && f.mark?.fixes == 1 && f.mark?.question == nil)
+        #expect(f.mark?.chain == [f.head, fix] && f.mark?.fixes == 1 && f.mark?.question == nil)
         #expect(f.store.state.prs[f.pr]?.round == nil)
         await f.store.update { $0.consentToCIFix() }
-        let round = try f.pollNow()
+        await ended(try f.pollNow())
+        #expect(try await f.branch() == f.head && f.bgRuns.isEmpty && f.prompts.sends.isEmpty)
+        #expect(f.mark?.question?.text == ProposalTexts.ciFixTakenOff)
+        #expect(f.mark?.question?.head == f.head && f.mark?.fixes == 1)
+        await f.end()
+    }
+
+    // The gate closed before the push of the fix began, so nothing can be on GitHub: when it opens
+    // again, the next poll starts a round, and the fix stays counted.
+    @Test func aFixWhosePushNeverBeganStartsAgainWhenTheGateOpens() async throws {
+        let f = try await CIFixture()
+        let first = try f.pollNow()
         await f.sessionWorks()
-        #expect(try f.inputFile()["tried"] == ["fixes": 1, "retries": 0])
+        try f.fix()
+        f.closeGate { $0.round?.phase == .posting }
+        try await f.endTurn(result: f.result())
+        await ended(first)
+        #expect(try await f.branch() == f.head)
+        #expect(f.mark?.chain == [f.head] && f.mark?.fixes == 1 && f.mark?.question == nil)
+        f.rounds.apply(f.config)
+        let round = try f.pollNow()
+        await f.typedTurnWorks(sends: 1)
         try await f.endTurn(result: f.result("needs-you"))
         await ended(round)
+        #expect(f.mark?.question?.byClaude == true)
+        #expect(f.mark?.chain == [f.head] && f.mark?.fixes == 1)
         await f.end()
     }
 }

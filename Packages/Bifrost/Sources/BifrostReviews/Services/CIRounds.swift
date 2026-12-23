@@ -431,6 +431,7 @@ extension ReviewRounds {
                 }
                 await endCI(pr) { prState in
                     prState.ci = Self.keyBack(prState.ci, round.saved)
+                    prState.ci?.join(round.begunFix)
                     // The gate closed before the first re-run write, so no re-run runs.
                     if let head = round.unsentRetry, prState.ci?.retrying == head {
                         prState.ci?.retrying = nil
@@ -531,8 +532,9 @@ extension ReviewRounds {
     // (CIStop.question), so the row shows Needs you and no automatic round starts on the head. An
     // empty text (a moved or a rewritten branch) gives no question. The line of git or of GitHub
     // goes to the Event log. A fix of an unsigned push whose outcome Bifrost can't tell joins the
-    // chain, so a failure on it keeps the budget. So does a finished fix that git couldn't read,
-    // which the question keeps. When a poll tried that one again, keepUnread takes it from there.
+    // chain, so a failure on it keeps the budget. So does one whose push a quit may have cut off,
+    // and a finished fix that git couldn't read, which the question keeps. When a poll tried that
+    // one again, keepUnread takes it from there.
     func failCI(_ pr: PRKey, _ failure: CIStop, round: CIRound) async {
         let (asked, unread) = (store.state.prs[pr]?.ci?.question, round.unreadFix)
         if let unread, asked?.fix == unread {
@@ -543,7 +545,8 @@ extension ReviewRounds {
             eventLine(TokenMask.mask(line, token: nil))
         }
         let (message, time, head, jobs, fix) = (
-            failure.question, now(), round.head, round.jobNames, round.unknownFix ?? unread
+            failure.question, now(), round.head, round.jobNames,
+            round.unknownFix ?? round.begunFix ?? unread
         )
         if head == nil, let line = failure.unshownLine(for: pr) {
             // No question can show the text, so the Event log keeps a trace of it.
@@ -552,7 +555,7 @@ extension ReviewRounds {
         await endCI(pr) { prState in
             guard let head else { return }
             var ci = CIRule.chainMark(prState.ci, head: head)
-            if let fix, !ci.chain.contains(fix) { ci.chain.append(fix) }
+            ci.join(fix)
             if !message.isEmpty {
                 ci.question = CIQuestion(
                     text: message, head: head, jobs: jobs, at: time, byClaude: false, fix: unread)

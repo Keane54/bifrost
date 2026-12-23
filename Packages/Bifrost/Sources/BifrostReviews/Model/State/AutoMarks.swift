@@ -190,6 +190,12 @@ package struct CIMark: StoredValue, Sendable, Equatable {
     // The head whose CI the user fixes: no CI round starts on it.
     package var userHandles: CommitID?
 
+    // A commit that Bifrost made for the chain, which is or may have been on the branch.
+    package mutating func join(_ commit: CommitID?) {
+        guard let commit, !chain.contains(commit) else { return }
+        chain.append(commit)
+    }
+
     // A fix for the head is on GitHub, so a question about that head that has no answer goes, as it
     // would hold back the notes for a later fix (CIRounds.reworkCI). One that keeps a finished fix
     // stays.

@@ -185,6 +185,9 @@ final class CIRound {
     // The fix of a posting round that git couldn't read, so no card can hold it yet. The CI
     // question keeps it for the next poll.
     private(set) var unreadFix: CommitID?
+    // The fix of a round that was posting when Bifrost quit. Its push may have begun, so it joins
+    // the chain however the round ends (CIRule.takenOff).
+    private(set) var begunFix: CommitID?
     // The head of a re-run that the round saved and did not send: the gate closed before the
     // first write. nil once a write goes, because GitHub can then have the re-run.
     private(set) var unsentRetry: CommitID?
@@ -372,6 +375,7 @@ final class CIRound {
         guard let head = round.headSHA, let fix = round.fixSHA else {
             throw .failed(.session(.endFailed))
         }
+        begunFix = fix
         // The record of the turn went with the quit, so its files can't be put back one by one.
         made = (fix, [])
         if let mark = store.state.prs[pr]?.ci, mark.handledHead == head {
