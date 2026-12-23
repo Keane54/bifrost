@@ -39,14 +39,15 @@ package struct DraftNote: Sendable, Equatable, Identifiable {
 package struct DraftReply: Sendable, Equatable, Identifiable {
     package let id: UUID
     package let conversation: NodeID
-    // The newest comment there that you had seen when you wrote it.
-    package var lastSeen: NodeID
+    // The time of what was newest there on the screen when you wrote it: the last changedAt of its
+    // comments. A later one is a new comment, or one that was edited since.
+    package var lastSeen: Date
     package var text: String
     package var finished: Bool
     private var unknown = UnknownFields()
 
     package init(
-        id: UUID = UUID(), conversation: NodeID, lastSeen: NodeID, text: String, finished: Bool
+        id: UUID = UUID(), conversation: NodeID, lastSeen: Date, text: String, finished: Bool
     ) {
         self.id = id
         self.conversation = conversation
@@ -61,11 +62,11 @@ package struct DraftReply: Sendable, Equatable, Identifiable {
 // A conversation you ticked to resolve.
 package struct ResolveTick: Sendable, Equatable {
     package let conversation: NodeID
-    // The newest comment there that was on the screen when you ticked it.
-    package let lastSeen: NodeID
+    // As in DraftReply, for when you ticked it.
+    package let lastSeen: Date
     private var unknown = UnknownFields()
 
-    package init(conversation: NodeID, lastSeen: NodeID) {
+    package init(conversation: NodeID, lastSeen: Date) {
         self.conversation = conversation
         self.lastSeen = lastSeen
     }
@@ -231,7 +232,7 @@ extension DraftReply {
         guard let fields = value.object,
             let id = fields["id"]?.string.flatMap(UUID.init(uuidString:)),
             let conversation = fields["conversation"]?.nodeID,
-            let lastSeen = fields["lastSeen"]?.nodeID, let text = fields["text"]?.string,
+            let lastSeen = fields["lastSeen"]?.time, let text = fields["text"]?.string,
             let finished = fields["finished"]?.flag
         else { return nil }
         self.init(
@@ -244,7 +245,7 @@ extension DraftReply {
         .object(
             unknown.merged(with: [
                 "id": .string(id.uuidString.lowercased()),
-                "conversation": .string(conversation.text), "lastSeen": .string(lastSeen.text),
+                "conversation": .string(conversation.text), "lastSeen": .time(lastSeen),
                 "text": .string(text), "finished": .bool(finished),
             ]))
     }
@@ -253,7 +254,7 @@ extension DraftReply {
 extension ResolveTick {
     init?(_ value: JSONValue) {
         guard let fields = value.object, let conversation = fields["conversation"]?.nodeID,
-            let lastSeen = fields["lastSeen"]?.nodeID
+            let lastSeen = fields["lastSeen"]?.time
         else { return nil }
         self.init(conversation: conversation, lastSeen: lastSeen)
         unknown = UnknownFields(fields, known: ["conversation", "lastSeen"])
@@ -262,7 +263,7 @@ extension ResolveTick {
     var json: JSONValue {
         .object(
             unknown.merged(with: [
-                "conversation": .string(conversation.text), "lastSeen": .string(lastSeen.text),
+                "conversation": .string(conversation.text), "lastSeen": .time(lastSeen),
             ]))
     }
 }

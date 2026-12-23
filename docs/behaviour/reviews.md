@@ -768,6 +768,7 @@ alone.
 | `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed` or `submitted` |
 | `earlier` | Texts an earlier build kept without the review they belong to, until you delete them |
 | `submission` | What one click sent, or is still sending: when you clicked, the account, the commit, and a list of `operations`, each with its `state`, exactly what goes, what you already had there before its first try (`before`), and the ID GitHub gave it. A click in the Review panel makes a list of one review, and the state `differs` without that ID means only you can settle it. A submission of your draft has several (see "A submission") |
+| `tried` | For each reply or review that went without an answer and that you then took out of its submission: what you already had there before its first try. A reply goes by its `id` in the draft, a review by its commit (see "A submission") |
 | `goneSince` | When a poll first said that the PR has closed or left every list |
 
 A new round adds its result beside the earlier ones, so nothing you edited or ticked is replaced.
@@ -791,9 +792,9 @@ in, while the Review panel keeps its own edits with the result they belong to.
 | Field | What it holds |
 | --- | --- |
 | `comments` | Each comment's `id`, its text, whether it's `finished`, the `finding` it was made from if there was one, and its anchor: the `commit` its lines were read at, the merge base that was compared with (`base`), their path, line and side, and what they said (`lines`) |
-| `replies` | Each reply's `id`, its `conversation`, the newest comment you'd seen there when you wrote it (`lastSeen`), its text and whether it's `finished` |
+| `replies` | Each reply's `id`, its `conversation`, the time of what was newest there on your screen when you wrote it (`lastSeen`), its text and whether it's `finished` |
 | `summary` | The text of the review itself |
-| `resolves` | The conversations you've ticked to resolve, each with the newest comment that was on the screen when you ticked it (`lastSeen`). It's a list of its own, so a tick never changes a reply or anything else in the draft |
+| `resolves` | The conversations you've ticked to resolve, each with the time of what was newest there on your screen when you ticked it (`lastSeen`). It's a list of its own, so a tick never changes a reply or anything else in the draft |
 
 A comment or a reply is there from its first letter. While its box is open it isn't `finished`,
 which means it's never sent but never lost either, whatever closes the box. The decision to approve
@@ -836,8 +837,12 @@ It goes from the top and stops at the first one that isn't confirmed. That one i
 before the write, so a crash leaves a doubt and never a second copy, and it leaves the draft in the
 save that confirms it. Until then the draft still has it, though locked, so taking one out of the
 list loses nothing. A reply that you take out takes its resolve along. After a restart nothing goes
-until you click again. Each reply and each resolve also keeps the newest comment you'd seen in its
-conversation (`lastSeen`), so a question somebody asked since still counts as new by then.
+until you click again.
+
+Each reply and each resolve also keeps the time of what was newest in its conversation when you'd
+last seen it (`lastSeen`). A comment that came or was edited after that counts as new, after a
+restart too, and holds the write until you've been shown it. GitHub's times are whole seconds, so a
+second comment from that very second holds it as well, as nobody can tell whether you saw both.
 
 One in doubt never goes again by itself. A read looks for it: a reply by its conversation, your
 account, its text and what was there before, a review by its content, and a resolve by whether the
@@ -847,7 +852,8 @@ comment of yours there by then, it can be this one with other words, so you deci
 
 What was there before (`before`) is saved at the first try and never replaced. So when you answer
 "Done." where you said "Done." last week, the old one is never taken for the new one, and one that
-turns up after it had counted as not sent is found before it goes a second time.
+turns up after it had counted as not sent is found before it goes a second time. When you take one
+out after a try, `tried` keeps it, so that this still works when you submit it again later.
 
 Before the first write of a click everything that's left is checked against one fresh read, and
 before each further one only that one is (`SubmissionChecks`). The account, the PR and its state
@@ -869,11 +875,12 @@ stays as it is.
 
 #### Files Bifrost can't use
 
-A file that Bifrost can't make sense of is never written over. One whose `draft` or `submission` has
-a form it doesn't know counts as one of a newer Bifrost, as below, since it may hold a review that's
-on its way. Any other moves aside as `12.json.unreadable-` and a few letters, the Reviews log says
-so, and the panel does too: "Bifrost couldn't read the text it had saved for this pull request, so
-it kept the file as *name*. If you sent a review from here, check GitHub before you send it again."
+A file that Bifrost can't make sense of is never written over. One whose `draft`, `submission` or
+`tried` has a form it doesn't know counts as one of a newer Bifrost, as below, since it may hold a
+review that's on its way. Any other moves aside as `12.json.unreadable-` and a few letters, the
+Reviews log says so, and the panel does too: "Bifrost couldn't read the text it had saved for this
+pull request, so it kept the file as *name*. If you sent a review from here, check GitHub before you
+send it again."
 
 A file that can't be read or moved, or one of a newer Bifrost, stays as it is. It may hold a review
 that's on its way, so no approval or review goes for that PR, from the row or from the panel, and
