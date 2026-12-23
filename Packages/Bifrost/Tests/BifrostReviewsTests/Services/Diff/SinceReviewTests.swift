@@ -138,8 +138,8 @@ struct SinceReviewTests {
         let repo = try await Self.build(history)
         defer { repo.folder.remove() }
         let (pr, seen, reader) = (try history.pr, try history.reviewed, repo.reader)
-        let all = try await reader.compare(pr, .all, saved: SavedReview())
-        let answer = try await reader.sinceAnswer(seen, pr, all.bases)
+        let bases = try await reader.fullBases(pr)
+        let answer = try await reader.sinceAnswer(seen, pr, bases)
         if let step = history.step {
             #expect(answer.step == step)
             #expect(answer.files == Set(history.shown ?? []))
@@ -148,6 +148,14 @@ struct SinceReviewTests {
         }
         #expect(!FileManager.default.fileExists(atPath: repo.folder.realPath + "/ran"))
 
+        if pr.merged != .no, bases.base.mergeBases == [pr.head] {
+            // It's in, and what it was can't be told, so there's no list to show.
+            await #expect(throws: RepoError.self) {
+                try await reader.compare(pr, .all, saved: SavedReview())
+            }
+            return
+        }
+        let all = try await reader.compare(pr, .all, saved: SavedReview())
         let since = try await reader.since(seen, pr, all)
         if let words = history.words { try Self.check(since, words, history) }
         guard let from = answer.from else {
@@ -304,9 +312,17 @@ struct SinceReviewTests {
             Self.review(seen, [start]), try repo.pr(head, tip, merged: .into(before)), in: repo)
         #expect(since.says == .since && since.target == .same)
         #expect(states == ["a.txt": .unchanged, "b.txt": .changed])
-        let unknown = try await Self.since(
-            Self.review(seen, [start]), try repo.pr(head, tip, merged: .unknown), in: repo)
-        #expect(unknown.0.says == .couldntCompare && unknown.0.scope == .all)
+        // After a merge commit the head is in the target itself, and nothing's left to compare.
+        let pr = try repo.pr(head, tip, merged: .unknown)
+        if how == "merge" {
+            await #expect(throws: RepoError.self) {
+                try await Self.since(Self.review(seen, [start]), pr, in: repo)
+            }
+        } else {
+            let unknown = try await Self.since(Self.review(seen, [start]), pr, in: repo).0
+            #expect(unknown.says == .couldntCompare && unknown.scope == .all)
+            #expect(!unknown.files.isEmpty)
+        }
     }
 
     // After a rebase over a target that changed the same files elsewhere: a file that only became

@@ -391,7 +391,8 @@ struct GitCommandTests {
             ])
         #expect(
             GitCommand.treeEntries(try commit(), ["-a", "src/*.swift"]).arguments == [
-                "--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", head, "--", "-a",
+                "-c", "core.precomposeunicode=true", "--literal-pathspecs",
+                "ls-tree", "-r", "-z", "--full-tree", head, "--", "-a",
                 "src/*.swift",
             ])
         #expect(

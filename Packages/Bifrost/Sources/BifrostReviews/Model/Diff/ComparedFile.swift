@@ -88,9 +88,15 @@ struct ComparedFile: Sendable, Equatable {
     var kind: FileKind
     var hunks: [Hunk]
     var changes: [LineChange]
+    // False when git took too long. The file is then read once somebody opens it.
+    var isRead: Bool
 
     // tooLarge: the size of a file whose patch is over Git's limit by itself.
-    init(_ entry: RawEntry, _ sections: ArraySlice<PatchSection>, tooLarge: Int? = nil) {
+    init(
+        _ entry: RawEntry, _ sections: ArraySlice<PatchSection>, tooLarge: Int? = nil,
+        isRead: Bool = true
+    ) {
+        self.isRead = isRead
         path = entry.path
         oldPath = entry.oldPath
         (old, new) = (entry.old, entry.new)

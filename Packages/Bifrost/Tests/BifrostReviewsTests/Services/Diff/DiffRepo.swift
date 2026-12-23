@@ -129,6 +129,16 @@ struct ShortOutput: CommandRunner {
     }
 }
 
+// A runner of real commands where some of them take too long.
+struct SlowOutput: CommandRunner {
+    let isSlow: @Sendable ([String]) -> Bool
+
+    func run(_ command: Command) async -> ExecResult {
+        isSlow(command.arguments)
+            ? ExecResult(.timedOut) : await ProcessRunner().run(command)
+    }
+}
+
 extension FileDiff {
     // The rows as git writes them, with a bare "@@" where a hunk begins.
     var asPatch: String {

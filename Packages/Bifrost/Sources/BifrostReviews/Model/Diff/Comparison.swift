@@ -163,6 +163,13 @@ extension ChangedFile {
     }
 }
 
+extension Comparison {
+    // The files git took too long over. They have no lines in the list, and diff reads them.
+    package var unread: Set<String> {
+        Set(shown.filter { !$0.value.isRead }.keys)
+    }
+}
+
 // A file against how you viewed it.
 package struct ViewedDiff: Sendable, Equatable {
     // Why it's the whole diff of the file, as what you viewed has the same contents.

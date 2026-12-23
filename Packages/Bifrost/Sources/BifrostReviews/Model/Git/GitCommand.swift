@@ -232,7 +232,7 @@ package enum GitCommand: Sendable, Equatable {
                 theirs.hex,
             ]
         case .replay(let commit, let old, let new):
-            Self.noUserAttributes
+            Self.pins
                 + [
                     // A folder the target renamed doesn't take the author's new files along. The
                     // rest is git's own default, as a config of the user could run a program.
@@ -257,7 +257,9 @@ package enum GitCommand: Sendable, Equatable {
             ["--literal-pathspecs", "ls-files", "--stage", "-z", "--"] + paths
         case .headTree: ["ls-tree", "-r", "-z", "--full-tree", "HEAD"]
         case .treeEntries(let commit, let paths):
-            ["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit.hex, "--"] + paths
+            Self.ownPaths
+                + ["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit.hex, "--"]
+                + paths
         case .treeSizes(let commit, let paths):
             ["--literal-pathspecs", "ls-tree", "-r", "-z", "-l", "--full-tree", commit.hex, "--"]
                 + paths
@@ -287,14 +289,14 @@ package enum GitCommand: Sendable, Equatable {
         case .blobPatch(let old, let new): Self.reviewDiff + Self.patch + [old, new, "--"]
         case .blobSize(let blob): ["cat-file", "-s", "--end-of-options", blob]
         case .find(let texts, let tree, let paths):
-            Self.noUserAttributes
+            Self.pins
                 + [
                     "--literal-pathspecs", "grep", "-z", "--line-number", "--no-column",
                     "--no-color", "--full-name", "-I", "--no-textconv", "--ignore-case",
                     "--fixed-strings",
                 ] + texts.flatMap { ["-e", $0] } + [tree, "--"] + paths
         case .generatedMarks(let commit, let paths):
-            Self.noUserAttributes
+            Self.pins
                 + [
                     "--literal-pathspecs", "check-attr", "-z", "--source=\(commit)",
                     "linguist-generated", "--",
@@ -332,7 +334,7 @@ package enum GitCommand: Sendable, Equatable {
     // change, as GitHub takes a comment only on the lines of an ordinary diff with three lines
     // around each change.
     private static let reviewDiff =
-        noUserAttributes + [
+        pins + [
             "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
             "--diff-algorithm=myers", "--indent-heuristic", "--full-index",
             "--ignore-submodules=none", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
@@ -341,8 +343,14 @@ package enum GitCommand: Sendable, Equatable {
     // Asking for lines around a change asks for the patch too, so the list doesn't.
     private static let patch = ["--patch", "--unified=3", "--inter-hunk-context=0"]
     private static let renames = ["--find-renames", "-l1000"]
-    // An attributes file of the user can call an ordinary file binary.
-    private static let noUserAttributes = ["-c", "core.attributesFile=/dev/null"]
+    // Attributes and a low limit of the user can call an ordinary file binary.
+    private static let pins = [
+        "-c", "core.attributesFile=/dev/null", "-c", "attr.tree=",
+        "-c", "core.bigFileThreshold=512m",
+    ] + ownPaths
+    // macOS takes the accents apart in every word it hands to a program. This has git put them
+    // together again, as nearly every path and text has them.
+    private static let ownPaths = ["-c", "core.precomposeunicode=true"]
 
     // True for the commands that read or change the files of a work tree. They run only in a
     // worktree (GitPlace.worktree).

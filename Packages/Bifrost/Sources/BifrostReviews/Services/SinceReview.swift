@@ -159,8 +159,7 @@ extension CloneReader {
     private func entries(from: String, to: String) async throws -> [String: RawEntry] {
         if from == to { return [:] }
         let listed = try await mustRun(.fileList(from: from, to: to, renames: false))
-        guard let entries = RawEntry.parse(listed.stdout) else { throw Self.unreadable }
-        return Dictionary(entries.map { ($0.path, $0) }) { first, _ in first }
+        return Dictionary(uniqueKeysWithValues: try Self.entries(listed).map { ($0.path, $0) })
     }
 
     // What the commit did since the old base, on the new one, as a tree of git's.

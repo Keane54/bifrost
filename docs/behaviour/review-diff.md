@@ -20,8 +20,8 @@ What a PR changes is measured from the merge base, the last commit that the bran
 have in common. Two branches that merged each other have more than one. Git names one of them
 without saying so, so Bifrost asks for all of them and starts the diff at the first. Once a PR is
 merged, its last commit is in the target itself and the difference is nothing, so the target as it
-was just before the merge takes its place. When Bifrost doesn't know what that was, it says that it
-couldn't compare.
+was just before the merge takes its place. When Bifrost doesn't know what that was, there's an error
+and never a PR without files.
 
 If the last commit is in the target already and the PR isn't merged, there's nothing left in it, and
 the comparison says that rather than showing an empty list.
@@ -44,7 +44,16 @@ A file that was moved has its old path as well. One that became executable or tu
 that's new and is one of the two, has no lines to show for it, so that's a fact of its own
 (`ModeChange`).
 
-A PR whose whole diff is over the limit is read some files at a time, with the same answer.
+A PR whose whole diff is over the limit, or takes too long, is read some files at a time, with the
+same answer. If Git takes too long over one file, that one is in the list without its changes and
+`unread` names it. It's tried again when you open it, and only that file then has an error. All of
+this has three minutes, and what's left after that waits until it's opened too.
+
+Two files whose names differ only in how an accent is stored are the same name to Bifrost and two to
+Git. It's rare, and one would be shown as the other, so Bifrost says it can't compare that PR. A
+single file with its accents stored apart from their letters shows like any other. But macOS
+changes such a name on its way to Git, so Git can't be asked for it: find says so instead of
+leaving the file out, and a saved line in it isn't placed again after a push.
 
 ### Generated files
 

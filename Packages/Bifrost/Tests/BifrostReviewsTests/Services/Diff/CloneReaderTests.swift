@@ -82,6 +82,10 @@ struct CloneReaderTests {
             """
             [core]
                 attributesFile = ~/attributes
+                bigFileThreshold = 1
+                precomposeunicode = false
+            [attr]
+                tree = refs/remotes/origin/attributes
             [diff]
                 context = 0
                 interHunkContext = 40
@@ -108,6 +112,15 @@ struct CloneReaderTests {
             try text.write(
                 toFile: repo.folder.realPath + "/" + name, atomically: false, encoding: .utf8)
         }
+        // A commit whose attributes call every file binary, for the user's attr.tree.
+        let blob = try await repo.run(
+            ["hash-object", "-w", "--stdin"], input: Data("* binary\n".utf8)
+        ).trimmed()
+        let tree = try await repo.run(
+            ["mktree"], input: Data("100644 blob \(blob)\t.gitattributes\n".utf8)
+        ).trimmed()
+        let attributes = try await repo.run(["commit-tree", tree, "-m", "x"]).trimmed()
+        try await repo.run(["update-ref", "refs/heads/attributes", attributes])
         let (head, tip) = try await Self.everyKind(in: repo)
         let comparison = try await repo.all(head, tip)
         #expect(comparison.says == .all)
@@ -130,6 +143,10 @@ struct CloneReaderTests {
         #expect(files["run.sh"]?.mode == ModeChange(old: .file, new: .executable))
         #expect(files["type.txt"]?.mode == ModeChange(old: .file, new: .link))
         #expect(files.values.filter { $0.mode != nil }.count == 2)
+        #expect(files["run.sh"]?.oldMode == "100644" && files["run.sh"]?.newMode == "100755")
+        #expect(files["gone.txt"]?.oldMode == "100644" && files["gone.txt"]?.newMode == nil)
+        #expect(files["added.txt"]?.oldMode == nil && files["added.txt"]?.newMode == "100644")
+        #expect(files["sub"]?.newMode == "160000")
         #expect(
             files.compactMapValues(\.generated) == [
                 "yarn.lock": "Lockfile", "made.txt": "Set in .gitattributes",
@@ -143,10 +160,6 @@ struct CloneReaderTests {
                 continue
             }
             // The patch of a new type has the file twice.
-        #expect(files["run.sh"]?.oldMode == "100644" && files["run.sh"]?.newMode == "100755")
-        #expect(files["gone.txt"]?.oldMode == "100644" && files["gone.txt"]?.newMode == nil)
-        #expect(files["added.txt"]?.oldMode == nil && files["added.txt"]?.newMode == "100644")
-        #expect(files["sub"]?.newMode == "160000")
             if file.path == "type.txt" {
                 #expect(diff.asPatch == "@@\n-one\n-two\n+a.txt\n\\ No newline at end of file\n")
                 #expect(
@@ -301,9 +314,17 @@ struct CloneReaderTests {
 
         let inside = try await repo.all(head, merged)
         #expect(inside.says == .empty && inside.files.isEmpty)
-        let unknown = try await repo.reader.compare(
-            try repo.pr(head, merged, merged: .unknown), .all, saved: SavedReview())
-        #expect(unknown.says == .couldntCompare)
+        // It's in, and nobody knows what the target was before that, or git was told wrong. That's
+        // an error and never a pull request without files.
+        for wrong in [PRNow.Merged.unknown, .into(merged)] {
+            let pr = try repo.pr(head, merged, merged: wrong)
+            await #expect(throws: RepoError.self) {
+                try await repo.reader.compare(pr, .all, saved: SavedReview())
+            }
+            await #expect(throws: RepoError.self) {
+                try await repo.reader.compare(pr, .sinceReview, saved: SavedReview())
+            }
+        }
 
         let both = try await repo.reader.fullBases(try repo.pr(cross, merged))
         #expect(Set(both.base.mergeBases) == [head, before])
@@ -436,6 +457,86 @@ struct CloneReaderTests {
             (nil, "100644"), (nil, "160000"), ("100755", nil), ("100755", "100755"), (nil, nil),
         ]
         for (old, new) in nothing { #expect(mode(old, new) == nil) }
+    }
+
+    // One file that takes too long is listed and says so when you open it. The rest is there.
+    @Test(.tags(.realProcess)) func aSlowFileStopsNoOther() async throws {
+        let slow = SlowOutput { arguments in
+            // The patch of all of them, and each part that has the file.
+            arguments.contains("--patch")
+                && (arguments.contains("slow.txt") || !arguments.contains { $0.hasSuffix(".txt") })
+        }
+        let repo = try await DiffRepo(runner: slow)
+        defer { repo.folder.remove() }
+        let names = ["a.txt", "b.txt", "slow.txt", "z.txt"]
+        for name in names { try repo.write(name, "old\n") }
+        let start = try await repo.commit()
+        for name in names { try repo.write(name, "new\n") }
+        let head = try await repo.commit()
+        try await repo.fetch()
+        let comparison = try await repo.all(head, start)
+        #expect(comparison.says == .all && comparison.files.map(\.path) == names)
+        #expect(comparison.unread == ["slow.txt"])
+        for file in comparison.files where file.path != "slow.txt" {
+            #expect(file.hunks == [Hunk(left: 1...1, right: 1...1)], "\(file.path)")
+            #expect(try await repo.reader.diff(file, in: comparison).asPatch == "@@\n-old\n+new\n")
+        }
+        let file = comparison.files[2]
+        #expect(file.kind == .text && file.hunks.isEmpty)
+        await #expect(throws: RepoError.self) {
+            try await repo.reader.diff(file, in: comparison)
+        }
+    }
+
+    // Two files whose names only differ in how an accent is stored. Bifrost would take one for the
+    // other, so it says that it can't. One by itself shows, also in parts, and only find can't ask
+    // for the one with its accent apart.
+    @Test(.tags(.realProcess)) func namesThatDifferInTheirAccents() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        // Made without a disk or an argument, as a Mac would change the names in both.
+        func commit(_ files: [(String, String)], on parent: CommitID?) async throws -> CommitID {
+            var list = ""
+            for (path, text) in files {
+                let blob = try await repo.run(
+                    ["hash-object", "-w", "--stdin"], input: Data(text.utf8)
+                ).trimmed()
+                list += "100644 blob \(blob)\t\(path)\0"
+            }
+            let tree = try await repo.run(["mktree", "-z"], input: Data(list.utf8)).trimmed()
+            let above = parent.map { ["-p", $0.hex] } ?? []
+            let made = try await repo.run(["commit-tree", tree, "-m", "x"] + above).trimmed()
+            return try #require(CommitID(made))
+        }
+        let (short, long) = ("caf\u{e9}.txt", "cafe\u{301}.txt")
+        let start = try await commit([(long, "a\n"), ("x.txt", "a\n")], on: nil)
+        let apart = try await commit([(long, "b\n"), ("x.txt", "b\n")], on: start)
+        let together = try await commit([(short, "b\n"), ("x.txt", "b\n")], on: nil)
+        let next = try await commit([(short, "c\n"), ("x.txt", "c\n")], on: together)
+        let both = try await commit([(long, "b\n"), (short, "c\n")], on: start)
+        let heads = [start, apart, together, next, both]
+        for (index, commit) in heads.enumerated() {
+            try await repo.run(["update-ref", "refs/heads/\(index)", commit.hex])
+        }
+        try await repo.fetch()
+
+        // The whole patch, and the same in parts.
+        let parts = RepoGit(
+            path: testGit, environment: repo.env, layout: repo.git.layout,
+            localRemotesForTestHome: true,
+            runner: SlowOutput { $0.contains("--patch") && $0.contains("--find-renames") })
+        for reader in [repo.reader, CloneReader(git: parts, repo: repo.name)] {
+            let comparison = try await reader.compare(
+                try repo.pr(apart, start), .all, saved: SavedReview())
+            #expect(comparison.files.count == 2)
+            let file = try #require(comparison.files.first)
+            #expect(Array(file.path.utf8) == Array(long.utf8))
+            #expect(try await reader.diff(file, in: comparison).asPatch == "@@\n-a\n+b\n")
+            await #expect(throws: RepoError.self) { try await reader.find("b", in: comparison) }
+        }
+        let comparison = try await repo.all(next, together)
+        #expect(try await repo.reader.find("c", in: comparison).count == 2)
+        await #expect(throws: RepoError.self) { try await repo.all(both, start) }
     }
 
     // Fifty comments over a push, with the same line all over the file. Each is on its own line

@@ -32,6 +32,11 @@ package struct CloneReader: Sendable {
         guard let start = bases.base.mergeBases.first else {
             throw RepoError.git(Self.failed + "it has no commit in common with \(pr.target).")
         }
+        // The head is in what it was merged into, and the empty list would look like an answer.
+        if start == pr.head, pr.merged != .no {
+            throw RepoError.git(
+                Self.failed + "it's merged, and git can't tell any more what was in it.")
+        }
         let compared = try await compared(from: start.hex, to: pr.head.hex)
         // From before the pull request, so its author can't call their own work generated.
         let marks = try await generatedMarks(compared.map(\.path), in: start)
@@ -59,37 +64,80 @@ package struct CloneReader: Sendable {
     // Every file that differs between two commits or trees, with its lines.
     func compared(from: String, to: String) async throws -> [ComparedFile] {
         let listed = try await mustRun(.fileList(from: from, to: to, renames: true))
-        guard let entries = RawEntry.parse(listed.stdout) else { throw Self.unreadable }
+        let entries = try Self.entries(listed)
         if entries.isEmpty { return [] }
         let patch = await git.run(.patch(from: from, to: to, []), in: .clone(repo))
-        if patch.end == .overflow { return try await inParts(entries, from: from, to: to) }
+        if patch.end == .overflow || patch.end == .timedOut {
+            return try await inParts(entries, from: from, to: to)
+        }
         guard let files = ComparedFile.join(entries, try Self.checked(patch).stdout) else {
             throw Self.unreadable
         }
         return files
     }
 
-    // The same for a patch that's over the output limit of git: some files at a time. A file that
-    // moved goes by its two blobs, as git can only tell a move with both paths in view.
+    // Swift takes two spellings of an accent for the same name, while git can have a file of each.
+    // One of the two would be left out or shown as the other, so the comparison says it can't.
+    static func entries(_ listed: ExecResult) throws -> [RawEntry] {
+        guard let entries = RawEntry.parse(listed.stdout) else { throw unreadable }
+        var paths: Set<String> = []
+        for entry in entries where !paths.insert(entry.path).inserted {
+            throw RepoError.git(
+                failed + "the name “\(entry.path)” is there twice, with its accents stored in two "
+                    + "ways. Review it on GitHub.")
+        }
+        return entries
+    }
+
+    // The same for a patch that's over the output limit of git, or that takes too long: some files
+    // at a time, so one of them can't stop the rest. A file that moved goes by its two blobs, as
+    // git can only tell a move with both paths in view.
     private func inParts(_ entries: [RawEntry], from: String, to: String) async throws
         -> [ComparedFile]
     {
+        let end = ContinuousClock.now + Self.patience
+        let asked = entries.filter { $0.oldPath == nil && Self.canAsk(for: $0.path) }
         var files: [String: ComparedFile] = [:]
-        for part in Self.parts(entries.filter { $0.oldPath == nil }, path: \.path) {
-            for file in try await compared(part, from: from, to: to) { files[file.path] = file }
+        for part in Self.parts(asked, path: \.path) {
+            for file in try await compared(part, from: from, to: to, until: end) {
+                files[file.path] = file
+            }
         }
         for entry in entries where entry.oldPath != nil {
-            files[entry.path] = try await compared(entry)
+            files[entry.path] =
+                ContinuousClock.now < end
+                ? try await compared(entry) : ComparedFile(entry, [], isRead: false)
+        }
+        // Git can't be asked for these by name, and opening one goes by its blobs.
+        for entry in entries where entry.oldPath == nil && !Self.canAsk(for: entry.path) {
+            files[entry.path] = ComparedFile(entry, [], isRead: false)
         }
         return entries.compactMap { files[$0.path] }
     }
 
-    func compared(_ entries: ArraySlice<RawEntry>, from: String, to: String) async throws
-        -> [ComparedFile]
-    {
+    // False for a path whose accents are stored apart from their letters. In a command they always
+    // reach git together (GitCommand), so it'd miss this file or find its twin.
+    private static func canAsk(for path: String) -> Bool {
+        path.utf8.elementsEqual(path.precomposedStringWithCanonicalMapping.utf8)
+    }
+
+    // Each half of a part that took too long can take as long again. After this, what's left waits
+    // until somebody opens it (Comparison.unread).
+    private static let patience = Duration.seconds(180)
+
+    func compared(
+        _ entries: ArraySlice<RawEntry>, from: String, to: String,
+        until end: ContinuousClock.Instant? = nil
+    ) async throws -> [ComparedFile] {
+        if let end, ContinuousClock.now >= end {
+            return entries.map { ComparedFile($0, [], isRead: false) }
+        }
         let command = GitCommand.patch(from: from, to: to, entries.map(\.path))
         let patch = await git.run(command, in: .clone(repo))
-        guard patch.end == .overflow else {
+        if patch.end == .timedOut, entries.count == 1, let entry = entries.first {
+            return [ComparedFile(entry, [], isRead: false)]
+        }
+        guard patch.end == .overflow || patch.end == .timedOut else {
             let text = try Self.checked(patch).stdout
             guard let files = ComparedFile.join(entries, text, skipsOthers: true) else {
                 throw Self.unreadable
@@ -98,17 +146,19 @@ package struct CloneReader: Sendable {
         }
         if entries.count == 1, let entry = entries.first { return [try await tooLarge(entry)] }
         let middle = entries.startIndex + entries.count / 2
-        return try await compared(entries[..<middle], from: from, to: to)
-            + compared(entries[middle...], from: from, to: to)
+        return try await compared(entries[..<middle], from: from, to: to, until: end)
+            + compared(entries[middle...], from: from, to: to, until: end)
     }
 
-    // A file by its two blobs, when it's there on both sides.
-    private func compared(_ entry: RawEntry) async throws -> ComparedFile {
+    // A file by its two blobs, when it's there on both sides. waits: a file that takes too long is
+    // an error and not one for later.
+    private func compared(_ entry: RawEntry, waits: Bool = false) async throws -> ComparedFile {
         guard let old = entry.old, let new = entry.new, old != new else {
             return ComparedFile(entry, [])
         }
         let patch = await git.run(.blobPatch(old, new), in: .clone(repo))
         if patch.end == .overflow { return try await tooLarge(entry) }
+        if patch.end == .timedOut, !waits { return ComparedFile(entry, [], isRead: false) }
         guard let files = ComparedFile.join([entry], try Self.checked(patch).stdout) else {
             throw Self.unreadable
         }
@@ -159,9 +209,13 @@ package struct CloneReader: Sendable {
     {
         // A file that's the same in this scope still opens, as one long gap.
         guard let shown = comparison.shown[file.path] else {
+            guard file.state == .unchanged || file.state == .noLongerChanged else {
+                throw Self.unreadable
+            }
             guard file.kind == .text else { return FileDiff(file.kind) }
             return try await diff(file.new, file.new, [])
         }
+        if !shown.isRead { return try await diff(from: shown.old, to: shown.new) }
         guard shown.kind == .text else { return FileDiff(shown.kind) }
         return try await diff(shown.old, shown.new, shown.changes)
     }
@@ -170,7 +224,7 @@ package struct CloneReader: Sendable {
     // else took your mark away. That comparison would be empty, so it's the whole diff of the file
     // and the reason.
     @concurrent package func diff(_ file: ChangedFile, since mark: ViewedMark) async throws
-        -> FileDiff
+        -> ViewedDiff
     {
         var (from, whole): (String?, ViewedDiff.WholeReason?) = (mark.new, nil)
         if mark.new == file.new, mark != file.mark {
@@ -208,13 +262,14 @@ package struct CloneReader: Sendable {
         }
         let compared = try await compared(
             RawEntry(
-                path: "", old: old, new: new, oldMode: .file, newMode: .file, changedType: false))
+                path: "", old: old, new: new, oldMode: .file, newMode: .file, changedType: false),
+            waits: true)
         guard compared.kind == .text else { return FileDiff(compared.kind) }
         return try await diff(old, new, compared.changes)
     }
 
     private func diff(_ old: String?, _ new: String?, _ changes: [LineChange]) async throws
-        -> ViewedDiff
+        -> FileDiff
     {
         async let before = contents(old)
         let after = try await contents(new)
@@ -256,6 +311,11 @@ package struct CloneReader: Sendable {
         -> [LineMatch]
     {
         guard !text.isEmpty, !text.utf8.contains(where: { $0 == 0 || $0 == 10 }) else { return [] }
+        if let file = comparison.files.first(where: { !Self.canAsk(for: $0.path) }) {
+            throw RepoError.git(
+                "Bifrost can't search here, as the accents in the name “\(file.path)” are stored "
+                    + "in a way git can't be asked for.")
+        }
         var texts = [text]
         // Without a UTF-8 locale, which an app from the Finder may not have, git only knows the
         // case of ASCII letters.
@@ -436,7 +496,7 @@ package struct CloneReader: Sendable {
     {
         let asked = Set(paths)
         var versions: [String: (id: String, mode: FileMode)] = [:]
-        for part in Self.parts(paths, path: \.self) {
+        for part in Self.parts(paths.filter(Self.canAsk), path: \.self) {
             // <mode> <type> <id>, a tab and the path
             let listed = try await mustRun(.treeEntries(commit, Array(part)))
             for entry in listed.stdout.nulFields {
