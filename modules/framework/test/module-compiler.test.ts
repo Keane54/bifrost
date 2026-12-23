@@ -6,7 +6,7 @@
 // round, a baseline no preview can change, the compiler's processes released whatever happens,
 // nothing written anywhere, and no file but the adapter talking to TypeScript.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   cpSync,
   existsSync,
@@ -22,6 +22,7 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { FileSystemCallbacks } from 'typescript/fs'
 import { serverFS } from 'typescript/fs'
 import { API, Snapshot } from 'typescript/sync'
@@ -111,10 +112,11 @@ function applied(t: TestContext, root: string, change: number | Record<string, n
 }
 
 // The compiler processes this test process has running, which close has to bring to none. A
-// process can take a moment to go once it's told to. pgrep exits 1 when it finds nothing, and
-// anything else that isn't a list means the processes couldn't be listed, which fails the test
+// process can take a moment to go once it's told to, and the wait leaves Node free to collect it,
+// as until then pgrep on Linux still lists one that's ended. pgrep exits 1 when it finds nothing,
+// and anything else that isn't a list means the processes couldn't be listed, which fails the test
 // rather than passing as none.
-function compilerProcesses(expected: number): number {
+async function compilerProcesses(expected: number): Promise<number> {
   let count = -1
   for (let attempt = 0; attempt < 40; attempt++) {
     const done = spawnSync('pgrep', ['-P', String(process.pid)], { encoding: 'utf8' })
@@ -124,7 +126,7 @@ function compilerProcesses(expected: number): number {
     }
     count = done.stdout.split('\n').filter(line => line.trim() !== '').length
     if (count === expected) return count
-    execFileSync('sleep', ['0.05'])
+    await sleep(50)
   }
   return count
 }
@@ -574,7 +576,7 @@ test('previewsInARowEachGiveTheirOwnAnswer', async t => {
     )
   }
   // Every preview derived from the one baseline, so there's still just one compiler.
-  assert.equal(compilerProcesses(1), 1)
+  assert.equal(await compilerProcesses(1), 1)
 })
 
 // The baseline a check makes keeps its own program and answer however many derived checks run
@@ -1691,14 +1693,14 @@ test('theCompilerIsReleasedOnCloseAndOnFailure', async t => {
   const root = project(t)
   const service = compiler(t)
   await service.check({ root })
-  assert.equal(compilerProcesses(1), 1)
+  assert.equal(await compilerProcesses(1), 1)
   service.close()
-  assert.equal(compilerProcesses(0), 0)
+  assert.equal(await compilerProcesses(0), 0)
 
   // A refused preview releases the baseline it would have derived from.
   await service.check({ root })
   await assert.rejects(service.simulate({ root }, { requires: { slack: 0 } }), ManifestError)
-  assert.equal(compilerProcesses(0), 0)
+  assert.equal(await compilerProcesses(0), 0)
 
   // So does a module whose SDK has no client declarations to check against.
   const bare = project(t)
@@ -1710,7 +1712,7 @@ test('theCompilerIsReleasedOnCloseAndOnFailure', async t => {
         'Update @bifrost-modules/module-framework.',
     ),
   )
-  assert.equal(compilerProcesses(0), 0)
+  assert.equal(await compilerProcesses(0), 0)
   // And the next check starts clean.
   assert.deepEqual((await service.check({ root })).diagnostics, [search(2), unrelated])
 })
