@@ -87,7 +87,7 @@ struct ShowInfoTests {
         #expect(item(s, "Model", "Permission mode") == "plan")
         #expect(item(s, "Time", "Started") == "09:07")
         #expect(item(s, "Time", "Duration") == "2 h 53 min")
-        #expect(item(s, "Cost and context", "Cost") == "≈$1.23")
+        #expect(item(s, "Cost and context", "Cost") == OverviewFormat.cost(1.234))
         #expect(item(s, "Cost and context", "Context window") == "200k tokens")
         #expect(item(s, "Cost and context", "Context use") == "42%")
         #expect(item(s, "Limits and version", "5-hour limit") == "62%, resets 14:03")

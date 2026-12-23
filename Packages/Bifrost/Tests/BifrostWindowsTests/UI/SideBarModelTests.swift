@@ -207,7 +207,7 @@ struct SideBarModelTests {
         let view = SideBarView(model: sideBar, bodies: FakeBodies())
         let usage = try #require(view.panelButtons.first { $0.id == "usage-hud" })
         #expect(usage.label == "Usage HUD")
-        #expect(usage.tip == "Usage HUD - extra usage credits used recently")
+        #expect(usage.tip == "Usage HUD - extra credits used recently")
         #expect(usage.dot == usage.tip)
         #expect(usage.dotColour == ThemeTokens.usageRaised)
     }
