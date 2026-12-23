@@ -768,6 +768,7 @@ alone.
 | `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed` or `submitted` |
 | `earlier` | Texts an earlier build kept without the review they belong to, until you delete them |
 | `submission` | What one click sent, or is still sending: when you clicked, the account, the commit, and a list of `operations`, each with its `state`, exactly what goes, what you already had there before its first try (`before`), and the ID GitHub gave it. A click in the Review panel makes a list of one review, and the state `differs` without that ID means only you can settle it. A submission of your draft has several (see "A submission") |
+| `tried` | For each reply or review that went without an answer and that you then took out of its submission: what you already had there before its first try. A reply goes by its `id` in the draft, a review by its commit (see "A submission") |
 | `goneSince` | When a poll first said that the PR has closed or left every list |
 
 A new round adds its result beside the earlier ones, so nothing you edited or ticked is replaced.
@@ -791,9 +792,9 @@ in, while the Review panel keeps its own edits with the result they belong to.
 | Field | What it holds |
 | --- | --- |
 | `comments` | Each comment's `id`, its text, whether it's `finished`, the `finding` it was made from if there was one, and its anchor: the `commit` its lines were read at, the merge base that was compared with (`base`), their path, line and side, and what they said (`lines`) |
-| `replies` | Each reply's `id`, its `conversation`, the newest comment you'd seen there when you wrote it (`lastSeen`), its text and whether it's `finished` |
+| `replies` | Each reply's `id`, its `conversation`, the time of what was newest there on your screen when you wrote it (`lastSeen`), its text and whether it's `finished` |
 | `summary` | The text of the review itself |
-| `resolves` | The conversations you've ticked to resolve, each with the newest comment that was on the screen when you ticked it (`lastSeen`). It's a list of its own, so a tick never changes a reply or anything else in the draft |
+| `resolves` | The conversations you've ticked to resolve, each with the time of what was newest there on your screen when you ticked it (`lastSeen`). It's a list of its own, so a tick never changes a reply or anything else in the draft |
 
 A comment or a reply is there from its first letter. While its box is open it isn't `finished`,
 which means it's never sent but never lost either, whatever closes the box. The decision to approve
@@ -836,8 +837,12 @@ It goes from the top and stops at the first one that isn't confirmed. That one i
 before the write, so a crash leaves a doubt and never a second copy, and it leaves the draft in the
 save that confirms it. Until then the draft still has it, though locked, so taking one out of the
 list loses nothing. A reply that you take out takes its resolve along. After a restart nothing goes
-until you click again. Each reply and each resolve also keeps the newest comment you'd seen in its
-conversation (`lastSeen`), so a question somebody asked since still counts as new by then.
+until you click again.
+
+Each reply and each resolve also keeps the time of what was newest in its conversation when you'd
+last seen it (`lastSeen`). A comment that came or was edited after that counts as new, after a
+restart too, and holds the write until you've been shown it. GitHub's times are whole seconds, so a
+second comment from that very second holds it as well, as nobody can tell whether you saw both.
 
 One in doubt never goes again by itself. A read looks for it: a reply by its conversation, your
 account, its text and what was there before, a review by its content, and a resolve by whether the
@@ -847,7 +852,8 @@ comment of yours there by then, it can be this one with other words, so you deci
 
 What was there before (`before`) is saved at the first try and never replaced. So when you answer
 "Done." where you said "Done." last week, the old one is never taken for the new one, and one that
-turns up after it had counted as not sent is found before it goes a second time.
+turns up after it had counted as not sent is found before it goes a second time. When you take one
+out after a try, `tried` keeps it, so that this still works when you submit it again later.
 
 Before the first write of a click everything that's left is checked against one fresh read, and
 before each further one only that one is (`SubmissionChecks`). The account, the PR and its state
@@ -869,11 +875,12 @@ stays as it is.
 
 #### Files Bifrost can't use
 
-A file that Bifrost can't make sense of is never written over. One whose `draft` or `submission` has
-a form it doesn't know counts as one of a newer Bifrost, as below, since it may hold a review that's
-on its way. Any other moves aside as `12.json.unreadable-` and a few letters, the Reviews log says
-so, and the panel does too: "Bifrost couldn't read the text it had saved for this pull request, so
-it kept the file as *name*. If you sent a review from here, check GitHub before you send it again."
+A file that Bifrost can't make sense of is never written over. One whose `draft`, `submission` or
+`tried` has a form it doesn't know counts as one of a newer Bifrost, as below, since it may hold a
+review that's on its way. Any other moves aside as `12.json.unreadable-` and a few letters, the
+Reviews log says so, and the panel does too: "Bifrost couldn't read the text it had saved for this
+pull request, so it kept the file as *name*. If you sent a review from here, check GitHub before you
+send it again."
 
 A file that can't be read or moved, or one of a newer Bifrost, stays as it is. It may hold a review
 that's on its way, so no approval or review goes for that PR, from the row or from the panel, and
@@ -1976,11 +1983,198 @@ compares:
 | --- | --- |
 | No statusline and no hooks | A PR head can carry a `.claude` folder with hooks |
 | The sandbox on, with `allowUnsandboxedCommands` off | Bash runs inside Claude Code's sandbox with no way out |
-| A strict network allow list of package registries only (npm, Yarn, PyPI, crates.io, RubyGems, Maven, Gradle and NuGet) | No GitHub host, so nothing can be pushed or posted from the session |
+| A strict network allow list with no host in it | Nothing can be pushed, posted or fetched from the session, and that goes for the package registries too: the name of a package can carry text out, and some registries take uploads |
+| `sandbox.credentials.envVars` for each variable that looks like a secret | The session starts with the environment of your login shell, where tokens often are. Only the names go in the settings |
 | No writes to the clone's `.git` folder, by Bash, Edit or Write | The worktree's git data lives there, and Bifrost runs git on it |
 | `blockWritesOutsideWorkingDirectories` | Edit and Write stay in the worktree and the input folder |
-| Bash reads only its own folders | The sandbox refuses reads of the Reviews folder (the state, with every round's token, and every clone), the input folders and worktrees of the clone's other PRs, `~/.bifrost`, and the secret paths of your home: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, `~/.docker`, `~/.npmrc`, `~/.gem/credentials`, `~/.kube` and `~/Library/Keychains`. It still reads its own worktree, its own input folder and the clone's `.git` folder, which git needs. `SecretPath` is the one list of the secret paths |
+| `blockReadsOutsideWorkingDirectories`, with `allowRead` for the round's folders and the build tools | Bash can't read your home folder, other people's or other disks, apart from what "What a round can read" lists |
+| The secret paths, the Reviews folder and the folders of the clone's other PRs closed by name | They stay closed inside a wider folder that's opened. `SecretPath` is the one list of the secret paths |
+| `failIfUnavailable` | Without it Claude Code runs the commands with no sandbox when the sandbox can't start |
 | A deny list | `git push`, `git commit`, `gh`, WebFetch, WebSearch, and any read of those secret paths by the file tools |
+
+#### What a round can read
+
+Comment, CI and conflict rounds share the session, so all of this goes for each of them. Your home
+folder is closed to the round's commands, and so are other people's home folders and other disks.
+The setting needs Claude Code 2.1.257 or later, and an older one ignores it without a word, but
+Bifrost asks for a later one anyway. Inside them a command can still read:
+
+- the PR's worktree, the round's input folder and the clone's `.git` folder, which holds every
+  branch of the repository that Bifrost fetched;
+- the folders of known build tools that you have, for reading only (`ToolFolder` is the list):
+  version managers such as mise, nvm, asdf and rustup, and package stores and caches such as
+  pnpm's, Cargo's registry, Go's modules and Maven's repository. A variable that moves one, such
+  as `NVM_DIR`, is followed, unless it points at your home, at a place that holds logins or at a
+  folder as wide as `~/Library`;
+- the folders you add in Settings > Reviews, "Folders that rounds may read", also for reading only;
+- your global git settings and the files they name, and the parts of `~/.claude` that commands
+  need, such as skills. Claude Code opens those itself.
+
+A tool that also keeps a login in its folder is opened in parts: Cargo's registry but not
+`~/.cargo`, and uv's `python` and `tools` but not its `credentials`. The files in which tools are
+known to keep logins stay closed by name as well, such as `~/.m2/settings.xml`, the `etc/npmrc` of
+each Node version, pipx's `pipx_metadata.json` and conda's `activate.d` folders, whatever else is
+opened. A conda environment that needs those scripts for more than its logins can miss something in
+a round. mise's settings files are opened only when they set no variables and have no word such as
+"token" in them, since its shims need them to pick a version, and its key and its GitHub tokens in
+the same folder stay closed. Xcode's DerivedData stays closed too, as it holds pieces of your other
+projects.
+
+That's a list of known places, so it can't cover a login that's somewhere unusual: a script of
+yours in `~/.local/bin`, the address of a private repository that a package cache was cloned from,
+or your global git settings, which can hold a token in `http.extraHeader`. A round can read those.
+
+Only you can add a folder, and only there: nothing in a repository, a comment or a result opens
+one. The setting takes up to 20 folders that exist, and it refuses your home itself, folders as
+wide as `~/Library` or `~/.config`, the places that hold logins and paths with a pattern character
+(`AddedFolder`). Each round checks the list again by the real path, so a link that leads to a
+closed place opens nothing (`RoundAccessFinder`). The list shows what you typed, so when that's a
+link, a round opens wherever it leads at the time. A variable such as `NVM_DIR` can open an
+ordinary folder as well, and Settings doesn't show that.
+
+All of this is worked out again before each turn. When it has changed, say because you added a
+folder or installed another tool, the PR gets a new session, as a session keeps the settings it
+started with.
+
+A command doesn't get a variable of Bifrost's own environment, which comes from your login shell,
+when its name has a part such as `TOKEN`, `SECRET`, `PASSWORD`, `KEY` or `AUTH`, or when its value
+has the form of a known token or of a URL with a password in it (`SecretVariables`). Claude Code's
+background service can have been started from a terminal with other variables, and Bifrost doesn't
+know those. A secret with an ordinary name and an ordinary value stays, since nothing gives it
+away. With no registry to reach, a check that fetches packages while it runs can't run in a round,
+and CI has to do it.
+
+A round doesn't start when the path of Bifrost's copy holds `*`, `?`, `[`, `]`, `{` or `}`. Claude
+Code reads the first three as a pattern and then leaves the home folder open, and Bifrost takes no
+chance with the others.
+
+It's worth knowing what this doesn't do. Everything outside those places stays readable, such as
+`/opt/homebrew`, `/usr/local`, `/Applications` and the shared temporary folders, and a command can
+see that a closed file exists, though not what's in it. The makers of Claude Code say themselves
+that its sandbox isn't a security boundary, so a hole in it undoes all of this. And a comment with
+hidden instructions can still make a round write a wrong reply, resolve the wrong thread or push a
+bad fix with what it can read.
+
+#### Checks that couldn't run
+
+A closed folder can stop a check, and that must never look like a check that failed or passed.
+
+- **No other toolchain steps in.** Before a round Bifrost walks the `PATH` of the sessions and finds
+  the first `npm`, `node`, `python3`, `cargo` and so on (`ToolNames`), the one your own shell would
+  start. If that one is in a closed folder, Bifrost refuses the command by its name and closes every
+  later copy as well, so it stops with an error rather than answering in another version. That stops
+  links and scripts, but macOS starts a program file even when it can't be read, so a script of the
+  project can still reach a copy such as a `/usr/local/bin/node` from an installer. When the output
+  shows that one ran, the note says so. The shims of mise count as closed while mise's settings
+  are. Bifrost runs no tool to find this out, since a tool started in the folder of a PR can run
+  the PR's code.
+- **The round hears it first.** `access-<round ID>.json`, next to the input file, lists the closed
+  tools and the places that earlier rounds of the PR were refused, so the session doesn't try them
+  again. A place stays on that list until you open it, the PR's copy goes, or other settings give
+  the PR a new session, as a check may work again by then. Until then the note goes on naming it.
+  The mode file tells it to run a refused command once only, and to put each check that couldn't
+  run in `couldNotRun` of the result, `{check, path}`, 10 at most. An entry Bifrost can't use is
+  left out, and never costs the fix.
+- **It isn't only the session's word.** At the end of the turn Bifrost reads Claude Code's own
+  record of the session, from the round's prompt on and at most its last 16 MB, and looks for the
+  paths in your home folder that the output of a command says were refused (`RoundRecord`). Node
+  and others call a closed file missing, so a path that's said to be missing but is on your disk
+  counts too. Bifrost only names a folder that's in that record.
+
+What comes out is the amber note "Checks incomplete" on the PR's row in My PRs, with the reasons as
+its tip (`ChecksNote`), such as:
+
+> "npm test" couldn't run, as ~/.foo is closed to rounds. You can open a folder in Settings >
+> Reviews.
+
+A round that says its checks passed or failed while a folder was refused gets a note too, since
+neither answer can be relied on. That goes for any command that touches a closed folder, also one
+that wasn't a check. The note goes with the next round that has nothing to say, and the row doesn't
+show it once CI has passed. It never holds back a fix: the fix goes as before, and CI still runs
+the checks.
+
+It has limits. A program of the project can print a line that looks like a refusal, so the note is
+evidence and not proof, which is why it never opens a folder. A tool that swallows the error leaves
+nothing to find, and then only the session's own word is left. A check that needed the network gets
+no reason in the note. A tool that your shell only adds through a function, as nvm can, isn't on
+the `PATH` that Bifrost walks. And a round still can't write outside its own folders, so a tool
+that needs its cache there, such as Go, SwiftPM or Xcode, can't finish its check in a round.
+
+#### Was the fix tested
+
+A fix can be tested and pass, be tested and fail, have checks that couldn't run, or have none that
+ran, and those are four different things. Bifrost reads which one it was from Claude Code's record
+of the turn (`RoundRecord`), and it only says "Tested" when that record leaves no doubt:
+
+| The record shows | The card says |
+| --- | --- |
+| Every check that ran on the files as they are now ended with exit code 0, and the session says so too | Tested - npm test passed. |
+| One of them ended with another code | Tested - npm test failed. |
+| A check couldn't start, or a folder or a tool was refused | Not fully tested - some checks couldn't run. |
+| The whole turn, with no check in it | Not tested - no checks ran. |
+| Anything else | Bifrost couldn't confirm if this was tested. |
+
+The session's own word only makes the answer weaker. When it says that a check couldn't run, that's
+"Not fully tested", unless the record shows one that ran and failed. The line is on the card of
+each held change, for comments and for CI, and also on the quiet card of a fix that nobody waits
+for any more. A fix that goes without a card gets the row's amber note instead when no check ran on
+it, or when one failed and the session didn't say so. It gets no note when Bifrost couldn't
+confirm, and none of this holds back a fix.
+
+The card names the command, cut short, so you can see what it was worth: a formatter counts as a
+check too, and "npm test in packages/a" ran in that folder. A command that may hold a token or
+another private value isn't shown. A pass then becomes "couldn't confirm", and a failure is "a
+check failed".
+
+A check runs on the whole copy. When a round made more than one change, each card says "Tested with
+this round's other changes - npm test passed.", as nobody tried its change alone.
+
+These are the rules that make it certain:
+
+- The record has to show the round writing its own result file. Otherwise it stops too early or has
+  a form Bifrost doesn't know, and so does a line that Bifrost can't read.
+- A check counts only when it ended after the last change of every changed file in the worktree.
+  That's the change time of the file system, so it doesn't matter which tool or command made the
+  change. A tool that Bifrost doesn't know starts the count again as well.
+- An exit code counts only when nothing else can have given it (`CheckCommand`): the check comes
+  last, after nothing but `&&`, with no pipe and not in the background. After `npm test; echo $?`
+  or `npm test | tail` the code says nothing about the test.
+- Exit codes 126 and 127, a `cd` that failed before the check, and a refusal in the check's own
+  output are "couldn't run".
+- A failed check whose output shows that it had no network or no access, such as "Could not resolve
+  host", "Operation not permitted" or `EPERM`, is "couldn't confirm". It may have failed for that
+  alone, but a real failure can print such a line too.
+
+It can't tell whether the right checks ran, or whether a script of the project gives exit code 0
+for a failed test. A file that was changed for the check and put back afterwards isn't seen either.
+And a check that failed only because it had no network still says "failed" when its tool has other
+words for that than the ones Bifrost knows. So "Tested" says what ran here, and CI still has the
+last word.
+
+#### The check on what goes out
+
+Just before a round sends something that nobody has looked at, Bifrost looks through it for the
+known forms of tokens, for the values of the variables that the round's commands didn't get, and
+for a path in your home folder (`OutgoingCheck`). A hit makes it wait for you:
+
+| Round | What it looks at | What a hit does |
+| --- | --- | --- |
+| Comments | A No fix reply | The reply waits in the Proposals panel |
+| Comments | The commit message and the lines the fix adds | The fix waits as a held change that all of its comments share |
+| CI | The commit message and the lines the fix adds | The fix waits as a held CI fix |
+| Conflicts | The lines of the merge that neither side had | Nothing is pushed, and the row names the file. Bifrost can't hold a merge yet |
+
+The card says why, such as "Check this before it's posted, as it may contain a token." Lines that
+Bifrost can't read count as a hit. A comment fix that's too large to read can't be held either, so
+nothing is sent, its files go back to how they were, and the row says that Bifrost was unable to
+save it. The card needs its own Apply: Apply all leaves it out and doesn't count it, and the card
+says so. The same goes for a held change that waits for another reason and has a hit. Apply sends
+the text as it is.
+
+It's one more layer and not a guarantee. Text that's reworded, encoded or split up gets past it, and
+so does anything private that isn't a token, such as a name or a sentence from a file. It doesn't
+look in binary files, or at the requests you type into the session yourself. A test with a made-up
+token can trip it, and then the fix only waits for a click.
 
 ### The result and the outcome
 
@@ -2332,8 +2526,9 @@ questions of the proposals that went leave the state, and so do the held refs no
 more.
 
 Apply all applies every card that holds a change, a held reply or a ticket edit with its texts, in
-card order, one outbox at a time. Choice and question cards wait for you. A later change meets the
-branch that an earlier one moved, so it's rebuilt as above.
+card order, one outbox at a time. Choice and question cards wait for you, and so does a card that
+may hold a token or something else private (see "The check on what goes out"). A later change meets
+the branch that an earlier one moved, so it's rebuilt as above.
 
 `RoundWrites` (`BifrostReviews/Services`) runs the writes, `FixCommit`, `Pusher` and `SignedPusher`
 do the git and the signed commit, `ProposalApply` runs an Apply, and `OutboxRules`, `PushPlan` and
@@ -3774,7 +3969,7 @@ scope the watcher knows. `ReviewsPanelTests` and `ShellReviewsTests` cover it.
 ## Settings > Reviews
 
 Settings > Reviews has one row for each Reviews setting, with the labels of the Electron app plus
-four rows that are new to this app, and the Settings search finds each row by its label
+five rows that are new to this app, and the Settings search finds each row by its label
 (`ReviewsSettingsRow`):
 
 | Row | Control | Default |
@@ -3792,6 +3987,7 @@ four rows that are new to this app, and the Settings search finds each row by it
 | Model for request sessions | Claude Code default, Opus, Sonnet or Haiku | Claude Code default |
 | Model for review sessions | The same choices | Claude Code default |
 | Ticket edits | A check box and a Write tool picker for each of Acceptance criteria, Description and Title | Acceptance criteria and Description ticked, no tools |
+| Folders that rounds may read | A field with Add, and the list with a Remove button on each entry | Empty |
 | Repositories to ignore | A field with Add, and the list with a Remove button on each entry | Empty |
 | Remove all clones | A Remove button; it asks first | None |
 
@@ -3829,6 +4025,13 @@ Add an AI co-author line to commits sits under Sign commits through GitHub, with
 Co-Authored-By line for the model that made the change to each commit Bifrost pushes. Some teams
 want this shown, so you can turn it on." It saves straight away with no confirm either way, and
 "AI credit" covers what it adds and when a round takes it.
+
+Folders that rounds may read has the hint "Rounds can read these as well as the folders of your
+build tools. Known places that hold logins stay closed." Add checks the folder on your disk first
+and says on the row why it doesn't take one: "Type a full path, such as ~/.foo.", "There's no folder
+at that path.", "That's too much to open. Pick a folder inside it.", "That folder holds logins, so
+it stays closed.", "A path with * ? [ ] { or } can't be opened.", "That folder is already in the
+list." or "You can keep up to 20 folders." A change counts from the next round.
 
 Remove all clones asks first with the text of the Electron app, then deletes Bifrost's copies of
 your repositories and leaves the repos folder empty. A failure shows on its row.

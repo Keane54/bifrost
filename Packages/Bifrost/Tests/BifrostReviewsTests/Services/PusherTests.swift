@@ -496,18 +496,22 @@ extension PusherTests.Refusals {
     @Test func aFixThatWaitedForGitHubsAnswerIsKeptToo() async throws {
         let repo = try await PushTestRepo.make()
         defer { repo.remove() }
-        try repo.repo.write("a.txt", "fixed\n", in: repo.repo.worktree)
+        let token = "ghp_" + String(repeating: "a", count: 36)
+        try repo.repo.write("a.txt", "fixed \(token)\n", in: repo.repo.worktree)
         let f = try await WritesFixture(repo: repo) {
             WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1", resolved: nil)])
         }
         let item = try ReviewData.node("PRRT_1")
         let seen = [item: Rows.at(-120)]
-        await f.save(
-            f.outbox(
-                [
-                    Posts.commit(["a.txt"]), Posts.push(), try Posts.reply("PRRT_1", nil),
-                    try Posts.resolve("PRRT_1"),
-                ], seen: seen), posting: true, items: seen)
+        var tested = f.outbox(
+            [
+                Posts.commit(["a.txt"]), Posts.push(), try Posts.reply("PRRT_1", nil),
+                try Posts.resolve("PRRT_1"),
+            ], seen: seen)
+        tested.checks = .passed(["npm test"])
+        var dropped = DroppedFields()
+        #expect(Outbox(stored: tested.stored, dropped: &dropped) == tested)
+        await f.save(tested, posting: true, items: seen)
         await f.writes.resume(f.pr)
         #expect(f.state?.lastError == RoundFailure.notChecked.message(for: .request))
         let waiting = try #require(f.state?.outbox)
@@ -519,6 +523,8 @@ extension PusherTests.Refusals {
         #expect(f.written.isEmpty && f.state?.outbox == nil && f.state?.held.isEmpty == true)
         let question = try #require(f.state?.questions[item])
         #expect(question.isQuiet && question.line == ProposalTexts.finishedMeanwhile)
+        // The card still says what was tested, and Bifrost looks through the fix for it.
+        #expect(question.checks == .passed(["npm test"]) && question.mayHold == .token)
         guard case .change(let held) = question.ask else {
             Issue.record("The fix isn't on a card.")
             return await f.end()

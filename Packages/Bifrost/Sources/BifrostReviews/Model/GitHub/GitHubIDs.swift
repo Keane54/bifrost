@@ -197,6 +197,8 @@ package struct NodeID: Sendable, Hashable, Codable, CustomStringConvertible {
     // that isn't about a GitHub node. A GitHub ID has a type prefix and "_", or is base64, so it's
     // never a lower-case word with "-" like this one.
     package static let heldCIFix = NodeID(reserved: "bifrost-ci-fix")
+    // The key of the commit that the outgoing check reads. It's never saved.
+    package static let outgoingCheck = NodeID(reserved: "bifrost-outgoing-check")
 
     private init(reserved text: String) {
         self.text = text

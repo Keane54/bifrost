@@ -562,6 +562,9 @@ private struct ProposalCardView: View {
             if let line = card.line {
                 Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
             }
+            ForEach(card.checkNotes, id: \.self) { note in
+                Text(verbatim: note).fixedSize(horizontal: false, vertical: true)
+            }
             if let note = card.note {
                 Text(verbatim: note)
                     .foregroundStyle(card.isQuiet ? style.dim : RowTone.amber.colour)

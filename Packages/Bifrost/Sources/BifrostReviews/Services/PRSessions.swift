@@ -119,6 +119,50 @@ package final class PRSessions {
     // The time on the clock of the sessions, for the start of a round.
     package var time: Duration { timeline.now() }
 
+    // The environment that claude starts with, and so the one that the commands of a session get.
+    package var environment: [String: String] { claude.environment }
+
+    // The folders that the user added in Settings for rounds to read (ReviewsConfig.folders).
+    package var addedFolders: [String] = []
+
+    // The check on what a round is about to send, with the variables that its commands didn't get
+    // and the home of the user by each of its paths.
+    func outgoing(home: URL) -> OutgoingCheck {
+        let home = home.plainPath
+        return OutgoingCheck(environment: environment, homes: [home, RealPath.of(home) ?? home])
+    }
+
+    // The places that the earlier rounds of the PR were refused, for the next one.
+    func refusedBefore(_ pr: PRKey) -> [RefusedPlace] {
+        store.state.prs[pr]?.checksNote?.refused ?? []
+    }
+
+    // True when the turn's settings or another flag differ from those of the PR's session, so the
+    // turn starts a new one.
+    func hasOtherFlags(_ turn: MineTurn) -> Bool {
+        ref(turn.pr, .request).map { $0.profile != Self.profile(turn) } ?? false
+    }
+
+    // Empty the list of refused places and keep what the row says.
+    func forgetRefused(_ pr: PRKey) async {
+        guard let note = store.state.prs[pr]?.checksNote, !note.refused.isEmpty else { return }
+        await keepNote(note.tip.map { ChecksNote(tip: $0, refused: []) }, for: pr)
+    }
+
+    // What the user should know about the checks of the turn that ended, or nil for nothing.
+    func keepNote(_ note: ChecksNote?, for pr: PRKey) async {
+        guard store.state.prs[pr]?.checksNote != note else { return }
+        await store.update { state in
+            guard state.prs[pr] != nil else { return }
+            state.prs[pr]?.checksNote = note
+        }
+    }
+
+    // The row of a session by its ID, also of one that stopped.
+    func anyRow(id: String) -> SessionRow? {
+        registry.rows.first { $0.sessionId == id }
+    }
+
     // The text input that a turn gets now. A test reads it.
     package var currentInput: (any PromptInput)? { input() }
 

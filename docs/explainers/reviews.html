@@ -272,8 +272,9 @@ flags it starts with, which Claude Code itself enforces.</p>
     tools Read, Glob, Grep, Write and Skill, no hooks. No shell, no web, so it can't run the PR's code or call
     <code>gh</code> or <code>git</code></div>
     <div class="inner"><div class="t">Request session</div><code>--restricted</code> too, with Bash inside Claude
-    Code's sandbox: no settings file loaded, network to package registries only, no writes to <code>.git</code>,
-    no reads of the other PRs' folders, <code>~/.bifrost</code> or your secret files, and a deny list that includes
+    Code's sandbox: no settings file loaded, no network, no writes to <code>.git</code>,
+    no reads of your home folder apart from the PR's own folders and your build tools, never your secret files,
+    and a deny list that includes
     <code>git push</code>, <code>git commit</code> and <code>gh</code></div>
     <div class="inner"><div class="t">Names</div><code>&lt;repo&gt;-&lt;number&gt;-review</code> or
     <code>-request</code>; in a test home each starts with <code>bifrost-test-</code></div>

@@ -549,6 +549,15 @@ struct ShellReviewsTests {
         await h.end()
     }
 
+    // The folders that rounds may read reach the config of the rounds.
+    @Test func theFoldersReachTheRounds() async throws {
+        let h = try await Harness([Poll.pr(101)])
+        try await h.watch()
+        try await h.set { $0.reviewsFolders = ["~/.foo"] }
+        #expect(await waitUntil { h.parts.config?.folders == ["~/.foo"] })
+        await h.end()
+    }
+
     // Show team requests, the ignore list and the poll interval reach the watcher.
     @Test func theSettingsReachTheWatcher() async throws {
         let h = try await Harness([

@@ -28,6 +28,7 @@ private let defaultsJSON: JSONValue = [
     "reviewsAICoAuthor": false,
     "reviewsAutoFix": true,
     "reviewsFixCI": false,
+    "reviewsFolders": [],
     "reviewsIgnore": [],
     "reviewsMaxSessions": 3,
     "reviewsPauseMinutes": 60,
@@ -74,6 +75,7 @@ private let fieldKinds = [
     FieldKind(key: "escalationMinutes", kept: 0, saved: 0, refused: 121),
     FieldKind(key: "pollSeconds", kept: 10, saved: 10, refused: 4),
     FieldKind(key: "slashCommands", kept: [" /a ", "/b"], saved: ["/a", "/b"], refused: "/a"),
+    FieldKind(key: "reviewsFolders", kept: ["~/.foo/"], saved: ["~/.foo"], refused: "~/.foo"),
     FieldKind(key: "reviewsIgnore", kept: [" Owner/X "], saved: ["owner/x"], refused: "owner/x"),
     FieldKind(
         key: "terminalFont", kept: ["family": " Menlo ", "size": 20],
@@ -129,7 +131,7 @@ struct SettingsDecodeTests {
         settings.keys = ["open:key": "K"]
         settings.dailyUpdate = .defaults
         let fields = try #require(try encoded(settings).fields, "the JSON form is an object")
-        #expect(fields.count == 34)
+        #expect(fields.count == 35)
         let data = try JSONEncoder().encode(settings)
         #expect(try JSONDecoder().decode(Settings.self, from: data).unknown.values.isEmpty)
     }
@@ -294,6 +296,13 @@ struct ReviewsSettingsTests {
     }
 
     @Test func anEditOfTheIgnoreListIsCheckedAndCleaned() throws {
+        // A folder for the rounds goes through the rule of AddedFolder, also from the file.
+        #expect(try edited { $0.reviewsFolders = ["~/.foo/"] }.reviewsFolders == ["~/.foo"])
+        for folders in [["~/.ssh"], ["~"], ["~/.foo", "~/.FOO"]] {
+            #expect(reasonOf { $0.reviewsFolders = folders } == .field(.reviewsFolders))
+        }
+        let file = decodedSettings(stored(["reviewsFolders": ["~/.ssh", "~/.foo"]]))
+        #expect(file.reviewsFolders == ["~/.foo"])
         let result = try edited { $0.reviewsIgnore = [" Acme/API ", "acme/*"] }
         #expect(result.reviewsIgnore == ["acme/api", "acme/*"])
         let refused = SettingsRefusal.field(.reviewsIgnore)
