@@ -46,6 +46,13 @@ jobs:
           xcodebuild -version
           echo "macOS SDK $(xcrun --sdk macosx --show-sdk-version)"
 
+      # Apple ships the Metal compiler apart from Xcode and the runner image leaves it out, and the
+      # shader of the background needs it.
+      - name: Install the Metal Toolchain
+        run: |
+          xcrun metal --version > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          xcrun metal --version
+
       # The Xcode builds of check.sh keep the Swift packages in .build/spm.
       - name: Cache the Swift packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

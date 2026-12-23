@@ -214,6 +214,13 @@ jobs:
           xcodebuild -version
           echo "macOS SDK $(xcrun --sdk macosx --show-sdk-version)"
 
+      # Apple ships the Metal compiler apart from Xcode and the runner image leaves it out, and the
+      # shader of the background needs it.
+      - name: Install the Metal Toolchain
+        run: |
+          xcrun metal --version > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          xcrun metal --version
+
       # No cache, like every other job here: CI's checks job writes its Swift package cache after
       # running npm code it resolved that minute, so a restored checkout could hold anything. The
       # build fetches each package afresh at the revision Package.resolved pins (build-app.sh), as
