@@ -127,6 +127,7 @@ private final class HUDFixture {
         panels = UsageHUDPanels(
             usage: { registry.usage }, poller: { poller },
             metrics: { CanvasMetrics(interfaceScale: 100) }, clock: clock, now: wall, zone: .gmt,
+            locale: Locale(identifier: "en_US"), amounts: true,
             open: { [opened] in opened.record($0) })
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
@@ -258,20 +259,19 @@ struct UsageHUDPanelTests {
         let f = HUDFixture(answers: [spent(1000), spent(1234)])
         defer { f.close() }
         let host = try f.body()
-        #expect(f.hud.extraUsage == nil)
+        #expect(f.hud.extraUsage == ExtraUsageView(status: "Extra usage unavailable"))
         await f.startPoller()
         #expect(
             f.hud.extraUsage
                 == ExtraUsageView(
-                    status: "Extra usage is on.",
-                    spent: "Spent this billing period: US$10.00 of US$50.00, US$40.00 left"))
+                    spend: ExtraUsageView.Spend(
+                        amount: "$10.00 of $50.00", detail: "$40.00 left this billing period"),
+                    status: "Extra usage enabled"))
         f.clock.advance(by: .seconds(61))
         f.poller.hudOpened()
         await f.pollEnded()
-        #expect(f.hud.extraUsage?.notice == "Extra usage credits used since 12:00")
-        #expect(
-            f.hud.extraUsage?.spent
-                == "Spent this billing period: US$12.34 of US$50.00, US$37.66 left")
+        #expect(f.hud.extraUsage.notice == "Extra credits used since 12:00")
+        #expect(f.hud.extraUsage.spend?.amount == "$12.34 of $50.00")
         f.frame.addSubview(host)
         host.frame = f.frame.bounds
         await waitUntil {

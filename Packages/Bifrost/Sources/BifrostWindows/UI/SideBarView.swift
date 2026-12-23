@@ -67,7 +67,7 @@ public struct SideBarView: View {
     }
 
     // The text of the dot of the Usage HUD button.
-    package static let usageAttention = "Usage HUD - extra usage credits used recently"
+    package static let usageAttention = "Usage HUD - extra credits used recently"
 
     // The text of the dot of the Daily update button.
     package static let dailyUpdateAttention = "Daily update - Not sent yet"

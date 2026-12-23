@@ -621,13 +621,13 @@ one. What opens can depend on the default apps of your Mac.
   titled like "5-hour limit at 92%" should show once for that period, also while the Bifrost
   window has the focus. With extra usage on for your account, the title should be "Warning: extra
   usage is on". Click it: the window should come to the front with the Usage HUD.
-- [ ] Before a release: with extra usage on for your account and something spent, compare "Spent
-  this billing period" in the Usage HUD with the amounts on the provider's usage page. If they're
-  out by a hundred, or nobody can check, make `ExtraUsageView.amount` return nil, which leaves the
-  amounts out and changes nothing else.
+- [ ] Before the amounts of extra credits can show: set `ExtraUsageRules.showsAmounts` to true in a
+  local build, and with something spent on your account compare "Extra credits" in the Usage HUD
+  with the provider's usage page, the currency too. If they match, keep it on, and the notification
+  gives the amount as well. If they're out by a hundred, correct `ExtraUsageRules.money` first.
 - [ ] In the same check, look at the account's monthly spending limit. With none set, Claude Code's
-  own `/usage` shows no spend on Pro, Max and Ultra, so if the HUD shows no "Spent" line either, the
-  provider doesn't give the amount. The notice, the dot and the notification can't work for that
+  own `/usage` shows no spend on Pro, Max and Ultra, so if the HUD shows no "Extra credits" either,
+  the provider doesn't give the amount. The notice, the dot and the notification can't work for that
   account then, and that's a limit of the answer rather than a fault.
 - [ ] On a team plan, check that the amount is your own and not the whole team's. If it's the
   team's, "On your account, from any device." is wrong and the feature needs another look.

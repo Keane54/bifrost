@@ -13,6 +13,7 @@ import Testing
 private let start = utcMs(2026, 11, 10, 12, 0)
 private let minute = 60_000
 private let hour = 60 * minute
+private let day = 24 * hour
 private let fiveReset = start + 2 * hour + 5 * minute
 private let sevenReset = utcMs(2026, 11, 13, 13, 0)
 private let warning = "Warning: extra usage is on"
@@ -45,14 +46,14 @@ private func account(_ limits: RateLimits, extraUsage: Bool? = nil, fetchedAt: I
     AccountUsage(fetchedAt: fetchedAt, limits: limits, extraUsage: extraUsage)
 }
 
-private let creditsTitle = "Extra usage credits were used"
+private let creditsTitle = "Claude has used extra credits"
 
 // Account values whose spend went up in the 5 minutes before the time.
 private func rising(at time: Int, _ limits: RateLimits = fiveAt(40)) -> AccountUsage {
     AccountUsage(
         fetchedAt: time, limits: limits, extraUsage: true,
         credits: ExtraUsageCredits(used: 100, currency: "USD"),
-        rise: CreditsRise(from: time - 5 * minute, to: time))
+        rise: CreditsRise(from: time - 5 * minute, to: time, amount: 42))
 }
 
 private func date(_ ms: Int) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
@@ -85,6 +86,8 @@ private final class Inputs {
     var enabled = true
     var shown: [Shown] = []
     var sources: [AlertNote.Source] = []
+    // The reset times of the full limits that the monitor told about.
+    var full: [Int] = []
 }
 
 // A monitor with a real store in a temporary folder. The home is a folder of that folder.
@@ -128,12 +131,16 @@ private final class MonitorFixture {
             inputs.sources.append(note.source)
         }
         let now = { date(inputs.now) }
+        let full: @MainActor (Int) -> Void = { inputs.full.append($0) }
+        let us = Locale(identifier: "en_US")
         guard let flag else {
             return UsageAlertMonitor(
-                store: store, home: home, enabled: enabled, notify: notify, now: now, zone: .gmt)
+                store: store, home: home, enabled: enabled, notify: notify, now: now,
+                limitReached: full, zone: .gmt, locale: us, amounts: true)
         }
         return UsageAlertMonitor(
-            store: store, home: home, enabled: enabled, notify: notify, now: now, zone: .gmt,
+            store: store, home: home, enabled: enabled, notify: notify, now: now,
+            limitReached: full, zone: .gmt, locale: us, amounts: true,
             readFlag: { await flag.read($0) })
     }
 
@@ -223,27 +230,57 @@ struct UsageAlertMonitorTests {
                 f.shown == [
                     Shown(
                         title: creditsTitle,
-                        body: "Your account has used extra usage credits since 11:55. Click to "
-                            + "see your usage.")
+                        body: "You've used $0.42 in extra credits since 11:55.")
                 ])
             #expect(f.inputs.sources == [.extraUsage])
-            #expect(f.store.periods.extraUsageQuietUntil == start + 5 * hour)
+            #expect(f.store.periods.extraUsageQuietUntil == start + hour)
             #expect(f.writes.writes == 1)
         }
     }
 
     // Fast mode can use credits all day while the plan has room. That's one stretch of use, so it's
-    // one notification. A rise long after the last one starts a new stretch.
-    @Test func aRiseEveryHourForTwoDaysShowsOneNotification() async throws {
+    // one notification, also when two rate limits in a row put 40 minutes between two rises.
+    @Test func twoDaysOfSteadyUseShowOneNotification() async throws {
         try await withMonitor { f in
-            for step in 0..<48 {
-                f.inputs.now = start + step * hour
+            for minutes in stride(from: 0, to: 2 * 24 * 60, by: 5)
+            where !(600..<640).contains(minutes) {
+                f.inputs.now = start + minutes * minute
                 f.account(rising(at: f.inputs.now, fiveAt(40, f.inputs.now + 2 * hour)))
             }
             #expect(f.shown.map(\.title) == [creditsTitle])
-            f.inputs.now += 6 * hour
-            f.account(rising(at: f.inputs.now, fiveAt(40, f.inputs.now + 2 * hour)))
-            #expect(f.shown.map(\.title) == [creditsTitle, creditsTitle])
+        }
+    }
+
+    // Credits that are used again after a real pause are news, also while the week stays full.
+    @Test func useAfterAPauseNotifiesAgainInTheSameWeek() async throws {
+        try await withMonitor(flag: FakeFlag(true)) { f in
+            let week = RateLimits(
+                sevenDay: RateWindow(usedPercent: 100, resetsAt: start + 5 * day))
+            var credits: [Shown] { f.shown.filter { $0.title == creditsTitle } }
+            f.account(rising(at: start, week))
+            f.inputs.now = start + 50 * minute
+            f.account(rising(at: f.inputs.now, week))
+            #expect(credits.count == 1)
+            f.inputs.now = start + day
+            f.account(rising(at: f.inputs.now, week))
+            #expect(credits.count == 2)
+            #expect(credits.last?.body == "You've used $0.42 in extra credits since 11:55.")
+        }
+    }
+
+    // Only what a session reports as used up goes to the poller, and only before its reset. It's
+    // no sign of spending, so no notification says that credits were used.
+    @Test func aFullLimitOfASessionGoesToThePoller() async throws {
+        try await withMonitor { f in
+            f.session(snap(fiveAt(99.6)))
+            f.account(account(fiveAt(100), extraUsage: true))
+            #expect(f.inputs.full == [])
+            f.session(snap(fiveAt(100)))
+            #expect(f.inputs.full == [fiveReset])
+            f.inputs.now = fiveReset
+            f.session(snap(fiveAt(100)))
+            #expect(f.inputs.full == [fiveReset])
+            #expect(!f.shown.contains { $0.title == creditsTitle })
         }
     }
 
@@ -265,10 +302,10 @@ struct UsageAlertMonitorTests {
         try await withMonitor(enabled: false) { f in
             f.account(rising(at: start))
             f.inputs.enabled = true
-            f.inputs.now = start + hour
+            f.inputs.now = start + 20 * minute
             f.account(rising(at: f.inputs.now))
             #expect(f.shown == [])
-            #expect(f.store.periods.extraUsageQuietUntil == start + 6 * hour)
+            #expect(f.store.periods.extraUsageQuietUntil == start + 80 * minute)
         }
     }
 

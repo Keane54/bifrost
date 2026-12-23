@@ -530,7 +530,8 @@ public final class AppServices {
         guard phase == .starting else { return }
         let monitor = UsageAlertMonitor(
             store: store, home: plan.sharedHome, enabled: { settings.settings.notifications },
-            notify: { [weak self] in self?.notifyUsage($0) }, now: now)
+            notify: { [weak self] in self?.notifyUsage($0) }, now: now,
+            limitReached: { [weak self] in self?.poller?.limitReached(resetsAt: $0) })
         monitor.follow(
             session: { [weak self] in self?.registry?.usage },
             account: { [weak self] in self?.poller?.value })

@@ -16,8 +16,11 @@ package final class UsageAlertMonitor {
     private let home: URL
     private let enabled: @MainActor () -> Bool
     private let notify: @MainActor (AlertNote) -> Void
+    private let limitReached: @MainActor (Int) -> Void
     private let now: () -> Date
     private let zone: TimeZone
+    private let locale: Locale
+    private let amounts: Bool
     private let readFlag: @Sendable (URL) async -> Bool
 
     private var account: AccountUsage?
@@ -37,12 +40,16 @@ package final class UsageAlertMonitor {
 
     // enabled is true when the setting notifications is on. now gives the wall time of a check.
     // The texts use the zone. The default zone follows each change of the zone of the Mac, so
-    // each text uses the zone of its show. readFlag reads the extra usage flag of ~/.claude.json
-    // in the home, and a test can give a fake.
+    // each text uses the zone of its show, and an amount is in the format of the locale. amounts is
+    // false while no text may show an amount. limitReached gets the reset time of a limit that a
+    // session reports at 100%, at each new value. readFlag reads the extra usage flag of
+    // ~/.claude.json in the home, and a test can give a fake.
     package init(
         store: UsageAlertStore, home: URL, enabled: @escaping @MainActor () -> Bool,
         notify: @escaping @MainActor (AlertNote) -> Void, now: @escaping () -> Date,
-        zone: TimeZone = .autoupdatingCurrent,
+        limitReached: @escaping @MainActor (Int) -> Void = { _ in },
+        zone: TimeZone = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent,
+        amounts: Bool = ExtraUsageRules.showsAmounts,
         readFlag: @escaping @Sendable (URL) async -> Bool = { home in
             await ClaudeJSON.extraUsageFlag(home: home)
         }
@@ -52,7 +59,10 @@ package final class UsageAlertMonitor {
         self.enabled = enabled
         self.notify = notify
         self.now = now
+        self.limitReached = limitReached
         self.zone = zone
+        self.locale = locale
+        self.amounts = amounts
         self.readFlag = readFlag
     }
 
@@ -68,6 +78,7 @@ package final class UsageAlertMonitor {
         take(account)
         checkExtraUsage()
         check()
+        tellLimit()
     }
 
     // Follow the session usage of the registry and the account values of the poller: the values
@@ -95,6 +106,16 @@ package final class UsageAlertMonitor {
         flagRead?.cancel()
     }
 
+    // Tell the poller about a limit that a session reports as used up. The poller decides what to
+    // do with it. Of two such limits, the one that resets last counts.
+    private func tellLimit() {
+        let now = self.now().millisecondsSince1970
+        let resets = [session?.limits.fiveHour, session?.limits.sevenDay].compactMap { window in
+            window.flatMap { $0.usedPercent >= 100 && $0.resetsAt > now ? $0.resetsAt : nil }
+        }
+        if let last = resets.max() { limitReached(last) }
+    }
+
     private func take(_ value: AccountUsage?) {
         account = value
         if let flag = value?.extraUsage { lastAccountFlag = flag }
@@ -109,14 +130,15 @@ package final class UsageAlertMonitor {
             return
         }
         let kept = store.periods.extraUsageQuietUntil
-        let quiet = ExtraUsageRules.quietUntil(after: rise, account.limits, kept: kept)
-        if quiet != kept {
-            var next = store.periods
-            next.extraUsageQuietUntil = quiet
-            save = store.set(next)
-        }
+        let quiet = ExtraUsageRules.quietUntil(after: rise)
+        guard quiet != kept else { return }
+        var next = store.periods
+        next.extraUsageQuietUntil = quiet
+        save = store.set(next)
         guard enabled(), ExtraUsageRules.isNewStretch(rise, quietUntil: kept) else { return }
-        let text = ExtraUsageRules.text(rise, now: now, zone: zone)
+        let text = ExtraUsageRules.text(
+            rise, currency: account.credits?.currency, now: now, amounts: amounts, zone: zone,
+            locale: locale)
         notify(AlertNote(title: text.title, body: text.body, source: .extraUsage))
     }
 

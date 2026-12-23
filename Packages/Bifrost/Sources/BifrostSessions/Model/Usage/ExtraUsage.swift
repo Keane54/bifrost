@@ -6,8 +6,8 @@ import Foundation
 // so that's all it ever claims, and it says "on your account", as another device may be behind it.
 
 // What the account answer reports about the credits, as the provider gives it. The amounts are in
-// the provider's own unit, and only ExtraUsageView.amount turns one into money. A value that the
-// answer leaves out is nil.
+// the provider's own unit and currency, and only ExtraUsageRules.money turns one into a text. A
+// value that the answer leaves out is nil.
 package struct ExtraUsageCredits: Sendable, Equatable {
     // The spend of this billing period.
     package var used: Double?
@@ -22,25 +22,46 @@ package struct ExtraUsageCredits: Sendable, Equatable {
     }
 }
 
-// The spend went up between these two reads, in milliseconds since 1970. While it keeps going up,
-// from stays at the read before the first rise.
+// The spend went up by the amount between these two reads, in milliseconds since 1970. While it
+// keeps going up, from stays at the read before the first rise, and the amount is what was spent
+// since then.
 package struct CreditsRise: Sendable, Equatable {
     package var from: Int
     package var to: Int
+    package var amount: Double
 
-    package init(from: Int, to: Int) {
+    package init(from: Int, to: Int, amount: Double) {
         self.from = from
         self.to = to
+        self.amount = amount
+    }
+}
+
+// Whether extra usage was on in the last good answer, and when that answer came. It outlives the
+// other account values, as it's still worth showing with its time once they're too old.
+package struct ExtraUsageStatus: Sendable, Equatable {
+    package var on: Bool
+    package var at: Int
+
+    package init(on: Bool, at: Int) {
+        self.on = on
+        self.at = at
     }
 }
 
 package enum ExtraUsageRules {
+    // Whether the Usage HUD and the notification show amounts. It stays false until somebody has
+    // compared them with the provider's usage page (docs/hands-on-tests.md), because a wrong unit
+    // would put them out by a hundred. Nothing else depends on it.
+    package static let showsAmounts = false
     // Two reads further apart than this say too little about when the credits were used.
     package static let maxGap = Duration.seconds(1800)
     // How long a rise counts as recent after the read that showed it.
     package static let recent = UsageSource.accountMaxAge
-    // How long each rise keeps the notification quiet, at the least.
-    package static let quietAfterRise = Duration.seconds(18_000)
+    // A stretch of use is over once the spend hasn't gone up for this long. During steady use, two
+    // rate limits in a row can put 40 minutes between two rises, and an agent can wait a while for
+    // a build. The rest is room for spend that the provider reports late.
+    package static let pause = Duration.seconds(3600)
 
     // The new values with the rise since the old ones. With no new rise, a recent one stays. When
     // the two reads can't be compared, the new one is only a starting point and has no rise.
@@ -52,7 +73,9 @@ package enum ExtraUsageRules {
         else { return next }
         let last = old.rise.flatMap { isRecent($0, now: new.fetchedAt) ? $0 : nil }
         if after > before {
-            next.rise = CreditsRise(from: last?.from ?? old.fetchedAt, to: new.fetchedAt)
+            next.rise = CreditsRise(
+                from: last?.from ?? old.fetchedAt, to: new.fetchedAt,
+                amount: (last?.amount ?? 0) + after - before)
         } else {
             next.rise = last
         }
@@ -63,38 +86,47 @@ package enum ExtraUsageRules {
         .milliseconds(now) - .milliseconds(rise.to) <= recent
     }
 
-    // True when a rise starts a new stretch of use, so it's worth a notification. Its first read
-    // has to come after the quiet time, with some room for spend that the provider reports late.
-    package static func isNewStretch(_ rise: CreditsRise, quietUntil: Int?) -> Bool {
-        guard let quietUntil else { return true }
-        return .milliseconds(rise.from) > .milliseconds(quietUntil) + UsageAlertRules.samePeriod
+    // The end of the quiet time after a rise. Each rise moves it on, so a stretch of use gives one
+    // notification however long it lasts.
+    package static func quietUntil(after rise: CreditsRise) -> Int {
+        rise.to + Int(pause / .milliseconds(1))
     }
 
-    // How long to stay quiet after a rise: five hours, or until the 7-day window resets when that's
-    // full. A 5-hour window always resets within the five hours. Every rise moves it on, so a
-    // stretch of use gives one notification however long it lasts. A full window only sets the
-    // length here, it never counts as a sign of spending.
-    package static func quietUntil(after rise: CreditsRise, _ limits: RateLimits, kept: Int?)
-        -> Int
-    {
-        let furthest = Duration.milliseconds(rise.to) + UsageAlertRules.maxKeptAhead
-        let least = rise.to + Int(quietAfterRise / .milliseconds(1))
-        let quiet = max(least, kept ?? least)
-        guard let week = limits.sevenDay, week.usedPercent.rounded() >= 100,
-            .milliseconds(week.resetsAt) <= furthest
-        else { return quiet }
-        return max(quiet, week.resetsAt)
+    // True when a rise starts a new stretch of use, so it's worth a notification: it came after the
+    // quiet time of the rise before it. A quiet time further ahead than a rise can set comes from
+    // a clock that went back, so it doesn't count.
+    package static func isNewStretch(_ rise: CreditsRise, quietUntil kept: Int?) -> Bool {
+        guard let kept else { return true }
+        return rise.to > kept || kept > quietUntil(after: rise)
     }
 
-    // The title and the body of the notification.
-    package static func text(_ rise: CreditsRise, now: Int, zone: TimeZone = .current)
-        -> (title: String, body: String)
-    {
+    // The title and the body of the notification. The amount is what was spent since the time in
+    // the text, and never the total of the billing period.
+    package static func text(
+        _ rise: CreditsRise, currency: String?, now: Int, amounts: Bool = showsAmounts,
+        zone: TimeZone = .current, locale: Locale = .autoupdatingCurrent
+    ) -> (title: String, body: String) {
         let since = TimeText.clockOrDay(rise.from, now: now, zone: zone)
+        let amount = amounts ? money(rise.amount, currency, locale: locale) : nil
         return (
-            title: "Extra usage credits were used",
-            body: "Your account has used extra usage credits since \(since). Click to see your "
-                + "usage.")
+            title: "Claude has used extra credits",
+            body: amount.map { "You've used \($0) in extra credits since \(since)." }
+                ?? "Your account has used extra credits since \(since).")
+    }
+
+    // An amount of the answer as money, or nil for one that Bifrost can't show. This is the only
+    // place that knows the unit. Claude Code documents minor units of the currency (cents for USD)
+    // for the same fields in its own report, but the endpoint has no documentation. The currency
+    // can be missing and no default is documented, so an amount without one has no text.
+    static func money(_ reported: Double, _ currency: String?, locale: Locale) -> String? {
+        guard let code = currency?.uppercased(), Locale.commonISOCurrencyCodes.contains(code),
+            (0..<1e12).contains(reported), reported == 0 || reported >= 1
+        else { return nil }
+        let digits = NumberFormatter()
+        digits.numberStyle = .currency
+        digits.currencyCode = code
+        let amount = Decimal(reported) / pow(Decimal(10), digits.maximumFractionDigits)
+        return MoneyText.text(amount, currency: code, locale: locale)
     }
 
     // Two reads can be compared when they're close together, in one currency and in the same
@@ -121,19 +153,31 @@ package enum ExtraUsageRules {
     }
 }
 
-// The extra usage lines of the Usage HUD. Each one is nil when there's nothing true to say.
+// The extra usage lines of the Usage HUD.
 package struct ExtraUsageView: Sendable, Equatable {
+    // The spend of the billing period: the amounts, with a short line under them.
+    package struct Spend: Sendable, Equatable {
+        package var amount: String
+        package var detail: String
+
+        package init(amount: String, detail: String) {
+            self.amount = amount
+            self.detail = detail
+        }
+    }
+
     // The amber notice, while a rise is recent.
     package var notice: String?
-    // Whether extra usage is on.
-    package var status: String?
-    // The spend of the billing period.
-    package var spent: String?
+    package var spend: Spend?
+    // Whether extra usage is on. There's always a line, also when Bifrost doesn't know.
+    package var status: String
 
     package static let noticeDetail = "On your account, from any device."
-    package static let on = "Extra usage is on."
-    // The answer says off both when it's turned off and when no credits are left.
-    package static let off = "Extra usage is off or used up."
+    package static let spendLabel = "Extra credits"
+    package static let on = "Extra usage enabled"
+    // The answer says off both when it's turned off and when the credits can't pay for more.
+    package static let off = "Extra usage disabled or used up"
+    package static let unknown = "Extra usage unavailable"
     package static let manage = "Manage usage"
     package static let managePage: URL = {
         guard let url = URL(string: "https://claude.ai/settings/usage") else {
@@ -142,53 +186,49 @@ package struct ExtraUsageView: Sendable, Equatable {
         return url
     }()
 
-    package init(notice: String? = nil, status: String? = nil, spent: String? = nil) {
+    package init(notice: String? = nil, spend: Spend? = nil, status: String = unknown) {
         self.notice = notice
+        self.spend = spend
         self.status = status
-        self.spent = spent
     }
 
-    // The lines of the account values, or nil when the values are too old or say nothing about
-    // extra usage.
-    package static func of(_ account: AccountUsage?, now: Int, zone: TimeZone = .current)
-        -> ExtraUsageView?
-    {
-        guard case .account(let account) = UsageSource.pick(nil, now: now, account),
-            account.extraUsage != nil || account.credits != nil
-        else { return nil }
-        var view = ExtraUsageView(
-            status: account.extraUsage.map { $0 ? on : off }, spent: account.credits.flatMap(spent))
+    // The link to the provider's page shows once Bifrost knows about the extra usage of an account.
+    package var hasLink: Bool { status != Self.unknown }
+
+    // The lines of the last known status and of the account values. Values that are too old say
+    // nothing about the spend, and an old status shows its time.
+    package static func of(
+        _ account: AccountUsage?, status: ExtraUsageStatus?, now: Int,
+        amounts: Bool = ExtraUsageRules.showsAmounts, zone: TimeZone = .current,
+        locale: Locale = .autoupdatingCurrent
+    ) -> ExtraUsageView {
+        var view = ExtraUsageView()
+        if let status {
+            view.status = status.on ? on : off
+            if .milliseconds(now) - .milliseconds(status.at) > UsageSource.accountMaxAge {
+                view.status += ", as of \(TimeText.clockOrDay(status.at, now: now, zone: zone))"
+            }
+        }
+        guard case .account(let account) = UsageSource.pick(nil, now: now, account) else {
+            return view
+        }
+        if amounts { view.spend = account.credits.flatMap { spend($0, locale: locale) } }
         if let rise = account.rise, ExtraUsageRules.isRecent(rise, now: now) {
             let since = TimeText.clockOrDay(rise.from, now: now, zone: zone)
-            view.notice = "Extra usage credits used since \(since)"
+            view.notice = "Extra credits used since \(since)"
         }
         return view
     }
 
-    private static func spent(_ credits: ExtraUsageCredits) -> String? {
-        guard let used = credits.used, used > 0, let text = amount(used, credits.currency) else {
-            return nil
+    private static func spend(_ credits: ExtraUsageCredits, locale: Locale) -> Spend? {
+        func money(_ amount: Double) -> String? {
+            ExtraUsageRules.money(amount, credits.currency, locale: locale)
         }
-        let start = "Spent this billing period: \(text)"
-        guard let limit = credits.limit, let limitText = amount(limit, credits.currency),
-            let left = amount(max(0, limit - used), credits.currency)
-        else { return start }
-        return "\(start) of \(limitText), \(left) left"
-    }
-
-    // An amount as money, or nil for one that Bifrost can't show. This is the only place that
-    // knows the unit. Claude Code documents minor units of the currency (cents for USD) for the
-    // same fields in its own report, but the endpoint itself has no documentation. Return nil here
-    // to leave every amount out: nothing else depends on the unit.
-    static func amount(_ reported: Double, _ currency: String?) -> String? {
-        guard let code = currency?.uppercased(), Locale.commonISOCurrencyCodes.contains(code),
-            (0..<1e12).contains(reported)
-        else { return nil }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.currencyCode = code
-        let money = Decimal(reported) / pow(Decimal(10), formatter.maximumFractionDigits)
-        return formatter.string(from: money as NSDecimalNumber)
+        guard let used = credits.used, used > 0, let usedText = money(used) else { return nil }
+        guard let limit = credits.limit, let limitText = money(limit),
+            let left = money(max(0, limit - used))
+        else { return Spend(amount: usedText, detail: "Spent this billing period") }
+        return Spend(
+            amount: "\(usedText) of \(limitText)", detail: "\(left) left this billing period")
     }
 }
