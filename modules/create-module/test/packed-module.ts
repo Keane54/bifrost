@@ -20,8 +20,8 @@ export type Packages = Pick<Tarballs, 'framework' | 'create'>
 // The test's own environment, less anything that would change how pnpm or the module's test
 // runs: the settings pnpm hands its scripts, a proxy bypass, node:test's marker, and Vitest's own
 // variables, which would have the module's own Vitest run as part of this one. Then the closed
-// proxy, and a user config of nothing for pnpm (its .npmrc and its own config folder) and for
-// npm.
+// proxy, a user config of nothing for pnpm (its .npmrc and its own config folder) and for npm, and
+// no colours, as Vitest prints them on GitHub's runners and the tests read what it says.
 export function environment(root: string): NodeJS.ProcessEnv {
   const config = join(root, 'config')
   mkdirSync(config, { recursive: true })
@@ -39,6 +39,7 @@ export function environment(root: string): NodeJS.ProcessEnv {
     npm_config_userconfig: join(config, 'npmrc'),
     npm_config_globalconfig: join(config, 'npmrc'),
     XDG_CONFIG_HOME: config,
+    NO_COLOR: '1',
   })
 }
 

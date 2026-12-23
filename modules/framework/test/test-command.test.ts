@@ -18,10 +18,13 @@ const t = { onTestFinished }
 
 // This run's environment less Vitest's own variables and the NODE_PATH pnpm exec sets, which would
 // find the workspace's Vitest from anywhere, as a module's tests start from an author's shell, not
-// from inside another Vitest.
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !/^(?:vitest|node_path$)/i.test(key)),
-)
+// from inside another Vitest. And without colours, as Vitest prints them on GitHub's runners.
+const env = {
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^(?:vitest|node_path$)/i.test(key)),
+  ),
+  NO_COLOR: '1',
+}
 
 function command(root: string, ...args: string[]) {
   const done = spawnSync(process.execPath, [cli, 'test', ...args], {
