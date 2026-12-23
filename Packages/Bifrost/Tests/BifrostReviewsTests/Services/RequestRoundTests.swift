@@ -1757,6 +1757,10 @@ extension RequestRoundTests.OwnRequests {
         #expect(state.outbox == nil && state.waitsForYou == nil && state.lastError == nil)
         #expect(!FileManager.default.fileExists(atPath: f.ownRequestFile))
         #expect(await f.worktreeHead() == pushed)
+        // It's one of Bifrost's own from now on, so a rebase that takes it off the branch doesn't
+        // make it look like work of yours.
+        let placed = "refs/bifrost/placed/7/" + pushed.hex
+        #expect(await f.cloneGit(["rev-parse", "--verify", "--quiet", placed]) == pushed.hex)
         #expect(f.writes.isEmpty && f.notices.values.isEmpty)
         #expect(
             f.events.values

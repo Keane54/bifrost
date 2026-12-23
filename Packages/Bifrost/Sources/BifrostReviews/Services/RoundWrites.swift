@@ -508,13 +508,17 @@ package final class RoundWrites {
         target: PushTarget, onMove: BranchMoved = .merge, sends: Bool = true
     ) async throws(PushRefusal) -> PushResult {
         let address = repos.address(of: pr.repo)
+        let result: PushResult
         if signed {
-            return try await SignedPusher(
+            result = try await SignedPusher(
                 git: repos.git, address: address, github: github, coAuthor: coAuthor()
             ).push(fix, head: head, paths: paths, pr: pr, to: target, sends: sends)
+        } else {
+            result = try await Pusher(git: repos.git, address: address)
+                .push(fix, head: head, pr: pr, to: target, onMove: onMove, sends: sends)
         }
-        return try await Pusher(git: repos.git, address: address)
-            .push(fix, head: head, pr: pr, to: target, onMove: onMove, sends: sends)
+        await repos.markPushed(pr, fix)
+        return result
     }
 
     // A line for the Event log, with each secret hidden.
