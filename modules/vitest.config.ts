@@ -3,7 +3,7 @@
 // stay off. Spies, stubbed globals and env, and fake timers go back to normal between tests, so
 // nothing one test does reaches the next.
 import { availableParallelism } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { configDefaults, defineConfig } from 'vitest/config'
 
@@ -149,6 +149,22 @@ const projects = [
   },
 ]
 
+// The tests check.sh's modules step leaves out, as they need a Mac and CI runs that step on Linux.
+// It names them in this variable, and a step on the Mac runs them (mac_module_tests in
+// scripts/check-tests.sh). A project's own exclude hides the --exclude flag, so they're added to
+// each one here. The variable goes once it's read, so a Vitest that a test starts has every test.
+const leftOut = (process.env.BIFROST_LEFT_OUT_TESTS ?? '').split(' ').filter(Boolean)
+delete process.env.BIFROST_LEFT_OUT_TESTS
+const runProjects = projects.map(({ test }) => ({
+  test: {
+    ...test,
+    exclude: [
+      ...('exclude' in test ? test.exclude : configDefaults.exclude),
+      ...leftOut.map(file => `**/${basename(file)}`),
+    ],
+  },
+}))
+
 // The source coverage covers: each package's src, by project name less anything after a colon,
 // and the workspace's scripts for its own tests.
 const coveredSource = [
@@ -180,6 +196,6 @@ export default defineConfig({
       // Each package's source and the workspace's scripts, never the tests and their fixtures.
       include: coveredSource.map(folder => `${folder}/**`),
     },
-    projects,
+    projects: runProjects,
   },
 })

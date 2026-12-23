@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import type { TestContext } from 'vitest'
 import { test } from 'vitest'
@@ -52,14 +52,16 @@ test('ciRunsEveryPhaseOfCheckSh', () => {
       .split(/\s+/)
     given.set(name, own)
     const found = steps(body)
-    const readyAt = found.findIndex(each => each.id === 'baseline')
+    // The last of the set-up, which the phases come right after.
+    const readyAt = found.findIndex(each => each.run?.includes('--phase')) - 1
+    const ready = found[readyAt]?.id ?? 'a step with an id'
     const ran = found.filter(each => each.run?.includes('--phase'))
     // Each goes on after a failure, but not after a cancel or a set-up that failed.
     assert.deepEqual(
       ran.map(each => ({ name: each.name, if: each.if, run: each.run })),
       own.map(id => ({
         name: all.find(each => each.id === id)?.title,
-        if: "${{ !cancelled() && steps.baseline.outcome == 'success' }}",
+        if: `\${{ !cancelled() && steps.${ready}.outcome == 'success' }}`,
         run: `scripts/check.sh --keep-going --phase ${id}`,
       })),
       name,
@@ -85,7 +87,8 @@ test('ciRunsEveryPhaseOfCheckSh', () => {
     const confirm = step(body, 'confirm')
     assert.deepEqual([confirm.if, confirm.run], [undefined, 'scripts/check.sh --summary'], name)
     assert.match(step(body, 'summary').run ?? '', /^scripts\/check\.sh --summary >> /)
-    assert.match(step(body, 'save-times').if ?? '', /^\$\{\{ !cancelled\(\) && /)
+    const saves = found.filter(each => each.id === 'save-times')
+    for (const each of saves) assert.match(each.if ?? '', /^\$\{\{ !cancelled\(\) && /)
     assert.equal(step(body, 'logs').if, 'failure()')
     // Only the summary can fail without failing the job, which nothing else can say either.
     const lenient = body.split(/^(?= {6}- )/m).filter(each => /\bcontinue-on-error\b/.test(each))
@@ -138,6 +141,35 @@ test('everyTestTargetIsInOneShareAndEachShareIsAPhase', t => {
     /^error: (\w+) .* it's in (\d)/.exec(line)?.slice(1).join(' '),
   )
   assert.deepEqual([...new Set(said)], ['ATests 2', 'NewTests 0', 'GoneTests 1'])
+})
+
+// The TypeScript tests that need a Mac run in a phase of their own there, and Linux has the rest.
+// Vitest lists the files each phase would run, so one that's in neither or in both fails.
+test('everyTypeScriptTestRunsOnLinuxOrOnTheMac', () => {
+  const modules = join(repo, 'modules')
+  const listed = (args: string[] = [], leftOut = '') => {
+    const vitest = join(modules, 'node_modules', 'vitest', 'vitest.mjs')
+    // --json takes a path to write to, so it's given none, before another flag.
+    const list = [vitest, 'list', ...args, '--json', '--filesOnly']
+    const env = { ...process.env, BIFROST_LEFT_OUT_TESTS: leftOut }
+    const done = spawnSync(process.execPath, list, { cwd: modules, env, encoding: 'utf8' })
+    assert.equal(done.status, 0, done.stderr)
+    const files = JSON.parse(done.stdout) as { file: string; projectName: string }[]
+    return files.map(each => `${each.projectName} ${relative(modules, each.file)}`).sort()
+  }
+  const mac = sh('mac_module_tests').lines.join(' ').split(' ')
+  const onMac = listed(mac)
+  const onLinux = listed([], mac.join(' '))
+  assert.deepEqual(onMac.map(each => each.split(' ')[1]).sort(), [...mac].sort())
+  assert.deepEqual([...onMac, ...onLinux].sort(), listed())
+  // check.sh makes the same two lists from those names, and the second runs on a Mac.
+  assert.match(checkSh, /^ {4}left_out=\$\(mac_module_tests\)$/m)
+  assert.equal(checkSh.match(/ BIFROST_LEFT_OUT_TESTS="?\$left_out"? pnpm /g)?.length, 2)
+  assert.match(checkSh, /exec vitest run \$\(mac_module_tests\)$/m)
+  const runsOn = runners.flatMap(({ body }) =>
+    under(body, 'env', 4).join(' ').includes(' modules-mac ') ? [jobKeys(body).get('runs-on')] : [],
+  )
+  assert.deepEqual(runsOn, ['xcode-27'])
 })
 
 // A share with two bundles and a fake swift, which leaves what it was asked in calls. A bundle's

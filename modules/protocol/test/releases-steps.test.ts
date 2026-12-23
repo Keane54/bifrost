@@ -139,7 +139,7 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
   const lower = { ...shipped, notes: 1 }
   writeTable(protocol, tableOf(lower, [{ ...row180, capabilities: lower }]))
   commit(root, 'a row typed by hand')
-  const script = stepScript('ci.yml', 'checks', 'baseline')
+  const script = stepScript('ci.yml', 'typescript', 'baseline')
   const clone = () => ciClone(root)
   const ci = clone()
   const fetched = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
@@ -181,7 +181,7 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
 // before the first row, isn't fetched. It's a test for each of the three, as each starts dozens of
 // git processes.
 const afterCIFetches = (root: string) => {
-  const script = stepScript('ci.yml', 'checks', 'baseline')
+  const script = stepScript('ci.yml', 'typescript', 'baseline')
   const ci = ciClone(root)
   const step = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
   assert.equal(step.status, 0, String(step.stderr))
@@ -244,7 +244,7 @@ test('ciStopsWhenTheReleaseTableIsntWhereItLooks', () => {
   git(root, 'tag', 'v1.8.0')
   writeTable(protocol, tableOf(shipped, [row180]))
   commit(root, 'record 1.8.0')
-  const script = stepScript('ci.yml', 'checks', 'baseline')
+  const script = stepScript('ci.yml', 'typescript', 'baseline')
   const ciRun = () => {
     const ci = ciClone(root)
     return runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })

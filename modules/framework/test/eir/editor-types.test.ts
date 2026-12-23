@@ -147,7 +147,9 @@ test('aRefusedWritePutsBackTheOnesBeforeIt', () => {
   writeFileSync(path('saved'), "the author's")
   assert.equal(writeAll(writes), writes[2])
   assert.deepEqual(
-    readdirSync(at).map(name => [name, readFileSync(path(name), 'utf8')]),
+    readdirSync(at)
+      .sort()
+      .map(name => [name, readFileSync(path(name), 'utf8')]),
     [
       ['saved', "the author's"],
       ['there', 'old'],

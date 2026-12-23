@@ -47,6 +47,14 @@ check_shares() {
     [ "$wrong" = no ]
 }
 
+# The module workspace's tests that need a Mac: the dev command's watcher is made for kqueue and
+# FSEvents, and the two workflow tests run steps of the signing workflows, which call plutil and the
+# like. No other test file can have the same name as one of these.
+mac_module_tests() {
+    echo framework/test/dev.test.ts framework/test/dev-watch.test.ts \
+        test/host-check-workflow.test.ts test/release-workflow.test.ts
+}
+
 # Builds and runs one share of the package's tests in the test sandbox. Warnings are errors. The
 # tests open no window in front and never activate the test process.
 #

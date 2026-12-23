@@ -294,17 +294,25 @@ modules_install() {
 # The module workspace's build, type check and tests. On GitHub, Vitest also writes its results as
 # JSON for the total in the summary, and it doesn't write a summary of its own, as each Vitest that
 # a test starts would add another. The total is only for show: the exit status says what passed.
-# It's "run test", as pnpm takes --reporter for itself after a plain "test".
+# It's "run test", as pnpm takes --reporter for itself after a plain "test". It leaves out the tests
+# that need a Mac, as CI runs this on Linux, and modules-mac runs those.
 modules_test() {
+    left_out=$(mac_module_tests)
     if [ "${GITHUB_ACTIONS:-}" != true ]; then
-        pnpm --dir modules test
+        BIFROST_LEFT_OUT_TESTS=$left_out pnpm --dir modules test
         return
     fi
     json="$root/$logs/modules-tests.json"
-    env -u GITHUB_STEP_SUMMARY pnpm --dir modules run test --reporter=default --reporter=json \
-        --outputFile.json="$json" || return 1
+    env -u GITHUB_STEP_SUMMARY BIFROST_LEFT_OUT_TESTS="$left_out" pnpm --dir modules run test \
+        --reporter=default --reporter=json --outputFile.json="$json" || return 1
     step_tests=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).numPassedTests' \
         "$json") || step_tests=""
+}
+
+# The module workspace's tests that need a Mac, on a build of their own as modules may not have run.
+modules_mac_test() {
+    # shellcheck disable=SC2046
+    pnpm --dir modules build && pnpm --dir modules exec vitest run $(mac_module_tests)
 }
 
 # Resolves the dependencies of the package, outside the test sandbox. The sandbox refuses the
@@ -402,6 +410,10 @@ phase modules "Lint and test TypeScript"
 run_step modules-lint --after modules-install \
     pnpm --dir modules exec biome ci --colors=off --diagnostic-level=error
 run_step modules --after modules-install modules_test
+
+phase modules-mac "Test TypeScript on macOS"
+# The tests the step above leaves out, as they need a Mac.
+run_step modules-mac --after modules-install modules_mac_test
 
 phase resolve "Resolve Swift packages"
 run_step resolve resolve_package

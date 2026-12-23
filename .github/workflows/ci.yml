@@ -32,9 +32,9 @@ jobs:
     # of 6 hours.
     timeout-minutes: 75
     env:
-      # The phases this job has to have run by the end, which are all of them.
+      # The phases this job has to have run by the end.
       CHECK_PHASES: >-
-        repository protocol modules-install modules resolve tests-1 tests-2 tests-3 package-release
+        repository modules-install modules-mac resolve tests-1 tests-2 tests-3 package-release
         module-host old-clients contract build-debug release-scripts bundle build-release smoke
       # What this job's build cache and logs are called.
       JOB_NAME: app
@@ -43,7 +43,8 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
-      - name: Check out code
+      - &checkout
+        name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -136,18 +137,166 @@ jobs:
 
       # check.sh's modules steps install the module workspace with pnpm, which reads its version
       # from the packageManager field.
-      - name: Install pnpm
+      - &pnpm
+        name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # The live-mod and modules steps of check.sh run TypeScript in Node, which strips the types,
       # on the newest patch of the major in .node-version, as every workflow does. The modules
       # steps install from the registry on each run, with no cache.
-      - name: Set up Node.js
+      - &node
+        name: Set up Node.js
+        id: node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           check-latest: true
           package-manager-cache: false
+
+      # Each step from here to the smoke tests is a phase of scripts/check.sh, which says what's in
+      # it, so the run's page shows what's running and how long each part took. They all run once
+      # the set-up above is done, whatever the ones before found, so one run shows every failure,
+      # and check.sh skips what needs a check that failed and fails the step for it too. A cancelled
+      # run stops there. modules/test/ci-workflow.test.ts holds the steps to check.sh's phases.
+      # GitHub sets CI=true, so the Xcode builds skip the trust prompt of the package build plug-ins
+      # (xcode_build in check.sh). This job holds no secret.
+      - name: Validate repository
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase repository
+
+      - name: Install module dependencies
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase modules-install
+
+      # The few TypeScript tests that need a Mac (mac_module_tests in scripts/check-tests.sh).
+      - name: Test TypeScript on macOS
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase modules-mac
+
+      - name: Resolve Swift packages
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase resolve
+
+      # The three shares of the test targets. scripts/check-tests.sh says what's in each, and so
+      # does the job's summary.
+      - name: Swift · Pull Requests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase tests-1
+
+      - name: Swift · Core & Interface
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase tests-2
+
+      - name: Swift · Heimdall & Integration
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase tests-3
+
+      # Xcode hides the warnings of a package it builds, so this finds the ones only a release build
+      # has.
+      - name: Check Swift release warnings
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase package-release
+
+      - name: Build module host
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase module-host
+
+      - name: Verify SDK backwards compatibility
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase old-clients
+
+      - name: Verify module renderer contract
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase contract
+
+      - name: Build application (Debug)
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase build-debug
+
+      - name: Test release scripts
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase release-scripts
+
+      - name: Verify bundled resources
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase bundle
+
+      - name: Build application (Release)
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase build-release
+
+      # The Release build has no BIFROST_CUTOVER, so the smoke script has to refuse to start it.
+      - name: Run smoke tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase smoke
+
+      # A phase that's missing here, or whose failure was let through, stops the job at this step.
+      # It only prints to the log, and the last step writes the same table to the run's page.
+      - &confirm
+        name: Validate check results
+        id: confirm
+        run: scripts/check.sh --summary
+
+      # An xcconfig file reads "//" as the start of a comment. This step reads the Sparkle key of
+      # the Release app that check.sh built, so a key that the build cut fails here.
+      - name: Verify Sparkle configuration
+        run: >-
+          scripts/release/check-sparkle.sh
+          .build/xcode-release/Build/Products/Release/Bifrost.app Config/Release.xcconfig
+
+      - name: Save build timestamps
+        id: save-times
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: python3 -I scripts/ci_build_times.py save
+
+      - name: Save build cache
+        if: ${{ !cancelled() && steps.save-times.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/pkg
+            .build/xcode
+            .build/xcode-release
+            .build/ci-build-times.json
+          key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
+
+      - &logs
+        name: Upload diagnostic logs
+        id: logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-logs-${{ env.JOB_NAME }}
+          path: .build/check/
+          retention-days: 14
+
+      # check.sh prints the table from its own results. A summary that can't be written never
+      # changes the result of the job.
+      - &summary
+        name: Generate job summary
+        id: summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+          LOGS_URL: ${{ steps.logs.outputs.artifact-url }}
+        run: scripts/check.sh --summary >> "$GITHUB_STEP_SUMMARY"
+
+  # The TypeScript needs no Mac, apart from the tests the job above runs, and a Linux runner comes
+  # at once. A step that's only a name with a * is the one marked with an & above (a YAML alias).
+  typescript:
+    name: TypeScript & SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CHECK_PHASES: >-
+        protocol modules-install modules
+      JOB_NAME: typescript
+
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
 
       # check.sh's capabilities step checks the specs against wire.lock.json as the base has it, so
       # a lock rewritten in the same change can't vouch for itself. The base is the PR's base
@@ -204,17 +353,6 @@ jobs:
             }
           done
 
-      # Each step from here to the smoke tests is a phase of scripts/check.sh, which says what's in
-      # it, so the run's page shows what's running and how long each part took. They all run once
-      # the set-up above is done, whatever the ones before found, so one run shows every failure,
-      # and check.sh skips what needs a check that failed and fails the step for it too. A cancelled
-      # run stops there. modules/test/ci-workflow.test.ts holds the steps to check.sh's phases.
-      # GitHub sets CI=true, so the Xcode builds skip the trust prompt of the package build plug-ins
-      # (xcode_build in check.sh). This job holds no secret.
-      - name: Validate repository
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase repository
-
       - name: Verify protocol compatibility
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase protocol
@@ -227,111 +365,9 @@ jobs:
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase modules
 
-      - name: Resolve Swift packages
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase resolve
-
-      # The three shares of the test targets. scripts/check-tests.sh says what's in each, and so
-      # does the job's summary.
-      - name: Swift · Pull Requests
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase tests-1
-
-      - name: Swift · Core & Interface
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase tests-2
-
-      - name: Swift · Heimdall & Integration
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase tests-3
-
-      # Xcode hides the warnings of a package it builds, so this finds the ones only a release build
-      # has.
-      - name: Check Swift release warnings
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase package-release
-
-      - name: Build module host
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase module-host
-
-      - name: Verify SDK backwards compatibility
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase old-clients
-
-      - name: Verify module renderer contract
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase contract
-
-      - name: Build application (Debug)
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase build-debug
-
-      - name: Test release scripts
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase release-scripts
-
-      - name: Verify bundled resources
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase bundle
-
-      - name: Build application (Release)
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase build-release
-
-      # The Release build has no BIFROST_CUTOVER, so the smoke script has to refuse to start it.
-      - name: Run smoke tests
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase smoke
-
-      # A phase that's missing here, or whose failure was let through, stops the job at this step.
-      # It only prints to the log, and the last step writes the same table to the run's page.
-      - name: Validate check results
-        id: confirm
-        run: scripts/check.sh --summary
-
-      # An xcconfig file reads "//" as the start of a comment. This step reads the Sparkle key of
-      # the Release app that check.sh built, so a key that the build cut fails here.
-      - name: Verify Sparkle configuration
-        run: >-
-          scripts/release/check-sparkle.sh
-          .build/xcode-release/Build/Products/Release/Bifrost.app Config/Release.xcconfig
-
-      - name: Save build timestamps
-        id: save-times
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: python3 -I scripts/ci_build_times.py save
-
-      - name: Save build cache
-        if: ${{ !cancelled() && steps.save-times.outcome == 'success' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build/pkg
-            .build/xcode
-            .build/xcode-release
-            .build/ci-build-times.json
-          key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
-
-      - name: Upload diagnostic logs
-        id: logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: check-logs-${{ env.JOB_NAME }}
-          path: .build/check/
-          retention-days: 14
-
-      # check.sh prints the table from its own results. A summary that can't be written never
-      # changes the result of the job.
-      - name: Generate job summary
-        id: summary
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        env:
-          JOB_STATUS: ${{ job.status }}
-          LOGS_URL: ${{ steps.logs.outputs.artifact-url }}
-        run: scripts/check.sh --summary >> "$GITHUB_STEP_SUMMARY"
+      - *confirm
+      - *logs
+      - *summary
 
   release-config:
     name: Release Configuration

@@ -622,12 +622,14 @@ environment next to the other signing secrets, and the last deletes the file.
 
 ### How CI runs the checks
 
-CI's Application & SDK job runs the phases of `scripts/check.sh` one after another on one Mac, each
-as a step of its own, and a release needs all of them to pass. The Swift tests are three of the
+Each phase of `scripts/check.sh` is a step in one of CI's jobs, and a release needs all of them to
+pass. TypeScript & SDK runs the module workspace's checks on Linux, and Application & SDK runs the
+rest on one Mac, with the few TypeScript tests that need one. The Swift tests are three of the
 phases, `tests-1` to `tests-3`, and the job's summary lists the test targets in each.
-`scripts/check-tests.sh` holds those lists. A new test target goes in one of them, a new phase goes
-in `ci.yml` and in the job's `CHECK_PHASES`, and the checks fail until it does. To run one phase on
-your own Mac, use `scripts/check.sh --phase resolve`, then `scripts/check.sh --phase tests-1`.
+`scripts/check-tests.sh` holds those lists and the TypeScript tests that stay on the Mac. A new test
+target goes in one of the shares, a new phase goes in a job of `ci.yml` and in that job's
+`CHECK_PHASES`, and the checks fail until it does. To run one phase on your own Mac, use
+`scripts/check.sh --phase resolve`, then `scripts/check.sh --phase tests-1`.
 
 ### The pinned Xcode
 

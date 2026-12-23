@@ -150,6 +150,7 @@ test('everyJobSetsUpTheNodeInNodeVersion', () => {
   }
   assert.deepEqual(found, [
     'ci.yml checks',
+    'ci.yml typescript',
     'ci.yml release-config',
     'minimum-node.yml create-module',
     'module-host-check.yml build',
