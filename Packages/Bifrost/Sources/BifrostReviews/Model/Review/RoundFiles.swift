@@ -24,7 +24,7 @@ package struct RoundFiles: Sendable, Equatable {
     // True for the name of a file that Bifrost, or the result of a round, puts in the input folder
     // of a PR. Any other file there can be one that you asked for.
     package static func isOwn(_ name: String) -> Bool {
-        let stem = /(input|result|mode|rules|full|ours|theirs|log-\d+)-[0-9a-f]{1,12}\./
+        let stem = /(input|result|mode|rules|access|full|ours|theirs|log-\d+)-[0-9a-f]{1,12}\./
         if let match = name.prefixMatch(of: stem) {
             return ["json", "md", "diff", "txt"].contains(name[match.range.upperBound...])
         }
