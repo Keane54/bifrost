@@ -393,6 +393,14 @@ struct ProposalCardsTests {
             (.passed(["a", "b"]), "Tested - a and b passed."),
             (.failed(["a", "b", "c", "d"]), "Tested - a, b and 2 more failed."),
             (.failed([]), "Tested - a check failed."),
+            (
+                .passed(["npm test"], together: true),
+                "Tested with this round's other changes - npm test passed."
+            ),
+            (
+                .failed([], together: true),
+                "Tested with this round's other changes - a check failed."
+            ),
             (.couldNotRun, "Not fully tested - some checks couldn't run."),
             (.notTried, "Not tested - no checks ran."),
             (.unclear, "Bifrost couldn't confirm if this was tested."),

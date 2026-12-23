@@ -410,7 +410,8 @@ final class RequestRound {
         // With no fix to commit, the other files of the session go now.
         if checked.commit == nil { await resetAfterTurn(session, stoppedIt: blocked) }
         let saved = try await accept(
-            checked, full: full, held: held, found: found, checks: ended.checks)
+            checked, full: full, held: held, found: found,
+            checks: checked.hasManyChanges ? ended.checks?.together : ended.checks)
         let final = try await send(saved.outbox)
         await succeed()
         if let failure = saved.unkept { await failHeld(failure) }

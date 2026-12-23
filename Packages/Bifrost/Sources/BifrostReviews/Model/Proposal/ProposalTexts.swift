@@ -443,13 +443,17 @@ package enum ProposalTexts {
     // Whether the change of a card was tested in its round.
     static func tested(_ checks: ChecksProof) -> String {
         switch checks {
-        case .passed(let names): "Tested - \(list(names)) passed."
-        case .failed([]): "Tested - a check failed."
-        case .failed(let names): "Tested - \(list(names)) failed."
+        case .passed(let names, let together): "\(tested(together)) - \(list(names)) passed."
+        case .failed(let names, let together):
+            "\(tested(together)) - \(names.isEmpty ? "a check" : list(names)) failed."
         case .couldNotRun: "Not fully tested - some checks couldn't run."
         case .notTried: "Not tested - no checks ran."
         case .unclear: "Bifrost couldn't confirm if this was tested."
         }
+    }
+
+    private static func tested(_ together: Bool) -> String {
+        together ? "Tested with this round's other changes" : "Tested"
     }
 
     // One command, two, or the first two and how many more there are.

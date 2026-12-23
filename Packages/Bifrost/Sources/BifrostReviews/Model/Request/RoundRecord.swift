@@ -359,9 +359,27 @@ private struct CheckRuns {
         if code == 126 || code == 127 || first.contains(/\bcd:/) || isRefused(output) {
             return .couldNotRun
         }
-        // Above 128 a signal ended it, such as at Claude Code's time limit.
+        // Above 128 a signal ended it, such as at Claude Code's time limit. A check with no network
+        // or no access can have failed for want of it, or for a fault in the code.
         return command.showsFailure && code < 128 && !output.contains("timed out")
-            ? .failed([]) : .unclear
+            && !lacksAccess(output) ? .failed([]) : .unclear
+    }
+
+    // What Claude Code's sandbox and the usual tools print without a network or without access.
+    private static let accessWords = [
+        "connection blocked by network allowlist", "response 403", "could not resolve host",
+        "network is unreachable", "operation not permitted",
+    ]
+    private static let accessCodes = ["ENOTFOUND", "EAI_AGAIN", "EPERM"]
+
+    // mise's complaint about its own state comes at every start, so its line doesn't count.
+    private static func lacksAccess(_ output: String) -> Bool {
+        output.split(whereSeparator: \.isNewline).contains { line in
+            guard !line.contains("/.local/state/") else { return false }
+            let lower = line.lowercased()
+            return accessWords.contains(where: lower.contains)
+                || accessCodes.contains(where: line.contains)
+        }
     }
 
     private static func time(_ text: String) -> Date? {

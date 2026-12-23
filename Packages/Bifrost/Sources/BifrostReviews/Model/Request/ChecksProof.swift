@@ -7,12 +7,22 @@ import Foundation
 
 package enum ChecksProof: Sendable, Equatable {
     // The checks that ran on the files as they are now, by their commands. Each one passed.
-    case passed([String])
+    // together: the round made other changes too, and the checks ran on all of them at once.
+    case passed([String], together: Bool = false)
     // The checks that ran and failed. It's empty when a command can't be shown.
-    case failed([String])
+    case failed([String], together: Bool = false)
     case couldNotRun
     case notTried
     case unclear
+
+    // The same answer for a round that made more than one change.
+    package var together: ChecksProof {
+        switch self {
+        case .passed(let names, _): .passed(names, together: true)
+        case .failed(let names, _): .failed(names, together: true)
+        case .couldNotRun, .notTried, .unclear: self
+        }
+    }
 }
 
 extension ChecksProof: StoredValue {
@@ -21,9 +31,10 @@ extension ChecksProof: StoredValue {
 
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         let names = (value.object?["names"]?.array ?? []).prefix(Self.maxNames).compactMap(\.string)
+        let together = value.object?["together"] == true
         switch value.object?["state"]?.string {
-        case "passed" where !names.isEmpty: self = .passed(names)
-        case "failed": self = .failed(names)
+        case "passed" where !names.isEmpty: self = .passed(names, together: together)
+        case "failed": self = .failed(names, together: together)
         case "couldNotRun": self = .couldNotRun
         case "notTried": self = .notTried
         case "unclear": self = .unclear
@@ -32,15 +43,16 @@ extension ChecksProof: StoredValue {
     }
 
     package var stored: JSONValue {
-        let (state, names): (String, [String]) =
+        let (state, names, together): (String, [String], Bool) =
             switch self {
-            case .passed(let names): ("passed", names)
-            case .failed(let names): ("failed", names)
-            case .couldNotRun: ("couldNotRun", [])
-            case .notTried: ("notTried", [])
-            case .unclear: ("unclear", [])
+            case .passed(let names, let together): ("passed", names, together)
+            case .failed(let names, let together): ("failed", names, together)
+            case .couldNotRun: ("couldNotRun", [], false)
+            case .notTried: ("notTried", [], false)
+            case .unclear: ("unclear", [], false)
             }
         var fields: [String: JSONValue] = ["state": .string(state)]
+        if together { fields["together"] = true }
         if !names.isEmpty {
             fields["names"] = .array(names.prefix(Self.maxNames).map(JSONValue.string))
         }

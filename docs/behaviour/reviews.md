@@ -2119,6 +2119,9 @@ check too, and "npm test in packages/a" ran in that folder. A command that may h
 another private value isn't shown. A pass then becomes "couldn't confirm", and a failure is "a
 check failed".
 
+A check runs on the whole copy. When a round made more than one change, each card says "Tested with
+this round's other changes - npm test passed.", as nobody tried its change alone.
+
 These are the rules that make it certain:
 
 - The record has to show the round writing its own result file. Otherwise it stops too early or has
@@ -2131,11 +2134,15 @@ These are the rules that make it certain:
   or `npm test | tail` the code says nothing about the test.
 - Exit codes 126 and 127, a `cd` that failed before the check, and a refusal in the check's own
   output are "couldn't run".
+- A failed check whose output shows that it had no network or no access, such as "Could not resolve
+  host", "Operation not permitted" or `EPERM`, is "couldn't confirm". It may have failed for that
+  alone, but a real failure can print such a line too.
 
 It can't tell whether the right checks ran, or whether a script of the project gives exit code 0
 for a failed test. A file that was changed for the check and put back afterwards isn't seen either.
-And a check that failed only because it had no network says "failed", as nothing in the record
-gives that away. So "Tested" says what ran here, and CI still has the last word.
+And a check that failed only because it had no network still says "failed" when its tool has other
+words for that than the ones Bifrost knows. So "Tested" says what ran here, and CI still has the
+last word.
 
 #### The check on what goes out
 

@@ -937,12 +937,13 @@ extension RequestRoundTests.Rounds {
 
     // The card of a held fix names the check that ran on it, from the record of the session. A
     // file that changed after the check, here by no tool that the record shows, takes that away.
-    @Test(arguments: [false, true])
-    func aHeldFixSaysWhatWasTested(changedLater: Bool) async throws {
-        let f = try await RequestFixture()
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func aHeldFixSaysWhatWasTested(changedLater: Bool, together: Bool) async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
         let round = try await f.poll()
         await f.sessionWorks()
         try f.write(RequestFixture.workflow, "on: push\n")
+        if together { try f.write("a.txt", "one\n") }
         let changed = try #require(await f.repos.store.lastChange(f.pr))
         let time = changed.addingTimeInterval(changedLater ? -1 : 1)
             .formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
@@ -987,11 +988,16 @@ extension RequestRoundTests.Rounds {
             result: f.result(
                 [
                     RequestFixture.proposal(
-                        "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow]))
-                ], checks: "passed"))
+                        "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow])),
+                    ["id": "PRRT_2", "outcome": .string(together ? "fixed" : "no-action")],
+                ],
+                commit: together ? ["message": "fix: add a", "paths": ["a.txt"]] : .null,
+                checks: "passed"))
         await ended(round)
         let question = f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")]
-        #expect(question?.checks == (changedLater ? .unclear : .passed(["npm test"])))
+        #expect(
+            question?.checks
+                == (changedLater ? .unclear : .passed(["npm test"], together: together)))
         await f.end()
     }
 

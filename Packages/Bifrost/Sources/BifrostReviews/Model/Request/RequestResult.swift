@@ -120,6 +120,9 @@ package struct RequestOutcome: Sendable, Equatable {
         items.compactMap { if case .fixed(nil) = $0.outcome { $0.id } else { nil } }
     }
 
+    // Whether the round made more than one change, which its checks then ran on together.
+    package var hasManyChanges: Bool { heldPlans.count + (commit == nil ? 0 : 1) > 1 }
+
     // The outcome with each commit message as Bifrost commits it, the fix's and each held
     // change's: the session's AI credit out, then the trailer of the co-author when there is one
     // (Attribution.commitMessage).

@@ -188,6 +188,21 @@ struct ChecksProofTests {
         #expect(Self.checks(Self.failure("npm test", output)) == .failed(["npm test"]))
     }
 
+    // Without a network or without access a check can fail for that alone, but a real failure can
+    // print the same line, so nobody can tell.
+    @Test(arguments: [
+        "Connection blocked by network allowlist", "CONNECT tunnel failed, response 403",
+        "curl: (6) Could not resolve host: example.com", "dial tcp: network is unreachable",
+        "listen: Operation not permitted", "getaddrinfo ENOTFOUND example.com",
+        "getaddrinfo EAI_AGAIN example.com", "Error: listen EPERM: 127.0.0.1:3000",
+    ])
+    func aFailureWithoutAccessIsUnclear(line: String) {
+        let output = "Exit code 1\n1 test failed\n\(line)"
+        #expect(Self.checks(Self.failure("npm test", output)) == .unclear)
+        let real = Self.failure("npm test", output) + Self.failure("make test")
+        #expect(Self.checks(real) == .failed(["make test"]))
+    }
+
     // A change after the check ended, by whatever means, and a change by a tool.
     @Test func aChangeAfterTheCheckCounts() {
         let passed = Self.run("npm test")
