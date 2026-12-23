@@ -445,7 +445,8 @@ package enum ProposalTexts {
     package static let agentChecks = "Agent checks"
     static func agentChecks(_ checks: ChecksState?) -> RowLabel {
         guard let checks else {
-            return RowLabel(text: "Unknown", tone: .dim, tip: "There's no report from the agent.")
+            return RowLabel(
+                text: "Unknown", tone: .dim, tip: "Bifrost has no report of these checks.")
         }
         let (text, tone): (String, RowTone) =
             switch checks {

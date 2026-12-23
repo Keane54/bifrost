@@ -241,8 +241,10 @@ These rules apply to every command:
   `output-` instead of `input-` and `.txt` instead of `.json`. For example:
   `npm test > "<file>" 2>&1; code=$?; head -n 5 "<file>"; tail -n 60 "<file>"; (exit $code)`.
 - That is only a first look. An earlier failure can be above the end of the output, so search the
-  file before you decide what failed. When a check fails, also search it for `not permitted` and
-  `EPERM`. Bifrost can name a closed folder to the user only when a command printed the line.
+  file before you decide what failed. The next check overwrites the file, so search it first.
+- When a check fails, also search the file for `not permitted` and `EPERM`, and for a missing file
+  outside the current folder. Bifrost can name a closed folder to the user only when a command
+  printed the line.
 - When you change a file after a check, run the checks that the change can affect again.
 - Never write in a reply, a reason or a commit message that a check passed when it could not run.
 - Never ask a person to open a folder or to change a setting of Bifrost, not in a reply, a question
