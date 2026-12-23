@@ -99,6 +99,16 @@ struct ExtraUsageTests {
         #expect(rise(read(101, after: 5, both(start + 3 * hour)), after: old) == nil)
         #expect(rise(read(101, after: 5), after: old) == firstRise)
         #expect(rise(read(101, after: 5, both(start + hour)), after: read(100)) == firstRise)
+        // The old window was over by the new read, so a new one is no sign of another account. The
+        // week still has to match.
+        let today = both(start + 5 * hour)
+        #expect(rise(read(101, after: 5, today), after: read(100, both(start - hour))) == firstRise)
+        let ending = read(100, both(start + 5 * minute))
+        #expect(rise(read(101, after: 5, today), after: ending) == firstRise)
+        #expect(rise(read(101, after: 4, today), after: ending) == nil)
+        var other = today
+        other.sevenDay = week(resetsAt: weekReset + 7 * hour).sevenDay
+        #expect(rise(read(101, after: 5, other), after: ending) == nil)
     }
 
     // Each of these only sets a new starting point: a new billing period, another account (its week
@@ -160,11 +170,14 @@ struct ExtraUsageTests {
         #expect(!ExtraUsageRules.showsAmounts)
     }
 
-    // There's always a status. Missing information never reads as disabled, and an old status shows
-    // its time.
+    // There's always a status. Missing information never reads as disabled. A status shows its time
+    // once the values are old, and at once when an expired login has cleared them.
     @Test func theStatusSaysOnlyWhatIsKnown() {
-        func status(_ status: ExtraUsageStatus?, after minutes: Int) -> String {
-            ExtraUsageView.of(nil, status: status, now: start + minutes * minute, zone: .gmt).status
+        func status(
+            _ status: ExtraUsageStatus?, after minutes: Int, _ account: AccountUsage? = read(0)
+        ) -> String {
+            ExtraUsageView.of(account, status: status, now: start + minutes * minute, zone: .gmt)
+                .status
         }
         let on = ExtraUsageStatus(on: true, at: start)
         let off = ExtraUsageStatus(on: false, at: start)
@@ -172,6 +185,8 @@ struct ExtraUsageTests {
         #expect(status(on, after: 15) == "Extra usage enabled")
         #expect(status(off, after: 15) == "Extra usage disabled or used up")
         #expect(status(on, after: 16) == "Extra usage enabled, as of 14:05")
+        #expect(status(on, after: 1, nil) == "Extra usage enabled, as of 14:05")
+        #expect(status(nil, after: 1, nil) == "Extra usage unavailable")
         #expect(
             status(off, after: 24 * 60) == "Extra usage disabled or used up, as of Tue 14:05")
         #expect(!ExtraUsageView.of(nil, status: nil, now: start).hasLink)
@@ -223,6 +238,10 @@ struct ExtraUsageTests {
             amount(1234, "EUR", locale: Locale(identifier: "de_DE")) == "12,34\u{A0}€" + period)
         #expect(amount(1234, nil) == nil)
         #expect(amount(1234, "ZZZ") == nil)
+        // macOS gives the first five no decimals and ISO 4217 gives them two. The dinar has three.
+        for code in ["HUF", "IDR", "COP", "PKR", "RSD", "KWD"] {
+            #expect(amount(12_345, code) == nil, "\(code)")
+        }
         #expect(
             amount(1234, "USD", limit: 5000)
                 == "$12.34 of $50.00, $37.66 left this billing period")

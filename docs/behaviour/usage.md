@@ -76,9 +76,9 @@ full, the one that resets last counts, so while the week is full a 5-hour limit 
 its own.
 
 Bifrost doesn't go on polling every minute after that. The endpoint has no documentation, but people
-have reported 429 answers for polls every 30 seconds to 5 minutes, sometimes for half an hour or
-more, and Claude Code's own page says that its `/usage` often fails because the endpoint is rate
-limited. After a 429 Bifrost waits 15 minutes, so polling faster could easily mean noticing later.
+have reported 429 answers for polls every 30 seconds to 30 minutes, sometimes for hours, and Claude
+Code's own page says that its `/usage` often fails because the endpoint is rate limited. After a 429
+Bifrost waits 15 minutes, so polling faster could easily mean noticing later.
 
 Each poll reads the token again, then sends one request:
 
@@ -202,12 +202,13 @@ These are separate facts, and only the last one ever counts as use:
 **When the spend counts as gone up.** `AccountPoller` compares each good answer with the one before,
 and keeps the times of the two in the account values. They have to be at most 30 minutes apart and
 in the same currency, and each window that both answers have must reset within 15 minutes of where
-it did before. A 7-day window in only one of them doesn't match, and neither does a pair with no
-window in common. Any other answer is only a new starting point:
+it did before. Only a 5-hour window that was over by the second answer can be followed by another
+one, or the first use of a new day wouldn't count. A 7-day window in only one of them doesn't match,
+and neither does a pair with no window in common. Any other answer is only a new starting point:
 
 - In a new billing period the spend starts again, so it goes down.
-- The first poll after a window resets can't show a rise, so the notice goes until the next rise and
-  then starts from a new time.
+- The first poll after the 7-day window resets can't show a rise, so the notice goes until the next
+  rise and then starts from a new time. On a plan with only a 5-hour window, that one does the same.
 - Another account nearly always resets at other times, so its spend isn't compared with the last
   account's. That needs no look at who's signed in, though two accounts could reset together by
   chance. An expired login clears the values too.
@@ -237,9 +238,10 @@ can't say which sessions run on an API key or a cloud provider, as nothing it re
 - **The status** is always there, in the dim text just above the source line: "Extra usage enabled",
   "Extra usage disabled or used up" or "Extra usage unavailable". The account says off both when
   it's turned off and when the credits can't pay for more, so that line covers both. "Unavailable"
-  means that Bifrost doesn't know, such as with Account usage off. A status from more than 15
-  minutes ago says so, as in "Extra usage enabled, as of 14:05". Bifrost asks for nothing extra to
-  get it.
+  means that Bifrost doesn't know, such as with Account usage off. Without fresh account values
+  beside it the status says when it's from, as in "Extra usage enabled, as of 14:05". That's after
+  15 minutes, and at once after an expired login, as the next one can be another account's. Bifrost
+  asks for nothing extra to get it.
 - **"Manage usage"** is next to the status once Bifrost knows it, and opens the provider's usage
   page in your browser. With Keyboard navigation on in macOS, Tab reaches it and Space opens the
   page.
@@ -260,7 +262,9 @@ unit.
 An amount shows in the currency that the answer gives with it. `MoneyText` writes it the way your
 region does, so US dollars are "$12.34" in one region and "US$12.34" in another, and Bifrost never
 converts it. The currency can be missing from the answer and no default is documented, so an amount
-without one doesn't show. These three can each have their own currency:
+without one doesn't show. An amount also stays out when its currency doesn't have two decimals,
+apart from Japanese yen: macOS and the ISO standard disagree about some of them, such as Hungarian
+forint, and the amount would be out by a hundred. These three can each have their own currency:
 
 | Money | Its currency |
 | --- | --- |
@@ -287,7 +291,8 @@ whatever the limits say:
   turning the setting on in the middle of a stretch doesn't notify late.
 - The quiet time is `extraUsageQuietUntil` in `usage-alerts.json`, so a restart doesn't repeat the
   notification, and failed polls don't touch it. A time that's further ahead than a rise can set
-  means that the clock went back, so it doesn't count.
+  means that the clock went back, so it doesn't count. If that happens during steady use, there can
+  be a second notification for the same stretch.
 - The quiet time belongs to this Mac and not to an account. After a change of account within the
   hour, the first use on the new one shows the notice and the dot but gives no notification.
 

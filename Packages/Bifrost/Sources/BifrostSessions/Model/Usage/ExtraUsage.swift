@@ -114,10 +114,15 @@ package enum ExtraUsageRules {
                 ?? "Your account has used extra credits since \(since).")
     }
 
+    // The currencies without two decimals where macOS and ISO 4217 give the same number.
+    private static let checkedCurrencies: Set = ["JPY"]
+
     // An amount of the answer as money, or nil for one that Bifrost can't show. This is the only
     // place that knows the unit. Claude Code documents minor units of the currency (cents for USD)
     // for the same fields in its own report, but the endpoint has no documentation. The currency
-    // can be missing and no default is documented, so an amount without one has no text.
+    // can be missing and no default is documented, so an amount without one has no text. Neither
+    // has one in a currency with other decimals than two, unless it's in checkedCurrencies: macOS
+    // and ISO 4217 don't agree on some, such as HUF, and the amount would be out by a hundred.
     static func money(_ reported: Double, _ currency: String?, locale: Locale) -> String? {
         guard let code = currency?.uppercased(), Locale.commonISOCurrencyCodes.contains(code),
             (0..<1e12).contains(reported), reported == 0 || reported >= 1
@@ -125,14 +130,17 @@ package enum ExtraUsageRules {
         let digits = NumberFormatter()
         digits.numberStyle = .currency
         digits.currencyCode = code
+        guard digits.maximumFractionDigits == 2 || checkedCurrencies.contains(code) else {
+            return nil
+        }
         let amount = Decimal(reported) / pow(Decimal(10), digits.maximumFractionDigits)
         return MoneyText.text(amount, currency: code, locale: locale)
     }
 
     // Two reads can be compared when they're close together, in one currency and in the same
     // windows. Another account almost always resets at other times, so the windows tell a change of
-    // account apart without a look at who's signed in. A rise across a reset waits for the next
-    // read.
+    // account apart without a look at who's signed in. A 5-hour window that was over by the new
+    // read can differ, or the first use of a new day wouldn't count.
     private static func comparable(_ old: AccountUsage, _ new: AccountUsage) -> Bool {
         let gap = Duration.milliseconds(new.fetchedAt) - .milliseconds(old.fetchedAt)
         guard gap > .zero, gap <= maxGap, old.credits?.currency == new.credits?.currency else {
@@ -142,7 +150,8 @@ package enum ExtraUsageRules {
         let fiveHours = sameReset(old.limits.fiveHour, new.limits.fiveHour)
         // A plan can have no 7-day window, and then the 5-hour one has to match.
         if old.limits.sevenDay == nil, new.limits.sevenDay == nil { return fiveHours == true }
-        return week == true && fiveHours != false
+        let isOver = old.limits.fiveHour.map { $0.resetsAt <= new.fetchedAt } ?? false
+        return week == true && (fiveHours != false || isOver)
     }
 
     // Whether the two windows reset together, or nil when one of them is missing.
@@ -196,20 +205,19 @@ package struct ExtraUsageView: Sendable, Equatable {
     package var hasLink: Bool { status != Self.unknown }
 
     // The lines of the last known status and of the account values. Values that are too old say
-    // nothing about the spend, and an old status shows its time.
+    // nothing about the spend. A status with no fresh values beside it shows its time, as after an
+    // expired login it can be another account's.
     package static func of(
         _ account: AccountUsage?, status: ExtraUsageStatus?, now: Int,
         amounts: Bool = ExtraUsageRules.showsAmounts, zone: TimeZone = .current,
         locale: Locale = .autoupdatingCurrent
     ) -> ExtraUsageView {
         var view = ExtraUsageView()
-        if let status {
-            view.status = status.on ? on : off
-            if .milliseconds(now) - .milliseconds(status.at) > UsageSource.accountMaxAge {
+        if let status { view.status = status.on ? on : off }
+        guard case .account(let account) = UsageSource.pick(nil, now: now, account) else {
+            if let status {
                 view.status += ", as of \(TimeText.clockOrDay(status.at, now: now, zone: zone))"
             }
-        }
-        guard case .account(let account) = UsageSource.pick(nil, now: now, account) else {
             return view
         }
         if amounts { view.spend = account.credits.flatMap { spend($0, locale: locale) } }

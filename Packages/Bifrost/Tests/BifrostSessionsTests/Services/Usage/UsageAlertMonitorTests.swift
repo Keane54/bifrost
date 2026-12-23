@@ -56,6 +56,20 @@ private func rising(at time: Int, _ limits: RateLimits = fiveAt(40)) -> AccountU
         rise: CreditsRise(from: time - 5 * minute, to: time, amount: 42))
 }
 
+// What the poller makes of an answer with this spend and these reset times, after the last one.
+private func answer(
+    _ used: Int, at time: Int, fiveHour: Int, after last: AccountUsage? = nil
+) throws -> AccountUsage {
+    func reset(_ ms: Int) -> String { date(ms).formatted(.iso8601) }
+    let body = """
+        {"five_hour":{"utilization":20,"resets_at":"\(reset(fiveHour))"},\
+        "seven_day":{"utilization":100,"resets_at":"\(reset(start + 3 * day))"},\
+        "extra_usage":{"is_enabled":true,"used_credits":\(used),"currency":"USD"}}
+        """
+    let usage = try #require(AccountAnswer.parse(Data(body.utf8), fetchedAt: time))
+    return ExtraUsageRules.next(usage, after: last)
+}
+
 private func date(_ ms: Int) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
 
 // The read of the flag of ~/.claude.json in a test: it gives a fixed value and counts the reads.
@@ -265,6 +279,24 @@ struct UsageAlertMonitorTests {
             f.account(rising(at: f.inputs.now, week))
             #expect(credits.count == 2)
             #expect(credits.last?.body == "You've used $0.42 in extra credits since 11:55.")
+        }
+    }
+
+    // The first answer still has last night's 5-hour window and the second has today's, with a rise
+    // between them. The first use of the day notifies, though another window that hadn't reset yet
+    // could be another account's.
+    @Test func theFirstUseOfTheDayNotifies() async throws {
+        for (lastWindow, titles) in [(start - 8 * hour, [creditsTitle]), (start + hour, [])] {
+            try await withMonitor(flag: FakeFlag(true)) { f in
+                let first = try answer(100, at: start, fiveHour: lastWindow)
+                f.account(first)
+                f.inputs.now = start + 5 * minute
+                f.account(
+                    try answer(
+                        142, at: f.inputs.now, fiveHour: start + 5 * hour, after: first))
+                let credits = f.shown.filter { $0.title == creditsTitle }
+                #expect(credits.map(\.title) == titles)
+            }
         }
     }
 
