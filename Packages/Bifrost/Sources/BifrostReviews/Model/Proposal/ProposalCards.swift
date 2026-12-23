@@ -120,6 +120,9 @@ package struct ProposalCard: Identifiable, Equatable {
     // What's ready or suggested, and why, or why a question card needs you. The CI card has its
     // failed jobs here.
     package var line: String?
+    // Whether the change was tested, and why Apply all leaves the card out, each when there's
+    // something to say.
+    package var checkNotes: [String] = []
     // What Apply or a pick does. A question card has none.
     package var after: String?
     // What the card applies or answers. nil for the CI card.
@@ -248,6 +251,10 @@ package enum ProposalCards {
             quote: author == nil ? nil : question.body, summary: question.text, line: nil,
             after: nil, ask: question.ask, phase: .ready, canApply: false,
             canAskForChanges: false, at: question.at)
+        card.checkNotes = [
+            question.checks.map(ProposalTexts.tested),
+            question.mayHold.map { ProposalTexts.leftOut($0, line: question.line) },
+        ].compactMap { $0 }
         card.isQuiet = question.isQuiet
         card.note = note(question)
         switch question.ask {

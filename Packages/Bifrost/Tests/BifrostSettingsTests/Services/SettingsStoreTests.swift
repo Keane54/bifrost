@@ -147,6 +147,9 @@ private let storeSettings = """
       "reviewsAICoAuthor" : false,
       "reviewsAutoFix" : true,
       "reviewsFixCI" : false,
+      "reviewsFolders" : [
+
+      ],
       "reviewsIgnore" : [
         "owner/*"
       ],
@@ -596,6 +599,7 @@ struct SettingsStoreTests {
         fields["developerMode"] = false
         fields["reviewsAICoAuthor"] = false
         fields["reviewsFixCI"] = false
+        fields["reviewsFolders"] = []
         fields["reviewsResolveConflicts"] = false
         #expect(try readSaved(file) == .object(fields))
     }

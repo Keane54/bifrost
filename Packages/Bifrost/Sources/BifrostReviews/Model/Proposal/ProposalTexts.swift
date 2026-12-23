@@ -426,6 +426,43 @@ package enum ProposalTexts {
             + whys.map(ciWhy).joined(separator: ", and ") + ". The fix is pending your review."
     }
 
+    // The card of a reply or a fix that the outgoing check held.
+    static let checkedReply = "A reply to this comment is ready."
+    static let checkedFix = "A fix for this comment is ready."
+    static func checkFirst(_ hit: OutgoingCheck.Hit) -> String {
+        "Check this before it's posted, as it may contain \(hit.words)."
+    }
+
+    // Why Apply all leaves a card out. The card's line says already what it may hold when that's
+    // the reason it waits.
+    static func leftOut(_ hit: OutgoingCheck.Hit, line: String?) -> String {
+        let said = line?.contains("may contain \(hit.words)") == true
+        return (said ? "" : checkFirst(hit) + " ") + "Apply all leaves it out."
+    }
+
+    // Whether the change of a card was tested in its round.
+    static func tested(_ checks: ChecksProof) -> String {
+        switch checks {
+        case .passed(let names, let together): "\(tested(together)) - \(list(names)) passed."
+        case .failed(let names, let together):
+            "\(tested(together)) - \(names.isEmpty ? "a check" : list(names)) failed."
+        case .couldNotRun: "Not fully tested - some checks couldn't run."
+        case .notTried: "Not tested - no checks ran."
+        case .unclear: "Bifrost couldn't confirm if this was tested."
+        }
+    }
+
+    private static func tested(_ together: Bool) -> String {
+        together ? "Tested with this round's other changes" : "Tested"
+    }
+
+    // One command, two, or the first two and how many more there are.
+    private static func list(_ names: [String]) -> String {
+        let shown = names.prefix(2)
+        guard names.count > 2 else { return shown.joined(separator: " and ") }
+        return shown.joined(separator: ", ") + " and \(names.count - 2) more"
+    }
+
     private static func ciWhy(_ why: CIHoldReason) -> String {
         switch why {
         case .notTestsOnly(let first, let others):
@@ -436,6 +473,7 @@ package enum ProposalTexts {
                 default: " and \(others) more files"
                 }
             return "changes \(ciPath(first))\(more)"
+        case .mayHold(let hit): return "may contain \(hit.words)"
         case .changesBehaviour: return "marked as a behaviour change"
         case .unchecked: return "Bifrost couldn't read the whole change"
         case .weakensTests(let path): return "removes or skips tests in \(ciPath(path))"
@@ -483,7 +521,7 @@ package enum ProposalTexts {
     // its last ciPathLength characters after an ellipsis when it's longer.
     package static let ciPathLength = 100
 
-    private static func ciPath(_ path: String) -> String {
+    package static func ciPath(_ path: String) -> String {
         let clean = String(
             String.UnicodeScalarView(path.unicodeScalars.filter { !$0.isControlOrDirection }))
         guard clean.count > ciPathLength else { return clean }

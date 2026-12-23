@@ -9,7 +9,8 @@ import Testing
 struct ReviewsRowsTests {
     // The labels of the Electron app, in the order of its Reviews section, with the two settings
     // of this app for merge conflicts and failing CI after the automatic comment handling, and
-    // its AI co-author setting after Sign commits through GitHub. A change of a label is a change
+    // its AI co-author setting after Sign commits through GitHub, and the folders that rounds may
+    // read before the ignore list. A change of a label is a change
     // that the user sees.
     @Test func eachReviewsRowHasItsExactLabel() {
         #expect(
@@ -19,7 +20,7 @@ struct ReviewsRowsTests {
                 "Sign commits through GitHub", "Add an AI co-author line to commits",
                 "Show team requests", "Maximum PR sessions", "Pause time", "GitHub poll interval",
                 "Model for request sessions", "Model for review sessions", "Ticket edits",
-                "Repositories to ignore", "Remove all clones",
+                "Folders that rounds may read", "Repositories to ignore", "Remove all clones",
             ])
     }
 

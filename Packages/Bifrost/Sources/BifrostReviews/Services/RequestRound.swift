@@ -388,7 +388,12 @@ final class RequestRound {
             await end(full, spent: false)
             return .closed
         }
-        let checked = await checkFix(outcome, full: full, input: input)
+        var checked = await checkFix(outcome, full: full, input: input)
+        // Whatever the last check stops waits for the user from here on, as a held reply or change.
+        let check = shared.outgoing()
+        checked = checked.holding(
+            await commitHit(checked.commit, check, head: input.headSHA), check)
+        try checkHalt()
         // The held changes come first, while the worktree still has every file of the session.
         // Each held change sits in a commit of its own now, or Bifrost couldn't keep it, so the
         // files of the round's changes go back to the head straight away, even while a person
@@ -396,14 +401,17 @@ final class RequestRound {
         // Apply, and after a restart they don't look like a person's changes. Both steps run in a
         // task of their own, as the record at the end of the turn does, so a Stop can't cut their
         // git short and leave the held files behind.
-        let (held, left) = await Task {
+        let (held, left) = await Task { [checked] in
             let (held, putBack) = await self.holdChanges(checked, head: input.headSHA)
             return (held, await self.repos.putBack(self.pr, paths: putBack, to: input.headSHA))
         }.value
         if !left.isEmpty { parts.writes.event(ProposalTexts.putBackFailedEvent(pr, left)) }
+        let found = await heldHits(held, check)
         // With no fix to commit, the other files of the session go now.
         if checked.commit == nil { await resetAfterTurn(session, stoppedIt: blocked) }
-        let saved = try await accept(checked, full: full, held: held)
+        let saved = try await accept(
+            checked, full: full, held: held, found: found,
+            checks: checked.hasManyChanges ? ended.checks?.together : ended.checks)
         let final = try await send(saved.outbox)
         await succeed()
         if let failure = saved.unkept { await failHeld(failure) }
@@ -490,6 +498,45 @@ final class RequestRound {
         return true
     }
 
+    // What the outgoing check finds in the fix: its message, or the lines it adds, from a commit of
+    // the listed paths that goes nowhere (pruneHeld drops its ref). When git can't make that commit
+    // or hand over its patch, nobody has read the lines, so that's a hit too. A commit that the
+    // rules refuse goes on, as the fix's own commit then fails with the reason.
+    private func commitHit(_ plan: CommitPlan?, _ check: OutgoingCheck, head: CommitID) async
+        -> OutgoingCheck.Hit?
+    {
+        guard let plan else { return nil }
+        if let hit = check.hit(plan.message) { return hit }
+        let owner = NodeID.outgoingCheck
+        let trial = HeldPlan(owner: owner, message: plan.message, paths: plan.paths)
+        let made = await HeldChanges(git: repos.git).snapshot([trial], head: head, pr: pr)
+        let change: HeldChange
+        switch made[owner] {
+        case .success(let kept)?: change = kept
+        case .failure(.refused)?: return nil
+        case .failure(.git)?, nil: return .unread
+        }
+        guard
+            let patch = try? await repos.diff(
+                pr.repo, from: head, to: change.commit, paths: plan.paths)
+        else { return .unread }
+        return check.hit(patch: patch)
+    }
+
+    // What the outgoing check finds in each held change, by its owner. The user sees a held change
+    // anyway, so a hit only keeps it out of Apply all. One whose lines git can't read now counts as
+    // a hit, since git may read them again by the time of an Apply.
+    private func heldHits(
+        _ held: [NodeID: Result<HeldChange, HeldFailure>], _ check: OutgoingCheck
+    ) async -> [NodeID: OutgoingCheck.Hit] {
+        var found: [NodeID: OutgoingCheck.Hit] = [:]
+        for (owner, result) in held {
+            guard case .success(let change) = result else { continue }
+            found[owner] = await check.hit(change, of: pr, in: repos)
+        }
+        return found
+    }
+
     // Step 8, first part: a held commit of each change of the outcome on the round's head, by the
     // item that owns it. A change with a file that someone edited after the turn isn't all the
     // session's, so Bifrost doesn't keep it, and when git can't list those edits it keeps none.
@@ -550,7 +597,8 @@ final class RequestRound {
     // round starts on them by itself. A save that fails sends no write: the outbox goes, and its
     // items wait in held.
     private func accept(
-        _ outcome: RequestOutcome, full: FullPR, held: [NodeID: Result<HeldChange, HeldFailure>]
+        _ outcome: RequestOutcome, full: FullPR, held: [NodeID: Result<HeldChange, HeldFailure>],
+        found: [NodeID: OutgoingCheck.Hit], checks: ChecksProof?
     ) async throws(Stop) -> Accepted {
         let (pr, time, signed, order) = (pr, parts.now(), signed, chosen)
         let keys = TicketKeys.of(title: full.title, branch: full.headRef, body: full.body)
@@ -606,6 +654,9 @@ final class RequestRound {
                         plan.summary, ask: ProposalRules.ask(for: plan, held: change, keys: keys),
                         line: plan.line, item: item.id, full: full, at: time, seenUntil: until)
                     prState.questions[item.id]?.sentFrom = sentFrom
+                    prState.questions[item.id]?.mayHold =
+                        plan.mayHold ?? change.flatMap { found[$0.owner] }
+                    if change != nil { prState.questions[item.id]?.checks = checks }
                     asked.insert(item.id)
                 case .fixed, .noFix:
                     break
@@ -620,6 +671,7 @@ final class RequestRound {
                 outcome, order: order, full: full, seen: round.items, head: head,
                 mergeBase: mergeBase, startedAt: time, signed: signed)
             prState.outbox?.stamps = stamps
+            if outcome.commit != nil { prState.outbox?.checks = checks }
             round.phase = .posting
             prState.round = round
             prState.lastError = nil

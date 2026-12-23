@@ -64,6 +64,11 @@ struct TokenMaskTests {
         #expect(TokenMask.mask(fake("AKIA", 17), token: nil) == "***A")
     }
 
+    @Test func aTextWithATokenIsKnown() {
+        for token in knownForms { #expect(TokenMask.holdsToken("bad \(token) end")) }
+        #expect(!TokenMask.holdsToken("the token goes in GH_TOKEN"))
+    }
+
     @Test func theKnownTokenIsHiddenEachTime() {
         #expect(TokenMask.mask("a tok-1 b tok-1", token: "tok-1") == "a *** b ***")
         // The token is plain text, not a pattern.

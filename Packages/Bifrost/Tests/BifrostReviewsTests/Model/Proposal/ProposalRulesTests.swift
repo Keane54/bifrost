@@ -87,6 +87,12 @@ struct ProposalRulesTests {
                 text: "Why?", ask: ask, place: "a.txt", at: Rows.at(minutes),
                 seenUntil: Rows.at(minutes - 10))
         }
+        // A reply that may hold a token needs its own Apply.
+        var look = Question(
+            text: "Why?", ask: .reply("Look."), place: "a.txt", at: Rows.at(-30),
+            seenUntil: Rows.at(-40))
+        look.mayHold = .token
+        state.questions[try ReviewData.node("PRRT_11")] = look
         state.questions[try ReviewData.node("PRRT_6")]?.outOfDate = true
         state.questions[try ReviewData.node("PRRT_10")]?.answer = "Make it shorter."
         let applicable = ProposalRules.applicable(state) { $0 == .criteria }

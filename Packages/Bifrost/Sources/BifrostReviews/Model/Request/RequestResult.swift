@@ -41,11 +41,16 @@ package struct ProposalPlan: Sendable, Equatable {
     package var summary: String
     package var line: String
     package var kind: ProposalKind
+    // What the outgoing check found in it, which keeps it out of Apply all.
+    package var mayHold: OutgoingCheck.Hit?
 
-    package init(summary: String, line: String, kind: ProposalKind) {
+    package init(
+        summary: String, line: String, kind: ProposalKind, mayHold: OutgoingCheck.Hit? = nil
+    ) {
         self.summary = summary
         self.line = line
         self.kind = kind
+        self.mayHold = mayHold
     }
 }
 
@@ -115,6 +120,9 @@ package struct RequestOutcome: Sendable, Equatable {
         items.compactMap { if case .fixed(nil) = $0.outcome { $0.id } else { nil } }
     }
 
+    // Whether the round made more than one change, which its checks then ran on together.
+    package var hasManyChanges: Bool { heldPlans.count + (commit == nil ? 0 : 1) > 1 }
+
     // The outcome with each commit message as Bifrost commits it, the fix's and each held
     // change's: the session's AI credit out, then the trailer of the co-author when there is one
     // (Attribution.commitMessage).
@@ -130,6 +138,50 @@ package struct RequestOutcome: Sendable, Equatable {
             plan.kind = .change(change)
             return ItemResult(id: item.id, outcome: .proposal(plan))
         }
+        return outcome
+    }
+
+    // The outcome with each text that the outgoing check stopped held for the user instead of sent
+    // (docs/behaviour/reviews.md, "The check on what goes out"). commit: what the check found in
+    // the fix, its message or the lines it adds. The first item the fix handles holds the change
+    // and the others share it, so one Apply sends it for all of them.
+    package func holding(_ commitHit: OutgoingCheck.Hit?, _ check: OutgoingCheck)
+        -> RequestOutcome
+    {
+        var outcome = self
+        var owner: NodeID?
+        outcome.items = items.map { item in
+            let plan: ProposalPlan
+            switch item.outcome {
+            case .noFix(let reply):
+                guard let hit = check.hit(reply) else { return item }
+                plan = ProposalPlan(
+                    summary: ProposalTexts.checkedReply, line: ProposalTexts.checkFirst(hit),
+                    kind: .reply(reply), mayHold: hit)
+            case .fixed(nil):
+                guard let commitHit, let commit else { return item }
+                plan = ProposalPlan(
+                    summary: ProposalTexts.checkedFix, line: ProposalTexts.checkFirst(commitHit),
+                    kind: owner.map { .sameChange(as: $0) } ?? .change(commit), mayHold: commitHit)
+                owner = owner ?? item.id
+            case .proposal(var held):
+                switch held.kind {
+                case .reply(let reply):
+                    guard let hit = check.hit(reply) else { return item }
+                    held.line = (ProposalTexts.checkFirst(hit) + " " + held.line)
+                        .cut(utf16: RequestResult.maxLine)
+                    held.mayHold = hit
+                case .ticket(let ticket):
+                    held.mayHold = check.hit(ticket.reply) ?? check.hit(ticket.change)
+                case .change, .sameChange, .choices: return item
+                }
+                plan = held
+            case .fixed, .noAction, .needsYou:
+                return item
+            }
+            return ItemResult(id: item.id, outcome: .proposal(plan))
+        }
+        if commitHit != nil { outcome.commit = nil }
         return outcome
     }
 
@@ -215,7 +267,8 @@ package enum RequestResult {
         guard let fields = value.object else {
             throw ResultRefusal("the result is not a JSON object")
         }
-        if fields.keys.contains(where: { !order.contains($0) }) {
+        // The checks that couldn't run are for a note only (ChecksClaim), which reads them itself.
+        if fields.keys.contains(where: { !order.contains($0) && $0 != ChecksClaim.field }) {
             throw ResultRefusal("an unknown field")
         }
         if let missing = order.first(where: { fields[$0] == nil }) {
