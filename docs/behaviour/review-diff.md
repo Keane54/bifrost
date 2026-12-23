@@ -167,11 +167,12 @@ no answer and you choose. A question is better than a comment on the wrong line 
 The same lines can be in a file more than once. When one of two copies goes, Git shows one of them
 as deleted, and it can't know which it was. So Bifrost also checks that there's no other way to
 match the two versions that keeps as many lines (`LineTwins`). If there is one, and it could put the
-comment on a copy, there's no answer either.
+comment on a copy, there's no answer either. All the comments on a file are looked up together, as
+fifty of them then take about twice as long as one.
 
 A deleted line is one of the merge base, so it's looked for from the one that was saved to the one
-of now. When the clone no longer has the commit it needs, that isn't known, and the comment stays
-where it was.
+of now. It also has to be a deleted line still, as an unchanged one goes by its new side. When the
+clone no longer has the commit it needs, that isn't known, and the comment stays where it was.
 
 ## Where you are
 

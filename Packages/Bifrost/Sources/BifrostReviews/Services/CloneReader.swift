@@ -435,38 +435,71 @@ package struct CloneReader: Sendable {
 
     // MARK: - A saved line
 
-    // Where the lines of the anchor are now, or nil when they changed or can't be told for sure.
+    // Where the lines of a saved comment are now, or nil when they changed or nobody can tell.
     // They have to read the same before and after, so a comment never lands on another line.
     @concurrent package func move(_ anchor: Anchor, to comparison: Comparison) async throws
         -> Anchor?
     {
-        let place = anchor.place
-        let files = comparison.files
-        guard
-            let file = files.first(where: { $0.path == place.path })
-                ?? files.first(where: { $0.oldPath == place.path }),
-            file.kind == .text
-        else { return nil }
-        var (commit, path, now) = (anchor.commit, place.path, file.new)
-        if place.side == .left {
-            (commit, path, now) = (anchor.base, file.oldPath ?? place.path, file.old)
+        try await move([anchor], to: comparison)[0]
+    }
+
+    // The same for all of them at once, in their order. The comments on one file share the work.
+    @concurrent package func move(_ anchors: [Anchor], to comparison: Comparison) async throws
+        -> [Anchor?]
+    {
+        struct Text: Hashable { var commit: CommitID, path: String, side: DiffSide }
+        let texts = Dictionary(grouping: anchors.indices) { at in
+            let (anchor, place) = (anchors[at], anchors[at].place)
+            return Text(
+                commit: place.side == .left ? anchor.base : anchor.commit, path: place.path,
+                side: place.side)
         }
-        guard let now, let base = comparison.bases.base.mergeBases.first,
-            try await isHere(commit), let before = try await blob(path, in: commit)
-        else { return nil }
+        var moved = [Anchor?](repeating: nil, count: anchors.count)
+        for (text, group) in texts {
+            let now = try await move(
+                group.map { anchors[$0] }, of: text.path, text.side, in: text.commit,
+                to: comparison)
+            for (at, anchor) in zip(group, now) { moved[at] = anchor }
+        }
+        return moved
+    }
+
+    // Comments on one side of one file, all written on the same commit.
+    private func move(
+        _ anchors: [Anchor], of saved: String, _ side: DiffSide, in commit: CommitID,
+        to comparison: Comparison
+    ) async throws -> [Anchor?] {
+        let none = [Anchor?](repeating: nil, count: anchors.count)
+        let files = comparison.files.filter { $0.state != .noLongerChanged && $0.kind == .text }
+        guard
+            let file = files.first(where: { $0.path == saved })
+                ?? files.first(where: { $0.oldPath == saved }),
+            let now = side == .left ? file.old : file.new,
+            let base = comparison.bases.base.mergeBases.first, try await isHere(commit),
+            let before = try await blob(side == .left ? file.oldPath ?? saved : saved, in: commit)
+        else { return none }
         let diff = try await diff(from: before, to: now)
-        let first = place.startLine ?? place.line
-        guard diff.kind == .text, first <= place.line,
-            let lines = diff.moved(first...place.line),
-            Self.reads(anchor.text, diff, first...place.line, .left),
-            Self.reads(anchor.text, diff, lines, .right)
-        else { return nil }
-        return Anchor(
-            commit: comparison.bases.head, base: base,
-            place: FindingPlace(
-                path: file.path, line: lines.upperBound, side: place.side,
-                startLine: place.startLine.map { _ in lines.lowerBound }),
-            text: anchor.text)
+        guard diff.kind == .text else { return none }
+        // An old line that isn't deleted any more goes by its new side, so nothing's at its place.
+        let deleted = side == .left ? try await self.diff(from: file.old, to: file.new).changes : []
+        let lines = anchors.map { anchor in
+            let place = anchor.place
+            return min(place.startLine ?? place.line, place.line)...place.line
+        }
+        return zip(anchors, zip(lines, diff.moved(lines))).map { anchor, lines in
+            let (was, now) = lines
+            guard let now, was.lowerBound == anchor.place.startLine ?? anchor.place.line,
+                Self.reads(anchor.text, diff, was, .left),
+                Self.reads(anchor.text, diff, now, .right),
+                side == .right || now.allSatisfy({ n in deleted.contains { $0.old.contains(n) } })
+            else { return nil }
+            return Anchor(
+                commit: comparison.bases.head, base: base,
+                place: FindingPlace(
+                    path: file.path, line: now.upperBound, side: side,
+                    startLine: anchor.place.startLine.map { _ in now.lowerBound }),
+                text: anchor.text)
+        }
     }
 
     // True when the clone has the commit. It doesn't ask GitHub for one that's missing.

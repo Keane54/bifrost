@@ -579,9 +579,13 @@ struct CloneReaderTests {
         func anchor(_ place: FindingPlace, _ text: String) -> Anchor {
             Anchor(commit: reviewed, base: start, place: place, text: text)
         }
-        for line in before {
-            let place = FindingPlace(path: "a.txt", line: line.id, side: .right)
-            let moved = try await repo.reader.move(anchor(place, line.text), to: comparison)
+        // All of them at once, in their order, as the window asks after a push.
+        let asked = before.map {
+            anchor(FindingPlace(path: "a.txt", line: $0.id, side: .right), $0.text)
+        }
+        let answers = try await repo.reader.move(asked, to: comparison)
+        #expect(answers.count == before.count)
+        for (line, moved) in zip(before, answers) {
             let now = lines.firstIndex { $0.id == line.id }.map { $0 + 1 }
             if [20, 21, 22, 31].contains(line.id) {
                 #expect(moved == nil, "\(line)")
@@ -691,12 +695,18 @@ struct CloneReaderTests {
             let place = FindingPlace(path: "a.txt", line: line, side: .left)
             let anchor = Anchor(commit: head, base: first, place: place, text: "}")
             let moved = try await repo.reader.move(anchor, to: comparison)
-            #expect(moved?.place == FindingPlace(path: "a.txt", line: now, side: .left))
-            #expect(moved?.base == second)
-            // Written against the target of now, it stays where it is.
-            let stays = Anchor(commit: head, base: second, place: place, text: "}")
-            #expect(try await repo.reader.move(stays, to: comparison) == stays)
+            // Only the "}" of b is still a deleted line. The others are there on both sides, so
+            // nothing's shown at their old number.
+            let isDeleted = now == 6
+            #expect(
+                moved?.place
+                    == (isDeleted ? FindingPlace(path: "a.txt", line: now, side: .left) : nil))
+            #expect(moved?.base == (isDeleted ? second : nil))
         }
+        // Written against the target of now, it stays where it is.
+        let place = FindingPlace(path: "a.txt", line: 6, side: .left)
+        let stays = Anchor(commit: head, base: second, place: place, text: "}")
+        #expect(try await repo.reader.move(stays, to: comparison) == stays)
     }
 
     // Lines out of five texts, so nearly each has copies, and some of them go. What's left is a
@@ -729,8 +739,11 @@ struct CloneReaderTests {
         for (file, now) in zip(before, try await repo.all(next, base).files) {
             let diff = try await repo.reader.diff(now, since: file.mark).diff
             let number = try #require(Int(file.path.dropLast(4)))
-            for index in files[number].indices {
-                guard let moved = diff.moved((index + 1)...(index + 1)) else { continue }
+            let lines = files[number].indices.map { ($0 + 1)...($0 + 1) }
+            for (index, moved) in zip(files[number].indices, diff.moved(lines)) {
+                // Asked by itself it's the same answer.
+                #expect(diff.moved([lines[index]]) == [moved])
+                guard let moved else { continue }
                 placed += 1
                 let own = kept[number].firstIndex(of: index).map { $0 + 1 }
                 #expect(moved.lowerBound == own, "\(file.path), line \(index + 1)")

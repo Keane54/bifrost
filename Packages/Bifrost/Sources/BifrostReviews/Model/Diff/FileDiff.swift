@@ -197,7 +197,19 @@ package struct FileDiff: Sendable, Equatable {
 
     // The new lines that these old ones are, or nil when one of them changed, when something came
     // in between them, or when they could as well be a copy of them (LineTwins).
-    func moved(_ lines: ClosedRange<Int>) -> ClosedRange<Int>? {
+    // It's for all the lines somebody asks about at once, as they share the work.
+    func moved(_ lines: [ClosedRange<Int>]) -> [ClosedRange<Int>?] {
+        var moved = lines.map(shifted)
+        let asked = moved.indices.compactMap { at in
+            moved[at].map { (at: at, move: (lines: lines[at], now: $0)) }
+        }
+        if asked.isEmpty { return moved }
+        let sure = LineTwins(old, new, changes).rulesOut(asked.map(\.move))
+        for (one, isSure) in zip(asked, sure) where !isSure { moved[one.at] = nil }
+        return moved
+    }
+
+    private func shifted(_ lines: ClosedRange<Int>) -> ClosedRange<Int>? {
         guard lines.lowerBound >= 1, lines.upperBound <= old.count else { return nil }
         var shift = 0
         for change in changes where change.old.lowerBound <= lines.upperBound {
@@ -209,8 +221,6 @@ package struct FileDiff: Sendable, Equatable {
             if touches { return nil }
             shift = change.new.upperBound - change.old.upperBound
         }
-        let now = (lines.lowerBound + shift)...(lines.upperBound + shift)
-        let twins = LineTwins(old, new, changes)
-        return twins.rulesOut(lines, now) ? now : nil
+        return (lines.lowerBound + shift)...(lines.upperBound + shift)
     }
 }
