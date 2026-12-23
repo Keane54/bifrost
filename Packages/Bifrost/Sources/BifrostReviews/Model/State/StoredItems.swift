@@ -97,6 +97,11 @@ package struct Question: Sendable, Equatable, StoredValue {
     // sending when its outbox dropped). The next Apply looks on GitHub for it from then on before
     // it posts anything. File: sentFrom, only when there's one.
     package var sentFrom: Date?
+    // What the outgoing check found in the proposal, so Apply all leaves it out. File: mayHold,
+    // only when it found something.
+    package var mayHold: OutgoingCheck.Hit?
+    // Whether the change was tested in its round. File: checks, only for a change.
+    package var checks: ChecksProof?
     // What happened to the conversation on GitHub since, or nil while it's as it was. File:
     // thread, only when there's one.
     package var thread: ThreadMark?
@@ -170,6 +175,11 @@ package struct Question: Sendable, Equatable, StoredValue {
         body = object.read("body", &dropped) { $0.string.flatMap(Self.limited(Self.maxQuote)) }
         url = object.read("url", &dropped) { $0.string.flatMap(Self.commentURL) }
         kind = object.read("kind", &dropped) { $0.string.flatMap(Kind.init(rawValue:)) }
+        // A mark Bifrost can't read still says that something was found.
+        if let mark = object["mayHold"] {
+            mayHold = mark.string.flatMap(OutgoingCheck.Hit.init(rawValue:)) ?? .unread
+        }
+        checks = object.read("checks", &dropped, ChecksProof.init(stored:dropped:))
         thread = object.read("thread", &dropped) { $0.string.flatMap(ThreadMark.init(rawValue:)) }
     }
 
@@ -186,6 +196,8 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let body { fields["body"] = .string(body) }
         if let url { fields["url"] = .string(url.absoluteString) }
         if let kind { fields["kind"] = .string(kind.rawValue) }
+        if let mayHold { fields["mayHold"] = .string(mayHold.rawValue) }
+        if let checks { fields["checks"] = checks.stored }
         return .object(fields)
     }
 
@@ -379,12 +391,16 @@ package struct Outbox: Sendable, Equatable, StoredValue {
     // (RoundWrites.run), so a quit from then on, like a quit before any stop, leaves the writes
     // for the next poll. File: stopped, only while it's true.
     package var stopped: Bool
+    // Whether the round's fix was tested, for its card if the fix never goes. File: checks, missing
+    // = nil.
+    package var checks: ChecksProof?
 
     package init(
         headSHA: CommitID, mergeBase: CommitID, startedAt: Date, seen: [NodeID: Date],
         posts: [OutboxPost], own: Bool = false, stamps: [String: PathStamp]? = nil,
-        applying: Bool = false, stopped: Bool = false
+        applying: Bool = false, stopped: Bool = false, checks: ChecksProof? = nil
     ) {
+        self.checks = checks
         self.stamps = stamps
         self.headSHA = headSHA
         self.mergeBase = mergeBase
@@ -396,7 +412,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         self.stopped = stopped
     }
 
-    package init?(stored value: JSONValue, dropped _: inout DroppedFields) {
+    package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let fields = value.object, let headSHA = fields["headSha"]?.commitID,
             let mergeBase = fields["mergeBase"]?.commitID,
             let startedAt = fields["startedAt"]?.time,
@@ -429,6 +445,9 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         self.init(
             headSHA: headSHA, mergeBase: mergeBase, startedAt: startedAt, seen: seen, posts: posts,
             own: own, stamps: stamps, applying: applying, stopped: stopped)
+        if let stored = fields["checks"] {
+            checks = ChecksProof(stored: stored, dropped: &dropped) ?? .unclear
+        }
     }
 
     package var stored: JSONValue {
@@ -440,6 +459,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         if own { fields["own"] = true }
         if applying { fields["applying"] = true }
         if stopped { fields["stopped"] = true }
+        if let checks { fields["checks"] = checks.stored }
         if let stamps { fields["stamps"] = .object(stamps.mapValues(\.stored)) }
         return .object(fields)
     }

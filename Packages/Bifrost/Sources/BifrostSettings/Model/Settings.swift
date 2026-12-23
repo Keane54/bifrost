@@ -101,6 +101,8 @@ public struct Settings: Sendable, Equatable {
     package var reviewsAICoAuthor = false
     // Entries of the form owner/repo or owner/*. The Reviews panel hides them.
     package var reviewsIgnore: [String] = []
+    // Folders of the user that the rounds of Reviews may read, such as "~/.foo".
+    package var reviewsFolders: [String] = []
     public var terminalFont = TerminalFont(family: "SF Mono", size: 13)
     // The settings of the Daily update. nil: no block in the file. A block that is not an object
     // is no block. In an object, a bad field gets its default (DailySettings).
@@ -143,6 +145,7 @@ extension Settings: Codable {
         case reviewsTeamRequests, reviewsMaxSessions, reviewsPauseMinutes, reviewsPollMinutes
         case reviewsRequestModel, reviewsReviewModel, reviewsSignedCommits, reviewsAICoAuthor
         case reviewsIgnore
+        case reviewsFolders
         case terminalFont, dailyUpdate, keys, setupDone, developerMode
     }
 
@@ -184,6 +187,7 @@ extension Settings: Codable {
         try container.encode(reviewsSignedCommits, forKey: .reviewsSignedCommits)
         try container.encode(reviewsAICoAuthor, forKey: .reviewsAICoAuthor)
         try container.encode(reviewsIgnore, forKey: .reviewsIgnore)
+        try container.encode(reviewsFolders, forKey: .reviewsFolders)
         try container.encode(terminalFont, forKey: .terminalFont)
         try container.encodeIfPresent(dailyUpdate, forKey: .dailyUpdate)
         try container.encodeIfPresent(keys, forKey: .keys)
@@ -278,6 +282,9 @@ package struct StoredSettings: Sendable, Equatable, Decodable {
         fields.read(.reviewsAICoAuthor, \.reviewsAICoAuthor)
         fields.read(.reviewsIgnore, \.reviewsIgnore, as: [Lenient<String>].self) { items in
             kept(items, limit: SettingsText.maxReviewsIgnore, SettingsText.cleanReviewsIgnore)
+        }
+        fields.read(.reviewsFolders, \.reviewsFolders, as: [Lenient<String>].self) { items in
+            kept(items, limit: AddedFolder.maxEntries, AddedFolder.clean)
         }
         fields.read(.terminalFont, \.terminalFont, as: StoredFont.self) { $0.font }
         fields.settings.dailyUpdate = dailyUpdate.flatMap(DailySettings.init(json:))
@@ -389,6 +396,8 @@ extension Settings {
         try check(.reviewsPollMinutes, Self.reviewsPollChoices.contains(reviewsPollMinutes))
         try check(.reviewsIgnore, SettingsText.checkReviewsIgnore(reviewsIgnore))
         next.reviewsIgnore = reviewsIgnore.compactMap(SettingsText.cleanReviewsIgnore)
+        try check(.reviewsFolders, SettingsText.checkReviewsFolders(reviewsFolders))
+        next.reviewsFolders = reviewsFolders.compactMap(AddedFolder.clean)
         next.terminalFont = try Self.checkFont(terminalFont)
         try check(.dailyUpdate, dailyUpdate?.isValid ?? true)
         return next
@@ -500,6 +509,14 @@ package enum SettingsText {
             }
         }
         return true
+    }
+
+    // True when each folder is one the rule takes, none is there two times, and the list isn't
+    // longer than AddedFolder.maxEntries.
+    package static func checkReviewsFolders(_ list: [String]) -> Bool {
+        let clean = list.compactMap(AddedFolder.clean)
+        return list.count <= AddedFolder.maxEntries && clean.count == list.count
+            && Set(clean.map { $0.lowercased() }).count == list.count
     }
 
     // The clean form of an ignore entry (trimmed and lower case), or nil for a bad entry. The

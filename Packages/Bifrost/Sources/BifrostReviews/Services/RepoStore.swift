@@ -489,6 +489,28 @@ package final class RepoStore {
         }
     }
 
+    // The time of the last change of a changed file in the worktree of the PR, by any means: the
+    // change time of the file system also moves for a renamed file or one with an old date. For a
+    // deleted file it's the time of its folder. nil when Bifrost can't tell.
+    package func lastChange(_ pr: PRKey) async -> Date? {
+        guard let paths = await changedPaths(pr) else { return nil }
+        let root = layout.worktree(pr.repo, number: pr.number).plainPath
+        return await BlockingExecutor.run { () -> Date? in
+            var last = Date.distantPast
+            for path in paths {
+                var place = root + "/" + path
+                var stamp = PathStamp(place)
+                while !stamp.exists, place.count > root.count {
+                    place = (place as NSString).deletingLastPathComponent
+                    stamp = PathStamp(place)
+                }
+                guard stamp.exists else { return nil }
+                last = max(last, stamp.lastChange)
+            }
+            return last
+        }
+    }
+
     // True when the worktree of the PR is in its place.
     package func hasWorktree(_ pr: PRKey) async -> Bool {
         let (path, folders, git) = (
@@ -1105,6 +1127,14 @@ package struct PathStamp: Sendable, Equatable {
     let modifiedNanoseconds: Int
     let changed: Int
     let changedNanoseconds: Int
+
+    // The later one of its two change times.
+    var lastChange: Date {
+        func time(_ seconds: Int, _ nanoseconds: Int) -> Date {
+            Date(timeIntervalSince1970: Double(seconds) + Double(nanoseconds) / 1_000_000_000)
+        }
+        return max(time(modified, modifiedNanoseconds), time(changed, changedNanoseconds))
+    }
 
     // The stored form: nine whole numbers (a list). nil when the list is not one stamp. A stamp
     // keeps its meaning after a restart of Bifrost: the device, the inode and the times are
