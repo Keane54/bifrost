@@ -1826,10 +1826,11 @@ extension SavedCopiesTests.Caches {
                 let c = try await Copy(with: [cache])
                 defer { c.f.folder.remove() }
                 let file = late == .new ? cache.folder + "/late.pyc" : cache.file
+                // It's written outside the copy, or git could see it there before the rename.
+                let new = c.f.root + "/new.tmp"
                 let step: @Sendable (String) -> Void = { folder in
-                    _ = FileManager.default.createFile(
-                        atPath: folder + "/new.tmp", contents: Data("late\n".utf8))
-                    rename(folder + "/new.tmp", folder + "/" + file)
+                    _ = FileManager.default.createFile(atPath: new, contents: Data("late\n".utf8))
+                    rename(new, folder + "/" + file)
                 }
                 if isAtTheDelete { c.beforeTheDelete(step) } else { c.atTheSecondLook(step) }
                 if isRound {

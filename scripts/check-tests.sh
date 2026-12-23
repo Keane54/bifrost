@@ -81,13 +81,28 @@ package_tests() {
         package_swift build --product "$bundle" || return 1
     done
     for bundle in $bundles; do
-        test_group "$bundle" --test-product "$bundle" || break
+        test_bundle "$bundle" || break
     done
     if [ -n "$failed_groups" ]; then
         echo "failed test groups:$failed_groups"
         return 1
     fi
     step_tests=$passed_tests
+}
+
+# Runs the tests of one bundle. The tests of finished copies in BifrostReviewsTests go first, by
+# themselves: each copies whole folders and starts git dozens of times, and next to the other 1,900
+# on a runner's three cores one took over its three minutes. The filter and the skip are the same
+# pattern, so every test is in exactly one of the two.
+# Usage: test_bundle <bundle>
+heavy_tests='SavedCopiesTests'
+test_bundle() {
+    if [ "$1" = BifrostReviewsTests ]; then
+        test_group "$1-copies" --test-product "$1" --filter "$heavy_tests" &&
+            test_group "$1" --test-product "$1" --skip "$heavy_tests"
+    else
+        test_group "$1" --test-product "$1"
+    fi
 }
 
 # Runs one group of the package's tests on the build that's there. The first argument is the
