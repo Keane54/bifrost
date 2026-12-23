@@ -27,7 +27,7 @@ env:
 # with YAML aliases (*xcode is the step marked &xcode).
 jobs:
   checks:
-    name: App Builds
+    name: Application & SDK
     runs-on: xcode-27
     # Well over what it takes, so it only stops one that hangs, and well before GitHub's own limit
     # of 6 hours.
@@ -114,7 +114,7 @@ jobs:
           echo "prefix=$base$SETTINGS_HASH-" >> "$GITHUB_OUTPUT"
 
       - &restore
-        name: Restore build outputs
+        name: Restore build cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -244,11 +244,11 @@ jobs:
 
       # Xcode hides the warnings of a package it builds, so this finds the ones only a release build
       # has.
-      - name: Check Release build warnings
+      - name: Check Swift release warnings
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase package-release
 
-      - name: Build Debug app
+      - name: Build application (Debug)
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase build-debug
 
@@ -256,11 +256,11 @@ jobs:
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase release-scripts
 
-      - name: Verify app bundle
+      - name: Verify bundled resources
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase bundle
 
-      - name: Build Release app
+      - name: Build application (Release)
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase build-release
 
@@ -272,7 +272,7 @@ jobs:
       # A phase that's missing here, or whose failure was let through, stops the job at this step.
       # It only prints to the log, and the last step writes the same table to the run's page.
       - &confirm
-        name: Confirm every check passed
+        name: Validate check results
         id: confirm
         run: scripts/check.sh --summary
 
@@ -290,7 +290,7 @@ jobs:
         run: python3 -I scripts/ci_build_times.py save
 
       - &save
-        name: Save build outputs
+        name: Save build cache
         if: ${{ !cancelled() && steps.save-times.outcome == 'success' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -302,7 +302,7 @@ jobs:
           key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
 
       - &logs
-        name: Upload check logs
+        name: Upload diagnostic logs
         id: logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -314,7 +314,7 @@ jobs:
       # check.sh prints the table from its own results. A summary that can't be written never
       # changes the result of the job.
       - &summary
-        name: Write summary
+        name: Generate job summary
         id: summary
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -326,18 +326,26 @@ jobs:
   # The test bundles in three shares (scripts/check-tests.sh), as building them is most of the time
   # CI takes. The third runner also checks the module host, which needs the bundle it has built.
   swift-tests:
-    name: Swift Tests ${{ matrix.share }}
+    name: Swift · ${{ matrix.name }}
     runs-on: xcode-27
     timeout-minutes: 75
     strategy:
       # A share that fails doesn't stop the others, so one run shows every failure.
       fail-fast: false
+      # Each name says what most of the share's tests are about, and its summary lists the targets.
       matrix:
-        share: [1, 2, 3]
+        include:
+          - share: 1
+            name: Pull Requests
+          - share: 2
+            name: Core & Interface
+          - share: 3
+            name: Heimdall & Integration
     env:
       CHECK_PHASES: >-
         resolve tests
         ${{ matrix.share == 3 && 'modules-install module-host old-clients contract' || '' }}
+      CHECK_SHARE: ${{ matrix.share }}
       JOB_NAME: tests-${{ matrix.share }}
       # The same Xcode as above.
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
@@ -357,7 +365,7 @@ jobs:
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase resolve
 
-      - name: Run Swift tests
+      - name: Run Swift test suites
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase tests --share ${{ matrix.share }}
 
@@ -369,11 +377,11 @@ jobs:
         if: ${{ !cancelled() && steps.node.outcome == 'success' && matrix.share == 3 }}
         run: scripts/check.sh --keep-going --phase module-host
 
-      - name: Verify backwards compatibility
+      - name: Verify SDK backwards compatibility
         if: ${{ !cancelled() && steps.node.outcome == 'success' && matrix.share == 3 }}
         run: scripts/check.sh --keep-going --phase old-clients
 
-      - name: Verify renderer contract
+      - name: Verify module renderer contract
         if: ${{ !cancelled() && steps.node.outcome == 'success' && matrix.share == 3 }}
         run: scripts/check.sh --keep-going --phase contract
 

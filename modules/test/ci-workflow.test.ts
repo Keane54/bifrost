@@ -145,7 +145,12 @@ const sh = (script: string, ...args: string[]) => {
 
 test('everyTestTargetIsInOneOfTheSharesCiRuns', t => {
   const strategy = under(swiftTests, 'strategy', 4)
-  assert.deepEqual(strategy, ['fail-fast: false', 'matrix:', `  share: [${shares.join(', ')}]`])
+  assert.deepEqual(
+    strategy.filter(line => !/^ {6}name: /.test(line)),
+    ['fail-fast: false', 'matrix:', '  include:', ...shares.map(share => `    - share: ${share}`)],
+  )
+  // The summary lists the targets of the share the job runs.
+  assert.ok(under(swiftTests, 'env', 4).includes('CHECK_SHARE: ${{ matrix.share }}'))
   const targets = join(repo, 'Packages', 'Bifrost', 'Tests')
   const shared = shares.flatMap(share => sh(`test_share ${share}`).lines.join(' ').split(' '))
   assert.deepEqual(shared.sort(), readdirSync(targets).sort())
@@ -231,6 +236,7 @@ trap 'exit 1' HUP INT TERM
 . "$STEPS"
 counted() { sh -c "\${B:-true}" && step_tests=12; }
 begin_steps
+test_share() { echo "ATests BTests"; }
 phase first "First things"
 run_step a sh -c "\${A:-true}"
 phase second "Second things"
@@ -387,6 +393,16 @@ test('theSummaryShowsEveryPhase', t => {
   const some = summary({ CHECK_PHASES: 'first third' })
   assert.deepEqual([some.status, some.lines.length], [0, 6])
   assert.equal(summary({ CHECK_PHASES: 'first fourth' }).status, 1)
+  // A job with a share of the tests says which targets those are.
+  assert.deepEqual(summary({ CHECK_SHARE: '1' }).lines, [
+    '### Checks passed',
+    ...passed,
+    '',
+    'The Swift test targets of this job:',
+    '',
+    '- `ATests`',
+    '- `BTests`',
+  ])
   // Another step of the job can fail when every check passed.
   assert.deepEqual(summary({ JOB_STATUS: 'failure' }).lines, [
     '### Checks failed',

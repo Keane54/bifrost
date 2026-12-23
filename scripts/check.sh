@@ -26,7 +26,7 @@
 # three runners at once (scripts/check-tests.sh).
 # With --summary, it runs nothing and prints the results of the last run in Markdown, for CI. It
 # exits 1 unless every step passed. CHECK_PHASES holds the phases a CI job was given, and then only
-# those count.
+# those count. CHECK_SHARE holds its share of the tests, whose targets the summary lists.
 # With --clean, the script removes the .build folder when the run ends.
 #
 # The script never starts the Release build. It only builds that app.
@@ -416,11 +416,11 @@ run_step modules --after modules-install modules_test
 phase resolve "Resolve Swift packages"
 run_step resolve resolve_package
 
-phase tests "Run Swift tests"
+phase tests "Run Swift test suites"
 run_step sandbox-selftest scripts/test-run-sandboxed.sh
 run_step tests --after resolve package_tests
 
-phase package-release "Check Release build warnings"
+phase package-release "Check Swift release warnings"
 run_step package-release --after resolve package_release
 
 phase module-host "Build module host"
@@ -428,19 +428,19 @@ phase module-host "Build module host"
 # into .build/module-host. It reuses the test step's build folder.
 run_step module-host --after resolve scripts/build-module-host.sh
 
-phase old-clients "Verify backwards compatibility"
+phase old-clients "Verify SDK backwards compatibility"
 # The modules built with older SDKs in the real module host, with Heimdall's router answering their
 # calls, so a router change that breaks a module someone already built fails here. It runs the host
 # from the step above. It reuses the test step's build but doesn't need that step to pass, as it
 # builds the tests itself when they aren't there.
 run_step old-clients --after resolve,module-host scripts/module-host-check/old-clients.sh
 
-phase contract "Verify renderer contract"
+phase contract "Verify module renderer contract"
 # The renderer's output in the real module host, through the host check app, so a React or
 # react-reconciler bump that breaks how modules draw fails here.
 run_step contract --after modules-install,resolve,module-host scripts/module-host-check/contract.sh
 
-phase build-debug "Build Debug app"
+phase build-debug "Build application (Debug)"
 run_step build-debug xcode_build Debug "$debug_data"
 
 phase release-scripts "Test release scripts"
@@ -449,12 +449,12 @@ phase release-scripts "Test release scripts"
 # (ci.yml).
 run_step release-selftest --after build-debug scripts/test-release.sh
 
-phase bundle "Verify app bundle"
+phase bundle "Verify bundled resources"
 run_step bundled-selftest --after build-debug \
     scripts/test-check-bundled.sh "$debug_products/Bifrost Dev.app"
 run_step bundled --after build-debug scripts/check-bundled.sh "$debug_products/Bifrost Dev.app"
 
-phase build-release "Build Release app"
+phase build-release "Build application (Release)"
 run_step build-release build_release
 
 phase smoke "Run smoke tests"

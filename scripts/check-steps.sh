@@ -15,7 +15,8 @@
 #   summarise   yes to run nothing and print the summary of the results
 #
 # CI's jobs each have some of the phases, and name theirs in CHECK_PHASES, with spaces, so the
-# summary only goes by those.
+# summary only goes by those. A job with a share of the tests has its number in CHECK_SHARE, and the
+# summary lists that share's targets (test_share in check-tests.sh).
 
 results="$logs/results.tsv"
 # The names of the failed and the skipped steps of this run.
@@ -252,4 +253,7 @@ print_summary() {
     fi
     [ -z "${LOGS_URL:-}" ] || printf '\n[Download the logs](%s)\n' "$LOGS_URL"
     printf '\n| Check | Result | Duration | Tests |\n| --- | --- | ---: | ---: |%s\n' "$rows"
+    [ -n "${CHECK_SHARE:-}" ] || return 0
+    printf '\nThe Swift test targets of this job:\n\n'
+    printf -- '- `%s`\n' $(test_share "$CHECK_SHARE")
 }

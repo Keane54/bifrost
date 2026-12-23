@@ -235,7 +235,7 @@ jobs:
       # long as the project and Package.resolved are in step: xcodebuild would still resolve again
       # if they disagreed. GitHub sets CI=true, so the build skips the trust prompt of the package
       # build plug-ins.
-      - name: Build Release app
+      - name: Build application (Release)
         env:
           APP_VERSION: ${{ needs.check.outputs.app_version }}
         run: scripts/release/build-app.sh "$APP_VERSION"
@@ -895,7 +895,7 @@ jobs:
 
     steps:
       # A summary that can't be written never changes the result of the run.
-      - name: Write summary
+      - name: Generate job summary
         id: summary
         continue-on-error: true
         env:

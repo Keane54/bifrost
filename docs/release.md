@@ -623,11 +623,12 @@ environment next to the other signing secrets, and the last deletes the file.
 ### How CI splits the checks
 
 CI runs the phases of `scripts/check.sh` on four Macs at once, and a release needs all of them to
-pass. App Builds has the repository's own checks, the TypeScript and the Debug and Release apps, and
-Swift Tests 1, 2 and 3 each build and run their share of the test bundles, with the module host's
-checks on the third. `scripts/check-tests.sh` holds the shares. A new test target goes in one of
-them, a new phase goes in a job of `ci.yml` and in that job's `CHECK_PHASES`, and the checks fail
-until it does. To run one share on your own Mac, use `scripts/check.sh --phase resolve`, then
+pass. Application & SDK has the repository's own checks, the TypeScript and the Debug and Release
+apps. Swift · Pull Requests, Swift · Core & Interface and Swift · Heimdall & Integration each build
+and run a share of the test targets, which their summaries list, and the last one checks the module
+host too. `scripts/check-tests.sh` holds the shares, 1 to 3 in that order. A new test target goes in
+one of them, a new phase goes in a job of `ci.yml` and in that job's `CHECK_PHASES`, and the checks
+fail until it does. To run one share on your own Mac, use `scripts/check.sh --phase resolve`, then
 `scripts/check.sh --phase tests --share 1`. A plain `scripts/check.sh` still runs everything.
 
 ### The pinned Xcode
