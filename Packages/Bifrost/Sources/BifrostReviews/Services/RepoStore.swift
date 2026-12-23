@@ -275,8 +275,8 @@ package final class RepoStore {
     // something saved from it or anything Bifrost can't tell (SavedCopies.clearClone). The result
     // is the clones that stay. busy: the PRs whose session may still run, so their clones stay.
     // The removal waits for the clone that runs, and a later clone waits for the removal. Each
-    // folder first moves to <name>~deleting, so a removal that stops half way never leaves a folder
-    // that looks like a clone.
+    // folder first moves to <name>~deleting and gets one more look there, so a removal that stops
+    // half way never leaves a folder that looks like a clone.
     package func removeAllClones(busy: Set<PRKey> = []) async throws(RepoError) -> [RepoName] {
         let (folders, saved) = (folders, saved)
         heads = [:]
@@ -287,19 +287,20 @@ package final class RepoStore {
                 Result { () throws(FileError) in try folders.clones() }
             }
             guard case .success(let all) = clones else { return clones }
-            var (kept, cleared): ([RepoName], Set<String>) = ([], [])
-            for repo in all {
-                if await saved.clearClone(repo, busy: busy) {
-                    cleared.insert(repo.key)
-                } else {
+            var kept: [RepoName] = []
+            // One after the other, so nothing has long to land in a clone after its look.
+            do throws(FileError) {
+                for repo in all {
+                    if await saved.clearClone(repo, busy: busy), try await saved.removeClone(repo) {
+                        continue
+                    }
                     kept.append(repo)
                 }
+                try await saved.removeLeftovers()
+            } catch {
+                return .failure(error)
             }
-            let gone = cleared
-            let removed = await BlockingExecutor.run { () -> Result<Void, FileError> in
-                Result { () throws(FileError) in try folders.removeClones(gone) }
-            }
-            return removed.map { kept }
+            return .success(kept)
         }
         switch removal {
         case .success(let kept): return kept
@@ -351,7 +352,7 @@ package final class RepoStore {
 
     // The worktree of the PR at the head. The worktree of the last round stays when its folder
     // (not a link) is in its place and belongs to the clone: it resets to the head in place
-    // (resetWorktree), and it gets mode 0700 again. It stays only when it is clean at the head
+    // (reset), and it gets mode 0700 again. It stays only when it is clean at the head
     // after the reset (isClean). Else prepareWorktree makes it again, and a worktree that was in
     // its place gets a line in the log, because the next turn starts a new session.
     package func placeWorktree(_ pr: PRKey, head: CommitID) async throws(RepoError)
@@ -409,17 +410,9 @@ package final class RepoStore {
     // The count of the changes that went goes to the log: with no head to reset to, only the new
     // files count. A missing worktree gives 0. A failed count gives 0, and the reset and the
     // clean still run. A new head (the fix commit of a request round) becomes the head of the
-    // worktree, so the files that the commit does not hold go.
-    @discardableResult
-    package func resetWorktree(_ pr: PRKey, to newHead: CommitID? = nil) async -> Int {
-        let result = await reset(pr, to: newHead, status: nil)
-        if let newHead, result.didReset { await markReset(pr, newHead) }
-        return result.changes
-    }
-
-    // The steps of resetWorktree. didReset is true when git reset the worktree to a head with no
-    // error. status is a read of git status that the caller made just before, so the reset reads
-    // it only when it has none.
+    // worktree, so the files that the commit does not hold go. didReset is true when git reset the
+    // worktree to a head with no error. status is a read of git status that the caller made just
+    // before, so the reset reads it only when it has none.
     private func reset(_ pr: PRKey, to newHead: CommitID?, status given: ExecResult?) async
         -> (changes: Int, didReset: Bool)
     {
@@ -487,7 +480,7 @@ package final class RepoStore {
 
     // MARK: - The safety net and the own requests
 
-    // resetWorktree, only when the worktree of the PR has no change that no round made
+    // The reset after a round, only when the worktree of the PR has no change that no round made
     // (unknownChanges): a change of a person stays, and the next round stops with Needs you. A
     // failed read of the changes keeps the worktree too. The result is true when the reset ran.
     @discardableResult
@@ -650,7 +643,7 @@ package final class RepoStore {
     }
 
     // Discard these changes: reset the worktree of the PR to the head and clean it
-    // (resetWorktree). The result is true only when git reset the worktree.
+    // (reset). The result is true only when git reset the worktree.
     package func discard(_ pr: PRKey, to head: CommitID) async -> Bool {
         await reset(pr, to: head, status: nil).didReset
     }
@@ -993,7 +986,7 @@ struct RepoFolders: Sendable {
     // moment leaves.
     var changed: @Sendable () -> Void = {}
     // One read of a folder (read). A test makes it fail.
-    var list: FolderRead = RepoFolders.read
+    var list: FolderRead = { path throws(FileError) in try RepoFolders.read(path) }
 
     static let notOwned = FileError.other(
         "That folder isn't in Bifrost's reviews folder, so Bifrost left it alone.")
@@ -1134,9 +1127,11 @@ struct RepoFolders: Sendable {
     }
 
     // Write the .git file of the worktree again: "gitdir: <admin folder>". A link or another
-    // item at its path goes first, and the write makes a new file, so it follows no link.
+    // file at its path goes first, and the write makes a new file, so it follows no link. A .git
+    // folder is a repository of somebody's own: unlink refuses it, and so does the write.
     func writeGitFile(worktree: String, admin: String) throws(FileError) {
-        try remove(worktree + "/.git")
+        guard isOwned(worktree + "/.git") else { throw Self.notOwned }
+        unlink(worktree + "/.git")
         try writeNew(worktree + "/.git", Data("gitdir: \(admin)\n".utf8))
     }
 
@@ -1154,10 +1149,29 @@ struct RepoFolders: Sendable {
         return found
     }
 
-    // Remove these clones (RepoName.key), and what a clone or a removal that stopped left. A link
-    // goes, never what it names. Anything else in the repos folder stays, so a clone that nobody
-    // looked at does too. A repos folder that is missing or is a link gives nothing to remove.
-    func removeClones(_ cleared: Set<String>) throws(FileError) {
+    // Remove a clone. It first moves to <name>~deleting, and goes only when it's still clear there.
+    // Else it moves back, and the result is false.
+    func removeClone(_ clone: String, if isClear: (String) -> Bool) throws(FileError) -> Bool {
+        let gone = clone + Self.deleting
+        // What a removal that stopped left.
+        if exists(gone) {
+            guard isClear(gone) else { return false }
+            try remove(gone)
+        }
+        try rename(clone, to: gone, exclusive: true)
+        guard isClear(gone) else {
+            try rename(gone, to: clone, exclusive: true)
+            return false
+        }
+        try remove(gone)
+        return true
+    }
+
+    // Remove what a clone or a removal that stopped left, and each owner with nothing in it. A
+    // removal can have stopped before its last look, so what it left has to be clear too. A link
+    // goes, never what it names. Anything else in the repos folder stays. A repos folder that is
+    // missing or is a link gives nothing to remove.
+    func removeLeftovers(if isClear: (String) -> Bool) throws(FileError) {
         guard isFolder(root) else { return }
         for owner in try names(in: root) {
             let folder = root + "/" + owner
@@ -1166,17 +1180,13 @@ struct RepoFolders: Sendable {
                 continue
             }
             guard isFolder(folder) else { continue }
-            for name in try names(in: folder) {
-                let clone = folder + "/" + name
-                if isLeftover(clone) {
-                    try remove(clone)
-                } else if cleared.contains(owner + "/" + name) {
-                    try remove(clone + Self.deleting)
-                    try rename(clone, to: clone + Self.deleting)
-                    try remove(clone + Self.deleting)
+            for name in try names(in: folder) where isLeftover(folder + "/" + name) {
+                let left = folder + "/" + name
+                guard !name.hasSuffix(Self.deleting) || isLink(left) || isClear(left) else {
+                    continue
                 }
+                try remove(left)
             }
-            // rmdir leaves an owner with a clone in it.
             rmdir(folder)
         }
     }

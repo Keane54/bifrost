@@ -123,6 +123,33 @@ extension OpenFiles {
         return await saved.list()
     }
 
+    // Runs the step once, with the copy's new path, when everything is ready for the delete and
+    // nothing has gone yet.
+    func beforeTheDelete(_ step: @escaping @Sendable (String) -> Void) {
+        let root = root
+        let ran = Mutex(false)
+        hook.onChange {
+            guard let id = try? FileManager.default.contentsOfDirectory(atPath: root).first,
+                let note = try? String(contentsOfFile: root + "/\(id)/saved.json", encoding: .utf8),
+                note.contains("\"removing\""), ran.withLock({ defer { $0 = true }; return !$0 })
+            else { return }
+            step(root + "/" + id + "/repo-a-7")
+        }
+    }
+
+    // The same at the second look, right before git status.
+    func atTheSecondLook(_ step: @escaping @Sendable (String) -> Void) {
+        let root = root
+        let ran = Mutex(false)
+        runner.onCommand { arguments, ended in
+            guard arguments.contains("status"), !ended,
+                let id = try? FileManager.default.contentsOfDirectory(atPath: root).first,
+                ran.withLock({ defer { $0 = true }; return !$0 })
+            else { return }
+            step(root + "/" + id + "/repo-a-7")
+        }
+    }
+
     // A new start of Bifrost on the same folders.
     func restart() async -> RepoStore {
         let store = RepoStore(
@@ -171,6 +198,24 @@ extension SavedCopiesTests.Reasons {
         #expect(await c.f.store.hasWorktree(c.pr))
     }
 
+    // Somebody looked at the copy in the Finder, which leaves a file of its own wherever it goes,
+    // and a tool left some empty folders. Nobody would miss any of it.
+    @Test(arguments: [false, true])
+    func whatTheFinderLeavesIsNoWork(_ isIgnored: Bool) async throws {
+        let c = try await Copy(files: isIgnored ? [".gitignore": ".DS_Store\n"] : [:])
+        defer { c.f.folder.remove() }
+        for folder in [c.path, c.path + "/dir", c.path + "/alone", c.input] {
+            try c.write(".DS_Store", in: folder)
+        }
+        try FileManager.default.createDirectory(
+            atPath: c.path + "/empty/deeper", withIntermediateDirectories: true)
+        c.beforeTheDelete { folder in
+            _ = FileManager.default.createFile(atPath: folder + "/dir/.DS_Store", contents: nil)
+        }
+        #expect(await c.finish().isEmpty)
+        #expect(await c.isGone() && !c.f.exists(c.input) && c.f.events.values.isEmpty)
+    }
+
     // Every copy of some repositories has a submodule that nobody checked out, or LFS files. With
     // nothing else in it, such a copy goes like any other. This Mac needs no git-lfs for it: git
     // sees the pointers either way.
@@ -196,18 +241,24 @@ extension SavedCopiesTests.Reasons {
         #expect(await c.finish().first?.reasons == [CopyReason(.files, ["x.bin"])])
     }
 
-    // With git-lfs set up, an LFS file goes through a filter. Nobody has tried that with the real
-    // one, so such a copy stays. The filter here is a stand-in.
-    @Test(arguments: ["clean", "process"])
-    func aCopyWithLFSSetUpStays(_ kind: String) async throws {
+    // With git-lfs set up, an LFS file goes through a filter, which can hide an edit from git
+    // status. As long as the file has the very bytes of the repository, git can give it again.
+    // The filter here is a stand-in that always gives the pointer.
+    @Test(arguments: [false, true])
+    func aFileWithAFilterGoesOnlyAsItIsInTheRepository(_ isEdited: Bool) async throws {
         let c = try await Copy(
             files: [".gitattributes": "*.bin filter=lfs -text\n", "x.bin": "pointer\n"])
         defer { c.f.folder.remove() }
-        // An empty process is no process, but it says that somebody set LFS up.
-        try await c.git("config", "filter.lfs.\(kind)", kind == "clean" ? "cat" : "", in: c.clone)
+        try await c.git("config", "filter.lfs.clean", "echo pointer", in: c.clone)
+        if isEdited { try c.write("x.bin") }
+        #expect(await c.f.gitOutput(["status", "-s"], in: c.path).isEmpty)
         let saved = await c.finish()
-        #expect(saved.first?.reasons.map(\.kind) == [.filter])
-        #expect(saved.first?.why.contains("LFS") == true)
+        #expect(saved.map(\.reasons) == (isEdited ? [[CopyReason(.filter, ["x.bin"])]] : []))
+        guard isEdited else {
+            #expect(await c.isGone())
+            return
+        }
+        #expect(c.text((saved.first?.folder?.plainPath ?? "") + "/x.bin") == "mine\n")
     }
 
     // A conflict round made its merge, and Bifrost stopped before the push. The merge has a held
@@ -227,7 +278,7 @@ extension SavedCopiesTests.Reasons {
         let held = "refs/bifrost/held/7/\(merge)"
         try await c.git("update-ref", held, merge, in: c.clone)
         if !isAtMerge {
-            await c.f.store.resetWorktree(c.pr, to: c.head)
+            #expect(await c.f.store.discard(c.pr, to: c.head))
             // The held ref names it, so it needs no row yet.
             #expect(await c.saved.list().isEmpty)
         }
@@ -241,13 +292,14 @@ extension SavedCopiesTests.Reasons {
 
     enum Work: String, CaseIterable, Sendable {
         case newFile, changed, deleted, staged, ignored, buildFolder, assumeUnchanged, skipWorktree
-        case nested, link, commit, filter, rebase, bisect, ownRepository, input, linkedBuild
+        case nested, ownNestedRepository, link, commit, filter, rebase, bisect, ownRepository
+        case input, linkedBuild
         case submoduleFile, submoduleCommit, submoduleStore
         case noGitFile, noIndex, brokenHead, noRecord, foreign, closedFolder, ownRequest
 
         var kind: CopyReason.Kind {
             switch self {
-            case .newFile, .changed, .deleted, .staged, .nested, .link: .files
+            case .newFile, .changed, .deleted, .staged, .nested, .ownNestedRepository, .link: .files
             case .ignored, .buildFolder: .ignored
             case .assumeUnchanged, .skipWorktree: .hidden
             case .commit: .commits
@@ -269,6 +321,7 @@ extension SavedCopiesTests.Reasons {
     func workKeepsTheCopy(_ work: Work) async throws {
         let c = try await Copy(
             files: work == .filter ? [".gitattributes": "*.bin filter=other\n", "x.bin": "x"] : [:])
+        let whole = PathStamp(c.path + "/dir/b.txt")
         defer { c.f.folder.remove() }
         let fm = FileManager.default
         var file = "a.txt"
@@ -307,7 +360,14 @@ extension SavedCopiesTests.Reasons {
         case .submoduleStore:
             try await c.addSubmodule()
             try c.write("modules/module/HEAD", in: c.record)
-        case .filter: (file, text) = ("x.bin", "x")
+        case .filter:
+            // It gives git the old text whatever is in the file, so git status sees no change.
+            try await c.git("config", "filter.other.clean", "printf x", in: c.clone)
+            try mine("x.bin")
+        case .ownNestedRepository:
+            try await c.git("init", "-q", in: c.path + "/dir")
+            try await c.git("commit", "-q", "--allow-empty", "-m", "mine", in: c.path + "/dir")
+            (file, text) = ("dir/b.txt", "two\n")
         case .rebase: try c.write("rebase-merge/done", in: c.record)
         case .bisect: try c.write("refs/bisect/bad", c.head.hex, in: c.record)
         case .ownRepository:
@@ -339,7 +399,14 @@ extension SavedCopiesTests.Reasons {
         #expect(folder.hasPrefix(c.root + "/7-") && folder.hasSuffix("/repo-a-7"))
         #expect(c.text(folder + "/" + file) == text)
         #expect(!c.f.exists(c.path) && c.f.events.values.count == 1)
-        if work == .closedFolder { chmod(folder + "/closed", 0o700) }
+        // The copy is the same one, and nothing of it was ever deleted and put back.
+        if ![.deleted, .foreign].contains(work) {
+            #expect(PathStamp(folder + "/dir/b.txt").inode == whole.inode)
+        }
+        if work == .closedFolder {
+            chmod(folder + "/closed", 0o700)
+            #expect(c.text(folder + "/closed/x.txt") == "mine\n")
+        }
         if work == .linkedBuild { #expect(c.f.exists(c.f.root + "/work/owner-a/repo-a/a.txt")) }
         // git still works in a copy it could read before, and you can write in it.
         if work.kind != .unreadable {
@@ -394,6 +461,8 @@ extension SavedCopiesTests.Reasons {
         #expect(saved.first?.reasons.map(\.kind) == [.earlierCommits])
         #expect(Set(saved.first?.reasons.first?.names ?? []) == [first, second])
         #expect(saved.first?.why.contains(first.prefix(8)) == true)
+        // Show in Finder leads to the clone, where git finds them by that ID.
+        #expect(saved.first?.shown.map { $0.plainPath + "/" } == c.clone)
         #expect(try await c.survives(first))
         #expect(try await c.survives(second))
         #expect(c.f.events.values.isEmpty)
@@ -412,6 +481,52 @@ extension SavedCopiesTests.Reasons {
         #expect(await c.f.store.hasWorktree(c.pr))
         #expect(await c.saved.list().first?.reasons.first?.names == [mine])
         #expect(try await c.survives(mine))
+    }
+
+    // The list of those commits can't be read, so git's record of the copy stays until it can:
+    // it's the only one. You deleted the folder before the clean-up, or the saved copy later.
+    @Test(arguments: [false, true])
+    func aListOfCommitsThatCannotBeReadStays(_ isSavedFirst: Bool) async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let mine = try await c.commit("mine.txt")
+        try await c.git("reset", "-q", "--hard", c.head.hex)
+        chmod(c.record + "/logs/HEAD", 0)
+        if !isSavedFirst { try FileManager.default.removeItem(atPath: c.path) }
+        var saved = await c.finish()
+        #expect(saved.first?.reasons.map(\.kind) == [.unreadable])
+        #expect((saved.first?.folder != nil) == isSavedFirst)
+        let id = try #require(saved.first?.id)
+        if let folder = saved.first?.folder {
+            try FileManager.default.removeItem(at: folder)
+            saved = await c.restart().saved.list()
+            #expect(saved.map(\.id) == [id] && saved.first?.folder == nil)
+        }
+        let log = c.clone + ".git/worktrees/\(id)/logs/HEAD"
+        #expect(c.f.exists(log) && chmod(log, 0o600) == 0)
+        saved = await c.restart().saved.list()
+        #expect(saved.map(\.reasons) == [[CopyReason(.earlierCommits, [mine])]])
+        #expect(!c.f.exists(log))
+        #expect(try await c.survives(mine))
+    }
+
+    // A rebase put your changes aside when it started, and only git's record of the copy names
+    // them. The folder is gone, so the record stays.
+    @Test func changesThatARebasePutAsideStay() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        try c.write("a.txt")
+        let mine = await c.f.gitOutput(["stash", "create"], in: c.path)
+        try c.write("rebase-merge/autostash", mine + "\n", in: c.record)
+        try FileManager.default.removeItem(atPath: c.path)
+        let saved = await c.finish()
+        #expect(saved.map(\.reasons) == [[CopyReason(.unfinished, ["rebase-merge"])]])
+        let id = try #require(saved.first?.id)
+        let kept = c.clone + ".git/worktrees/\(id)/rebase-merge/autostash"
+        #expect(c.text(kept) == mine + "\n")
+        #expect(await c.restart().saved.list() == saved && c.text(kept) == mine + "\n")
+        #expect(await c.saved.delete(id) == nil)
+        #expect(await c.isGone())
     }
 
     // Your own git worktree lock says to leave the copy alone, so it stays where it is and no new
@@ -561,55 +676,65 @@ extension SavedCopiesTests.Clearing {
         #expect(await c.isGone() && program.isRunning)
     }
 
-    // Work that lands in the copy after the first look: at the second one, and right
-    // before git deletes. An edit of a file of the PR fails by then, as the file is read-only.
-    @Test(arguments: ["status", "worktree"])
-    func aLateFileIsKept(_ command: String) async throws {
-        let c = try await Copy()
-        defer { c.f.folder.remove() }
-        let (root, name) = (c.root, "/repo-a-7/")
-        let late = Mutex<[Bool]>([])
-        c.runner.onCommand { arguments, ended in
-            guard arguments.contains(command), !ended,
-                let id = try? FileManager.default.contentsOfDirectory(atPath: root).first,
-                late.withLock({ $0.isEmpty })
-            else { return }
-            let folder = root + "/" + id + name
-            let edits = Darwin.open(folder + "a.txt", O_WRONLY)
-            if edits >= 0 { close(edits) }
-            let made = FileManager.default.createFile(
-                atPath: folder + "late.txt", contents: Data("late\n".utf8))
-            late.withLock { $0 = [edits >= 0, made] }
+    enum Late: String, CaseIterable, Sendable {
+        case new, inFolder, ignored, replaced, submodule
+        var path: String {
+            switch self {
+            case .new: "late.txt"
+            case .inFolder: "dir/late.txt"
+            case .ignored: ".env"
+            case .replaced: "a.txt"
+            case .submodule: "module/late.txt"
+            }
         }
-        let saved = await c.finish()
-        #expect(late.withLock { $0 } == [false, true])
-        let folder = try #require(saved.first?.folder?.plainPath)
-        #expect(c.text(folder + "/late.txt") == "late\n" && c.text(folder + "/a.txt") == "one\n")
-        #expect(c.f.mode(folder + "/a.txt") & 0o200 != 0)
     }
 
-    // Nobody checked the submodule out, so its folder is empty, and git would delete a file in it
-    // without a word. By the second look, and right up to git's delete, nothing can be put in
-    // there, so the program that tries sees that it failed.
-    @Test(arguments: ["status", "worktree"])
-    func aLateFileInASubmoduleFails(_ command: String) async throws {
+    // Work that lands in the copy after the first look: at the second one, and right before the
+    // delete. Most editors save with a new file and a rename, which works on a file that's
+    // read-only too. git's own delete took all of these with it. An edit in place fails by then.
+    @Test(arguments: Late.allCases, [false, true])
+    func lateWorkIsKept(_ late: Late, _ isAtTheDelete: Bool) async throws {
         let c = try await Copy()
         defer { c.f.folder.remove() }
-        try await c.addSubmodule()
-        let root = c.root
-        let late = Mutex<[Bool]>([])
-        c.runner.onCommand { arguments, ended in
-            guard arguments.contains(command), !ended,
-                let id = try? FileManager.default.contentsOfDirectory(atPath: root).first
-            else { return }
-            let file = root + "/" + id + "/repo-a-7/module/late.txt"
-            let made = FileManager.default.createFile(atPath: file, contents: Data("late\n".utf8))
-            late.withLock { $0.append(made) }
+        if late == .submodule { try await c.addSubmodule() }
+        let inPlace = Mutex<Bool?>(nil)
+        let step: @Sendable (String) -> Void = { folder in
+            let edit = Darwin.open(folder + "/dir/b.txt", O_WRONLY)
+            if edit >= 0 { close(edit) }
+            inPlace.withLock { $0 = edit >= 0 }
+            _ = FileManager.default.createFile(
+                atPath: folder + "/dir/new.tmp", contents: Data("late\n".utf8))
+            rename(folder + "/dir/new.tmp", folder + "/" + late.path)
         }
-        #expect(await c.finish().isEmpty)
-        let tries = late.withLock { $0 }
-        #expect(!tries.isEmpty && !tries.contains(true))
-        #expect(await c.isGone())
+        if isAtTheDelete { c.beforeTheDelete(step) } else { c.atTheSecondLook(step) }
+        let saved = await c.finish()
+        #expect(inPlace.withLock { $0 } == false)
+        #expect(saved.map(\.isWaiting) == [false])
+        let reason = try #require(saved.first?.reasons.first)
+        let folder = try #require(saved.first?.folder?.plainPath)
+        // The submodule's folder was looked at before the file came, so the first try to delete it
+        // finds the file, and the look after that names it.
+        #expect(
+            reason.kind == (late == .submodule ? .submodule : late == .ignored ? .ignored : .files))
+        #expect(late == .submodule || reason.names == [late.path])
+        #expect(c.text(folder + "/" + late.path) == "late\n")
+        // The rest is all there, as a checkout that works.
+        #expect(c.text(folder + "/dir/b.txt") == "two\n")
+        #expect(c.f.mode(folder + "/dir/b.txt") & 0o200 != 0)
+        #expect(await c.f.gitOutput(["rev-parse", "--show-toplevel"], in: folder) == folder)
+        #expect(!c.f.exists(folder + "/dir/new.tmp"))
+    }
+
+    // A file that only got a new date, or was written with the same text, isn't the one that the
+    // look saw. Bifrost can't tell what somebody is doing there, so it stays.
+    @Test func aFileThatOnlyLooksChangedIsLeftAlone() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        c.beforeTheDelete { folder in utimes(folder + "/a.txt", nil) }
+        let saved = await c.finish()
+        #expect(saved.map { $0.reasons.map(\.kind) } == [[.unreadable]])
+        let folder = try #require(saved.first?.folder?.plainPath)
+        #expect(c.text(folder + "/a.txt") == "one\n" && c.text(folder + "/dir/b.txt") == "two\n")
     }
 
     // A commit that you make in the copy after the first look.
@@ -796,32 +921,31 @@ extension SavedCopiesTests.Stops {
         }
     }
 
-    // git was deleting the copy when Bifrost stopped: some files are gone, with the .git file, and
-    // somebody saved a file since. What git deleted comes back from its index, so only that file
-    // counts, and the copy is a whole checkout again. Without such a file the rest goes.
+    // Bifrost was deleting the copy when it stopped: some files are gone, with the .git file, and
+    // somebody saved a file since. What went comes back from git's index, so only that file counts,
+    // and the copy is a whole checkout again. Without such a file the rest goes.
     @Test(arguments: [nil, "late.txt", "a.txt"])
-    func aStopWhileGitDeletes(_ late: String?) async throws {
+    func aStopHalfwayThroughTheDelete(_ late: String?) async throws {
         let c = try await Copy()
         defer { c.f.folder.remove() }
-        let root = c.root
-        let store = c.f.store
-        // The delete never runs: Bifrost stops right before it.
-        c.runner.onCommand { arguments, ended in
-            guard arguments.contains("remove"), !ended else { return }
-            Task { @MainActor in await store.saved.stop() }
-            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+        let (root, reviews, stop) = (c.root, c.f.root + "/reviews", c.f.root + "/stop")
+        c.hook.onChange {
+            guard !FileManager.default.fileExists(atPath: stop),
+                let id = try? FileManager.default.contentsOfDirectory(atPath: root).first,
+                FileManager.default.fileExists(atPath: root + "/\(id)/repo-a-7/dir/b.txt"),
+                !FileManager.default.fileExists(atPath: root + "/\(id)/repo-a-7/a.txt")
+            else { return }
+            try? FileManager.default.copyItem(atPath: reviews, toPath: stop)
         }
-        _ = await store.saved.setAside(c.pr, withInput: true)
-        await store.saved.idle()
-        c.runner.onCommand { _, _ in }
+        #expect(await c.finish().isEmpty)
+        c.hook.onChange(nil)
+        try FileManager.default.removeItem(atPath: reviews)
+        try FileManager.default.moveItem(atPath: stop, toPath: reviews)
         let id = try #require(try FileManager.default.contentsOfDirectory(atPath: root).first)
         let folder = root + "/\(id)/repo-a-7"
-        for name in ["a.txt", ".git", "dir"] where c.f.exists(folder + "/" + name) {
-            try FileManager.default.removeItem(atPath: folder + "/" + name)
-        }
+        #expect(!c.f.exists(folder + "/.git") && !c.f.exists(folder + "/a.txt"))
         if let late { try c.write(late, "late\n", in: folder) }
-        let again = await c.restart()
-        let saved = await again.saved.list()
+        let saved = await c.restart().saved.list()
         guard let late else {
             #expect(await c.isGone())
             return
@@ -830,8 +954,8 @@ extension SavedCopiesTests.Stops {
         #expect(c.text(folder + "/" + late) == "late\n" && c.text(folder + "/dir/b.txt") == "two\n")
     }
 
-    // Reviews turns off while git deletes: git stops, and the next start goes on.
-    @Test func aTurnOffStopsTheDelete() async throws {
+    // Reviews turns off before the delete, and the next start goes on.
+    @Test func aTurnOffPutsTheDeleteOff() async throws {
         let c = try await Copy()
         defer { c.f.folder.remove() }
         await c.saved.stop()
@@ -914,6 +1038,54 @@ extension SavedCopiesTests.Clones {
         #expect(c.text(folder + "/mine.txt") == "mine\n")
     }
 
+    // Each clone goes right after its own look, not once all of them had one.
+    @Test func eachCloneGoesBeforeTheNextLook() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let other = try #require(RepoName("owner-b/repo-b"))
+        try await c.f.source(other)
+        try await c.f.store.ensureClone(other)
+        let first = c.clone + ".git/HEAD"
+        let there = Mutex<[Bool]>([])
+        c.runner.onCommand { arguments, ended in
+            guard !ended, arguments.contains("refs/stash"),
+                arguments.contains(where: { $0.contains("repo-b") })
+            else { return }
+            there.withLock { $0.append(FileManager.default.fileExists(atPath: first)) }
+        }
+        #expect(try await c.f.store.removeAllClones().isEmpty)
+        #expect(there.withLock { $0 } == [false])
+    }
+
+    // A file lands in the clone after its look, while it's on its way out. The clone goes back to
+    // its place with the file in it.
+    @Test func whatLandsInACloneOnItsWayOutKeepsIt() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let gone = c.clone.dropLast() + "~deleting"
+        c.hook.onChange {
+            guard FileManager.default.fileExists(atPath: gone + "/.git/HEAD") else { return }
+            _ = FileManager.default.createFile(
+                atPath: gone + "/mine.txt", contents: Data("mine\n".utf8))
+        }
+        #expect(try await c.f.store.removeAllClones() == [c.pr.repo])
+        #expect(await c.f.store.hasClone(c.pr.repo) && !c.f.exists(String(gone)))
+        #expect(c.text(c.clone + "mine.txt") == "mine\n")
+    }
+
+    // An earlier removal stopped halfway. What it left goes, unless there's something in it.
+    @Test(arguments: [false, true])
+    func aRemovalThatStoppedIsFinished(_ hasWork: Bool) async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let left = c.clone.dropLast() + "~deleting"
+        try c.write("HEAD", in: left + "/.git")
+        if hasWork { try c.write("mine.txt", in: left + "/.bifrost-worktrees/9") }
+        #expect(try await c.f.store.removeAllClones() == (hasWork ? [c.pr.repo] : []))
+        #expect(c.f.exists(String(left)) == hasWork)
+        #expect(await c.f.store.hasClone(c.pr.repo) == hasWork)
+    }
+
     // The .git folder of a clone is gone. Its copies go to the saved ones before a new clone takes
     // the place, and a file that Bifrost can't place keeps the old folder.
     @Test func aDamagedCloneIsClearedFirst() async throws {
@@ -958,6 +1130,24 @@ extension SavedCopiesTests.Unread {
         #expect(folders.exists(place + "/file.txt") && folders.exists(place + "/nothing"))
         chmod(place, 0o700)
         #expect(!folders.exists(place + "/nothing"))
+    }
+
+    // The disk gives the first name and then fails, so nobody knows what else there is.
+    @Test func aReadThatFailsHalfwayIsNoList() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let given = Mutex(0)
+        #expect(throws: FileError.self) {
+            try RepoFolders.read(c.path) { folder in
+                guard given.withLock({ $0 += 1; return $0 }) < 4 else {
+                    errno = EIO
+                    return nil
+                }
+                return readdir(folder)
+            }
+        }
+        #expect(given.withLock { $0 } == 4)
+        #expect(try RepoFolders.read(c.path)?.sorted() == [".git", ".gitignore", "a.txt", "dir"])
     }
 
     // A folder that changed during the read is read again, and one that never stands still counts
@@ -1080,6 +1270,23 @@ extension SavedCopiesTests.Unread {
         #expect(saved.first?.reasons.map(\.kind) == [.unreadable] || saved.isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: root).count == 1)
     }
+
+    // The next start finds an item it can't read. A folder with no note in it is a leftover, and
+    // this one only looks like that.
+    @Test func aNewStartKeepsAnItemItCannotRead() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        try c.write("mine.txt")
+        let saved = await c.finish()
+        let item = c.root + "/" + (try #require(saved.first?.id))
+        try FileManager.default.moveItem(atPath: item + "/saved.json", toPath: c.f.root + "/note")
+        chmod(item, 0)
+        _ = await c.restart()
+        #expect(chmod(item, 0o700) == 0)
+        #expect(c.text(item + "/repo-a-7/mine.txt") == "mine\n")
+        try FileManager.default.moveItem(atPath: c.f.root + "/note", toPath: item + "/saved.json")
+        #expect(await c.restart().saved.list() == saved)
+    }
 }
 
 extension SavedCopiesTests.Rounds {
@@ -1111,7 +1318,6 @@ extension SavedCopiesTests.Rounds {
         let mine = try await c.commit("mine.txt")
         let blocked = isDiskFull ? c.root : c.clone + ".git/refs/bifrost/saved"
         try "".write(toFile: blocked, atomically: false, encoding: .utf8)
-        await c.f.store.resetWorktree(c.pr, to: c.head)
         #expect(await c.f.store.discard(c.pr, to: c.head) == false)
         #expect(await c.f.gitOutput(["rev-parse", "HEAD"], in: c.path) == mine)
         #expect(c.f.exists(c.path + "/mine.txt") && c.f.events.values.isEmpty)
@@ -1154,6 +1360,23 @@ extension SavedCopiesTests.Rounds {
         #expect(c.text(folder + "/.env") == "mine\n")
     }
 
+    // A folder in the copy that nobody can open. git status only warns about it, and the clean
+    // fails on it, so that is no reset: the round gets a new copy, and the old one is saved.
+    @Test func aFolderThatCannotBeReadStopsAReset() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        try c.write("closed/mine.txt")
+        #expect(chmod(c.path + "/closed", 0) == 0)
+        #expect(await c.f.store.discard(c.pr, to: c.head) == false)
+        #expect(try await !c.f.store.placeWorktree(c.pr, head: c.head).isKept)
+        #expect(!c.f.exists(c.path + "/closed"))
+        let saved = await c.saved.list()
+        #expect(saved.map(\.reasons) == [[CopyReason(.unreadable)]])
+        let folder = try #require(saved.first?.folder?.plainPath)
+        chmod(folder + "/closed", 0o700)
+        #expect(c.text(folder + "/closed/mine.txt") == "mine\n")
+    }
+
     // Somebody made a repository of their own in the copy. A reset used to write its .git file over
     // it, commits and all.
     @Test func aRepositoryOfYourOwnInTheCopyIsKept() async throws {
@@ -1162,7 +1385,7 @@ extension SavedCopiesTests.Rounds {
         try FileManager.default.removeItem(atPath: c.path + "/.git")
         try await c.git("init", "-q")
         let mine = try await c.commit("mine.txt")
-        await c.f.store.resetWorktree(c.pr)
+        #expect(await c.f.store.discard(c.pr, to: c.head) == false)
         #expect(await c.f.gitOutput(["rev-parse", "HEAD"], in: c.path) == mine)
         #expect(try await !c.f.store.placeWorktree(c.pr, head: c.head).isKept)
         let folder = try #require(await c.saved.list().first?.folder?.plainPath)

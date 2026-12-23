@@ -106,11 +106,12 @@ struct CopyFiles: Sendable {
         return try? folders.names(in: place).filter { !isBifrosts($0, in: place) }
     }
 
-    // A round's files by name, and the build folder that Bifrost gave its Swift builds. A link with
-    // that name isn't Bifrost's.
+    // A round's files by name, the build folder that Bifrost gave its Swift builds, and the
+    // Finder's own file, which is nobody's work. A link with the folder's name isn't Bifrost's.
     private func isBifrosts(_ name: String, in place: String) -> Bool {
         let isFolder = folders.isFolder(place + "/" + name)
-        return name == ReviewsLayout.buildFolder ? isFolder : RoundFiles.isOwn(name) && !isFolder
+        if name == ReviewsLayout.buildFolder { return isFolder }
+        return (RoundFiles.isOwn(name) || name == ".DS_Store") && !isFolder
     }
 
     // MARK: - The move
@@ -201,10 +202,9 @@ struct CopyFiles: Sendable {
     // MARK: - Before the delete
 
     // Take away or give back the owner's right to write each file of the copy. A program that opens
-    // a file by its number while git deletes the folder can't change it then, so its edit fails
+    // a file by its number while the folder goes can't change it then, so its edit fails
     // where somebody sees it. A file with another name elsewhere on the disk stays as it is: its
-    // text outlives the copy, and the mode belongs to both names. An empty folder gets the same, as
-    // git deletes what lands in the one of a submodule without a word.
+    // text outlives the copy, and the mode belongs to both names.
     func setWritable(_ writable: Bool, _ note: CopyNote) throws(FileError) {
         let folder = copy(note)
         guard folders.isOwned(folder) else { throw RepoFolders.notOwned }
@@ -227,26 +227,133 @@ struct CopyFiles: Sendable {
                 }
                 continue
             }
-            switch info.st_mode & S_IFMT {
-            case S_IFREG where info.st_nlink == 1: break
-            case S_IFDIR:
-                do throws(FileError) {
-                    guard try folders.names(in: path).isEmpty else { continue }
-                } catch {
-                    unread = error
-                    continue
-                }
-            default: continue
-            }
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { continue }
             let mode = writable ? info.st_mode | S_IWUSR : info.st_mode & ~S_IWUSR
             guard mode != info.st_mode else { continue }
             guard fchmodat(AT_FDCWD, path, mode & 0o7777, AT_SYMLINK_NOFOLLOW) == 0
                 || errno == ENOENT
             else { throw .system(.setPermissions, path: path, code: errno) }
         }
-        // git status only warns about a folder it can't read, so nobody would know what's in it.
         if let unread { throw unread }
         folders.changed()
+    }
+
+    // MARK: - The delete
+
+    // Delete the copy, one item after the other: a file only while it's the one that the last look
+    // saw, and a folder only once it's empty. Whatever came or changed since stays, and so does
+    // every folder above it. git's own delete takes such a file with it. True when all of it went.
+    func delete(_ items: [CopyItem], of note: CopyNote) -> Bool {
+        let copy = copy(note)
+        guard folders.isOwned(copy) else { return false }
+        for item in items {
+            let path = copy + "/" + item.path
+            if let stamp = item.stamp {
+                guard PathStamp(path) == stamp else { continue }
+                unlink(path)
+            } else {
+                Self.removeEmpty(path)
+            }
+            folders.changed()
+        }
+        Self.removeEmpty(copy)
+        folders.changed()
+        return !folders.exists(copy)
+    }
+
+    // The Finder's own file doesn't count. rmdir refuses anything else.
+    private static func removeEmpty(_ folder: String) {
+        guard rmdir(folder) != 0, errno == ENOTEMPTY else { return }
+        unlink(folder + "/.DS_Store")
+        rmdir(folder)
+    }
+
+    // MARK: - A clone
+
+    // True when only git's own folder is left in the clone, wherever the clone is.
+    func isBare(_ clone: String) -> Bool {
+        func holds(_ folder: String, only names: Set<String>) -> Bool {
+            guard let found = try? folders.names(in: folder) else { return false }
+            return found.allSatisfy { names.contains($0) || $0 == ".DS_Store" }
+        }
+        let (copies, inputs) = (ReviewsLayout.worktreesFolder, ReviewsLayout.ioFolder)
+        return holds(clone, only: [".git", copies, inputs])
+            && holds(clone + "/" + copies, only: []) && holds(clone + "/" + inputs, only: [])
+    }
+
+    // True when git has no record of a copy in the clone either.
+    func isEmptyClone(_ clone: String) -> Bool {
+        isBare(clone) && (try? folders.names(in: clone + "/.git/worktrees")) == []
+    }
+}
+
+// One thing in a copy, by its path from the top.
+struct CopyItem: Sendable, Equatable {
+    let path: String
+    // nil for a folder.
+    let stamp: PathStamp?
+}
+
+// What's in a copy, each item before the folder it's in. others: what git's index doesn't have.
+struct CopyWalk: Sendable {
+    var items: [CopyItem] = []
+    var others: [String] = []
+}
+
+extension RepoFolders {
+    // Every file of the index that's in the copy, with its stamp, and every folder that leads to
+    // one or has nothing in it. It never goes into any other folder, as node_modules can be big.
+    // The names compare without their case, since a Mac disk finds a file by either. .DS_Store is
+    // the Finder's and counts for nothing.
+    func walk(_ copy: String, index: [String], submodules: Set<String>) throws(FileError)
+        -> CopyWalk
+    {
+        let files = Set((index + [".git"]).map { $0.lowercased() })
+        var parents: Set<String> = []
+        for path in index + submodules {
+            var folder = Substring(path.lowercased())
+            while let slash = folder.lastIndex(of: "/") {
+                folder = folder[..<slash]
+                guard parents.insert(String(folder)).inserted else { break }
+            }
+        }
+        var walk = CopyWalk()
+        func visit(_ folder: String?) throws(FileError) {
+            for name in try names(in: folder.map { copy + "/" + $0 } ?? copy) {
+                let path = folder.map { $0 + "/" + name } ?? name
+                let key = path.lowercased()
+                if isFolder(copy + "/" + path) {
+                    if parents.contains(key), !submodules.contains(path) {
+                        try visit(path)
+                        walk.items.append(CopyItem(path: path, stamp: nil))
+                    } else if let hollow = try hollow(path, in: copy) {
+                        walk.items += hollow
+                    } else {
+                        walk.others.append(path)
+                    }
+                } else if files.contains(key) {
+                    walk.items.append(CopyItem(path: path, stamp: PathStamp(copy + "/" + path)))
+                } else if name != ".DS_Store" {
+                    walk.others.append(path)
+                }
+            }
+        }
+        try visit(nil)
+        return walk
+    }
+
+    // The folder with the folders in it, when there's nothing else in any of them. nil when there
+    // is.
+    private func hollow(_ path: String, in copy: String) throws(FileError) -> [CopyItem]? {
+        var found: [CopyItem] = []
+        for name in try names(in: copy + "/" + path) where name != ".DS_Store" {
+            let inner = path + "/" + name
+            guard isFolder(copy + "/" + inner), let more = try hollow(inner, in: copy) else {
+                return nil
+            }
+            found += more
+        }
+        return found + [CopyItem(path: path, stamp: nil)]
     }
 }
 
@@ -262,7 +369,12 @@ extension RepoFolders {
     }
 
     // One read of the folder: every name in it, or nil when it changed in the meantime.
-    static func read(_ path: String) throws(FileError) -> [String]? {
+    // next is readdir. A test makes it fail halfway.
+    static func read(
+        _ path: String, next: (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>? = {
+            readdir($0)
+        }
+    ) throws(FileError) -> [String]? {
         func fail(_ code: Int32 = errno) -> FileError { .system(.read, path: path, code: code) }
         let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else {
@@ -282,7 +394,7 @@ extension RepoFolders {
         while true {
             // readdir gives nil at the end and for an error, and only errno tells them apart.
             errno = 0
-            guard let entry = readdir(folder) else { break }
+            guard let entry = next(folder) else { break }
             let name = withUnsafeBytes(of: &entry.pointee.d_name) {
                 String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
             }

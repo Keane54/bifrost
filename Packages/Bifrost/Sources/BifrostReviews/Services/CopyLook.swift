@@ -3,13 +3,14 @@
 // this finds nothing, so each doubt is a reason and a read that fails counts as one.
 //
 // git status isn't enough for that. It leaves out ignored files, edits in files marked
-// assume-unchanged or skip-worktree, submodules, a rebase that stopped, and commits, and a filter
-// can hide a change from it, so each of those is asked for on its own.
+// assume-unchanged or skip-worktree, submodules, a repository made in a folder of the PR, a rebase
+// that stopped, and commits, and a filter can hide a change from it, so each of those is asked for
+// on its own. The look also lists each file and folder it saw (CopyFiles.delete).
 //
 // Two things that look odd are in every copy of some repositories, and don't count. The folder of a
-// submodule is empty until somebody checks it out. And without git-lfs, an LFS file is only its
-// pointer, a text like any other. With git-lfs set up it goes through a filter, and nobody has
-// tried that with the real one yet, so such a copy stays.
+// submodule is empty until somebody checks it out. And a file with a filter, such as an LFS file,
+// is one that git can give again as long as it has the very bytes of the repository, as an LFS
+// pointer has.
 import BifrostFoundation
 import Foundation
 
@@ -28,6 +29,8 @@ struct CopyLook: Sendable {
     struct Found: Sendable {
         var reasons: [CopyReason] = []
         var commits: [CommitID] = []
+        // Everything in the copy, when there's no reason to keep it.
+        var items: [CopyItem] = []
     }
 
     // The files come first and the commits last, so a commit made in between counts as one or the
@@ -39,73 +42,98 @@ struct CopyLook: Sendable {
         let isOurs = await BlockingExecutor.run {
             folders.text(copy + "/.git")?.trimmed() == "gitdir: " + record
         }
-        let work = isOurs ? await work(pr, in: place, copy: copy, record: record) : nil
+        let work = isOurs ? await work(in: place, copy: copy) : nil
         var found = await commits(pr, record: record)
-        if let work, found.reasons.first?.kind != .unreadable {
-            found.reasons = work + found.reasons
-        } else {
+        guard let work, !found.reasons.contains(where: { $0.kind == .unreadable }) else {
             found.reasons = [CopyReason(.unreadable)]
+            return found
         }
+        // The submodule can have a reason in the folder and in the record.
+        found.reasons =
+            work.reasons
+            + found.reasons.filter { reason in !work.reasons.contains { $0.kind == reason.kind } }
+        found.items = work.items
         return found
     }
 
-    private func work(_ pr: PRKey, in place: GitPlace, copy: String, record: String) async
-        -> [CopyReason]?
-    {
-        let hasClean = await isSet("filter.lfs.clean", place)
-        let hasProcess = await isSet("filter.lfs.process", place)
-        guard let status = await read(.status, place), let ignored = await read(.ignored, place),
-            let marks = await read(.marks, place), let tree = await read(.headTree, place),
-            let filtered = await read(.filtered(lfs: hasClean || hasProcess), place)
-        else { return nil }
-        var found: [CopyReason] = []
-        func add(_ kind: CopyReason.Kind, _ names: [String]) {
-            if !names.isEmpty { found.append(CopyReason(kind, names)) }
-        }
-        add(.files, RepoStore.statusPaths(status).sorted())
-        add(.ignored, Self.entries(ignored))
+    // The files are listed before git looks at them. So one that changes after that has another
+    // stamp than here, and the delete leaves it alone.
+    private func work(in place: GitPlace, copy: String) async -> Found? {
+        guard let marks = await read(.marks, place) else { return nil }
         // "<mark> <mode> <object> <stage>\t<path>", and "<mode> <type> <object>\t<path>".
         let files = Self.entries(marks).map(Self.fields)
         let submodules = Self.objects(files.filter { $0.has("160000", at: 1) }, at: 2)
-        let committed = Self.objects(
-            Self.entries(tree).map(Self.fields).filter { $0.has("160000", at: 0) }, at: 2)
-        // A conflict ("M") is a changed file as well, so status has it.
-        add(.hidden, files.filter { !$0.has("H", at: 0) && !$0.has("M", at: 0) }.map(\.path))
         let folders = folders
-        let seen = await BlockingExecutor.run { () -> (names: [String], used: [String])? in
-            do throws(FileError) {
-                // A ref of the worktree's own, as git bisect makes, is in refs.
-                let refs = try folders.names(in: record + "/refs").map { "refs/" + $0 }
-                var used: [String] = []
-                for path in submodules.keys {
-                    let folder = copy + "/" + path
-                    // A file or a link in its place is something too.
-                    let isPlain = folders.isFolder(folder) || !folders.exists(folder)
-                    if !isPlain { used.append(path) }
-                    if isPlain, try !folders.names(in: folder).isEmpty { used.append(path) }
-                }
-                return (try folders.names(in: record) + refs, used)
-            } catch {
-                return nil
-            }
+        let walk = await BlockingExecutor.run { () -> CopyWalk? in
+            try? folders.walk(
+                copy, index: files.map(\.path).filter { submodules[$0] == nil },
+                submodules: Set(submodules.keys))
         }
         // A folder that can't be read isn't an empty one.
-        guard let (names, used) = seen else { return nil }
-        let odd = names.filter { !Self.idleRecord.contains($0) && $0 != "modules" }
-        if !odd.isEmpty { found.append(CopyReason(.unfinished, odd)) }
-        // git keeps the repository of a submodule that was checked out in modules, also after its
-        // folder was emptied again.
-        if submodules != committed || !used.isEmpty || names.contains("modules") {
-            found.append(CopyReason(.submodule, used.sorted()))
+        guard let walk, let status = await read(.status, place),
+            let ignored = await read(.ignored, place), let tree = await read(.headTree, place),
+            let filtered = await read(.filtered, place)
+        else { return nil }
+        let committed = Self.objects(
+            Self.entries(tree).map(Self.fields).filter { $0.has("160000", at: 0) }, at: 2)
+        // A folder with only the Finder's file in it is an ignored one to git.
+        let empty = Set(walk.items.filter { $0.stamp == nil }.map { $0.path + "/" })
+        let changed = RepoStore.statusPaths(status).filter { !Self.isFinders($0) }
+        let hidden = Self.entries(ignored).filter { !Self.isFinders($0) && !empty.contains($0) }
+        let known = changed.union(hidden)
+        // git says nothing about a repository in a folder of the PR.
+        let others = walk.others.filter { path in
+            submodules[path] == nil && !known.contains(path)
+                && !known.contains { $0.hasPrefix(path + "/") }
         }
-        if !filtered.isEmpty { found.append(CopyReason(.filter)) }
+        var found = Found(items: walk.items)
+        func add(_ kind: CopyReason.Kind, _ names: [String]) {
+            if !names.isEmpty { found.reasons.append(CopyReason(kind, names)) }
+        }
+        add(.files, (changed + others).sorted())
+        add(.ignored, hidden)
+        // A conflict ("M") is a changed file as well, so status has it.
+        add(.hidden, files.filter { !$0.has("H", at: 0) && !$0.has("M", at: 0) }.map(\.path))
+        let used = walk.others.filter { submodules[$0] != nil }
+        if submodules != committed || !used.isEmpty {
+            found.reasons.append(CopyReason(.submodule, used))
+        }
+        let objects = Dictionary(files.map { ($0.path, $0) }) { $1 }
+        // git puts no link through a filter, and hash-object would follow it.
+        let raw = Self.entries(filtered).filter {
+            !changed.contains($0) && objects[$0]?.has("120000", at: 1) != true
+        }
+        guard let differing = await differing(raw, objects, place) else { return nil }
+        add(.filter, differing)
+        return found
+    }
+
+    private static func isFinders(_ path: String) -> Bool {
+        path == ".DS_Store" || path.hasSuffix("/.DS_Store")
+    }
+
+    // The files that aren't byte for byte what the index has. nil when git fails.
+    private func differing(_ paths: [String], _ files: [String: Fields], _ place: GitPlace) async
+        -> [String]?
+    {
+        var found: [String] = []
+        // A long list of paths doesn't fit in one command.
+        for start in stride(from: 0, to: paths.count, by: 200) {
+            let some = Array(paths[start..<min(start + 200, paths.count)])
+            guard let hashes = await read(.hashObjects(some), place)?
+                .split(whereSeparator: \.isNewline), hashes.count == some.count
+            else { return nil }
+            for (path, hash) in zip(some, hashes) where files[path]?.has(hash, at: 2) != true {
+                found.append(path)
+            }
+        }
         return found
     }
 
     private struct Fields {
         let values: [Substring]
         let path: String
-        func has(_ value: String, at index: Int) -> Bool {
+        func has(_ value: some StringProtocol, at index: Int) -> Bool {
             values.indices.contains(index) && values[index] == value
         }
     }
@@ -126,22 +154,20 @@ struct CopyLook: Sendable {
         return result.succeeded ? result.stdout : nil
     }
 
-    // True unless git says that it has no such setting.
-    private func isSet(_ key: String, _ place: GitPlace) async -> Bool {
-        await git.run(.configGetAll(key), in: place).end != .exited(1)
-    }
-
     private static func entries(_ output: String) -> [String] {
         output.utf8.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
     }
 
     // MARK: - The commits
 
-    // The commits only this copy knows: the one it's at, when GitHub lacks it, and the ones it was
-    // at before. A record that's damaged still gives the ones that can be read.
+    // What only git's record of the copy knows: the commit it's at, when GitHub lacks it, the ones
+    // it was at before, and anything an idle record doesn't have (CopyReason.needsRecord). A record
+    // that's damaged still gives the commits that can be read.
     func commits(_ pr: PRKey, record: String) async -> Found {
         let folders = folders
-        let read = await BlockingExecutor.run { Self.known(record, folders) }
+        let (read, names) = await BlockingExecutor.run {
+            (Self.known(record, folders), Self.names(record, folders))
+        }
         let known = read ?? []
         let head = await head(of: record, pr)
         let unread = Found(reasons: [CopyReason(.unreadable)], commits: known)
@@ -156,10 +182,15 @@ struct CopyLook: Sendable {
             all.contains($0) && !now.contains($0) && !elsewhere.contains($0)
         }
         var found = Found(commits: (now.isEmpty ? [] : head.map { [$0] } ?? []) + earlier)
-        guard head != nil, read != nil else {
+        guard head != nil, read != nil, let names else {
             found.reasons = unread.reasons
             return found
         }
+        let odd = names.filter { !Self.idleRecord.contains($0) && $0 != "modules" }
+        if !odd.isEmpty { found.reasons.append(CopyReason(.unfinished, odd)) }
+        // git keeps the repository of a submodule that was checked out in modules, also after its
+        // folder was emptied again.
+        if names.contains("modules") { found.reasons.append(CopyReason(.submodule)) }
         if !now.isEmpty { found.reasons.append(CopyReason(.commits, now.map(\.hex))) }
         if !earlier.isEmpty {
             found.reasons.append(CopyReason(.earlierCommits, earlier.map(\.hex)))
@@ -225,6 +256,15 @@ struct CopyLook: Sendable {
         let result = await git.run(
             .revParse(text.dropFirst(5) + "^{commit}"), in: .clone(pr.repo))
         return result.succeeded ? CommitID(result.stdout.trimmed()) : nil
+    }
+
+    // The names in the record. A ref of the worktree's own, as git bisect makes, is in refs. nil
+    // when it can't be read.
+    private static func names(_ record: String, _ folders: RepoFolders) -> [String]? {
+        guard let names = try? folders.names(in: record),
+            let refs = try? folders.names(in: record + "/refs")
+        else { return nil }
+        return names + refs.map { "refs/" + $0 }
     }
 
     // Every commit that the reflog of a record names, newest first, read from the file itself, so a

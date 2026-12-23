@@ -364,12 +364,12 @@ extension RepoStoreTests.Worktrees {
         try FileManager.default.removeItem(atPath: path + "b.txt")
         try "gitdir: /tmp/elsewhere\n".write(
             toFile: path + ".git", atomically: false, encoding: .utf8)
-        #expect(await f.store.resetWorktree(pr) == 3)
+        #expect(await f.store.discard(pr, to: head))
         let entries = try FileManager.default.contentsOfDirectory(atPath: path).sorted()
         #expect(entries == [".git", ".gitignore", "a.txt", "b.txt"])
         #expect(try String(contentsOfFile: path + "a.txt", encoding: .utf8) == "one\n")
         #expect(try String(contentsOfFile: path + ".git", encoding: .utf8) == gitFile)
-        #expect(await f.store.resetWorktree(pr) == 0)
+        #expect(await f.store.discard(pr, to: head))
         #expect(f.log.values == [.worktreeReset(pr, changes: 3), .worktreeReset(pr, changes: 0)])
     }
 
@@ -423,7 +423,7 @@ extension RepoStoreTests.Worktrees {
         try "new\n".write(toFile: path + "c.txt", atomically: false, encoding: .utf8)
         #expect(await f.store.unknownChanges(pr) == ["a.txt", "c.txt"])
         // A reset makes the worktree as Bifrost knows it.
-        await f.store.resetWorktree(pr)
+        #expect(await f.store.discard(pr, to: head))
         #expect(await f.store.unknownChanges(pr) == [])
     }
 
@@ -998,7 +998,7 @@ extension RepoStoreTests.Clones {
         try FileManager.default.removeItem(atPath: marker)
         let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
         _ = try await f.store.prepareWorktree(pr, head: head)
-        _ = await f.store.resetWorktree(pr)
+        _ = await f.store.discard(pr, to: head)
         _ = await f.store.saved.setAside(pr, withInput: true)
         await f.store.saved.idle()
         #expect(!f.exists(marker))

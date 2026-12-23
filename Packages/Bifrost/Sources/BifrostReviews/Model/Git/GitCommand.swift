@@ -1,9 +1,9 @@
 // Each git command of Reviews, and nothing else (docs/behaviour/reviews.md, "Safety"). RepoGit
 // runs only these cases, with the safe config items before them. The push has one form: a fast
 // forward of one commit to one branch, with no force, no delete and no other ref. No command
-// signs, and no command has the word "force", so git refuses to remove a worktree with a changed
-// file. Each list of paths comes after "--", and each other text that is not an ID, or a ref name
-// that Bifrost builds itself, comes after --end-of-options, so a text can never read as an option.
+// signs, and no command has the word "force". Each list of paths comes after "--", and each other
+// text that is not an ID, or a ref name that Bifrost builds itself, comes after --end-of-options,
+// so a text can never read as an option.
 // No command looks into a submodule folder, which a session can write: status and diff ignore the
 // submodules, and reset does not go into them (RepoGit also refuses add and commit in a worktree
 // with a submodule).
@@ -141,8 +141,9 @@ package enum GitCommand: Sendable, Equatable {
     case treeSizes(CommitID, [String])
     // The value of the filter attribute of each path.
     case checkAttrFilter([String])
-    // The blob ID of the bytes of a file of the worktree, with no filter.
-    case hashObject(String)
+    // The blob ID of the bytes of each of these files of the worktree, with no filter, one on each
+    // line.
+    case hashObjects([String])
     // The diff from the first commit to the second one, with fixed prefixes.
     case diff(CommitID, CommitID)
     // The same diff of only these paths. A path is a literal path, never a pattern.
@@ -174,14 +175,11 @@ package enum GitCommand: Sendable, Equatable {
     // Each file of the index with its mark, mode, object and stage. A mark that isn't "H" is a file
     // whose edits git status doesn't show, or a conflict.
     case marks
-    // The tracked files that go through a filter, with or without the ones of LFS.
-    case filtered(lfs: Bool)
+    // The tracked files that can go through a filter, the ones of LFS too.
+    case filtered
     // Write the files of the index that the worktree lacks. One that's there stays as it is, and
     // git then ends with an error.
     case refill
-    // Delete a worktree and git's record of it. git refuses one with a changed or a new file, but
-    // not one with ignored or hidden work, so it comes after CopyLook.
-    case worktreeRemove(URL)
     // Keep a commit that a finished copy of a PR was at, and drop that ref.
     case save(id: String, CommitID)
     case unsave(id: String, CommitID)
@@ -267,7 +265,7 @@ package enum GitCommand: Sendable, Equatable {
                 + paths
         case .checkAttrFilter(let paths):
             ["--literal-pathspecs", "check-attr", "-z", "filter", "--"] + paths
-        case .hashObject(let path): ["hash-object", "--no-filters", "--", path]
+        case .hashObjects(let paths): ["hash-object", "--no-filters", "--"] + paths
         case .diff(let from, let to):
             [
                 "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames",
@@ -314,12 +312,9 @@ package enum GitCommand: Sendable, Equatable {
             ]
         case .neverExpire(let expiry): ["config", expiry.rawValue, "never"]
         case .marks: ["ls-files", "-v", "--stage", "-z"]
-        // Everything but the files with no filter attribute, and the ones of LFS.
-        case .filtered(let lfs):
-            ["ls-files", "-z", "--", ":(exclude,attr:!filter)"]
-                + (lfs ? [] : [":(exclude,attr:filter=lfs)"])
+        // Everything but the files with no filter attribute.
+        case .filtered: ["ls-files", "-z", "--", ":(exclude,attr:!filter)"]
         case .refill: ["checkout-index", "--all", "--index", "--quiet"]
-        case .worktreeRemove(let folder): ["worktree", "remove", "--", folder.plainPath]
         case .save(let id, let commit):
             ["update-ref", "--no-deref", Self.savedRef(id, commit), commit.hex]
         case .unsave(let id, let commit):
@@ -359,7 +354,7 @@ package enum GitCommand: Sendable, Equatable {
     package var needsWorkTree: Bool {
         switch self {
         case .resetHard, .resetIndex, .clean, .checkoutPaths, .status, .add, .addHeld, .commit,
-            .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObject,
+            .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObjects,
             .ignored, .marks, .filtered, .refill:
             true
         default: false

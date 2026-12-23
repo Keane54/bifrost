@@ -36,13 +36,13 @@ private func samples() throws -> [GitCommand] {
         .configGetAll("remote.origin.url"), .remoteURLs(push: true),
         .treeEntries(try commit(), ["src/a.swift"]), .treeSizes(try commit(), ["src/a.swift"]),
         .lsFilesStage(["src/a.swift"]), .headTree, .checkAttrFilter(["src/a.swift"]),
-        .hashObject("src/a.swift"), .diff(try commit(), try commit(other)),
+        .hashObjects(["src/a.swift"]), .diff(try commit(), try commit(other)),
         .pathDiff(try commit(), try commit(other), ["src/a.swift"]),
         .changedPaths(try commit(), try commit(other)), .push(try push()),
         .isAncestor(try commit(), of: try commit(other)),
         .commitsBetween(try commit(), try commit(other)),
         .mergeBase(try commit(), try commit(other)), .onlyHere([try commit()], number: 7),
-        .onlyInClone, .marks, .filtered(lfs: true), .refill, .worktreeRemove(folder),
+        .onlyInClone, .marks, .filtered, .refill,
         .save(id: "7-a", try commit()), .unsave(id: "7-a", try commit()),
         .savedRefs, .ownRefs(try commit()),
         .published(after: try commit(), number: 7), .place(number: 7, try commit()),
@@ -83,7 +83,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .lsFilesStage: "lsFilesStage"
     case .headTree: "headTree"
     case .checkAttrFilter: "checkAttrFilter"
-    case .hashObject: "hashObject"
+    case .hashObjects: "hashObjects"
     case .diff: "diff"
     case .pathDiff: "pathDiff"
     case .changedPaths: "changedPaths"
@@ -95,7 +95,6 @@ private func caseName(_ command: GitCommand) -> String {
     case .marks: "marks"
     case .filtered: "filtered"
     case .refill: "refill"
-    case .worktreeRemove: "worktreeRemove"
     case .save: "save"
     case .unsave: "unsave"
     case .savedRefs: "savedRefs"
@@ -197,7 +196,7 @@ struct GitCommandTests {
         let worktree = GitPlace.worktree(try pr())
         let workTree: Set = [
             "resetHard", "resetIndex", "clean", "checkoutPaths", "status", "add", "addHeld",
-            "commit", "writeTree", "lsFilesStage", "headTree", "checkAttrFilter", "hashObject",
+            "commit", "writeTree", "lsFilesStage", "headTree", "checkAttrFilter", "hashObjects",
             "ignored", "marks", "filtered", "refill",
         ]
         for command in try samples() {
@@ -232,7 +231,7 @@ struct GitCommandTests {
                 "--literal-pathspecs", "check-attr", "-z", "filter", "--", "-x",
             ])
         #expect(
-            GitCommand.hashObject("-x").arguments == ["hash-object", "--no-filters", "--", "-x"])
+            GitCommand.hashObjects(["-x"]).arguments == ["hash-object", "--no-filters", "--", "-x"])
         // A text that is not a path ends the options first.
         #expect(
             GitCommand.revParse("-x").arguments == [
@@ -373,9 +372,6 @@ struct GitCommandTests {
                 "--glob=refs/bifrost/pr/*", "--glob=refs/bifrost/base/*",
                 "--glob=refs/bifrost/remote/*", "--glob=refs/bifrost/placed/7/*", "--",
             ])
-        #expect(
-            GitCommand.worktreeRemove(URL(filePath: "/s/7", directoryHint: .isDirectory)).arguments
-                == ["worktree", "remove", "--", "/s/7"])
         #expect(
             GitCommand.unsave(id: "7-a", try commit()).arguments == [
                 "update-ref", "--no-deref", "-d", "refs/bifrost/saved/7-a/\(head)", head,

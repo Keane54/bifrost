@@ -146,7 +146,7 @@ package struct RepoGit: Sendable {
         }
         let limit: Duration
         switch command {
-        case .clone, .worktreeAdd, .worktreeRemove, .refill: limit = Self.cloneTimeout
+        case .clone, .worktreeAdd, .refill: limit = Self.cloneTimeout
         default: limit = Self.timeout
         }
         let keepsBytes = if case .blob = command { true } else { false }

@@ -24,10 +24,10 @@ package struct CopyReason: Codable, Sendable, Equatable {
         // A merge, a rebase or anything else in git's record that an idle checkout doesn't have.
         case unfinished
         // A submodule that was checked out here, has files in its folder or is at another commit.
-        // git status shows none of that, and git's own delete doesn't mind either.
+        // git status shows none of that.
         case submodule
-        // A filter that can hide a change from git status. LFS counts as one where git-lfs is set
-        // up.
+        // A file that goes through a git filter, such as an LFS file, and isn't on the disk as it
+        // is in the repository. The filter can hide a change of it from git status.
         case filter
         case unreadable
     }
@@ -47,7 +47,13 @@ package struct CopyReason: Codable, Sendable, Equatable {
 
     var needsCopy: Bool { kind != .earlierCommits }
 
-    // True for what somebody did in the copy. A repository with a filter always has that reason.
+    // True when git's record of the copy has to stay, with or without the copy: it couldn't be
+    // read, or it has something in it that nothing else names, such as the changes a rebase put
+    // aside.
+    var needsRecord: Bool { [.unreadable, .unfinished, .submodule].contains(kind) }
+
+    // True for what somebody did in the copy. A filter such as git-crypt's changes the files of
+    // every new copy, so only a delete minds that one.
     var isWork: Bool { kind != .filter }
 
     // True when the copy isn't what the next review of the same commit needs. Files that git
@@ -102,19 +108,25 @@ package struct SavedCopy: Sendable, Equatable, Identifiable {
     package let reasons: [CopyReason]
     // A program has it open, so Bifrost hasn't decided yet.
     package let isWaiting: Bool
-    // What Show in Finder shows. nil when only commits are left, which are in the clone.
+    // The copy, or the files made for you. nil when only commits are left.
     package let folder: URL?
+    // The clone with those commits, where git finds them by their ID.
+    package let clone: URL?
 
     package init(
-        id: String, pr: PRKey?, reasons: [CopyReason], isWaiting: Bool = false, folder: URL?
+        id: String, pr: PRKey?, reasons: [CopyReason], isWaiting: Bool = false, folder: URL?,
+        clone: URL? = nil
     ) {
         self.id = id
         self.pr = pr
         self.reasons = reasons
         self.isWaiting = isWaiting
         self.folder = folder
+        self.clone = clone
     }
 
+    // What Show in Finder shows.
+    package var shown: URL? { folder ?? clone }
     package var title: String { pr?.text ?? id }
     package var why: String {
         guard !isWaiting else { return CopyTexts.waiting }
@@ -158,7 +170,7 @@ package enum CopyTexts {
         case .hidden: return "files that git was told not to check (\(names(reason)))"
         case .unfinished: return "a merge, rebase or other git step that isn't finished"
         case .submodule: return "a submodule that was checked out or changed"
-        case .filter: return "files with a git filter (such as LFS), which can hide changes"
+        case .filter: return "files that a git filter changed, such as LFS (\(names(reason)))"
         case .unreadable: return "something that Bifrost couldn't check"
         }
     }

@@ -227,7 +227,7 @@ package struct ReviewsSection: View {
             title: "Delete this saved copy?",
             body: "Bifrost will delete what it kept of \(copy.title), and you can't get it back. "
                 + "\(copy.why).",
-            confirm: "Delete", openFolder: copy.folder?.path(percentEncoded: false))
+            confirm: "Delete", openFolder: copy.shown?.path(percentEncoded: false))
     }
 
     // "2 files that aren't on GitHub (a.swift, b.swift). 1.2 GB"
@@ -671,7 +671,7 @@ private struct ClonesRows: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let folder = copy.folder {
+            if let folder = copy.shown {
                 Button("Show in Finder") { links.show(folder) }
                     .buttonStyle(DialogButtonStyle(style: style))
                     .accessibilityLabel("Show \(copy.title) in Finder")

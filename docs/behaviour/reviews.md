@@ -1497,23 +1497,26 @@ These keep a copy (`CopyLook`). Anything Bifrost can't tell counts as one of the
 
 | What | How Bifrost finds it |
 | --- | --- |
-| A changed, new or deleted file, whoever made it | `git status` |
-| A file that git ignores, such as `.env` or a `.build` folder | `git ls-files` with the ignore rules. There's no list of files that don't count |
+| A changed, new or deleted file, whoever made it | `git status`, and a walk through the folders of the PR's own files for what it leaves out, such as a repository that you made in one of them |
+| A file that git ignores, such as `.env` or a `.build` folder | `git ls-files` with the ignore rules. There's no list of files that don't count, apart from the Finder's own `.DS_Store` |
 | A file marked assume-unchanged or skip-worktree | `git ls-files -v`, as `git status` hides its edits |
 | A commit that GitHub lacks | `git rev-list` against every ref that Bifrost fetched |
 | A merge, a rebase or a bisect that isn't finished | A name in git's record of the copy that an idle one doesn't have |
-| A submodule that was checked out, has files in its folder, or is at another commit | The folder, git's record of the copy, and the index against the commit. `git status` shows none of these, and git would delete the files without a word. One that nobody checked out is an empty folder and doesn't count |
-| A file that goes through a git filter | The attributes, as a filter can hide a change. LFS files count too where git-lfs is set up, as nobody has tried this with the real one yet |
+| A submodule that was checked out, has files in its folder, or is at another commit | The folder, git's record of the copy, and the index against the commit. `git status` shows none of these. One that nobody checked out is an empty folder and doesn't count |
+| A file that goes through a git filter and isn't byte for byte what the repository has | The attributes and `git hash-object --no-filters`, as a filter can hide a change from `git status`. An LFS file that git-lfs downloaded counts, and a pointer that nobody touched doesn't |
 | A change you asked the session for that hasn't gone out, or a file it made for you | The input folder. Bifrost's own files in there go by name, and so does the `build` folder that Bifrost makes for a round's builds |
 | A copy that git can't read, or a `.git` in it that isn't Bifrost's | The commands above fail, or the `.git` file has another text |
 | A folder that can't be read, or that keeps changing while Bifrost reads it | The read itself says so. Only a folder that isn't there or that was read to its end counts as empty, here and at Remove all clones |
 
-Without git-lfs on your Mac, an LFS file in a copy is only its pointer, a small text that git
-compares like any other, so such a repository needs nothing special.
+When the folder of a copy is gone, because you deleted it say, git's record of it can still have
+something that nothing else names: the list of commits when it can't be read, the changes that a
+rebase put aside when it started, or the repository of a submodule. Then the record stays, and
+Settings lists it. A list that couldn't be read gets another try at the next start.
 
 A commit that you amended or reset away doesn't need the copy. It gets a ref in the clone, as far as
 the reflog of the copy still knows it, and Settings lists it with its ID when the copy itself has
-gone. So that git doesn't forget one after a month, each of Bifrost's clones has `gc.reflogExpire`,
+gone. Show in Finder opens the clone for such a row, and `git show <id>` finds the commit there. So
+that git doesn't forget one after a month, each of Bifrost's clones has `gc.reflogExpire`,
 `gc.reflogExpireUnreachable` and `gc.worktreePruneExpire` set to `never`. Those settings are only
 ever written in Bifrost's own clones.
 
@@ -1544,23 +1547,26 @@ For a copy with nothing in it there's a second look, as a file can turn up at an
    describe counts as one of those (`OpenFiles`). Only the services of macOS itself, in
    `/System/Library` and `/usr/libexec`, may have files open that nobody can see, as some of them
    always do.
-2. Make its files read-only, with the empty folder of a submodule, and check for open files once
-   more. An edit that starts after this fails in the program that makes it.
-3. Look again. With anything in it by now, the files get their mode back and the copy is saved.
-4. Let `git worktree remove` delete it. git refuses when there's a new file, and then it's saved
-   too.
+2. Make its files read-only and check for open files once more. An edit in place that starts after
+   this fails in the program that makes it.
+3. Look again, and list each file with its inode, size and times. With anything in the copy by now,
+   the files get their mode back and it's saved.
+4. Delete what's on that list, one file after the other (`CopyFiles.delete`): a file only while it's
+   still the one on the list, and a folder only once it's empty. A file that came or changed since
+   the look stays where it is, and then the rest comes back from the copy's index and the copy is
+   saved. `git worktree remove` isn't used, as it takes such a file along. Most editors save with a
+   new file and a rename, which works on a read-only file too.
 
 A stop at any point loses nothing. The next start of Reviews reads the notes and goes on: a move is
-finished, a copy that never left its place just loses its note, and a delete that git had begun
-first gets back what git had deleted, from the copy's own index, and then its second look again. So
+finished, a copy that never left its place just loses its note, and a delete that had begun first
+gets back what had gone, from the copy's own index, and then its second look again. So
 a file that somebody saved in between is found. A note that can't be read keeps its folder, and
 Settings lists it by its ID. An item with nothing in it at all, not even a note, goes.
 
-Two things can still slip through. A program can make a new file that git ignores in the moment
-between the second look and git's delete, or any new file once git has made its own check, when it
-opened the folder after the check for open files. And that check can't see a file that's only mapped
-into memory, or a program of another user. A git stash isn't part of a
-copy. It stays in the clone, and keeps the clone at Remove all clones.
+Two things can still slip through. A save can land in the instant between Bifrost's check of that
+one file and its delete. And the check for open files can't see a file that's only mapped into
+memory, or a program of another user. A git stash isn't part of a copy. It stays in the clone, and
+keeps the clone at Remove all clones.
 
 ## PR sessions
 
@@ -3934,8 +3940,9 @@ Saved copies lists what Bifrost kept of the pull requests it's finished with, un
 Bifrost finishes with a pull request, its copy stays here if it has anything that isn't on GitHub.
 Only you can delete it." Each entry has the pull request, the reason and the size, such as "2 files
 that aren't on GitHub (a.swift, b.swift). 1.2 GB". Commits that are only in Bifrost's clone have no
-folder to show, so their entry gives their IDs. The section reads the list when it opens and after
-each Delete and Remove all clones. Delete asks first, and takes the commits along:
+folder of their own, so their entry gives their IDs and Show in Finder opens the clone. The section
+reads the list when it opens and after each Delete and Remove all clones. Delete asks first, and
+takes the commits along:
 
 > **Delete this saved copy?** Bifrost will delete what it kept of owner/repo#7, and you can't get it
 > back. 2 files that aren't on GitHub (a.swift, b.swift).
