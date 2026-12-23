@@ -1893,7 +1893,7 @@ extension CIRoundTests.Writes {
         await ended(f.rounds.queue.task(of: f.pr))
         #expect(try await f.branch() == f.head)
         #expect(f.heldChange?.commit == fix && f.held?.mayHold == .token)
-        #expect(f.held?.checks == .unclear)
+        #expect(f.held?.checks == nil)
         await f.end()
     }
 
@@ -2376,7 +2376,7 @@ extension CIRoundTests.Held {
         await ended(round)
         #expect(try await f.branch() == f.head)
         #expect(f.held?.line == "Pending review - may contain a token")
-        #expect(f.held?.mayHold == .token && f.held?.checks == .unclear)
+        #expect(f.held?.mayHold == .token && f.held?.checks == .passed)
         #expect(f.heldChange?.paths == [CIFixture.file])
         await f.end()
     }

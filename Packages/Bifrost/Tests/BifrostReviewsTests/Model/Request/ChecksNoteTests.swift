@@ -123,35 +123,26 @@ struct ChecksNoteTests {
             before = note.refused
         }
         let quiet = ChecksNote(
-            ChecksClaim(state: .passed), record: RoundRecord(checks: .passed(["npm test"])),
+            ChecksClaim(state: .passed), record: RoundRecord(),
             access: RoundAccess(), home: Self.home, before: before)
         #expect(quiet == ChecksNote(tip: nil, refused: [Self.foo]))
         let open = RoundAccess(folders: ["/Users/me/.foo"])
         #expect(
             ChecksNote(
-                ChecksClaim(state: .passed), record: RoundRecord(checks: .passed(["a"])),
+                ChecksClaim(state: .passed), record: RoundRecord(),
                 access: open, home: Self.home, before: before) == nil)
         #expect(
             Self.tip(.blocked, missed, record: RoundRecord(), access: open, before: before)
                 == "\"make test\" couldn't run.")
     }
 
-    // A fix that goes with no check behind it says so on the row, whatever the session said.
-    @Test func aFixThatNobodyTested() {
-        let none = "No checks ran on this fix."
-        let quiet = RoundRecord(checks: .notTried)
-        #expect(Self.tip(ChecksState.none, record: quiet, hasFix: true) == none)
-        #expect(Self.tip(.passed, record: quiet, hasFix: true) == none)
-        #expect(Self.tip(ChecksState.none, record: quiet) == nil)
-        #expect(Self.tip(ChecksState.none, record: nil, hasFix: true) == nil)
-        let failed = RoundRecord(checks: .failed(["npm test"]))
-        #expect(
-            Self.tip(.blocked, record: failed, hasFix: true)
-                == "Some checks couldn't run. A check failed on this fix.")
-        #expect(
-            Self.tip(.passed, record: failed, hasFix: true)
-                == "A check failed on this fix, although the round said that they passed.")
-        #expect(Self.tip(.passed, record: RoundRecord(checks: .passed(["a"])), hasFix: true) == nil)
-        #expect(Self.tip(.passed, record: nil, hasFix: true) == nil)
+    // A fix that goes without a card says on the row that the agent reported no checks for it.
+    @Test func aFixWithNoChecksReported() {
+        let none = "The agent reported no checks for this fix."
+        for record in [RoundRecord(), nil] {
+            #expect(Self.tip(ChecksState.none, record: record, hasFix: true) == none)
+            #expect(Self.tip(ChecksState.none, record: record) == nil)
+            #expect(Self.tip(.passed, record: record, hasFix: true) == nil)
+        }
     }
 }

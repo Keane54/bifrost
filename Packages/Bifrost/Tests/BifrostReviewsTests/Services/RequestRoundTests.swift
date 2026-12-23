@@ -935,69 +935,25 @@ extension RequestRoundTests.Rounds {
         await f.end()
     }
 
-    // The card of a held fix names the check that ran on it, from the record of the session. A
-    // file that changed after the check, here by no tool that the record shows, takes that away.
-    @Test(arguments: [(false, false), (true, false), (false, true)])
-    func aHeldFixSaysWhatWasTested(changedLater: Bool, together: Bool) async throws {
-        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+    // A held fix keeps what the agent reported of its checks, as reported. It waits the same way
+    // whatever that is.
+    @Test(arguments: ["passed", "failed", "blocked", "none"])
+    func aHeldFixKeepsWhatTheAgentReported(checks: String) async throws {
+        let f = try await RequestFixture()
         let round = try await f.poll()
         await f.sessionWorks()
         try f.write(RequestFixture.workflow, "on: push\n")
-        if together { try f.write("a.txt", "one\n") }
-        let changed = try #require(await f.repos.store.lastChange(f.pr))
-        let time = changed.addingTimeInterval(changedLater ? -1 : 1)
-            .formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        let files = try f.files()
-        try f.writeRecord([
-            ["type": "user", "message": ["content": .string("input-\(files.id).json")]],
-            [
-                "type": "assistant", "cwd": .string(try #require(RealPath.of(f.worktree))),
-                "message": [
-                    "content": [
-                        [
-                            "type": "tool_use", "id": "1", "name": "Bash",
-                            "input": ["command": "npm test"],
-                        ]
-                    ]
-                ],
-            ],
-            [
-                "type": "user", "timestamp": .string(time),
-                "message": [
-                    "content": [
-                        [
-                            "type": "tool_result", "tool_use_id": "1", "is_error": false,
-                            "content": "ok",
-                        ]
-                    ]
-                ],
-            ],
-            [
-                "type": "assistant",
-                "message": [
-                    "content": [
-                        [
-                            "type": "tool_use", "id": "2", "name": "Write",
-                            "input": ["file_path": .string(files.result.plainPath)],
-                        ]
-                    ]
-                ],
-            ],
-        ])
         try await f.endTurn(
             result: f.result(
                 [
                     RequestFixture.proposal(
-                        "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow])),
-                    ["id": "PRRT_2", "outcome": .string(together ? "fixed" : "no-action")],
-                ],
-                commit: together ? ["message": "fix: add a", "paths": ["a.txt"]] : .null,
-                checks: "passed"))
+                        "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow]))
+                ], checks: checks))
         await ended(round)
-        let question = f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")]
-        #expect(
-            question?.checks
-                == (changedLater ? .unclear : .passed(["npm test"], together: together)))
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        let question = try #require(f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")])
+        #expect(question.checks == ChecksState(rawValue: checks) && question.checks != nil)
+        if case .change = question.ask {} else { Issue.record("The fix isn't held.") }
         await f.end()
     }
 
@@ -1048,10 +1004,9 @@ extension RequestRoundTests.Rounds {
             return await f.end()
         }
         #expect(change.commit == shared.commit && change.paths == ["src/a.swift"])
-        // The fixture has no record of the session, so its word that they passed isn't enough.
         for item in ["PRRT_1", "PRRT_2"] {
             let question = state.questions[try f.node(item)]
-            #expect(question?.mayHold == .token && question?.checks == .unclear)
+            #expect(question?.mayHold == .token && question?.checks == .passed)
         }
         #expect(ProposalRules.applicable(state) { _ in true }.isEmpty)
         #expect(state.heldCommits == [change.commit])
@@ -3824,7 +3779,7 @@ extension RequestRoundTests.Edits {
             return await f.end()
         }
         #expect(held.paths == ["src/a.swift"] && question.text == "fix: use the new name")
-        #expect(question.checks == .unclear && question.mayHold == hit)
+        #expect(question.checks == .passed && question.mayHold == hit)
         let isQuiet = how == "resolved" || how == "deleted"
         #expect(question.isQuiet == isQuiet && f.notices.values.isEmpty == isQuiet)
         #expect(

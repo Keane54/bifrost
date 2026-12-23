@@ -100,8 +100,9 @@ package struct Question: Sendable, Equatable, StoredValue {
     // What the outgoing check found in the proposal, so Apply all leaves it out. File: mayHold,
     // only when it found something.
     package var mayHold: OutgoingCheck.Hit?
-    // Whether the change was tested in its round. File: checks, only for a change.
-    package var checks: ChecksProof?
+    // What the agent reported of its checks, only for a change. nil is unknown, and so is
+    // the form that development builds of 2.0 wrote. File: checks.
+    package var checks: ChecksState?
     // What happened to the conversation on GitHub since, or nil while it's as it was. File:
     // thread, only when there's one.
     package var thread: ThreadMark?
@@ -179,7 +180,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let mark = object["mayHold"] {
             mayHold = mark.string.flatMap(OutgoingCheck.Hit.init(rawValue:)) ?? .unread
         }
-        checks = object.read("checks", &dropped, ChecksProof.init(stored:dropped:))
+        checks = object["checks"]?.string.flatMap(ChecksState.init(rawValue:))
         thread = object.read("thread", &dropped) { $0.string.flatMap(ThreadMark.init(rawValue:)) }
     }
 
@@ -197,7 +198,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let url { fields["url"] = .string(url.absoluteString) }
         if let kind { fields["kind"] = .string(kind.rawValue) }
         if let mayHold { fields["mayHold"] = .string(mayHold.rawValue) }
-        if let checks { fields["checks"] = checks.stored }
+        if let checks { fields["checks"] = .string(checks.rawValue) }
         return .object(fields)
     }
 
@@ -391,14 +392,14 @@ package struct Outbox: Sendable, Equatable, StoredValue {
     // (RoundWrites.run), so a quit from then on, like a quit before any stop, leaves the writes
     // for the next poll. File: stopped, only while it's true.
     package var stopped: Bool
-    // Whether the round's fix was tested, for its card if the fix never goes. File: checks, missing
-    // = nil.
-    package var checks: ChecksProof?
+    // What the agent reported of its checks, for the fix's card if it never goes, as in Question.
+    // File: checks.
+    package var checks: ChecksState?
 
     package init(
         headSHA: CommitID, mergeBase: CommitID, startedAt: Date, seen: [NodeID: Date],
         posts: [OutboxPost], own: Bool = false, stamps: [String: PathStamp]? = nil,
-        applying: Bool = false, stopped: Bool = false, checks: ChecksProof? = nil
+        applying: Bool = false, stopped: Bool = false, checks: ChecksState? = nil
     ) {
         self.checks = checks
         self.stamps = stamps
@@ -445,9 +446,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         self.init(
             headSHA: headSHA, mergeBase: mergeBase, startedAt: startedAt, seen: seen, posts: posts,
             own: own, stamps: stamps, applying: applying, stopped: stopped)
-        if let stored = fields["checks"] {
-            checks = ChecksProof(stored: stored, dropped: &dropped) ?? .unclear
-        }
+        checks = fields["checks"]?.string.flatMap(ChecksState.init(rawValue:))
     }
 
     package var stored: JSONValue {
@@ -459,7 +458,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         if own { fields["own"] = true }
         if applying { fields["applying"] = true }
         if stopped { fields["stopped"] = true }
-        if let checks { fields["checks"] = checks.stored }
+        if let checks { fields["checks"] = .string(checks.rawValue) }
         if let stamps { fields["stamps"] = .object(stamps.mapValues(\.stored)) }
         return .object(fields)
     }

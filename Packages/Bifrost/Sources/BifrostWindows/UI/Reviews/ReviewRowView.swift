@@ -410,7 +410,7 @@ extension RowTone {
 extension View {
     // The Bifrost tooltip of the view, or none for no text.
     @ViewBuilder
-    fileprivate func tip(_ text: String?) -> some View {
+    func tip(_ text: String?) -> some View {
         if let text {
             background(TipAnchor(text: text, side: .top))
         } else {

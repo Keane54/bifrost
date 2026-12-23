@@ -85,23 +85,19 @@ package struct RoundRecord: Sendable, Equatable {
     // The closed tools of which another copy seems to have run: a script runner named one before it
     // started, and nothing refused it.
     package var others: Set<String> = []
-    // How the checks went that ran on the files as they are now.
-    package var checks: ChecksProof = .unclear
 
     package init(
-        places: [RefusedPlace] = [], tools: Set<String> = [], others: Set<String> = [],
-        checks: ChecksProof = .unclear
+        places: [RefusedPlace] = [], tools: Set<String> = [], others: Set<String> = []
     ) {
         self.places = places
         self.tools = tools
         self.others = others
-        self.checks = checks
     }
 
     private static let refusals = ["not permitted", "eperm", "authorization denied"]
     // Claude Code's answer to a command that the settings refuse by its name. It says nothing of
     // the paths in the command.
-    fileprivate static let denied = "has been denied"
+    private static let denied = "has been denied"
     // Some programs say that a closed file is missing. Node does for a module, for example.
     private static let missing = [
         "not found", "no such file", "enoent", "cannot find", "can't find", "could not find",
@@ -110,43 +106,26 @@ package struct RoundRecord: Sendable, Equatable {
     // Read the lines of the record that follow the prompt of the round, which holds marker (the
     // name of its input file). nil when no line has it, so the record says nothing of this turn.
     // Only the output of a command counts, never the words of the session. exists: whether a path
-    // is on the disk, as Bifrost sees it, so a closed file isn't taken for a missing one. fix: what
-    // the checks are compared with, or nil to leave them unclear.
+    // is on the disk, as Bifrost sees it, so a closed file isn't taken for a missing one.
     package init?(
-        _ text: String, marker: String, access: RoundAccess, home: String, fix: CheckedFix? = nil,
+        _ text: String, marker: String, access: RoundAccess, home: String,
         exists: (String) -> Bool
     ) {
         let lines = text.split(separator: "\n")
         guard let start = lines.firstIndex(where: { $0.contains(marker) }) else { return nil }
         let names = Set(access.closedTools.map(\.name))
         let decoder = JSONDecoder()
-        var runs = fix.map {
-            CheckRuns(fix: $0, ownFiles: String(marker.dropFirst("input".count)))
-        }
-        // mise can't write its state at any start, and that stops nothing.
-        let harmless = RefusedPlace(home + "/.local/state", .written)
-        func isRefused(_ output: String) -> Bool {
-            var own = RoundRecord()
-            for line in output.split(whereSeparator: \.isNewline) {
-                own.add(line, names: names, access: access, home: home, exists: exists)
-            }
-            return !own.tools.isEmpty || own.places.contains { $0 != harmless }
-        }
         for line in lines[start...]
-        where line.contains("tool_result") || line.contains("tool_use") {
-            guard let value = try? decoder.decode(JSONValue.self, from: Data(line.utf8)) else {
-                runs?.addBroken()
-                continue
-            }
-            runs?.add(value, isRefused: isRefused)
-            guard value.object?["type"]?.string == "user" else { continue }
+        where line.contains("tool_result") {
+            guard let value = try? decoder.decode(JSONValue.self, from: Data(line.utf8)),
+                value.object?["type"]?.string == "user"
+            else { continue }
             for output in Self.outputs(value) {
                 for line in output.split(whereSeparator: \.isNewline) {
                     add(line, names: names, access: access, home: home, exists: exists)
                 }
             }
         }
-        checks = runs?.proof ?? .unclear
     }
 
     // The texts of the results of the tools in one line of the record.
@@ -160,7 +139,7 @@ package struct RoundRecord: Sendable, Equatable {
         }
     }
 
-    fileprivate static func texts(_ block: [String: JSONValue]) -> [String] {
+    private static func texts(_ block: [String: JSONValue]) -> [String] {
         if let text = block["content"]?.string { return [text] }
         return block["content"]?.array?.compactMap { $0.object?["text"]?.string } ?? []
     }
@@ -218,171 +197,5 @@ package struct RoundRecord: Sendable, Equatable {
             rest = tail[end...]
         }
         return found
-    }
-}
-
-// The checks of one turn, from the commands in the record and how each one ended. Whatever it
-// doesn't know makes the answer unclear.
-private struct CheckRuns {
-    let fix: CheckedFix
-    // The end of the names of the round's own files, whose writes don't count.
-    let ownFiles: String
-
-    private struct Run {
-        var name: String?
-        // When its result came, or nil without one.
-        var at: Date?
-        var end = ChecksProof.unclear
-    }
-
-    // The checks with no result yet, by the ID of their call, with their place in runs.
-    private var waiting: [String: (command: CheckCommand, key: String)] = [:]
-    // The last run of each command, by its text and its folder.
-    private var runs: [String: Run] = [:]
-    private var order: [String] = []
-    private var sawCheck = false
-    // True when something can have run or changed files that Bifrost can't see.
-    private var sawMore = false
-    // The write of the round's own result file. Without it the record stops too early, or it has
-    // another form than Bifrost knows.
-    private var sawResult = false
-    private var isBroken = false
-
-    init(fix: CheckedFix, ownFiles: String) {
-        self.fix = fix
-        self.ownFiles = ownFiles
-    }
-
-    var proof: ChecksProof {
-        guard sawResult, !isBroken else { return .unclear }
-        guard sawCheck else { return sawMore ? .unclear : .notTried }
-        guard let changed = fix.changed else { return .unclear }
-        let last = order.compactMap { runs[$0] }
-        // A check that ended before the last change says nothing of the files as they are now.
-        let fresh = last.filter { $0.at.map { $0 > changed } ?? true }
-        let failed = fresh.filter { $0.end == .failed([]) }
-        if !failed.isEmpty { return .failed(failed.compactMap(\.name)) }
-        if fresh.contains(where: { $0.end == .couldNotRun }) { return .couldNotRun }
-        let passed = fresh.filter { $0.end == .passed([]) }.compactMap(\.name)
-        return passed.isEmpty || passed.count < fresh.count ? .unclear : .passed(passed)
-    }
-
-    mutating func addBroken() { isBroken = true }
-
-    // isRefused: whether the output shows something that the sandbox refused.
-    mutating func add(_ line: JSONValue, isRefused: (String) -> Bool) {
-        guard let line = line.object, let type = line["type"]?.string else { return }
-        for block in line["message"]?.object?["content"]?.array ?? [] {
-            guard let block = block.object else { continue }
-            switch (type, block["type"]?.string) {
-            case ("assistant", "tool_use"): start(block, in: line["cwd"]?.string)
-            case ("user", "tool_result"):
-                end(block, at: line["timestamp"]?.string.flatMap(Self.time), isRefused: isRefused)
-            default: break
-            }
-        }
-    }
-
-    // The tools that change no file and run nothing.
-    private static let reading: Set<String> = [
-        "Read", "Grep", "Glob", "LS", "Skill", "ToolSearch", "TodoWrite", "TaskCreate",
-        "TaskUpdate", "TaskList", "TaskGet", "BashOutput", "TaskOutput",
-    ]
-
-    private mutating func start(_ block: [String: JSONValue], in folder: String?) {
-        let input = block["input"]?.object ?? [:]
-        let tool = block["name"]?.string ?? ""
-        if Self.reading.contains(tool) { return }
-        guard tool == "Bash", let id = block["id"]?.string, let text = input["command"]?.string
-        else {
-            let path = input["file_path"]?.string ?? ""
-            if ["Edit", "Write"].contains(tool), path.hasSuffix(ownFiles) {
-                if path.hasSuffix("/result" + ownFiles) { sawResult = true }
-                return
-            }
-            if !["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(tool) { sawMore = true }
-            runs = [:]
-            return
-        }
-        let command = CheckCommand(text)
-        guard command.isCheck else {
-            if command.mayRunMore { sawMore = true }
-            return
-        }
-        sawCheck = true
-        let key = (folder ?? "") + "\n" + text
-        order.removeAll { $0 == key }
-        order.append(key)
-        // Until its result comes, the run is unclear, and so is one that goes on in the background
-        // or that ran outside the worktree.
-        runs[key] = Run()
-        guard let folder, FolderRule.isInside(folder, fix.worktree),
-            input["run_in_background"].map({ $0 == false }) ?? true
-        else { return }
-        let name = fix.name(text, in: folder)
-        runs[key] = Run(name: name)
-        waiting[id] = (command, key)
-    }
-
-    private mutating func end(
-        _ block: [String: JSONValue], at time: Date?, isRefused: (String) -> Bool
-    ) {
-        guard let id = block["tool_use_id"]?.string,
-            let (command, key) = waiting.removeValue(forKey: id), var run = runs[key]
-        else { return }
-        // Without a time nobody can say which files it ran on, so it stays unclear.
-        guard let time else { return }
-        run.at = time
-        run.end = Self.ending(
-            of: command, isError: block["is_error"],
-            output: RoundRecord.texts(block).joined(separator: "\n"), isRefused: isRefused)
-        runs[key] = run
-    }
-
-    private static func ending(
-        of command: CheckCommand, isError: JSONValue?, output: String,
-        isRefused: (String) -> Bool
-    ) -> ChecksProof {
-        // The result of a command that ran and failed starts with "Exit code 1".
-        let code = output.prefixMatch(of: /Exit code (\d+)/).flatMap { Int($0.1) }
-        if isError == false {
-            let goesOn = ["running in background with ID", "moved to the background"]
-            let isDone = code == nil && !goesOn.contains(where: output.contains)
-            return isDone && command.showsPass ? .passed([]) : .unclear
-        }
-        guard isError == true else { return .unclear }
-        guard let code else {
-            return output.contains(RoundRecord.denied) ? .couldNotRun : .unclear
-        }
-        // The shell can't find the program or start it, or a "cd" before the check failed.
-        let first = output.split(whereSeparator: \.isNewline).dropFirst().first ?? ""
-        if code == 126 || code == 127 || first.contains(/\bcd:/) || isRefused(output) {
-            return .couldNotRun
-        }
-        // Above 128 a signal ended it, such as at Claude Code's time limit. A check with no network
-        // or no access can have failed for want of it, or for a fault in the code.
-        return command.showsFailure && code < 128 && !output.contains("timed out")
-            && !lacksAccess(output) ? .failed([]) : .unclear
-    }
-
-    // What Claude Code's sandbox and the usual tools print without a network or without access.
-    private static let accessWords = [
-        "connection blocked by network allowlist", "response 403", "could not resolve host",
-        "network is unreachable", "operation not permitted",
-    ]
-    private static let accessCodes = ["ENOTFOUND", "EAI_AGAIN", "EPERM"]
-
-    // mise's complaint about its own state comes at every start, so its line doesn't count.
-    private static func lacksAccess(_ output: String) -> Bool {
-        output.split(whereSeparator: \.isNewline).contains { line in
-            guard !line.contains("/.local/state/") else { return false }
-            let lower = line.lowercased()
-            return accessWords.contains(where: lower.contains)
-                || accessCodes.contains(where: line.contains)
-        }
-    }
-
-    private static func time(_ text: String) -> Date? {
-        try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)
     }
 }

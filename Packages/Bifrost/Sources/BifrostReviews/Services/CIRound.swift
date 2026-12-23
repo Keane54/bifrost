@@ -150,9 +150,9 @@ final class CIRound {
         var message: String
         var paths: [String]
         var summary: String
-        // Whether it was tested in the round, which a restart forgets, and what the outgoing check
-        // found in it.
-        var checks = ChecksProof.unclear
+        // What the agent reported of its checks, which a restart forgets, and what the outgoing
+        // check found in it.
+        var checks: ChecksState?
         var mayHold: OutgoingCheck.Hit?
         var counted = false
     }
@@ -530,7 +530,7 @@ final class CIRound {
 
     // Steps 6 to 9: the end of the turn, then the outcome of Claude.
     private func finish(_ turn: Turn) async throws(Stop) -> Ended {
-        let (outcome, checks) = try await result(of: turn)
+        let outcome = try await result(of: turn)
         switch outcome.decision {
         case .needsYou(let question):
             await resetWorktree(to: turn.head)
@@ -538,7 +538,7 @@ final class CIRound {
         case .retry:
             await resetWorktree(to: turn.head)
             return try await retry(turn)
-        case .fix(let plan, _, let changesBehaviour):
+        case .fix(let plan, let checks, let changesBehaviour):
             return try await fix(
                 plan, changesBehaviour: changesBehaviour, summary: outcome.reason, checks: checks,
                 turn: turn)
@@ -548,7 +548,7 @@ final class CIRound {
     // Step 6: the end of the turn, and the outcome of the result. With no good result, a read of
     // the file gives the reason, for the text only. A session that asked fails as blocked when its
     // result is missing or bad.
-    private func result(of turn: Turn) async throws(Stop) -> (CIOutcome, ChecksProof) {
+    private func result(of turn: Turn) async throws(Stop) -> CIOutcome {
         let input = turn.input
         let ended: RequestSessionTurn.TurnEnded<CIOutcome>
         do throws(RequestSessionTurn.Stopped) {
@@ -572,7 +572,7 @@ final class CIRound {
             await resetWorktree(to: turn.head, stoppedIt: blocked)
             throw .failed(.session(.stopped))
         }
-        if let accepted { return (accepted, ended.checks ?? .unclear) }
+        if let accepted { return accepted }
         await resetWorktree(to: turn.head, stoppedIt: blocked)
         if blocked { throw .failed(.session(.blocked)) }
         let limit = CIResult.maxBytes
@@ -642,7 +642,7 @@ final class CIRound {
     // Step 9: the checks of the work of a person, the commit, whether the fix is still needed, the
     // rule that holds a fix, then one save of the fix and the push, or the hold.
     private func fix(
-        _ plan: CommitPlan, changesBehaviour: Bool, summary: String, checks: ChecksProof, turn: Turn
+        _ plan: CommitPlan, changesBehaviour: Bool, summary: String, checks: ChecksState, turn: Turn
     ) async throws(Stop) -> Ended {
         let head = turn.head
         switch await shared.personWork() {

@@ -2126,56 +2126,38 @@ no reason in the note. A tool that your shell only adds through a function, as n
 the `PATH` that Bifrost walks. And a round still can't write outside its own folders, so a tool
 that needs its cache there, such as Go, SwiftPM or Xcode, can't finish its check in a round.
 
-#### Was the fix tested
+#### What the agent says of its checks
 
-A fix can be tested and pass, be tested and fail, have checks that couldn't run, or have none that
-ran, and those are four different things. Bifrost reads which one it was from Claude Code's record
-of the turn (`RoundRecord`), and it only says "Tested" when that record leaves no doubt:
+The card of each held change, for comments and for CI, says how the agent's own checks went, and so
+does the quiet card of a fix that nobody waits for any more:
 
-| The record shows | The card says |
+| The result file says | Agent checks |
 | --- | --- |
-| Every check that ran on the files as they are now ended with exit code 0, and the session says so too | Tested - npm test passed. |
-| One of them ended with another code | Tested - npm test failed. |
-| A check couldn't start, or a folder or a tool was refused | Not fully tested - some checks couldn't run. |
-| The whole turn, with no check in it | Not tested - no checks ran. |
-| Anything else | Bifrost couldn't confirm if this was tested. |
+| `passed` | Passed, in green |
+| `failed` | Failed, in red |
+| `blocked`, so a check couldn't run | Incomplete, in amber |
+| `none` | Not run, in amber |
+| Nothing Bifrost still has, as after a restart in the middle of a CI fix | Unknown, dimmed |
 
-The session's own word only makes the answer weaker. When it says that a check couldn't run, that's
-"Not fully tested", unless the record shows one that ran and failed. The line is on the card of
-each held change, for comments and for CI, and also on the quiet card of a fix that nobody waits
-for any more. A fix that goes without a card gets the row's amber note instead when no check ran on
-it, or when one failed and the session didn't say so. It gets no note when Bifrost couldn't
-confirm, and none of this holds back a fix.
+It's what the agent reported, and the tip says so. Bifrost doesn't check it against what the session
+ran, because Claude Code's record of a session is its own format, which changes between versions,
+and an exit code says little about whether the right thing was tested. CI is what checks a fix, and
+it keeps its own mark on the row. When a round made several changes, the report is about all of them
+together.
 
-The card names the command, cut short, so you can see what it was worth: a formatter counts as a
-check too, and "npm test in packages/a" ran in that folder. A command that may hold a token or
-another private value isn't shown. A pass then becomes "couldn't confirm", and a failure is "a
-check failed".
+None of this decides anything. A fix is held, pushed, resolved or applied the same way whatever the
+label says. The one rule about checks is the older one on the result file itself: a commit that
+comes with `failed` is refused.
 
-A check runs on the whole copy. When a round made more than one change, each card says "Tested with
-this round's other changes - npm test passed.", as nobody tried its change alone.
+A fix that goes without a card, and for which the agent reported no checks, gets the row's amber
+note instead: "The agent reported no checks for this fix."
 
-These are the rules that make it certain:
-
-- The record has to show the round writing its own result file. Otherwise it stops too early or has
-  a form Bifrost doesn't know, and so does a line that Bifrost can't read.
-- A check counts only when it ended after the last change of every changed file in the worktree.
-  That's the change time of the file system, so it doesn't matter which tool or command made the
-  change. A tool that Bifrost doesn't know starts the count again as well.
-- An exit code counts only when nothing else can have given it (`CheckCommand`): the check comes
-  last, after nothing but `&&`, with no pipe and not in the background. After `npm test; echo $?`
-  or `npm test | tail` the code says nothing about the test.
-- Exit codes 126 and 127, a `cd` that failed before the check, and a refusal in the check's own
-  output are "couldn't run".
-- A failed check whose output shows that it had no network or no access, such as "Could not resolve
-  host", "Operation not permitted" or `EPERM`, is "couldn't confirm". It may have failed for that
-  alone, but a real failure can print such a line too.
-
-It can't tell whether the right checks ran, or whether a script of the project gives exit code 0
-for a failed test. A file that was changed for the check and put back afterwards isn't seen either.
-And a check that failed only because it had no network still says "failed" when its tool has other
-words for that than the ones Bifrost knows. So "Tested" says what ran here, and CI still has the
-last word.
+The mode files ask for short output, with a tool's own quiet or failures-only reporter where it has
+one. A round can filter the output of a check as long as it keeps the check's exit status and puts
+the whole output in `output-<round ID>.txt` next to the input file, since the end of a log can miss
+an earlier failure. It also searches that file for refusals after a failure, because Bifrost only
+names a closed folder that a command's output shows (see "Checks that couldn't run"). The next round
+clears the file with the rest of the folder.
 
 #### The check on what goes out
 
@@ -3344,10 +3326,10 @@ Bifrost can't tell a push that never arrived from a fix that arrived and was the
 branch, as the branch looks the same after both, and the round only saves that it's about to push.
 So a quit in the moment between that save and the push also ends on a card, although nothing went.
 The start looks through the fix for something private like any other one that goes on a card (see
-"The check on what goes out"), but whether it was tested is gone with the quit, so its card says
-that Bifrost couldn't confirm it. The same limit works the other way when somebody rebased the fix
-onto something else: Bifrost only knows its own commit and GitHub's signed one, so a rebased copy
-reads as not on the branch.
+"The check on what goes out"), but what the agent reported of its checks is gone with the quit, so
+its card says "Agent checks Unknown". The same limit works the other way when somebody rebased the
+fix onto something else: Bifrost only knows its own commit and GitHub's signed one, so a rebased
+copy reads as not on the branch.
 
 A fix that git can't read isn't given up on. It keeps its place through a pass or a new head, so it
 still ends up as unused rather than lost, and the retries add no further lines to the Event log. An
@@ -3952,7 +3934,8 @@ what the reviewer wants and a line under it: "Changes ready - 1 file, +5 −2." 
 reason for a held change, "The suggestion is to" and the session's suggestion for a ticket edit,
 the session's own line for a reply or a choice, or for a question why it needs you, which is "This
 comment is off-limits for an auto-fix, you'll need to take over." or "This would change a ticket
-unrelated to this PR, you'll need to handle this."
+unrelated to this PR, you'll need to handle this." A held change also has "Agent checks" with how
+they went (see "What the agent says of its checks").
 
 What's proposed sits in a fold that starts open. "The change" holds the held change's diff, with
 each file's path and then its hunks, added lines in green, removed lines in red and the rest dimmed.

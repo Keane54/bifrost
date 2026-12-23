@@ -142,8 +142,9 @@ The fields of the input file:
 Steps 2, 3 and 4 of `SKILL.md` apply, with the changes of this file. The logs are in the files of
 `failed`, not on GitHub.
 
-- Read the log of each failed job. Find the first error, and the step and the command that
-  failed.
+- Search the log of each failed job for `##[error]` first, and read the lines above each one. An
+  earlier error can be the real cause, so read more of the log when those lines do not show it.
+  Find the first error, and the step and the command that failed.
 - Find the commands of each failed job in its workflow file below `.github/workflows`. Read the
   file only. Of these commands, run here only the build, the tests, the lint and the type check,
   and only when they can run in 10 minutes or less.
@@ -186,7 +187,8 @@ The current folder holds the files at `pr.headSha`. Change files only in this fo
   `azure-pipelines.yml` and `Jenkinsfile`. A fix that needs such a change gets `needs-you`.
 - Never change a file below `.git` or `.claude`, and never change `.gitmodules` or the `.git`
   file. In this folder, `.git` is a file that points to the git data of Bifrost.
-- Never make a link. Write no file outside this folder, except `files.result`.
+- Never make a link. Write no file outside this folder, except `files.result` and the output of
+  your checks (see "What you cannot use").
 
 ## The fix and the commit
 
@@ -233,9 +235,15 @@ These rules apply to every command:
   checks as checks that could not run.
 - Give each check that could not run in `couldNotRun` of the result file. Give the full path that
   the error names.
-- Run each check as a command of its own. Put no pipe, no `;` and no `||` after it. Bifrost reads the
-  exit code of each command, and it tells the user that a fix was tested only when that code shows
-  it. A change to a file after the last check makes the checks count as not run.
+- Keep the output of a check short. When the tool has a quiet or failures-only reporter, use it.
+- You can filter the output of a check, but keep the exit status of the check itself, and keep the
+  full output in a file next to the input file. Its name is the name of the input file, with
+  `output-` instead of `input-` and `.txt` instead of `.json`. For example:
+  `npm test > "<file>" 2>&1; code=$?; head -n 5 "<file>"; tail -n 60 "<file>"; (exit $code)`.
+- That is only a first look. An earlier failure can be above the end of the output, so search the
+  file before you decide what failed. When a check fails, also search it for `not permitted` and
+  `EPERM`. Bifrost can name a closed folder to the user only when a command printed the line.
+- When you change a file after a check, run the checks that the change can affect again.
 - Never write in a reply, a reason or a commit message that a check passed when it could not run.
 - Never ask a person to open a folder or to change a setting of Bifrost, not in a reply, a question
   or a commit message. Bifrost tells the user which folder was closed, and the user decides.
@@ -289,9 +297,9 @@ The field `changesBehaviour` of the result can make Bifrost hold a fix of test f
 
 ## The result file
 
-Write exactly one file outside the current folder: `files.result`. Use the Write tool with the
-full path from the input file. Write only the JSON object, with no code fence and no other text
-around it.
+Write your result to `files.result`. Only that file and the output of your checks go outside the
+current folder. Use the Write tool with the full path from the input file. Write only the JSON
+object, with no code fence and no other text around it.
 
 This example fixed the code:
 

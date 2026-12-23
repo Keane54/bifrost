@@ -503,7 +503,7 @@ package final class RoundWrites {
                     subject, ask: .change(held), line: line, item: item, full: full, at: time,
                     seenUntil: outbox.seen[item] ?? time)
                 prState.questions[item]?.mayHold = hit
-                prState.questions[item]?.checks = outbox.checks ?? .unclear
+                prState.questions[item]?.checks = outbox.checks
             }
             prState.hear(full.prThreads)
             prState.held.removeAll { items.contains($0) }

@@ -562,8 +562,16 @@ private struct ProposalCardView: View {
             if let line = card.line {
                 Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(card.checkNotes, id: \.self) { note in
-                Text(verbatim: note).fixedSize(horizontal: false, vertical: true)
+            if let checks = card.agentChecks {
+                HStack(spacing: style.points(6)) {
+                    Text(ProposalTexts.agentChecks).foregroundStyle(style.dim)
+                    Text(checks.text).foregroundStyle(checks.tone.colour)
+                }
+                .accessibilityElement(children: .combine)
+                .tip(checks.tip)
+            }
+            if let leftOut = card.leftOut {
+                Text(verbatim: leftOut).fixedSize(horizontal: false, vertical: true)
             }
             if let note = card.note {
                 Text(verbatim: note)

@@ -349,7 +349,7 @@ struct ProposalCardsTests {
         #expect(card.after == "Apply pushes this fix.")
         #expect(card.actions == [.apply, .askForChanges, .handleMyself])
         #expect(card.fold == ProposalTexts.changeFold && card.phase == .ready)
-        #expect(card.checkNotes.isEmpty)
+        #expect(card.leftOut == nil && card.agentChecks?.text == "Unknown")
         #expect(
             ProposalCards.showing(card, patch: .missing, shows: true).phase
                 == .outOfDate(ProposalTexts.ciOutOfDate))
@@ -367,52 +367,71 @@ struct ProposalCardsTests {
         #expect(comment.phase == .outOfDate(ProposalTexts.outOfDate))
     }
 
-    // The card says whether its change was tested, and why Apply all leaves it out. The line says
-    // what it may hold when that's why it waits, so the note doesn't say it again. Both are stored
-    // with the question.
-    @Test func aCardSaysIfItWasTestedAndLeftOut() throws {
+    private static func heldFix(_ why: CIHoldReason = .changesBehaviour) throws -> Question {
         let held = HeldChange(
             owner: CIHold.item, commit: try ReviewData.commit(ReviewData.oldHex),
             base: try ReviewData.commit(), message: "fix: the limit", paths: ["src/limit.ts"],
             stat: DiffStat(files: 1, added: 5, removed: 2))
-        func notes(_ why: CIHoldReason, _ checks: ChecksProof?, _ hit: OutgoingCheck.Hit?) throws
-            -> [String]
-        {
-            var question = CIHold.question(held, why: why, summary: "A test.", at: Rows.at(-5))
-            question.checks = checks
-            question.mayHold = hit
-            var dropped = DroppedFields()
-            let read = try #require(Question(stored: question.stored, dropped: &dropped))
-            #expect(read == question)
-            return ProposalCards.card(
-                CIHold.item, read, board: Self.board, lacksWorkflowScope: false
-            ).checkNotes
-        }
-        let texts: [(ChecksProof, String)] = [
-            (.passed(["npm test"]), "Tested - npm test passed."),
-            (.passed(["a", "b"]), "Tested - a and b passed."),
-            (.failed(["a", "b", "c", "d"]), "Tested - a, b and 2 more failed."),
-            (.failed([]), "Tested - a check failed."),
-            (
-                .passed(["npm test"], together: true),
-                "Tested with this round's other changes - npm test passed."
-            ),
-            (
-                .failed([], together: true),
-                "Tested with this round's other changes - a check failed."
-            ),
-            (.couldNotRun, "Not fully tested - some checks couldn't run."),
-            (.notTried, "Not tested - no checks ran."),
-            (.unclear, "Bifrost couldn't confirm if this was tested."),
+        return CIHold.question(held, why: why, summary: "A test.", at: Rows.at(-5))
+    }
+
+    // The label says what the agent reported, and that's all it does: the card offers the same
+    // actions, and Apply all takes the same cards, whatever the report is.
+    @Test func theAgentsChecksAreALabelOnly() throws {
+        let labels: [(ChecksState?, String, RowTone)] = [
+            (.passed, "Passed", .green), (.failed, "Failed", .red),
+            (.blocked, "Incomplete", .amber), (ChecksState.none, "Not run", .amber),
+            (nil, "Unknown", .dim),
         ]
-        for (checks, text) in texts {
-            #expect(try notes(.changesBehaviour, checks, nil) == [text])
+        var question = try Self.heldFix()
+        func card() -> ProposalCard {
+            ProposalCards.card(CIHold.item, question, board: Self.board, lacksWorkflowScope: false)
         }
-        #expect(try notes(.mayHold(.token), nil, .token) == ["Apply all leaves it out."])
+        var plain = card()
+        plain.agentChecks = nil
+        for (checks, text, tone) in labels {
+            question.checks = checks
+            var dropped = DroppedFields()
+            #expect(Question(stored: question.stored, dropped: &dropped) == question)
+            var shown = card()
+            #expect(shown.agentChecks?.text == text && shown.agentChecks?.tone == tone)
+            #expect(shown.agentChecks?.tip?.isEmpty == false)
+            shown.agentChecks = nil
+            #expect(shown == plain)
+            var state = PRState()
+            state.questions[CIHold.item] = question
+            #expect(ProposalRules.applicable(state) { _ in true }.count == 1)
+        }
+        question.ask = .reply("It's needed.")
+        #expect(card().agentChecks == nil)
+    }
+
+    // Development builds of 2.0 kept what they had read from the session's record. That form reads
+    // as unknown, and as nothing lost.
+    @Test func theOldFormOfTheChecksIsUnknown() throws {
+        var dropped = DroppedFields()
+        let question = try Self.heldFix()
+        var fields = try #require(question.stored.object)
+        fields["checks"] = ["state": "passed", "names": ["npm test"], "together": true]
+        #expect(Question(stored: .object(fields), dropped: &dropped) == question)
+        #expect(dropped.sorted.isEmpty)
+    }
+
+    // The card says why Apply all leaves it out. The line says what it may hold when that's why it
+    // waits, so the note doesn't say it again.
+    @Test func aCardSaysWhyItIsLeftOut() throws {
+        func leftOut(_ why: CIHoldReason) throws -> String? {
+            var question = try Self.heldFix(why)
+            question.mayHold = .token
+            return ProposalCards.card(
+                CIHold.item, question, board: Self.board, lacksWorkflowScope: false
+            ).leftOut
+        }
+        #expect(try leftOut(.mayHold(.token)) == "Apply all leaves it out.")
         #expect(
-            try notes(.changesBehaviour, nil, .token) == [
-                "Check this before it's posted, as it may contain a token. Apply all leaves it out."
-            ])
+            try leftOut(.changesBehaviour)
+                == "Check this before it's posted, as it may contain a token. Apply all leaves it "
+                + "out.")
     }
 
     // The intro counts a held CI fix the way Apply all does, as one more card that needs the

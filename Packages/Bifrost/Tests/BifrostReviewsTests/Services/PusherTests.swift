@@ -508,7 +508,7 @@ extension PusherTests.Refusals {
                 Posts.commit(["a.txt"]), Posts.push(), try Posts.reply("PRRT_1", nil),
                 try Posts.resolve("PRRT_1"),
             ], seen: seen)
-        tested.checks = .passed(["npm test"])
+        tested.checks = .passed
         var dropped = DroppedFields()
         #expect(Outbox(stored: tested.stored, dropped: &dropped) == tested)
         await f.save(tested, posting: true, items: seen)
@@ -523,8 +523,8 @@ extension PusherTests.Refusals {
         #expect(f.written.isEmpty && f.state?.outbox == nil && f.state?.held.isEmpty == true)
         let question = try #require(f.state?.questions[item])
         #expect(question.isQuiet && question.line == ProposalTexts.finishedMeanwhile)
-        // The card still says what was tested, and Bifrost looks through the fix for it.
-        #expect(question.checks == .passed(["npm test"]) && question.mayHold == .token)
+        // The card still has what the agent reported, and Bifrost looks through the fix for it.
+        #expect(question.checks == .passed && question.mayHold == .token)
         guard case .change(let held) = question.ask else {
             Issue.record("The fix isn't on a card.")
             return await f.end()

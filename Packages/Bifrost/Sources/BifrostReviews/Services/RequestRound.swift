@@ -416,8 +416,7 @@ final class RequestRound {
         // With no fix to commit, the other files of the session go now.
         if checked.commit == nil { await resetAfterTurn(session, stoppedIt: blocked) }
         let saved = try await accept(
-            checked, full: full, held: held, found: found,
-            checks: checked.hasManyChanges ? ended.checks?.together : ended.checks)
+            checked, full: full, held: held, found: found)
         let final = try await send(saved.outbox)
         await succeed()
         if let failure = saved.unkept { await failHeld(failure) }
@@ -604,7 +603,7 @@ final class RequestRound {
     // items wait in held.
     private func accept(
         _ outcome: RequestOutcome, full: FullPR, held: [NodeID: Result<HeldChange, HeldFailure>],
-        found: [NodeID: OutgoingCheck.Hit], checks: ChecksProof?
+        found: [NodeID: OutgoingCheck.Hit]
     ) async throws(Stop) -> Accepted {
         let (pr, time, signed, order) = (pr, parts.now(), signed, chosen)
         let keys = TicketKeys.of(title: full.title, branch: full.headRef, body: full.body)
@@ -662,7 +661,7 @@ final class RequestRound {
                     prState.questions[item.id]?.sentFrom = sentFrom
                     prState.questions[item.id]?.mayHold =
                         plan.mayHold ?? change.flatMap { found[$0.owner] }
-                    if change != nil { prState.questions[item.id]?.checks = checks }
+                    if change != nil { prState.questions[item.id]?.checks = outcome.checks }
                     asked.insert(item.id)
                 case .fixed, .noFix:
                     break
@@ -677,7 +676,7 @@ final class RequestRound {
                 outcome, order: order, full: full, seen: round.items, head: head,
                 mergeBase: mergeBase, startedAt: time, signed: signed)
             prState.outbox?.stamps = stamps
-            if outcome.commit != nil { prState.outbox?.checks = checks }
+            if outcome.commit != nil { prState.outbox?.checks = outcome.checks }
             round.phase = .posting
             prState.round = round
             prState.lastError = nil

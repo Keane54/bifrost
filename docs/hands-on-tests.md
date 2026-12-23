@@ -893,10 +893,8 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   you can do about it?
   ([reviews R45](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] On a scratch PR whose tests run without a network, ask in a comment for a small change to a
-  file in `.github/workflows`, and for the tests to be run. The card should say "Tested - " with the
-  name of the check and "passed." If it says "Bifrost couldn't confirm if this was tested.", look at
-  how the round ran the check: in a pipe that's right, and otherwise Claude Code's record has
-  another form than Bifrost expects.
+  file in `.github/workflows`, and for the tests to be run. The card should say "Agent checks" with
+  "Passed" in green, and its tip that the agent reported it. Is it clear that this isn't CI?
 - [ ] On a scratch PR of yours, push a change to its base branch that conflicts with the PR. After
   the next poll that sees GitHub's conflict, the row should show "Has conflicts" in amber, with a
   tip that names Resolve now, and it should keep its place in its status group (no red box).

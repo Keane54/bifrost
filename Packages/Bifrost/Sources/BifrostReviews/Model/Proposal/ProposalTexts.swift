@@ -440,27 +440,21 @@ package enum ProposalTexts {
         return (said ? "" : checkFirst(hit) + " ") + "Apply all leaves it out."
     }
 
-    // Whether the change of a card was tested in its round.
-    static func tested(_ checks: ChecksProof) -> String {
-        switch checks {
-        case .passed(let names, let together): "\(tested(together)) - \(list(names)) passed."
-        case .failed(let names, let together):
-            "\(tested(together)) - \(names.isEmpty ? "a check" : list(names)) failed."
-        case .couldNotRun: "Not fully tested - some checks couldn't run."
-        case .notTried: "Not tested - no checks ran."
-        case .unclear: "Bifrost couldn't confirm if this was tested."
+    // What the agent reported of the checks it ran on a change. It's the agent's own
+    // word and not CI's, and nothing decides by it. nil when there's no report.
+    package static let agentChecks = "Agent checks"
+    static func agentChecks(_ checks: ChecksState?) -> RowLabel {
+        guard let checks else {
+            return RowLabel(text: "Unknown", tone: .dim, tip: "There's no report from the agent.")
         }
-    }
-
-    private static func tested(_ together: Bool) -> String {
-        together ? "Tested with this round's other changes" : "Tested"
-    }
-
-    // One command, two, or the first two and how many more there are.
-    private static func list(_ names: [String]) -> String {
-        let shown = names.prefix(2)
-        guard names.count > 2 else { return shown.joined(separator: " and ") }
-        return shown.joined(separator: ", ") + " and \(names.count - 2) more"
+        let (text, tone): (String, RowTone) =
+            switch checks {
+            case .passed: ("Passed", .green)
+            case .failed: ("Failed", .red)
+            case .blocked: ("Incomplete", .amber)
+            case .none: ("Not run", .amber)
+            }
+        return RowLabel(text: text, tone: tone, tip: "Reported by the agent.")
     }
 
     private static func ciWhy(_ why: CIHoldReason) -> String {

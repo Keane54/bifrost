@@ -106,7 +106,8 @@ a file as it is on each side with `git show <pr.headSha>:<path>` and
 - Never change a file below `.git`, `.github/workflows` or `.claude`, and never change
   `.gitmodules` or the `.git` file. In this folder, `.git` is a file that points to the git data
   of Bifrost.
-- Write no file outside this folder, except `files.result`.
+- Write no file outside this folder, except `files.result` and the output of your checks (see "What
+  you cannot use").
 
 ## What you cannot use
 
@@ -132,9 +133,15 @@ These rules apply to every command:
   checks as checks that could not run.
 - Give each check that could not run in `couldNotRun` of the result file. Give the full path that
   the error names.
-- Run each check as a command of its own. Put no pipe, no `;` and no `||` after it. Bifrost reads the
-  exit code of each command, and it tells the user that a fix was tested only when that code shows
-  it. A change to a file after the last check makes the checks count as not run.
+- Keep the output of a check short. When the tool has a quiet or failures-only reporter, use it.
+- You can filter the output of a check, but keep the exit status of the check itself, and keep the
+  full output in a file next to the input file. Its name is the name of the input file, with
+  `output-` instead of `input-` and `.txt` instead of `.json`. For example:
+  `npm test > "<file>" 2>&1; code=$?; head -n 5 "<file>"; tail -n 60 "<file>"; (exit $code)`.
+- That is only a first look. An earlier failure can be above the end of the output, so search the
+  file before you decide what failed. When a check fails, also search it for `not permitted` and
+  `EPERM`. Bifrost can name a closed folder to the user only when a command printed the line.
+- When you change a file after a check, run the checks that the change can affect again.
 - Never write in a reply, a reason or a commit message that a check passed when it could not run.
 - Never ask a person to open a folder or to change a setting of Bifrost, not in a reply, a question
   or a commit message. Bifrost tells the user which folder was closed, and the user decides.
@@ -176,9 +183,9 @@ or a password in the reason, also when it is in the code. Name its place instead
 
 ## The result file
 
-Write exactly one file outside the current folder: `files.result`. Use the Write tool with the
-full path from the input file. Write only the JSON object, with no code fence and no other text
-around it.
+Write your result to `files.result`. Only that file and the output of your checks go outside the
+current folder. Use the Write tool with the full path from the input file. Write only the JSON
+object, with no code fence and no other text around it.
 
 This example resolved two files:
 

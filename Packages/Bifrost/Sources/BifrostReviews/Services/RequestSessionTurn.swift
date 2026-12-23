@@ -60,8 +60,6 @@ struct RequestSessionTurn {
         var blocked: Bool
         // True when an own request file of the user waited at the end of the turn.
         var ownRequest: Bool
-        // Whether the fix was tested, or nil without a good result.
-        var checks: ChecksProof?
     }
 
     private static let logger = Logger(bifrost: "reviews")
@@ -226,19 +224,13 @@ struct RequestSessionTurn {
             let ownRequest = await afterTurn(listed: good.map(listed) ?? [])
             switch end {
             case .ended(let answer):
-                let checks =
-                    answer == nil
-                    ? nil : await noteChecks(session: session, resultFile: resultFile)
-                return TurnEnded(
-                    accepted: answer, blocked: false, ownRequest: ownRequest, checks: checks)
+                if answer != nil { await noteChecks(session: session, resultFile: resultFile) }
+                return TurnEnded(accepted: answer, blocked: false, ownRequest: ownRequest)
             case .blocked(let answer):
                 // A session of a round must never ask. Its result counts only when it is good.
                 await sessions.stop(id: session)
-                let checks =
-                    answer == nil
-                    ? nil : await noteChecks(session: session, resultFile: resultFile)
-                return TurnEnded(
-                    accepted: answer, blocked: true, ownRequest: ownRequest, checks: checks)
+                if answer != nil { await noteChecks(session: session, resultFile: resultFile) }
+                return TurnEnded(accepted: answer, blocked: true, ownRequest: ownRequest)
             }
         } catch .timeout {
             await sessions.stop(id: session)
@@ -262,39 +254,29 @@ struct RequestSessionTurn {
 
     // What the user should know about the checks of the turn (ChecksNote), from the result file and
     // from Claude Code's own record of the session. It reads the result again only for this note,
-    // and nothing it finds changes what the round does with a fix. The result is whether the fix
-    // was tested, for its card.
-    private func noteChecks(session: String, resultFile: URL) async -> ChecksProof {
+    // and nothing it finds changes what the round does with a fix.
+    private func noteChecks(session: String, resultFile: URL) async {
         let limit = RequestResult.maxBytes
-        guard case .data(let data) = await repos.readResult(at: resultFile, limit: limit) else {
-            return .unclear
-        }
+        guard case .data(let data) = await repos.readResult(at: resultFile, limit: limit)
+        else { return }
         let claim = ChecksClaim(data)
         let text = await record(of: session)
         let (environment, added) = (sessions.environment, sessions.addedFolders)
         let (homePath, marker) = (userHome.plainPath, "input-\(Self.roundID(resultFile)).json")
         let before = sessions.refusedBefore(pr)
-        let (changed, outgoing) = (await repos.lastChange(pr), outgoing())
-        let treePath = repos.layout.worktree(pr.repo, number: pr.number).plainPath
-        let (note, proof) = await BlockingExecutor.run { () -> (ChecksNote?, ChecksProof) in
-            guard let home = RealPath.of(homePath) else { return (nil, .unclear) }
+        let note = await BlockingExecutor.run { () -> ChecksNote? in
+            guard let home = RealPath.of(homePath) else { return nil }
             let access = RoundAccessFinder(home: home, environment: environment, added: added)
                 .find()
-            let fix = RealPath.of(treePath).map {
-                CheckedFix(worktree: $0, changed: changed, outgoing: outgoing)
-            }
             let record = text.flatMap {
-                RoundRecord($0, marker: marker, access: access, home: home, fix: fix) {
+                RoundRecord($0, marker: marker, access: access, home: home) {
                     FileManager.default.fileExists(atPath: $0)
                 }
             }
-            return (
-                ChecksNote(claim, record: record, access: access, home: home, before: before),
-                claim.proof(record, access: access, home: home)
-            )
+            return ChecksNote(
+                claim, record: record, access: access, home: home, before: before)
         }
         await sessions.keepNote(note, for: pr)
-        return proof
     }
 
     // The end of Claude Code's record of the session, or nil when Bifrost can't read it.

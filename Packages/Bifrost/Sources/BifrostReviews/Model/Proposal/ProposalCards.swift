@@ -128,9 +128,10 @@ package struct ProposalCard: Identifiable, Equatable {
     // What's ready or suggested, and why, or why a question card needs you. The CI card has its
     // failed jobs here.
     package var line: String?
-    // Whether the change was tested, and why Apply all leaves the card out, each when there's
-    // something to say.
-    package var checkNotes: [String] = []
+    // How the agent's own checks went, only for a change.
+    package var agentChecks: RowLabel?
+    // Why Apply all leaves the card out, or nil.
+    package var leftOut: String?
     // What Apply or a pick does. A question card has none.
     package var after: String?
     // What the card applies or answers. nil for the CI card.
@@ -259,10 +260,7 @@ package enum ProposalCards {
             quote: author == nil ? nil : question.body, summary: question.text, line: nil,
             after: nil, ask: question.ask, phase: .ready, canApply: false,
             canAskForChanges: false, at: question.at)
-        card.checkNotes = [
-            question.checks.map(ProposalTexts.tested),
-            question.mayHold.map { ProposalTexts.leftOut($0, line: question.line) },
-        ].compactMap { $0 }
+        card.leftOut = question.mayHold.map { ProposalTexts.leftOut($0, line: question.line) }
         card.isQuiet = question.isQuiet
         card.note = note(question)
         switch question.ask {
@@ -280,6 +278,7 @@ package enum ProposalCards {
             let ci = id == CIHold.item
             card.tag = held.touchesWorkflow ? .workflow : .code
             card.line = ProposalTexts.changesReady(held.stat, question.line)
+            card.agentChecks = ProposalTexts.agentChecks(question.checks)
             card.after = ci ? ProposalTexts.afterCIFix : ProposalTexts.afterChange
             card.canAskForChanges = true
             if question.outOfDate {
