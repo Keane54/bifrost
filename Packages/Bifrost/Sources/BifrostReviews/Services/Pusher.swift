@@ -9,11 +9,12 @@
 //    clone) and no push URL, no insteadOf or pushInsteadOf rule changes the address, and the
 //    parents of the commit are the expected parents: the head of the round for a fix, or the
 //    head and the base for a merge.
-// 2. The fetch of the branch. A branch that has the commit gets nothing. A branch without the
-//    head of the round was rewritten, and gets nothing. A branch with new commits gets a merge of
-//    the commit and the branch (merge-tree and commit-tree: no worktree, no hook, no signature);
-//    a conflict gets nothing. With BranchMoved.stop, a branch with new commits gets nothing, and
-//    the push throws moved: the new head is a new case for the round.
+// 2. The fetch of the branch. A branch that has the commit gets nothing. A branch without the head
+//    of the round was rewritten, and gets nothing. A branch with new commits gets a merge of the
+//    commit and the branch (merge-tree and commit-tree: no worktree, no hook, no signature); a
+//    conflict gets nothing, and neither does a branch whose new commits changed a file of the
+//    commit, since the fix may not fit any more. With BranchMoved.stop, a branch with new commits
+//    gets nothing, and the push throws moved: the new head is a new case for the round.
 // 3. The push. GitHub refuses a push that is not a fast-forward when the branch moved after the
 //    fetch: then one more fetch and one more try (PushPlan.maxTries). A push that made a new
 //    branch shows that GitHub deleted the branch. After a push, a fetch of the branch gives the
@@ -39,7 +40,8 @@ package struct PushResult: Sendable, Equatable {
 
 // What the push does when the branch on GitHub has new commits on top of the head of the round.
 package enum BranchMoved: Sendable {
-    // Merge the commit and the branch, and push the merge (a request round).
+    // Merge the commit and the branch, and push the merge (a request round), unless a new commit
+    // changed a file of the commit.
     case merge
     // Push nothing and throw moved (a conflict round): the new head is a new case.
     case stop
@@ -57,10 +59,12 @@ package struct Pusher: Sendable {
 
     // Push the commit of the round on the head to the branch of the target. parents: the parents
     // that the commit must have, in their order; nil means the head only (a fix). onMove: what a
-    // branch with new commits gets.
+    // branch with new commits gets. sends: false only looks, for a push that a quit cut off: one
+    // that's on the branch counts as pushed, and any other throws unknown, since it may have been
+    // there and gone again.
     package func push(
         _ commit: CommitID, head: CommitID, pr: PRKey, to target: PushTarget,
-        parents: [CommitID]? = nil, onMove: BranchMoved = .merge
+        parents: [CommitID]? = nil, onMove: BranchMoved = .merge, sends: Bool = true
     ) async throws(PushRefusal) -> PushResult {
         try await checkTarget(commit, head: head, pr: pr, target: target, parents: parents)
         for _ in 1...PushPlan.maxTries {
@@ -69,6 +73,7 @@ package struct Pusher: Sendable {
                 fixOnBranch: try await isAncestor(commit, of: remote, pr: pr),
                 headOnBranch: try await isAncestor(head, of: remote, pr: pr),
                 branchInFix: try await isAncestor(remote, of: commit, pr: pr))
+            if !sends && need == .fastForward { throw .unknown("") }
             let push: GitPush
             let step: PushStep
             switch (need, onMove) {
@@ -79,7 +84,13 @@ package struct Pusher: Sendable {
                 step = .push(push)
             case (.merge, .stop):
                 throw .moved
+            case (.merge, .merge) where !sends:
+                throw .unknown("")
             case (.merge, .merge):
+                // The round looked at this once already (RequestRound.checkFix), so this is only
+                // for a push that came since. It goes the way of a conflict, back to the agent.
+                let paths = try await paths(from: head, to: commit, pr: pr)
+                if try await changed(paths, from: head, to: remote, pr: pr) { throw .conflict }
                 let merged = try await merge(commit, head: head, remote: remote, pr: pr, target)
                 push = GitPush(commit: merged, branch: target.branch)
                 step = .merge(push)
@@ -175,10 +186,24 @@ package struct Pusher: Sendable {
         return object
     }
 
-    // The newest commits from the commit, each with its parents.
-    func newest(_ commit: CommitID, pr: PRKey) async throws(PushRefusal) -> [[CommitID]] {
-        let result = await git.run(
-            .revList(commit, max: PushPlan.maxLookup), in: .clone(pr.repo))
+    // GitHub's signed commit of a fix, or nil: a child of the head of the round, on the way from it
+    // to the branch, with the tree of the fix. Only the files count, not the message.
+    func signedCommit(of tree: String, on head: CommitID, remote: CommitID, pr: PRKey)
+        async throws(PushRefusal) -> CommitID?
+    {
+        for ids in try await commits(from: head, to: remote, pr: pr) {
+            guard ids.count == 2, ids[1] == head else { continue }
+            if try await object(ids[0], pr: pr).tree == tree { return ids[0] }
+        }
+        return nil
+    }
+
+    // The commits after the head that lead to the branch, each with its parents. What a merge of
+    // the base branch brings in isn't among them, so a busy one never makes the list long.
+    private func commits(from head: CommitID, to remote: CommitID, pr: PRKey)
+        async throws(PushRefusal) -> [[CommitID]]
+    {
+        let result = await git.run(.commitsBetween(head, remote), in: .clone(pr.repo))
         guard result.succeeded else { throw .git(RepoStore.reason(result)) }
         return result.stdout.split(separator: "\n").map {
             $0.split(separator: " ").compactMap { CommitID(String($0)) }
@@ -210,6 +235,21 @@ package struct Pusher: Sendable {
         return bytes
     }
 
+    // True when a commit after from, up to to, changed one of the paths.
+    func changed(_ paths: [String], from: CommitID, to: CommitID, pr: PRKey)
+        async throws(PushRefusal) -> Bool
+    {
+        !Set(paths).isDisjoint(with: try await self.paths(from: from, to: to, pr: pr))
+    }
+
+    private func paths(from: CommitID, to: CommitID, pr: PRKey) async throws(PushRefusal)
+        -> [String]
+    {
+        let listed = await git.run(.changedPaths(from, to), in: .clone(pr.repo))
+        guard listed.succeeded else { throw .git(RepoStore.reason(listed)) }
+        return listed.stdout.split(separator: "\0").map(String.init)
+    }
+
     // The merge commit of the fix and the branch, with the head of the round as the merge base.
     // A conflict gives conflict.
     private func merge(
@@ -238,9 +278,7 @@ package struct Pusher: Sendable {
     private func checkMerge(_ merge: CommitID, onto remote: CommitID, pr: PRKey)
         async throws(PushRefusal)
     {
-        let listed = await git.run(.changedPaths(remote, merge), in: .clone(pr.repo))
-        guard listed.succeeded else { throw .git(RepoStore.reason(listed)) }
-        let paths = listed.stdout.split(separator: "\0").map(String.init)
+        let paths = try await paths(from: remote, to: merge, pr: pr)
         if paths.contains(where: { CommitFileRule.pathRefusal($0) != nil }) { throw .conflict }
         let entries = try await entries(merge, paths: paths, pr: pr)
         if entries.values.contains(where: { TreeEntry.refusal($0.mode) != nil }) {

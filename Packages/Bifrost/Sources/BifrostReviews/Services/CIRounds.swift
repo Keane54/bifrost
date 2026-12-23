@@ -15,10 +15,12 @@
 //   answered question goes at the end of the round that used it.
 // - An answer of the user queues one round into the same session and clears the job key of its
 //   head, so a round that does not try the failure leaves the answer for the next poll; "I'll
-//   handle it" marks the head as the head of the user, so no CI round starts on it.
-// - A fix that CIFixRule holds waits as a held change (CIHold). A poll sends it out of date once
-//   the head moves or its checks pass, and Ask for changes turns it into an answered CI question,
-//   as an answer to the CI card does.
+//   handle it" marks the head as the head of the user, so no CI round starts on it. A poll that
+//   shows the head passed takes an unanswered question away.
+// - A fix that CIFixRule holds waits as a held change (CIHold), and so does one that may not be
+//   needed any more (CIRule.need), out of date from the start once its head passed or moved. A poll
+//   sends a current one out of date in the same way, and Ask for changes turns it into an answered
+//   CI question, as an answer to the CI card does.
 import BifrostFoundation
 import Foundation
 
@@ -51,28 +53,79 @@ extension ReviewRounds {
         for pr in added { queue.add(QueuedJob(pr: pr, kind: .ci, since: time)) }
     }
 
-    // A held CI fix goes out of date once a poll shows the head moved off it or every check of
-    // the head passed (CIHold.isStale), so its card only offers I'll handle it and it stops
-    // blocking a new round. One that an Apply covers, as it runs or in an applying outbox, stays,
-    // so that Apply can go on.
+    // A held CI fix goes out of date once a poll shows the head moved off it or passed
+    // (CIHold.isStale), so its card only offers I'll handle it and it stops blocking a new round.
+    // When the head it moved to is the fix itself, it got there after all, so it's recorded. One
+    // that may be on GitHub (its commit is in the chain) is looked for on the branch first
+    // (lookForCIFix). One that an Apply covers, as it runs or in an applying outbox, stays, so that
+    // Apply can go on. A pass ends the CI question and Retrying CI too.
     func markStaleCIFixes(_ poll: PollAnswer) {
+        endPassedCI(poll)
         let state = store.state
-        let stale = poll.mine.filter { pr in
+        var (landed, moved, stale): ([PRKey: CommitID], [PRKey], [PRKey]) = ([:], [], [])
+        for pr in poll.mine {
             guard let prState = state.prs[pr.key], let held = CIHold.waiting(in: prState),
-                !held.question.outOfDate,
                 ProposalRules.takesAnswer(
                     CIHold.item, in: prState, applying: applyItems[pr.key] ?? [])
-            else { return false }
-            return CIHold.isStale(pr, held.change)
-        }.map(\.key)
-        guard !stale.isEmpty else { return }
+            else { continue }
+            let change = held.change
+            if pr.headSHA == change.commit.hex {
+                landed[pr.key] = change.commit
+            } else if held.question.outOfDate || !CIHold.isStale(pr, change) {
+                continue
+            } else if pr.headSHA != change.base.hex,
+                prState.ci?.chain.contains(change.commit) == true
+            {
+                moved.append(pr.key)
+            } else {
+                stale.append(pr.key)
+            }
+        }
+        for pr in moved { lookForCIFix(pr) }
+        guard !stale.isEmpty || !landed.isEmpty else { return }
         store.change { state in
+            for (pr, commit) in landed {
+                guard var prState = state.prs[pr] else { continue }
+                CIHold.land(commit, in: &prState)
+                state.prs[pr] = prState
+            }
             for pr in stale {
                 state.prs[pr]?.questions[CIHold.item]?.outOfDate = true
                 state.prs[pr]?.dropStaleScopeReason()
             }
         }
         changed()
+    }
+
+    // A head that passed has nothing left to ask about and no re-run to wait for, so its unanswered
+    // question and its Retrying CI go, and a later failure there starts afresh. The chain and its
+    // counts stay. An answer you've given goes too once no round waits to read it, and a CI round
+    // that runs ends by itself.
+    private func endPassedCI(_ poll: PollAnswer) {
+        let state = store.state
+        let passed = poll.mine.filter { pr in
+            guard pr.checks.verdict == .passed, let prState = state.prs[pr.key],
+                prState.round?.kind != .ci, let ci = prState.ci
+            else { return false }
+            return ci.retrying?.hex == pr.headSHA
+                || (ci.question?.head.hex == pr.headSHA && Self.isIdle(ci, pr.key, state))
+        }.map(\.key)
+        guard !passed.isEmpty else { return }
+        store.change { state in
+            for pr in passed {
+                state.prs[pr]?.ci?.retrying = nil
+                if let ci = state.prs[pr]?.ci, Self.isIdle(ci, pr, state) {
+                    state.prs[pr]?.ci?.question = nil
+                }
+            }
+        }
+        changed()
+    }
+
+    // True when the CI question has no answer, or no queued round is there to read the one it has.
+    private static func isIdle(_ ci: CIMark, _ pr: PRKey, _ state: ReviewsState) -> Bool {
+        ci.question?.answer == nil
+            || !state.queue.contains(where: { $0.pr == pr && $0.kind == .ci })
     }
 
     // True while a round ended with no text on this head and these failed jobs less than
@@ -157,22 +210,55 @@ extension ReviewRounds {
     // a CI question about the head it was made for, which a CI round takes with one more fix, as
     // an answer to the CI card does (answerCI). The same save drops the held fix and clears the
     // job key of that head, and the ref of its commit goes after it. The round makes the fix
-    // again, and CIFixRule checks the new one like any other. Nothing changes while Remove all
+    // again, and CIFixRule checks the new one like any other. A fresh read of the head comes first:
+    // when it passed or the PR moved on, there's nothing to redo, so the fix stays and goes out of
+    // date. A round only starts on a head that failed, so while CI runs, or when Bifrost can't read
+    // it, the fix stays too, its line says so, and the notes have to be sent again. Otherwise
+    // nothing changes while Remove all
     // clones runs, while an Apply holds the card, for a fix that's gone out of date (its head
     // moved or its checks passed, so a round would have nothing to fix, and its card only offers
     // I'll handle it), for Redo it (no notes), while the PR has a CI question about another head,
     // answered or not, which this one would replace, or for notes of the wrong length. The result
     // is true when the state took the answer.
     func reworkCI(_ pr: PRKey, notes: String?) async -> Bool {
-        let applying = applyItems[pr] ?? []
         guard !removing, let notes, let prState = store.state.prs[pr],
             let held = CIHold.waiting(in: prState), !held.question.outOfDate,
-            ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+            ProposalRules.takesAnswer(
+                CIHold.item, in: prState, applying: applyItems[pr] ?? [])
         else { return false }
         let answer = notes.trimmed()
         guard !answer.isEmpty, answer.utf16.count <= Question.maxAnswer else { return false }
         let base = held.change.base
         if let other = prState.ci?.question, other.head != base { return false }
+        let read = try? await HeadQueries.read(pr, client: github)
+        // The read took a moment, and an Apply or Remove all clones may have started in it.
+        guard !removing else { return false }
+        let applying = applyItems[pr] ?? []
+        if let read, read.head != base || read.checks.verdict == .passed {
+            await store.update { state in
+                guard let prState = state.prs[pr],
+                    prState.questions[CIHold.item] == held.question,
+                    ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+                else { return }
+                state.prs[pr]?.questions[CIHold.item]?.outOfDate = true
+                state.prs[pr]?.dropStaleScopeReason()
+            }
+            changed()
+            return false
+        }
+        guard case .failing(let failed)? = read?.checks.verdict, !failed.isEmpty else {
+            let why = read?.checks.verdict == .running ? CIHoldReason.running : .cantTell
+            await store.update { state in
+                guard let prState = state.prs[pr],
+                    prState.questions[CIHold.item] == held.question,
+                    ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+                else { return }
+                state.prs[pr]?.questions[CIHold.item]?.line = ProposalTexts.ciHeld(
+                    held.question.line, now: why)
+            }
+            changed()
+            return false
+        }
         let time = now()
         let asked = CIHold.sentBack(held.question, change: held.change, answer: answer, at: time)
         var took = false
@@ -213,7 +299,8 @@ extension ReviewRounds {
     // MARK: - The jobs
 
     // The round of a CI job. saved: the round of the state, of a job that goes on after a
-    // restart: a running round waits for its session, and a posting round pushes its fix again.
+    // restart: a running round waits for its session, and a posting round looks for its fix on the
+    // branch.
     // yields: the times that the job let an own request go first.
     func runCI(_ job: QueuedJob, saved: ActiveRound?, yields: Int = 0) async {
         let pr = job.pr
@@ -266,7 +353,8 @@ extension ReviewRounds {
     }
 
     // Run the steps of the CI round, then end it by how they stopped: a pushed fix and a re-run
-    // poll at once; a question of Claude, a held fix and the limits question notify once; a
+    // poll at once, and so does a fix kept because its head passed or moved, with no
+    // notification; a question of Claude, a held fix and the limits question notify once; a
     // failure gives the CI question its text, and a push or a re-run that GitHub can hold polls at
     // once; an end where Claude did not try the failure puts the old key back; an own request of
     // the user goes first, then the round starts again.
@@ -368,6 +456,12 @@ extension ReviewRounds {
             // The round saved the held fix and ended itself in one save.
             await endCI(pr) { _ in }
             notify(.ciFixHeld(pr))
+        case .unused(let why):
+            // The round saved the fix and ended itself in one save. The last poll is behind
+            // GitHub, so a new one goes at once.
+            eventLine(why.eventLine(for: pr))
+            await endCI(pr) { _ in }
+            ended()
         case .limits:
             // The round had no session: the mark of its chain keeps the failure, so it asks one
             // time.

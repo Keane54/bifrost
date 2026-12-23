@@ -748,8 +748,8 @@ Fixed layout a module's panel opens as a tab in the middle.
 
 ### Signals
 
-A module hears four signals on protocol 2's signal line, each as `{"name": …, "type": "signal",
-"value": …}`, which the host hands to `__bifrostOnSignal`:
+A module hears four signals on the signal line, which came with protocol 2. Each is
+`{"name": …, "type": "signal", "value": …}`, and the host hands it to `__bifrostOnSignal`:
 
 - `refresh`, with no value, when you press Refresh.
 - `panels`, the ids of its open panels in the manifest's order, such as `["main","detail"]`,
@@ -822,6 +822,7 @@ there.
 | This module isn't installed or loaded. Add it again from Settings > Modules. | A panel restored from a saved layout whose module is on neither list, or a dev module's panel with Developer mode off | None |
 | The reason in Settings > Modules, such as "Modules were running in another copy of Bifrost when this one opened. Quit that one if it's still open, then open this one again to use them here." | A panel in a saved layout, in a copy of Bifrost that runs no modules ("Where a module can run", above) | None |
 | Bifrost couldn't find this module's folder. | A start or a Reload found a dev module's folder gone | Reload |
+| Incompatible with this version of Bifrost. | The module needs something this Bifrost doesn't have, such as after you've gone back to an older one (see "What a module requires") | None |
 
 A pause always means a fresh host, because a module whose batch was refused no longer agrees with
 Heimdall's copy of its tree, so every later batch would be refused too. Resume starts that fresh
@@ -953,7 +954,8 @@ Bifrost deletes the module's stamp before it saves anything you take away (`modu
 `docs/behaviour/stores.md`), and with the stamp gone the module has nothing allowed after a restart,
 so a full disk that refuses the save doesn't bring the permission back. The row then says "Off.
 Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, the
-module's next start asks you for its other permissions again. If not even the stamp could be
+module's next start asks you for all it had, the one you turned off included, as the file still has
+the older answers. If not even the stamp could be
 deleted, or the disk couldn't be made to keep that it was, it says "Off for now, but Bifrost
 couldn't save it, so it may be on again after a restart. Bifrost is still trying." A Slack channel
 you untick, a daily cap you lower or a model you change says the same of the change, as `slack-read`
@@ -1198,12 +1200,13 @@ pick for the module. A job can't use tools, the web or any file, and nothing it 
 job runs in print mode with `--safe-mode`, no saved session, no slash commands, no tools, no MCP
 servers, no settings files, no CLAUDE.md, no git details, no hooks, memory or skill shell
 commands, every file read denied (`Read(//**)`), and a permission mode that turns down anything
-it would ask about (`JobArgs`). `@path` mentions in the text are switched off as well. The text
-goes in on stdin: "This is a Bifrost module job.", the prompt, the input in an `<input>` block
-when there is one, and for a JSON job "Answer with only one JSON value and no other text." The
-prompt and the input are cleaned and go through the secret filter first, as they leave the Mac, and
-the answer is filtered on the way back. A JSON job whose answer isn't one JSON value, with or
-without a fenced block around it, is `job-not-json`.
+it would ask about (`JobArgs`). `@path` mentions in the text are switched off as well, which needs
+Claude Code 2.1.299 or later, so a job checks the version first and doesn't start on an older one or
+on one it can't read. The text goes in on stdin: "This is a Bifrost module job.", the prompt, the
+input in an `<input>` block when there is one, and for a JSON job "Answer with only one JSON value
+and no other text." The prompt and the input are cleaned and go through the secret filter first, as
+they leave the Mac, and the answer is filtered on the way back. A JSON job whose answer isn't one
+JSON value, with or without a fenced block around it, is `job-not-json`.
 
 - **When it starts.** A job needs `llm-jobs`, room under the module's daily cap, counting its own
   waiting jobs as well as those that have started, and then room under the daily cap for all
@@ -1233,7 +1236,9 @@ without a fenced block around it, is `job-not-json`.
   and the CLI process goes with it, so none is left behind. A job that fails writes "A module job
   failed: \<detail\>." to the Event log, with the first line of what went wrong, masked and cut
   short, for example "the job stopped with code 1." or "the job's answer couldn't be read.". The
-  module only gets `job-failed`.
+  module only gets `job-failed`. A Claude Code that's too old for jobs gives a line of its own, for
+  example "Module jobs need Claude Code 2.1.299 or later, and this Mac has 2.1.298. Please update
+  Claude Code."
 - **Managed hooks.** An administrator's managed hooks and plugins still run for a job, as safe
   mode keeps them by design, and they can see its masked prompt. The CLI leads a process group of
   its own and Bifrost ends the whole group with the job, and once more after the CLI ends, so

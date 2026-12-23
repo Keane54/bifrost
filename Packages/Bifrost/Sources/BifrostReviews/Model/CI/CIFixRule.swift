@@ -17,6 +17,25 @@ package enum CIHoldReason: Sendable, Equatable {
     case unchecked
     // The first test file the fix weakens (CIFixRule.weakened).
     case weakensTests(String)
+    // The fix would go out by itself, but a fresh read doesn't say it's still needed
+    // (CIRule.need). A job of the same name failed again in a new attempt.
+    case ranAgain
+    // Only other jobs fail now.
+    case otherFailure
+    case running
+    // No checks, a result Bifrost can't read, or no answer at all.
+    case cantTell
+    // Bifrost quit during the push and couldn't look for the fix on the branch after the start, so
+    // the fix may be there already.
+    case maybePushed
+    // Bifrost quit once the push may have begun, and the fix isn't on the branch now. It never got
+    // there, or it did and somebody took it off again.
+    case notOnBranch
+
+    // The reasons that say what CI does now, and the ones about the push. A card's line has one of
+    // each at most (ProposalTexts.ciHeld).
+    static let unclear: [CIHoldReason] = [.ranAgain, .otherFailure, .running, .cantTell]
+    static let push: [CIHoldReason] = [.maybePushed, .notOnBranch]
 }
 
 package enum CIFixRoute: Sendable, Equatable {

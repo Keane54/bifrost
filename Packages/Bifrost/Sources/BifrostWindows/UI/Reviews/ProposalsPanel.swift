@@ -16,6 +16,9 @@
 //   does. A question card has a box for the answer. Once a click is on its way, or Apply went,
 //   the card's state takes the place of its body. One that can't apply as it is keeps its body,
 //   so the user still sees what Apply would send, with the reason in place of the after line.
+// - The cards whose conversations were resolved on GitHub sit in a section under the others, with
+//   Bring back and Clear. It starts closed unless they're all there is. One that goes quiet while
+//   the panel is open stays where it is until the next open, so nothing jumps.
 // - A large change shows "Show the change" with its counts in place of the diff until it's
 //   clicked. In a shown change each file folds on a click, the files past what shows comfortably
 //   start folded, and a very long line shows clipped with Show the full line (HeldDiff). None of
@@ -58,6 +61,11 @@ package final class ProposalsPanels: PanelBodiesPart {
     package private(set) var flow: ProposalsFlow?
     // Why the last open of a link didn't work, until the user closes it.
     package private(set) var error: String?
+    // The cards that were quiet when the panel opened, which the resolved section holds for as long
+    // as they stay quiet.
+    private var quietAtOpen: Set<CardID> = []
+    // True once the user turned the resolved section from how it starts.
+    private var turnedResolved = false
     // The folds the user turned from how they start.
     private var turned: Set<Fold> = []
     // What the user turned in the cards' diffs.
@@ -100,6 +108,7 @@ package final class ProposalsPanels: PanelBodiesPart {
         self.pr = pr
         flow = links.makeProposalsFlow(pr)
         if let flow { readPatches(flow) }
+        quietAtOpen = Set(cards.filter(\.isQuiet).map(\.id))
         links.openPanel(.answer)
     }
 
@@ -107,15 +116,27 @@ package final class ProposalsPanels: PanelBodiesPart {
 
     package var cards: [ProposalCard] { flow?.cards ?? [] }
 
+    // The cards of the resolved section, and the others.
+    package var resolvedCards: [ProposalCard] { cards.filter(isAside) }
+    package var openCards: [ProposalCard] { cards.filter { !isAside($0) } }
+
+    private func isAside(_ card: ProposalCard) -> Bool {
+        card.isQuiet && quietAtOpen.contains(card.id)
+    }
+
+    package var showsResolved: Bool { openCards.isEmpty != turnedResolved }
+
+    package func toggleResolved() { turnedResolved.toggle() }
+
     // The intro: how many comments need the user, or the CI question's own intro when only its
-    // card or a held CI fix waits. nil when every card is done.
+    // card or a held CI fix waits, or that there's nothing to do for an unused one. nil when every
+    // card is done.
     package var intro: String? {
         let cards = cards
         if let intro = ProposalCards.intro(cards) { return intro }
-        guard let ci = cards.first(where: \.isCI), !ci.phase.isSettled else {
-            return nil
-        }
-        return Self.ciIntroText
+        let open = cards.filter { $0.isCI && !$0.phase.isSettled }
+        guard !open.isEmpty else { return nil }
+        return open.allSatisfy(\.isUnusedFix) ? ProposalTexts.unusedFixIntro : Self.ciIntroText
     }
 
     package var showsApplyAll: Bool { flow?.showsApplyAll ?? false }
@@ -164,7 +185,7 @@ package final class ProposalsPanels: PanelBodiesPart {
 
     package func isOpen(_ kind: Fold.Kind, of card: CardID) -> Bool {
         let turned = turned.contains(Fold(card: card, kind: kind))
-        return kind == .comment ? turned : !turned
+        return kind == .comment || quietAtOpen.contains(card) ? turned : !turned
     }
 
     package func toggle(_ kind: Fold.Kind, of card: CardID) {
@@ -188,6 +209,8 @@ package final class ProposalsPanels: PanelBodiesPart {
         case .somethingElse: ProposalTexts.somethingElse
         case .send: ProposalTexts.send
         case .handleMyself: ProposalTexts.handleIt
+        case .bringBack: ProposalTexts.bringBack
+        case .clear: ProposalTexts.clear
         case .pick: nil
         }
     }
@@ -205,6 +228,7 @@ package final class ProposalsPanels: PanelBodiesPart {
     package func pick(_ id: CardID, index: Int) { run { await $0.pick(id, index: index) } }
     package func redo(_ id: CardID) { run { await $0.redo(id) } }
     package func handleMyself(_ id: CardID) { run { await $0.handleMyself(id) } }
+    package func bringBack(_ id: CardID) { run { await $0.bringBack(id) } }
     package func askForChanges(_ id: CardID) { flow?.askForChanges(id) }
     package func somethingElse(_ id: CardID) { flow?.somethingElse(id) }
     package func cancel(_ id: CardID) { flow?.cancel(id) }
@@ -246,11 +270,18 @@ package final class ProposalsPanels: PanelBodiesPart {
     }
 
     // Read the patch of each change card's held commit at the open and after each change of the
-    // cards, so a rework round's new commit shows once it comes.
+    // cards, so a rework round's new commit shows once it comes. One that git couldn't hand over is
+    // read again every few seconds while the panel is open.
     private func readPatches(_ flow: ProposalsFlow) {
         let changes = Observations { _ = flow.cards }
         patchReads = Task {
-            for await _ in changes { await flow.loadPatches() }
+            for await _ in changes {
+                await flow.loadPatches()
+                while flow.hasUnreadPatch {
+                    guard (try? await Task.sleep(for: .seconds(5))) != nil else { return }
+                    await flow.loadPatches()
+                }
+            }
         }
     }
 
@@ -263,6 +294,8 @@ package final class ProposalsPanels: PanelBodiesPart {
         flow = nil
         error = nil
         turned = []
+        quietAtOpen = []
+        turnedResolved = false
         diffFolds = DiffFolds()
         diffs = [:]
     }
@@ -318,9 +351,10 @@ struct ProposalsPanel: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: style.points(12)) {
                         intro(style)
-                        ForEach(cards) { card in
+                        ForEach(panels.openCards) { card in
                             ProposalCardView(panels: panels, card: card, style: style)
                         }
+                        resolved(style)
                     }
                     .padding(.horizontal, style.points(16))
                     .padding(.vertical, style.points(12))
@@ -356,6 +390,23 @@ struct ProposalsPanel: View {
             Text(verbatim: reason)
                 .foregroundStyle(style.dim)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // The section of the cards whose conversations were resolved on GitHub.
+    @ViewBuilder
+    private func resolved(_ style: PanelStyle) -> some View {
+        let cards = panels.resolvedCards
+        if !cards.isEmpty {
+            FoldTitle(
+                title: ProposalTexts.resolvedSection(cards.count), open: panels.showsResolved,
+                style: style
+            ) { panels.toggleResolved() }
+            if panels.showsResolved {
+                ForEach(cards) { card in
+                    ProposalCardView(panels: panels, card: card, style: style)
+                }
+            }
         }
     }
 
@@ -448,7 +499,7 @@ private struct ProposalCardView: View {
     // keeps its body, so what it would send stays in view.
     static func compact(_ phase: CardPhase) -> Bool {
         switch phase {
-        case .applying, .done, .reworking, .working, .outOfDate, .gone: true
+        case .applying, .done, .reworking, .working, .outOfDate, .gone, .lost: true
         case .ready, .noWorkflowScope, .blocked: false
         }
     }
@@ -486,7 +537,7 @@ private struct ProposalCardView: View {
                 ButtonIcon(icon: .check, size: style.points(12))
                     .foregroundStyle(RowTone.green.colour)
                 phaseText(RowTone.green.colour)
-            case .outOfDate, .ready, .noWorkflowScope, .blocked, .gone:
+            case .outOfDate, .ready, .noWorkflowScope, .blocked, .gone, .lost:
                 phaseText(RowTone.amber.colour)
                 Spacer(minLength: 0)
                 ActionButtons(panels: panels, card: card, style: style, split: false)
@@ -511,16 +562,24 @@ private struct ProposalCardView: View {
             if let line = card.line {
                 Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
             }
+            if let note = card.note {
+                Text(verbatim: note)
+                    .foregroundStyle(card.isQuiet ? style.dim : RowTone.amber.colour)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if case .choices(let choices)? = card.ask {
                 ChoicesView(panels: panels, card: card, choices: choices, style: style)
             }
             ProposalFolds(panels: panels, card: card, style: style)
-            if card.tag == .question || card.tag == .ci {
+            // A quiet question takes no answer, so its box only stays for text that's in it.
+            if card.tag == .question || card.tag == .ci,
+                !card.isQuiet || panels.flow?.draft(card.id).isEmpty == false
+            {
                 ReviewTextArea(
                     text: panels.draft(card.id), placeholder: card.placeholder, lines: 3,
                     style: style
                 )
-                .disabled(!card.actions.contains(.send))
+                .disabled(!card.actions.contains(.send) && !card.isQuiet)
             }
             actions
             if panels.flow?.asking.contains(card.id) == true {
@@ -542,7 +601,7 @@ private struct ProposalCardView: View {
                 Text(reason)
                     .foregroundStyle(RowTone.amber.colour)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if let after = card.after {
+            } else if let after = card.after, !card.isQuiet {
                 Text(after)
                     .foregroundStyle(style.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -594,7 +653,8 @@ private struct ActionButtons: View {
         case .redo: panels.redo(card.id)
         case .somethingElse: panels.somethingElse(card.id)
         case .send: panels.send(card.id)
-        case .handleMyself: panels.handleMyself(card.id)
+        case .handleMyself, .clear: panels.handleMyself(card.id)
+        case .bringBack: panels.bringBack(card.id)
         case .pick: break
         }
     }
@@ -663,6 +723,28 @@ private struct AskBox: View {
     }
 }
 
+// The title of a fold with its chevron, which a click turns.
+private struct FoldTitle: View {
+    let title: String
+    let open: Bool
+    let style: PanelStyle
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: style.points(4)) {
+                ButtonIcon(icon: .chevronRight, size: style.points(10))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Text(title)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, style.points(3))
+        }
+        .buttonStyle(IconButtonStyle(style: style, fills: true))
+        .focusable(false)
+    }
+}
+
 // The folds of a card: what's proposed, open at the start (the diff, the ticket's new text and
 // its reply, or the reply), then the reviewer's comment, closed at the start.
 private struct ProposalFolds: View {
@@ -725,19 +807,7 @@ private struct ProposalFolds: View {
     ) -> some View {
         let open = panels.isOpen(kind, of: card.id)
         return VStack(alignment: .leading, spacing: style.points(2)) {
-            Button {
-                panels.toggle(kind, of: card.id)
-            } label: {
-                HStack(spacing: style.points(4)) {
-                    ButtonIcon(icon: .chevronRight, size: style.points(10))
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                    Text(title)
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, style.points(3))
-            }
-            .buttonStyle(IconButtonStyle(style: style, fills: true))
-            .focusable(false)
+            FoldTitle(title: title, open: open, style: style) { panels.toggle(kind, of: card.id) }
             if open { content() }
         }
     }

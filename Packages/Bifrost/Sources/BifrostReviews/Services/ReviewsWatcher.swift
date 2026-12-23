@@ -313,12 +313,46 @@ package final class ReviewsWatcher {
         }
     }
 
+    // The IDs that GitHub gave no conversation for (completed).
+    @ObservationIgnored private var noConversation: Set<NodeID> = []
+
     private func fetch() async -> Result<PollAnswer, GitHubError> {
         do throws(GitHubError) {
-            return .success(try await github.poll())
+            return .success(await completed(try await github.poll()))
         } catch {
             return .failure(error)
         }
+    }
+
+    // The answer with the conversations that something waits on (PRState.unresolvedItems) and that
+    // a cut list left out, asked for by their IDs in one small call for all the PRs. Without such a
+    // conversation there's no call, and one that fails leaves the answer as it is, so nothing
+    // changes until the next poll. An ID that GitHub has no conversation for isn't asked for again:
+    // a failed round also holds comments, and nothing says which they are.
+    private func completed(_ answer: PollAnswer) async -> PollAnswer {
+        guard let store else { return answer }
+        var missing: [PRKey: Set<NodeID>] = [:]
+        for pr in answer.mine where pr.truncatedThreads {
+            let listed = pr.threads.map(\.id) + pr.comments.map(\.id) + pr.reviews.map(\.id)
+            missing[pr.key] = store.state.prs[pr.key]?.unresolvedItems.subtracting(listed)
+                .subtracting(noConversation)
+        }
+        let ids = missing.values.flatMap(\.self)
+        guard !ids.isEmpty, let read = try? await ThreadQueries.resolved(ids, client: github)
+        else { return answer }
+        noConversation.formUnion(Set(ids.prefix(ThreadQueries.limit)).subtracting(read.keys))
+        var answer = answer
+        for index in answer.mine.indices {
+            for id in missing[answer.mine[index].key] ?? [] {
+                guard let resolved = read[id] else { continue }
+                // It has no comments, so it's never an open item of its own.
+                answer.mine[index].threads.append(
+                    PRThread(
+                        id: id, resolved: resolved, path: "", line: nil, reviewID: nil,
+                        comments: [], commentsCut: true))
+            }
+        }
+        return answer
     }
 
     // A good answer. The marks go into the state first, the requests and the reviewed PRs in one
@@ -510,7 +544,7 @@ package final class ReviewsWatcher {
         switch notice {
         case .newRequest: "New review request"
         case .newRequests: "New review requests"
-        case .draftReady: "Your review draft is ready"
+        case .draftReady: "Your review is ready to check"
         case .reviewed: "Claude suggests you approve"
         case .needsYou: "Comments need you"
         case .ciFixHeld: "CI fix pending review"
@@ -526,7 +560,7 @@ package final class ReviewsWatcher {
         case .newRequests(let count):
             return "\(count) pull requests wait for your review."
         case .draftReady(let pr):
-            return "Claude finished its draft for \(pr.text). Check it before you send it."
+            return "The review of \(pr.text) is done. Nothing goes to GitHub until you send it."
         case .reviewed(let pr):
             let findings = store?.state.prs[pr]?.recommendation?.findings ?? []
             guard !findings.isEmpty else {

@@ -9,11 +9,11 @@ import Testing
 // An owned, idle session "alpha" with the short ID aaaaaaaa.
 private func row(
     sessionId: String = "s1", shortId: ShortID? = "aaaaaaaa", kind: SessionKind = .owned,
-    cwd: String = "/p", state: SessionState = .idle
+    cwd: String = "/p", state: SessionState = .idle, prSession: Bool = false
 ) -> SessionRow {
     SessionRow(
         sessionId: sessionId, shortId: shortId, name: "alpha", claudeName: "alpha", kind: kind,
-        cwd: cwd, status: .idle, state: state, lastActivity: 1, startedAt: 1)
+        cwd: cwd, status: .idle, state: state, lastActivity: 1, startedAt: 1, prSession: prSession)
 }
 
 private let sessionID: SessionID = "f3a9c2d1-4b5e-4c6d-8e7f-0a1b2c3d4e5f"
@@ -123,6 +123,19 @@ struct AttachCheckTests {
         let item = row(sessionId: sessionS, cwd: "")
         let checked = try AttachRules.check([item], view: .chat(sessionID), shortId: "aaaaaaaa")
         #expect(checked.directory == "/")
+    }
+
+    // The folder of a PR session holds the files of the PR's author, and claude attach runs with no
+    // --restricted, so a chat of one never attaches there. Any other session keeps its own folder.
+    @Test func aPRSessionAttachesInTheRootFolder() throws {
+        for (prSession, folder) in [(true, "/"), (false, "/wt/7")] {
+            let item = row(sessionId: sessionS, cwd: "/wt/7", prSession: prSession)
+            let checked = try AttachRules.check([item], view: .chat(sessionID), shortId: "aaaaaaaa")
+            #expect(checked.directory == folder)
+            #expect(
+                AttachRules.target(item, loaded: true)
+                    == .ready(shortId: "aaaaaaaa", directory: folder))
+        }
     }
 }
 

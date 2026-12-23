@@ -35,6 +35,18 @@ package struct PollAnswer: Sendable, Equatable {
     // They go to the log with the others.
     package var reviewedErrors: [String]
 
+    // True when the PR has closed, or is in none of the lists. nil when the answer can't tell, as
+    // GitHub cut a list or something in the answer failed.
+    package func isGone(_ pr: PRKey) -> Bool? {
+        if (toReview + mine).contains(where: { $0.key == pr }) { return false }
+        if reviewed.contains(where: { $0.key == pr }) { return false }
+        if closed.contains(where: { $0.key == pr }) { return true }
+        let whole =
+            !toReviewCut && !mineCut && !reviewedCut && errors.isEmpty && reviewedErrors.isEmpty
+            && dropped == 0
+        return whole ? true : nil
+    }
+
     // The longest error message that the answer keeps.
     static let errorLimit = 200
 

@@ -27,6 +27,16 @@ A module can keep its own short notes in a small store on your Mac, which is del
 module. If a module asks the AI tool you already use in Bifrost to summarise messages, that text
 goes to the tool's provider under your own account, as anything you send it would.
 
+## What you've typed and not sent
+
+So a restart doesn't lose it, Bifrost keeps the message you haven't sent to each session, and the
+prompt of a New session you haven't started, in `unsent-text.json` in
+`~/Library/Application Support/Bifrost`. Only your Mac user can read the file, and its text never
+goes into a log. A message goes from it when you send it or delete its session in Bifrost. If the
+session went some other way, the message stays there until you delete the file while Bifrost is
+closed. If the file was ever damaged, a copy of it called `unsent-text.json.unreadable` stays beside
+it until you delete that too.
+
 ## Links
 
 A module you've allowed to open links can only open one when you click it. Links to the sites it

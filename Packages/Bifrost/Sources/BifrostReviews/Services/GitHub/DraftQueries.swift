@@ -1,9 +1,8 @@
-// The reads of the Approve button and of the Review panel (docs/behaviour/reviews.md, "Approve"
-// and "The Review panel"). Each read is a GitHubQuery: a GraphQL query with its values in
-// variables, never in the text. The fresh read gives the PR just before a write (FreshPR), and
-// the draft read gives Claude's draft review with its comments, at most DraftEdits.maxComments.
-// The state of a review just before an edit is ReviewQueries.review. The own reviews read checks
-// whether an unsure Comment of the findings form reached GitHub, as a poll never lists a comment.
+// The reads of the Approve button and of the Review panel (docs/behaviour/reviews.md, "Approve" and
+// "The Review panel"). Each read is a GitHubQuery: a GraphQL query with its values in variables,
+// never in the text. The fresh read gives the PR just before a write (FreshPR), and the draft read
+// gives the draft review an older Bifrost left with its comments, at most DraftEdits.maxComments.
+// The own reviews read tells whether a review that Bifrost sent is there, and as it was sent.
 import BifrostFoundation
 import Foundation
 
@@ -13,15 +12,27 @@ package enum DraftQueries {
     package static let draftName = "draftReview"
     package static let ownReviewsName = "ownReviews"
 
-    // The PR, the CI of its head, the pending reviews (only the viewer sees a pending review),
-    // and the newest opinions of the viewer.
-    static let freshText = """
+    // The most checks the fresh read lists, which is all GitHub gives at once. An approval looks
+    // for one that's still running in them.
+    static let checksLimit = 100
+
+    // The account gh is signed in to, the PR, the checks of its head, the pending reviews (only the
+    // viewer sees a pending review), and the newest opinions of the viewer. An approval also asks
+    // what may still be to come (PendingChecks). The other actions don't need that, so a sign-in
+    // that may not read it can still use them.
+    static let freshText = context()
+    static let approvalText = context(PendingChecks.fields)
+
+    private static func context(_ more: String = "") -> String {
+        """
         query DraftContext($owner: String!, $repo: String!, $number: Int!, $login: String!) {
+          viewer { login }
           repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
-              id url state headRefOid
+              id url state baseRefName
               author { login }
-              commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+              \(PollQuery.checks(checksLimit))
+              \(more)
               pending: reviews(states: PENDING, first: 10) {
                 nodes { id body viewerDidAuthor commit { oid } }
               }
@@ -30,20 +41,32 @@ package enum DraftQueries {
               ) {
                 nodes { state submittedAt commit { oid } }
               }
+              own: reviews(author: $login, last: 100) { nodes { id } }
             }
           }
         }
         """
+    }
 
-    // The latest finished reviews of the viewer on the PR, with their state, time and commit.
+    // How many of your own reviews one read gives.
+    nonisolated static let ownReviewsLimit = 20
+
+    // The latest finished reviews of the viewer on the PR, with all that Bifrost compares.
     static let ownReviewsText = """
         query OwnReviews($owner: String!, $repo: String!, $number: Int!, $login: String!) {
           repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
               reviews(
-                author: $login, states: [COMMENTED, APPROVED, CHANGES_REQUESTED], last: 20
+                author: $login, states: [COMMENTED, APPROVED, CHANGES_REQUESTED, DISMISSED],
+                last: \(ownReviewsLimit)
               ) {
-                nodes { state submittedAt commit { oid } }
+                nodes {
+                  id state submittedAt body commit { oid }
+                  comments(first: 100) {
+                    totalCount
+                    nodes { path originalLine originalStartLine body replyTo { id } }
+                  }
+                }
               }
             }
           }
@@ -67,10 +90,10 @@ package enum DraftQueries {
 
     // The PR as GitHub gives it now, for the viewer.
     package static func fresh(
-        _ pr: PRKey, viewer: String, on github: GitHubClient
+        _ pr: PRKey, viewer: String, approval: Bool = false, on github: GitHubClient
     ) async throws(GitHubError) -> FreshPR {
         let query = GitHubQuery(
-            name: freshName, text: freshText,
+            name: freshName, text: approval ? approvalText : freshText,
             variables: [
                 "owner": .string(pr.repo.owner), "repo": .string(pr.repo.name),
                 "number": .int(pr.number), "login": .string(viewer),
@@ -81,7 +104,7 @@ package enum DraftQueries {
     // Your own latest finished reviews on the PR.
     package static func ownReviews(
         _ pr: PRKey, viewer: String, on github: GitHubClient
-    ) async throws(GitHubError) -> [ViewerOpinion] {
+    ) async throws(GitHubError) -> [OwnReview] {
         let query = GitHubQuery(
             name: ownReviewsName, text: ownReviewsText,
             variables: [

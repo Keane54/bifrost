@@ -14,7 +14,9 @@ import Observation
 // Why the running round of a PR must stop at its next step (ReviewRounds.halt). The reason is a
 // part of the running job, so it ends with that job.
 package enum RoundHalt: Sendable, Equatable {
-    case userStop, requestGone, clonesRemoved
+    // requestGone: the review request went, or the PR of the user merged. prClosed: the PR of the
+    // user closed, so its round stops while its cards stay (ReviewRounds.closeRound).
+    case userStop, requestGone, prClosed, clonesRemoved
 }
 
 // Why a request round starts (Task 9). A review round has no trigger. rework is Ask for changes
@@ -29,12 +31,20 @@ package struct QueuedJob: Sendable, Equatable {
     // The time of the queue entry: the oldest job starts first.
     package var since: Date
     package var trigger: RoundTrigger?
+    // True for Handle now and Try again since this start, which also send a push again that a quit
+    // or a lost answer cut off. A job from the file never has it, whatever its saved click was,
+    // since that click may have made the push already.
+    package var isClick: Bool
 
-    package init(pr: PRKey, kind: PRSessionKind, since: Date, trigger: RoundTrigger? = nil) {
+    package init(
+        pr: PRKey, kind: PRSessionKind, since: Date, trigger: RoundTrigger? = nil,
+        isClick: Bool = false
+    ) {
         self.pr = pr
         self.kind = kind
         self.since = since
         self.trigger = trigger
+        self.isClick = isClick
     }
 }
 

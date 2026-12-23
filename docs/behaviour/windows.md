@@ -130,9 +130,9 @@ has saved.
 - The Selected Item button opens the Selected Item panel, or brings it to the front.
 - Next come the panel buttons, in the same order as in the Electron app: the Watchlist, the Event
   log, the Usage HUD, Service status, Reviews, the Daily update and Performance. Each opens its
-  panel, or brings it to the front and restores it if it's minimised. Reviews, the Daily update
-  and Performance also show a small dot on their button while something there needs you; their
-  own pages (`reviews.md`, `daily-update.md` and `health.md`) say when.
+  panel, or brings it to the front and restores it if it's minimised. The Usage HUD, Reviews, the
+  Daily update and Performance also show a small dot on their button while something there needs
+  you; their own pages (`usage.md`, `reviews.md`, `daily-update.md` and `health.md`) say when.
 - After a separator come the module buttons, one for each panel of each module Bifrost can run:
   the installed modules first, then the dev modules while Developer mode is on, with a small gap
   between the two, and each module's panels in its manifest's order. A button shows the panel's

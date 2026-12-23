@@ -169,7 +169,7 @@ final class LiveParts {
     var sources: LiveModel.Sources {
         LiveModel.Sources(live: liveControl, skills: skillsControl) { [weak self] in
             guard let self else {
-                return ClaudeVersionCheck(version: nil, ok: false, minimum: "2.1.281")
+                return ClaudeVersionCheck(version: nil, ok: false, minimum: "2.1.299")
             }
             versionChecks += 1
             return version

@@ -621,6 +621,18 @@ one. What opens can depend on the default apps of your Mac.
   titled like "5-hour limit at 92%" should show once for that period, also while the Bifrost
   window has the focus. With extra usage on for your account, the title should be "Warning: extra
   usage is on". Click it: the window should come to the front with the Usage HUD.
+- [ ] Before a release: with extra usage on for your account and something spent, compare "Spent
+  this billing period" in the Usage HUD with the amounts on the provider's usage page. If they're
+  out by a hundred, or nobody can check, make `ExtraUsageView.amount` return nil, which leaves the
+  amounts out and changes nothing else.
+- [ ] In the same check, look at the account's monthly spending limit. With none set, Claude Code's
+  own `/usage` shows no spend on Pro, Max and Ultra, so if the HUD shows no "Spent" line either, the
+  provider doesn't give the amount. The notice, the dot and the notification can't work for that
+  account then, and that's a limit of the answer rather than a fault.
+- [ ] On a team plan, check that the amount is your own and not the whole team's. If it's the
+  team's, "On your account, from any device." is wrong and the feature needs another look.
+- [ ] With Keyboard navigation on in macOS, press Tab until "Manage usage" in the Usage HUD has the
+  focus ring, then Space: the usage page should open in your browser.
 
 ## Event log
 
@@ -744,7 +756,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
 - [ ] Click Review on a To review row of a test PR. The row should say Queued, then Reviewing, and a
   session named `<repo>-<number>-review` should show in the Overview with no yellow box. When
   Claude is done, the row should show its recommendation, one notification should arrive if the
-  window isn't focused, and the pending review should be on GitHub for you alone. Make a review
+  window isn't focused, and GitHub should show no new review, pending or not. Make a review
   fail (stop its session with Stop session): the row should say "Review failed" with the reason in
   its tip and a Try again button, in the menu too, and no notification should arrive. Are the
   texts clear? ([reviews R17](ports/reviews/DELIBERATE-DIFFERENCES.md))
@@ -1124,10 +1136,9 @@ tests can't: how the tabs look, and what real GitHub does.
   use the test home ... Use an absolute folder that isn't /, your home folder, a parent of it, or
   a data folder of Claude Code or Bifrost.", and `~/.claude` should gain no new folder.
   ([process P10](ports/process/DELIBERATE-DIFFERENCES.md))
-- [ ] Use a test home whose `claude --version` fails
-  (for example a fake claude that exits 1). Settings > Live details should show "Bifrost can't
-  find Claude Code. Check that the claude command works in a terminal." under the state, and the
-  gear should show its dot. ([live U2](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Use a test home whose `claude --version` fails (for example a fake claude that exits 1).
+  Settings > Live details should show "Bifrost couldn't read the version of Claude Code." under the
+  state, and the gear should show its dot. ([live U2](ports/live/DELIBERATE-DIFFERENCES.md))
 - [ ] Use a test home where `<test home>/.bifrost`
   can't be written, and press Install in Settings > Skills. The error line should show the native
   text of the failed copy, such as `Cannot create the folder <path>: Permission denied.`, with a
@@ -1364,7 +1375,8 @@ something to say. Give it a priority and put it on the watchlist first.
   ([actions X2](ports/actions/DELIBERATE-DIFFERENCES.md))
 - [ ] Open `~/.bifrost/handovers`. The note should be there as `<name>-<date>-<time>.md`, with the
   local time, and `ls -l` should show `-rw-------` for the file and `drwx------` for the folder. The
-  new session's first prompt should name that file and then give the note.
+  new session's first prompt should name that file without giving the note, and Claude should read
+  the file straight away, with no permission question.
 - [ ] Compare the new session's model and permission mode with the old one's. The model should be
   of the same family (Opus, Sonnet or Haiku), and a 1M-context Opus session comes back as plain
   Opus. ([actions X71](ports/actions/DELIBERATE-DIFFERENCES.md))

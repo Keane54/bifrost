@@ -73,6 +73,22 @@ struct UsageAlertStoreTests {
         #expect(await openStore(file).periods == saved)
     }
 
+    @Test func theQuietTimeOfExtraUsageComesBackAndAFarOneDoesNot() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "usage-alerts.json")
+        let store = await openStore(file)
+        let saved = NotifiedPeriods(extraUsageQuietUntil: seven)
+        await store.set(saved)?.value
+        #expect(
+            try readSaved(file) == [
+                "fiveHour": .null, "sevenDay": .null, "extraUsageQuietUntil": .int(seven),
+            ])
+        #expect(await openStore(file).periods == saved)
+        await store.set(NotifiedPeriods(extraUsageQuietUntil: nowMs + 9 * day))?.value
+        #expect(await openStore(file).periods == NotifiedPeriods())
+    }
+
     // The monitor reads the periods again before the write ends, so a set changes them at once.
     // A value that waits while a write runs gives its place to a newer value.
     @Test func aSetChangesThePeriodsAtOnceAndTheNewestValueWinsOnDisk() async throws {

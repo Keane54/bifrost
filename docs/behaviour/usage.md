@@ -51,8 +51,9 @@ HUD and the usage notification both use it, so they can't disagree.
 - A limit is high from 90 percent, judged on the rounded percent. The HUD then draws its bar in
   red, and Bifrost shows the usage notification. Above 70 percent, up to 89, the limit is raised,
   and the HUD draws its bar in amber. The usage notification doesn't change with the raised level.
-- The account values also say whether extra usage (spending beyond the plan) is on. That flag is
-  unknown until an answer from the account gives it.
+- The account values also say whether extra usage (spending beyond the plan) is on, and how much
+  of it you've spent ("Extra usage" below). Both are unknown until an answer from the account
+  gives them.
 
 ## The account values
 
@@ -145,7 +146,9 @@ The endpoint isn't documented, so the parse is careful and ignores every key it 
   be ISO 8601 with seconds and a zone, which is the form the Live usage lines use as well.
 - An answer needs at least one usable window. Without one, it's an unusable answer.
 - The extra usage flag comes from `extra_usage.is_enabled`, and only when that's a true or false
-  value.
+  value. The spend, the spending limit and the currency come from `used_credits`, `monthly_limit`
+  and `currency` next to it. An amount must be a number of 0 or more, and one that's missing just
+  stays unknown.
 
 ### Stopping, and keeping the token safe
 
@@ -158,10 +161,100 @@ and nowhere else. Each request has its own ephemeral session with no cookies, no
 saved credentials, and that session refuses every redirect. Bifrost never logs the token, writes
 it to a file or shows it: a log line names a fixed reason and at most an HTTP status.
 
+## Extra usage
+
+Extra usage credits pay for what your account uses beyond its plan. Bifrost only looks on: it never
+buys credits, turns extra usage on or changes a limit, and it doesn't stop a session from using
+them. The rules are in `ExtraUsage.swift`.
+
+**What Bifrost can't know.** Nothing it receives says that credits are being used right now. Claude
+Code has a flag for that in the event stream of its SDK, but background sessions give Bifrost no
+stream, and the other runs only print their final result. What Bifrost does get is the spend that
+the account reports at each poll. When that goes up from one poll to the next, credits were used in
+between, somewhere on your account, and that's all Bifrost says. It could've been another device,
+or a session outside Bifrost.
+
+These are separate facts, and only the last one ever counts as use:
+
+| What Bifrost sees | What it means |
+| --- | --- |
+| Extra usage is on | Your account may use credits. Nothing's been spent because of that |
+| A limit at 100% | The plan's allowance in that window is used up. Fast mode and some models use credits well before it, and with extra usage off nothing's spent after it |
+| A spend above nothing | Credits were used at some time in this billing period |
+| No fresh account values, or no extra usage in them | Bifrost doesn't know, and shows nothing about it |
+| The spend went up between two polls | Credits were used recently |
+
+**When the spend counts as gone up.** `AccountPoller` compares each good answer with the one before,
+and keeps the times of the two in the account values. They have to be at most 30 minutes apart and
+in the same currency, and each window that both answers have must reset within 15 minutes of where
+it did before. A 7-day window in only one of them doesn't match, and neither does a pair with no
+window in common. Any other answer is only a new starting point:
+
+- In a new billing period the spend starts again, so it goes down.
+- The first poll after a window resets can't show a rise, so the notice goes until the next rise and
+  then starts from a new time.
+- Another account nearly always resets at other times, so its spend isn't compared with the last
+  account's. That needs no look at who's signed in, though two accounts could reset together by
+  chance. An expired login clears the values too.
+- After a restart, a long sleep or a long run of failed polls, the first answer has nothing close
+  enough before it. Whatever was used in the meantime is in the spend, but doesn't count as recent.
+
+A rise counts as recent for 15 minutes after the poll that showed it. Failed polls don't change
+that, and once it's older the next poll takes it away. While the spend keeps going up, "since" stays
+at the poll before the first rise.
+
+The time can be wrong when the provider corrects an amount or reports it late. An amount that's
+corrected upwards counts as a rise, and credits that show up late were used before the time in the
+text. Bifrost can't tell either from new use.
+
+With Account usage off there are no polls, so Bifrost knows nothing about the spend. The same goes
+for an answer without an amount, which may be what you get with no spending limit set. Bifrost also
+can't say which sessions run on an API key or a cloud provider, as nothing it receives tells it so.
+
+### What you see
+
+- **The notice** sits at the top of the Usage HUD while a rise is recent, in an amber box: "Extra
+  usage credits used since 14:05", and under it "On your account, from any device.".
+- **Under the bars** is "Extra usage is on." or "Extra usage is off or used up.", as the account
+  says off in both cases. "Manage usage" next to it opens the provider's usage page in your browser.
+  With Keyboard navigation on in macOS, Tab reaches it and Space opens the page.
+- **The spend** has its own plain line, such as "Spent this billing period: US$12.34 of US$50.00,
+  US$37.66 left". It isn't a warning, as it may be from weeks ago. With no spending limit in the
+  answer the line stops after the first amount, and it never says "unlimited".
+- **The Usage HUD button** in the side bar has an amber dot while a rise is recent, and its tooltip
+  says "Usage HUD - extra usage credits used recently". The dot goes at the end of a poll, so after
+  a rate limit it can stay a few minutes longer than the notice. The Fixed layout has no side bar,
+  but it always shows the Usage HUD.
+
+The unit of the amounts isn't certain. Claude Code documents minor units, such as cents, for the
+same fields in its own usage report, and Bifrost reads them that way, but the endpoint has no
+documentation. `ExtraUsageView.amount` is the only place that knows the unit. The rise, the dot and
+the notification don't depend on it. Without a currency that Bifrost knows, there's no amount.
+
+### The notification
+
+The first rise of a stretch of use gives one notification, "Extra usage credits were used", with
+"Your account has used extra usage credits since 14:05. Click to see your usage." under it. A click
+opens the Usage HUD. It follows the Notifications setting, and it's separate from the warnings for
+a limit that gets close (below).
+
+One stretch gives one notification, however many sessions there are and however long it lasts:
+
+- Every rise sets a quiet time of five hours from that rise, or until the 7-day window resets when
+  that one's at 100%. It only ever moves on, and a rise that showed nothing moves it too, also with
+  Notifications off.
+- The next notification needs a rise whose earlier poll came more than 15 minutes after the quiet
+  time, so spend that the provider reports late doesn't count as a new stretch.
+- The quiet time is `extraUsageQuietUntil` in `usage-alerts.json`, so a restart doesn't repeat the
+  notification, and failed polls don't touch it.
+- The quiet time belongs to this Mac and not to an account. After a change of account in that time,
+  the first use on the new one shows the notice and the dot but gives no notification.
+
 ## The Usage HUD
 
 The HUD shows a bar for each window and, under them, a line that says where the values came from.
-`UsageView.of` works out the bars and that line.
+`UsageView.of` works out the bars and that line. The lines about extra usage are in "Extra usage"
+above.
 
 - There are normally two bars, "5-hour limit" then "7-day limit". Some plans have no 5-hour
   window, so a source with a 7-day window and no 5-hour window shows only the 7-day bar, and the
@@ -185,7 +278,8 @@ The HUD shows a bar for each window and, under them, a line that says where the 
 
 You open the HUD from its button in the side bar, with its key (Cmd+U by default), or by clicking
 a usage notification, which brings the window forward first. It's an ordinary panel, 360 by 180
-units when it first opens, and it has no controls, so it never takes the keyboard focus. The
+units when it first opens. "Manage usage" is its only control and can take the keyboard focus, but
+the panel itself never does. When the frame is too low for everything, the HUD scrolls. The
 panel lives in `BifrostSessions/UI/Usage/`: `UsageHUDPanels` makes its body and keeps its values,
 and `UsageHUDPanel` lays them out.
 
@@ -266,7 +360,8 @@ means a value that arrives during the read can't notify a second time.
 ### Remembering the periods
 
 `usage-alerts.json` in the support folder keeps the reset time of the last notified period for
-each window, or `null`, so a restart (after an update, say) doesn't repeat a notification. It's
+each window, or `null`, so a restart (after an update, say) doesn't repeat a notification. The
+quiet time of the extra usage notification is in there too, once there's been one. The file is
 saved the way every store is. Writes go one at a time and the newest value wins, unknown
 top-level fields survive a save, and a file that doesn't parse is copied aside before Bifrost
 writes over it. A kept time has to be a whole number of milliseconds and no more than eight days

@@ -40,6 +40,19 @@ package struct Handled: Sendable, Equatable, StoredValue {
     }
 }
 
+// What happened on GitHub to the conversation of a question after the round asked it. GitHub
+// decides, but its answer has to last over a restart and an answer that doesn't list the
+// conversation, and what the user chose about it isn't on GitHub at all.
+package enum ThreadMark: String, Sendable, Equatable {
+    // GitHub said it's resolved, so the question is quiet: it's kept, and nothing waits for it.
+    case resolved
+    // GitHub said it's open again after that, so the question counts again, but what it says may
+    // not fit any more.
+    case reopened
+    // It's resolved, and the user brought the question back to use it anyway.
+    case broughtBack
+}
+
 // What a round needs from the user about one item: a plain question, or a proposal to apply
 // (StoredProposals). The key of the item in the map is its item ID.
 package struct Question: Sendable, Equatable, StoredValue {
@@ -84,11 +97,29 @@ package struct Question: Sendable, Equatable, StoredValue {
     // sending when its outbox dropped). The next Apply looks on GitHub for it from then on before
     // it posts anything. File: sentFrom, only when there's one.
     package var sentFrom: Date?
+    // What happened to the conversation on GitHub since, or nil while it's as it was. File:
+    // thread, only when there's one.
+    package var thread: ThreadMark?
+
+    // True when the conversation is finished on GitHub and the user hasn't brought it back.
+    package var isQuiet: Bool { thread == .resolved }
+
+    // Take what GitHub says about the conversation. nil, when it doesn't say, changes nothing.
+    package mutating func hear(resolved: Bool?) {
+        switch (resolved, thread) {
+        case (nil, _), (true?, .broughtBack?): break
+        case (true?, _): thread = .resolved
+        case (false?, .resolved?): thread = .reopened
+        case (false?, .broughtBack?): thread = nil
+        case (false?, _): break
+        }
+    }
 
     package init(
         text: String, ask: Ask = .question(.asked), line: String? = nil, place: String,
         author: String? = nil, body: String? = nil, url: URL? = nil, kind: Kind? = nil, at: Date,
-        answer: String? = nil, seenUntil: Date, outOfDate: Bool = false, sentFrom: Date? = nil
+        answer: String? = nil, seenUntil: Date, outOfDate: Bool = false, sentFrom: Date? = nil,
+        thread: ThreadMark? = nil
     ) {
         self.text = text
         self.ask = ask
@@ -103,6 +134,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         self.seenUntil = seenUntil
         self.outOfDate = outOfDate
         self.sentFrom = sentFrom
+        self.thread = thread
     }
 
     // A text over its limit, an answer or a proposal line of the wrong form, or a damaged ask
@@ -138,6 +170,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         body = object.read("body", &dropped) { $0.string.flatMap(Self.limited(Self.maxQuote)) }
         url = object.read("url", &dropped) { $0.string.flatMap(Self.commentURL) }
         kind = object.read("kind", &dropped) { $0.string.flatMap(Kind.init(rawValue:)) }
+        thread = object.read("thread", &dropped) { $0.string.flatMap(ThreadMark.init(rawValue:)) }
     }
 
     package var stored: JSONValue {
@@ -148,6 +181,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let line { fields["proposal"] = .string(line) }
         if outOfDate { fields["outOfDate"] = true }
         if let sentFrom { fields["sentFrom"] = .time(sentFrom) }
+        if let thread { fields["thread"] = .string(thread.rawValue) }
         if let author { fields["author"] = .string(author) }
         if let body { fields["body"] = .string(body) }
         if let url { fields["url"] = .string(url.absoluteString) }
@@ -473,7 +507,8 @@ package struct PostedComment: Sendable, Equatable, StoredValue {
     }
 }
 
-// A draft review comment that a review round left, with its review, its place and its text.
+// A draft review comment that a review round of an older Bifrost left on GitHub, with its review,
+// its place and its text. This Bifrost makes none, and reads them for a draft that's still there.
 // File: an entry of drafts.
 package struct DraftRecord: Sendable, Equatable, StoredValue {
     package var reviewID: NodeID

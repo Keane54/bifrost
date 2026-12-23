@@ -16,6 +16,8 @@ package struct AlertNote: Sendable, Equatable {
         case boxSummary
         // The usage notification of a limit. A click opens the Usage HUD.
         case usageLimit
+        // Extra usage credits were used. A click opens the Usage HUD.
+        case extraUsage
         // A Reviews notification. A click opens the Reviews panel.
         case reviews
         // A reminder of the Daily update. A click opens the Daily update panel.
@@ -145,6 +147,8 @@ package struct SystemNotifierLog: NotifierLog {
             logger.info("Bifrost \(verb, privacy: .public) a notification for a summary.")
         case .usageLimit:
             logger.info("Bifrost \(verb, privacy: .public) a notification for usage limit.")
+        case .extraUsage:
+            logger.info("Bifrost \(verb, privacy: .public) a notification for extra usage.")
         case .reviews:
             logger.info("Bifrost \(verb, privacy: .public) a notification for reviews.")
         case .dailyUpdate:

@@ -372,6 +372,21 @@ struct PollAnswerTests {
         #expect(threads.truncatedThreads && !threads.truncatedComments)
     }
 
+    // A thread that doesn't say whether it's resolved counts as neither resolved nor open.
+    @Test func aThreadThatDoesntSayItsResolvedIsUnknown() throws {
+        let data = try FixtureFiles.edited("poll-basic") { root in
+            editPR(&root, list: "mine", number: 31) { node in
+                var threads = node["reviewThreads"] as? [String: Any] ?? [:]
+                var items = threads["nodes"] as? [[String: Any]] ?? []
+                items[0]["isResolved"] = nil
+                threads["nodes"] = items
+                node["reviewThreads"] = threads
+            }
+        }
+        let thread = try #require(try pull(decoded(data).mine, 31).threads.first)
+        #expect(thread.resolved == nil)
+    }
+
     @Test func aThreadWithMoreCommentsMarksTheThreadsCut() throws {
         let data = try FixtureFiles.edited("poll-basic") { root in
             editPR(&root, list: "mine", number: 31) { node in
@@ -477,7 +492,8 @@ struct PollAnswerTests {
         #expect(pr.baseSHA == String(repeating: "b2", count: 20))
         #expect(pr.headSHA == mineHead)
         let checks = pr.checks
-        #expect(checks.onHead && !checks.cut && checks.settled)
+        #expect(checks.onHead && !checks.cut)
+        #expect(checks.verdict == .failing(checks.failedJobs))
         let build = HeadCheck(
             name: "build", outcome: .failed("FAILURE"),
             source: .actions(job: try #require(JobID(101)), run: try #require(RunID(9001))),
@@ -612,8 +628,8 @@ struct PollAnswerTests {
         let pr = try pull(answer.toReview, 12)
         #expect(pr.mergeable == nil && pr.baseSHA == "")
         #expect(answer.faults.isEmpty)
-        // A To review PR reads its checks too. A job that runs keeps the checks unsettled.
-        #expect(pr.checks.onHead && !pr.checks.settled && pr.checks.failedJobs.isEmpty)
+        // A To review PR reads its checks too. A job that runs keeps the checks running.
+        #expect(pr.checks.onHead && pr.checks.verdict == .running && pr.checks.failedJobs.isEmpty)
         #expect(pr.checks.checks.map(\.outcome) == [.running])
         #expect(pr.ci == .running)
     }
@@ -667,9 +683,9 @@ struct PollAnswerTests {
         let pr = try pull(answer.mine, 55)
         #expect(pr.title == "Move the parser" && pr.headSHA == mineHead)
         #expect(pr.mergeable == nil && pr.baseSHA == "")
-        // The bad check fields read as missing: no job to act on, and nothing looks settled.
+        // The bad check fields read as missing: no job to act on, and nothing looks done.
         let checks = pr.checks
-        #expect(checks.checks.count == 6 && checks.cut && !checks.settled)
+        #expect(checks.checks.count == 6 && checks.cut && checks.verdict == .unread)
         #expect(checks.checks[0].outcome == .running && checks.checks[4].outcome == .running)
         #expect(checks.failedJobs.isEmpty && checks.checks[1].url == nil)
         #expect(checks.checks[1].source == .app("github-actions"))
@@ -693,11 +709,11 @@ struct PollAnswerTests {
         }
         let answer = try decoded(data)
         let pr = try pull(answer.mine, 55)
-        #expect(pr.checks.checks.isEmpty && pr.checks.cut && !pr.checks.settled)
+        #expect(pr.checks.checks.isEmpty && pr.checks.cut && pr.checks.verdict == .unread)
         #expect(pr.failedChecks == 1)
         #expect(answer.faults == [.contexts])
 
-        // With no rollup the head has no checks, and the empty list is settled.
+        // A rollup GitHub left out gives an empty list, never a pass and never no checks.
         let none = try FixtureFiles.edited("poll-mine-health") { root in
             editPR(&root, list: "mine", number: 55) { node in
                 node["commits"] = ["nodes": [["commit": ["oid": mineHead]]]]
@@ -705,7 +721,7 @@ struct PollAnswerTests {
         }
         let bare = try pull(decoded(none).mine, 55)
         #expect(bare.checks == HeadChecks(checks: [], cut: false, onHead: true))
-        #expect(bare.checks.settled)
+        #expect(bare.checks.verdict == .unread)
     }
 
     @Test func aJobIDAboveThe32BitRangeKeepsItsValue() throws {
@@ -759,7 +775,7 @@ struct PollAnswerTests {
             try read { $0["nodes"] = "none" },
         ] {
             let pr = try pull(answer.mine, 55)
-            #expect(pr.checks.checks.isEmpty && pr.checks.cut && !pr.checks.settled)
+            #expect(pr.checks.checks.isEmpty && pr.checks.cut && pr.checks.verdict == .unread)
             #expect(pr.checks.failedJobs.isEmpty && pr.truncatedChecks)
             #expect(answer.faults == [.contextsNodes])
             // The rollup state still counts one failed check.
@@ -771,7 +787,7 @@ struct PollAnswerTests {
             try read { $0["pageInfo"] = ["hasNextPage": "no"] },
         ] {
             let checks = try pull(answer.mine, 55).checks
-            #expect(checks.checks.count == 6 && checks.cut && !checks.settled)
+            #expect(checks.checks.count == 6 && checks.cut && checks.verdict == .unread)
             #expect(answer.faults == [.contextsPageInfo])
         }
     }
@@ -782,14 +798,14 @@ struct PollAnswerTests {
         }
         let answer = try decoded(data)
         let pr = try pull(answer.mine, 55)
-        #expect(pr.checks.checks.isEmpty && pr.checks.cut && !pr.checks.settled)
+        #expect(pr.checks.checks.isEmpty && pr.checks.cut && pr.checks.verdict == .unread)
         #expect(answer.faults == [.rollup])
-        // A null rollup is a head with no checks: settled, with no fault.
+        // A null rollup is a head with no checks, with no fault.
         let none = try FixtureFiles.edited("poll-mine-health") { root in
             editCommit(&root, list: "mine", number: 55) { $0["statusCheckRollup"] = NSNull() }
         }
         let bare = try decoded(none)
-        #expect(try pull(bare.mine, 55).checks.settled && bare.faults.isEmpty)
+        #expect(try pull(bare.mine, 55).checks.verdict == .noChecks && bare.faults.isEmpty)
     }
 
     @Test func aSearchWithNoNodesOrPageInfoIsCut() throws {
@@ -861,7 +877,7 @@ struct PollAnswerTests {
         }
         let other = try decoded(noID)
         #expect(other.faults == [.commitOid])
-        #expect(try !pull(other.mine, 55).checks.settled)
+        #expect(try pull(other.mine, 55).checks.verdict == .unread)
     }
 
     @Test func aSlugOfTheWrongTypeIsLogged() throws {

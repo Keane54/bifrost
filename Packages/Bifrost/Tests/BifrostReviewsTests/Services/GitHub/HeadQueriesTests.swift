@@ -79,7 +79,7 @@ struct HeadQueriesTests {
         #expect(fresh.headRef == "move-parser" && fresh.head.hex == head)
         #expect(fresh.baseRef == "release" && fresh.base?.hex == base)
         #expect(fresh.defaultBranch == "main" && fresh.mergeable == .conflicting)
-        #expect(fresh.checks.onHead && fresh.checks.settled)
+        #expect(fresh.checks.verdict == .failing(fresh.checks.failedJobs))
         #expect(fresh.checks.jobKey == [try #require(JobID(101))])
         #expect(fresh.checks.others.isEmpty && fresh.checks.checks.count == 2)
 
@@ -164,9 +164,34 @@ struct HeadQueriesTests {
         let fresh = try await HeadQueries.read(
             try #require(PRKey(text: "owner-a/repo-a#55")), client: client)
         #expect(fresh.head.hex == head)
-        #expect(fresh.checks.cut && !fresh.checks.settled && fresh.checks.failedJobs.isEmpty)
+        #expect(fresh.checks.cut && fresh.checks.verdict == .unread)
+        #expect(fresh.checks.failedJobs.isEmpty)
         // The head read sends its faults to the log of the client.
         #expect(client.loggedFaults == [.contextsNodes])
+    }
+
+    // The read tells a head with no checks from a result it can't read, and neither is a pass.
+    @Test func theReadKeepsTheCombinedResultApartFromTheList() async throws {
+        func verdict(_ rollup: Any?) async throws -> HeadVerdict {
+            var pull = pullRequest()
+            var commit: [String: Any] = ["oid": head]
+            commit["statusCheckRollup"] = rollup
+            pull["commits"] = ["nodes": [["commit": commit]]]
+            return try await read(answer(pull)).checks.verdict
+        }
+        func rollup(_ state: Any) -> [String: Any] {
+            ["state": state, "contexts": ["nodes": [Any](), "pageInfo": ["hasNextPage": false]]]
+        }
+        #expect(try await verdict(rollup("SUCCESS")) == .passed)
+        #expect(try await verdict(rollup("PENDING")) == .running)
+        #expect(try await verdict(rollup("FAILURE")) == .failing([]))
+        #expect(try await verdict(NSNull()) == .noChecks)
+        for unread in [rollup("NEWWORD"), rollup(NSNull()), rollup(5), "FAILURE", nil] as [Any?] {
+            #expect(try await verdict(unread) == .unread)
+        }
+        let full = try await read(answer())
+        #expect(full.checks.verdict == .failing(full.checks.failedJobs))
+        #expect(full.checks.failedJobs.count == 1)
     }
 
     @Test func aHeadReadWithNoBranchNamesLogsThem() async throws {

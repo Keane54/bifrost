@@ -14,10 +14,11 @@ package enum ToReviewState: Sendable, Equatable {
     // A direct request that came after the first turn-on, with no session, no pause and no act of
     // the user. Only this state flashes, and only while the CI of the PR does not fail.
     case newRequest
-    // The user has a pending review on the PR: Claude's draft or the user's own.
+    // A Comment or Request changes result waits on this Mac for the user, or the user has a pending
+    // review on GitHub (ReviewRow.pendingOnGitHub).
     case draftReady
-    // Claude suggests Approve and posted nothing: its mark has no draft and is for the head
-    // commit. A mark whose draft the user deleted has this state too.
+    // Claude suggests Approve: its mark has no draft and is for the head commit. A mark whose draft
+    // the user deleted has this state too.
     case reviewed
     // Claude reviewed an older commit than the head: the author pushed new commits after the
     // review. The row shows no verdict and no Approve button, and offers Review.
@@ -161,9 +162,20 @@ package struct Reviewer: Sendable, Equatable {
     }
 }
 
-// The Approve button of a To review row: it approves now, or it waits until CI has passed.
+// The Approve button of a To review row: it approves now, or it's off until CI has passed on the
+// head, for the reason.
 package enum ApproveOffer: Sendable, Equatable {
-    case ready, waitsForCI
+    case ready, waitsForCI, noChecks, checksUnread
+
+    // Why the button is off, or nil when it acts.
+    package var refusal: ApproveRefusal? {
+        switch self {
+        case .ready: nil
+        case .waitsForCI: .ciRunning
+        case .noChecks: .noChecks
+        case .checksUnread: .checksUnread
+        }
+    }
 }
 
 // What the Approve button of a To review row opens first (ToReviewRules.approveCheck). nil on
@@ -248,20 +260,22 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var notes: [String]
     package var since: RowLabel?
     package var status: RowLabel
-    // True when a review round can start on the row (To review): no round runs or waits, CI does
-    // not fail, and the pending review of the user is not Claude's draft, which a new round would
-    // fill a second time.
+    // True when a review round can start on the row (To review): no round runs or waits, and CI
+    // does not fail.
     package var reviewable: Bool
-    // To review: the Approve button, or nil (ToReviewRules.approveOffer). draft is the event of
-    // Claude's draft review when the row offers the Review panel for it (Comment or Request
-    // changes), or nil.
+    // To review: the Approve button, or nil (ToReviewRules.approveOffer). draft is the event that
+    // Claude suggests when the row offers the Review panel for it (Comment or Request changes), or
+    // nil.
     package var approve: ApproveOffer?
     package var draft: DraftEvent?
     // To review: what Approve opens first, or nil when Approve approves at once
     // (ToReviewRules.approveCheck). Only a row with an Approve button has a check.
     package var approveCheck: ApproveCheck?
-    // To review: true when the row menu offers See Claude's review (ToReviewRules.findingsPanel).
-    // nits is the count of the nits of the Approve mark that the row shows.
+    // To review: true when the user has a pending review on GitHub, whoever made it. No review goes
+    // from Bifrost while there is one.
+    package var pendingOnGitHub: Bool
+    // To review: true when the row offers the findings form of the Review panel
+    // (ToReviewRules.findingsPanel). nits is the count of the nits in it.
     package var findingsPanel: Bool
     package var nits: Int
     // To review: the CI state of the PR, or nil when the PR has no checks. Failing CI stops the
@@ -273,6 +287,12 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var waiting: Int
     package var laterCopilot: Int
     package var questions: Int
+    // My PRs: the CI fixes that Bifrost kept and nobody needs any more (CIHold.hasUnused). They
+    // don't wait for the user, so they're a quiet note and never part of questions.
+    package var unusedFixes: Int
+    // My PRs: the proposals and questions whose conversations were resolved on GitHub
+    // (Question.isQuiet), just as quiet.
+    package var unusedProposals: Int
     // My PRs: true when the writes of an earlier round that stopped wait for Try again (a kept
     // outbox) and no round runs. The row menu can drop them.
     package var unsentUpdates: Bool
@@ -290,8 +310,9 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         tag: RowLabel? = nil, review: RowLabel? = nil, reviewers: [Reviewer] = [],
         notes: [String] = [], since: RowLabel? = nil, status: RowLabel, reviewable: Bool = false,
         approve: ApproveOffer? = nil, draft: DraftEvent? = nil, approveCheck: ApproveCheck? = nil,
-        findingsPanel: Bool = false, nits: Int = 0, ci: CIState? = nil, waiting: Int = 0,
-        laterCopilot: Int = 0, questions: Int = 0, unsentUpdates: Bool = false,
+        pendingOnGitHub: Bool = false, findingsPanel: Bool = false, nits: Int = 0,
+        ci: CIState? = nil, waiting: Int = 0, laterCopilot: Int = 0, questions: Int = 0,
+        unusedFixes: Int = 0, unusedProposals: Int = 0, unsentUpdates: Bool = false,
         unsavedFiles: Int = 0, resolvable: Bool = false
     ) {
         self.id = id
@@ -309,12 +330,15 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.approve = approve
         self.draft = draft
         self.approveCheck = approveCheck
+        self.pendingOnGitHub = pendingOnGitHub
         self.findingsPanel = findingsPanel
         self.nits = nits
         self.ci = ci
         self.waiting = waiting
         self.laterCopilot = laterCopilot
         self.questions = questions
+        self.unusedFixes = unusedFixes
+        self.unusedProposals = unusedProposals
         self.unsentUpdates = unsentUpdates
         self.unsavedFiles = unsavedFiles
         self.resolvable = resolvable
@@ -336,12 +360,20 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // Row flash setting is off.
     package var flash: Bool { state == .toReview(.newRequest) && ci != .failing }
 
+    // True when the Proposals panel has a card of the PR to show, also one that needs nothing.
+    package var opensProposals: Bool { questions + unusedFixes + unusedProposals > 0 }
+
+    // The tip of a note, for the one that needs a word more.
+    package func tip(ofNote note: String) -> String? {
+        note == RowText.unusedProposals(unusedProposals) ? RowText.unusedProposalsTip : nil
+    }
+
     // Remove hides only a row that others approved (ReviewsState.hide).
     package var isRemovable: Bool { state == .toReview(.approvedByOthers) }
 
-    // True when the row offers a draft review of Claude to the Review panel: a Comment or Request
-    // changes draft, or Claude's old Approve draft, which Approve opens there.
-    package var offersDraft: Bool { draft != nil || approveCheck == .draft }
+    // True when the row offers a pending review that an older Bifrost left on GitHub to the Review
+    // panel: a Comment or Request changes draft, or an Approve draft, which Approve opens there.
+    package var offersDraft: Bool { draft != nil && !findingsPanel || approveCheck == .draft }
 }
 
 // What Reviews knows of the clones of the repositories, for the rows (docs/behaviour/reviews.md,

@@ -92,7 +92,7 @@ struct TicketJobRunnerTests {
                 { settings }, key: "PTF-0808", field: .criteria, expected: current, new: new)
         }
         #expect(home.runCalls.isEmpty)
-        #expect(home.calls.count == 2)
+        #expect(home.calls.filter { $0 == probe }.count == 2)
         // With no board, or no tool for the field, nothing runs, not even the probe.
         var none = ticketSettings()
         none.source = DailySource()
@@ -105,7 +105,7 @@ struct TicketJobRunnerTests {
             try await runner.apply(
                 ticketSettings, key: "PTF-0808", field: .title, expected: current, new: new)
         }
-        #expect(home.calls.count == 2)
+        #expect(home.calls.filter { $0 == probe }.count == 2)
     }
 
     @Test func eachJobRunsInAPrivateFolderOfItsOwn() async throws {
@@ -135,11 +135,13 @@ struct TicketJobRunnerTests {
         #expect(mode(of: home.layout.folder.path(percentEncoded: false)) == 0o700)
         #expect(mode(of: path) == 0o700)
         #expect(fresh.allSatisfy { mode(of: "\(path)/\($0)") == 0o700 })
-        // The probe, then the job with the arguments of the tools that the probe found.
+        // The version check in the job's own folder, the probe, then the job with the arguments of
+        // the tools that the probe found.
         let args = TicketJobArgs.prepare(
             key: "PTF-0808", field: .criteria, change: change, settings: ticketSettings(),
             inventory: inventory)
-        #expect(home.calls.first == RunArgs.inventory().joined(separator: " "))
+        #expect(Array(home.calls.prefix(2)) == ["--version", probe])
+        #expect(Set(home.versionFolders.map { ($0 as NSString).lastPathComponent }) == Set(fresh))
         let run = try #require(home.runCalls.first)
         #expect(run.hasPrefix(args.dropLast().joined(separator: " ") + " "))
     }
@@ -187,6 +189,92 @@ struct TicketJobRunnerTests {
         }
     }
 
+    // The change comes from a review comment and the two texts from the ticket, so a file that one
+    // of them names with an @ has to stay text: both jobs run with file mentions turned off, and
+    // the words reach claude as they were written.
+    @Test func aFileNamedInTheTextIsNeverReadIntoAJob() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let runner = home.ticketRunner()
+        let named = "Add what @/some/file says, and @~/notes.txt"
+        try home.write("fake-daily-result.json", ticketOutput(prepared))
+        _ = try await runner.prepare(
+            ticketSettings, key: "PTF-0808", field: .criteria, change: named)
+        try home.write("fake-daily-result.json", ticketOutput(#"{"outcome":"written"}"#))
+        _ = try await runner.apply(
+            ticketSettings, key: "PTF-0808", field: .criteria, expected: "First\n\(named)",
+            new: "\(named) too")
+        #expect(home.printRuns == ["stream-json 1", "json 1", "stream-json 1", "json 1"])
+        let lines = home.calls.filter { $0.hasPrefix("{") }
+        try #require(lines.count == 2)
+        #expect(lines[0].contains(#""change":"\#(named)""#))
+        #expect(lines[1].contains(#""expected":"First\n\#(named)""#))
+        #expect(lines[1].contains(#""new":"\#(named) too""#))
+    }
+
+    // An older Claude Code doesn't know the variable and ignores it without a word, so neither job
+    // starts on one, nor on one whose version can't be read, and the failure says why. Not even
+    // the probe runs, and no empty folder stays, as a prepare that waits comes back at each poll.
+    @Test func aClaudeThatMightReadANamedFileRunsNoJob() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        try home.write("fake-daily-result.json", ticketOutput(prepared))
+        let runner = home.ticketRunner()
+        let cases: [(String, ClaudeCodeVersion?)] = [
+            ("2.1.298 (Claude Code)\n", "2.1.298"), ("hello\n", nil),
+        ]
+        for (text, version) in cases {
+            try home.write("fake-version", text)
+            await #expect(throws: TicketJobFailure.claudeTooOld(version)) {
+                try await runner.prepare(
+                    ticketSettings, key: "PTF-0808", field: .criteria, change: change)
+            }
+            await #expect(throws: TicketJobFailure.claudeTooOld(version)) {
+                try await runner.apply(
+                    ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
+            }
+        }
+        #expect(home.calls == Array(repeating: "--version", count: 4))
+        #expect(home.jobFolders.isEmpty)
+        try home.write("fake-version", "2.1.299 (Claude Code)\n")
+        let texts = try await runner.prepare(
+            ticketSettings, key: "PTF-0808", field: .criteria, change: change)
+        #expect(texts == BoardTexts(current: current, new: new))
+        #expect(
+            TicketJobFailure.claudeTooOld("2.1.298").message
+                == "Ticket edits need Claude Code 2.1.299 or later, and this Mac has 2.1.298. "
+                + "Please update Claude Code.")
+        #expect(
+            TicketJobFailure.claudeTooOld(nil).message
+                == "Bifrost couldn't check the Claude Code version, and ticket edits need 2.1.299 "
+                + "or later.")
+    }
+
+    // A refused version is there for the waiting cards, and it goes as soon as a job gets past the
+    // check, while that job still runs.
+    @Test func theRefusedVersionGoesWhileTheNextJobRuns() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let runner = home.ticketRunner()
+        #expect(runner.refused == nil)
+        try home.write("fake-version", "2.1.298 (Claude Code)\n")
+        await #expect(throws: TicketJobFailure.claudeTooOld("2.1.298")) {
+            try await runner.prepare(
+                ticketSettings, key: "PTF-0808", field: .criteria, change: change)
+        }
+        #expect(runner.refused?.version == "2.1.298")
+        try home.write("fake-version", "2.1.299 (Claude Code)\n")
+        try home.write("fake-daily-hang", "")
+        let job = Task {
+            try await runner.prepare(
+                ticketSettings, key: "PTF-0808", field: .criteria, change: change)
+        }
+        try #require(await waitUntil { home.hangingPid != nil })
+        #expect(runner.refused == nil)
+        job.cancel()
+        #expect(await outcome(job) == .stopped)
+    }
+
     // Apply re-reads the field before it writes, so with no read tool it never runs, also when
     // the field has its write tool. The probe still runs, since it says which tools are there.
     @Test func anApplyWithNoReadToolRunsNothing() async throws {
@@ -199,7 +287,7 @@ struct TicketJobRunnerTests {
             try await home.ticketRunner().apply(
                 { settings }, key: "PTF-0808", field: .criteria, expected: current, new: new)
         }
-        #expect(home.calls.count == 1)
+        #expect(home.calls.filter { $0 == probe }.count == 1)
         #expect(home.runCalls.isEmpty)
     }
 

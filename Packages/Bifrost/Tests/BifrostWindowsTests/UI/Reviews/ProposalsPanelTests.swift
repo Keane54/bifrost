@@ -254,6 +254,22 @@ struct ProposalsPanelTests {
         await f.end()
     }
 
+    // With only an unused CI fix left, the panel says there's nothing to do rather than asking.
+    @Test func anUnusedFixAsksForNothing() async throws {
+        let f = try await ProposalsPanelFixture()
+        await f.open()
+        f.ci = nil
+        let held = HeldChange(
+            owner: CIHold.item, commit: f.commit, base: f.commit, message: "fix: the limit",
+            paths: ["src/limit.ts"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        let question = CIHold.unused(held, summary: "The test expects 20.", at: f.at)
+        await f.store.update { $0.prs[f.pr]?.questions = [CIHold.item: question] }
+        #expect(f.proposals.cards.map(\.actions) == [[.handleMyself]])
+        #expect(
+            f.proposals.intro == "This CI fix wasn't used, so there's nothing you need to do.")
+        await f.end()
+    }
+
     // Apply on a held CI fix says it pushes, since there's no thread to resolve, while a comment's
     // card keeps "Apply and resolve".
     @Test func applyOnAHeldCIFixSaysItPushes() async throws {
@@ -468,6 +484,39 @@ struct ProposalsPanelTests {
                     "Someone pushed to the PR and this change doesn't apply cleanly any more."))
         #expect(try f.card("PRRT_7").actions == [.redo, .handleMyself])
         #expect(f.labels(try f.card("PRRT_7")) == ["Redo it", "I'll handle it"])
+        await f.end()
+    }
+
+    // A card that goes quiet while the panel is open stays where it is, and moves to the resolved
+    // section at the next open. The section starts closed beside other cards and open without any.
+    @Test func aQuietCardMovesToItsSectionAtTheNextOpen() async throws {
+        let f = try await ProposalsPanelFixture()
+        await f.open()
+        let (pr, third) = (f.pr, try f.node("PRRT_3"))
+        await f.store.update { $0.prs[pr]?.questions[third]?.thread = .resolved }
+        #expect(f.proposals.openCards.count == 3 && f.proposals.resolvedCards.isEmpty)
+        #expect(f.proposals.intro == ProposalTexts.intro(comments: 2, allProposals: true))
+        #expect(try f.labels(f.card("PRRT_3")) == ["Bring back", "Clear"])
+        f.panels.releaseBody(for: .answer)
+        await f.open()
+        #expect(f.proposals.openCards.count == 2)
+        #expect(f.proposals.resolvedCards.map(\.id) == [.item(third)])
+        #expect(!f.proposals.showsResolved && !f.proposals.isOpen(.proposal, of: .item(third)))
+        f.proposals.bringBack(.item(third))
+        await f.proposals.task?.value
+        #expect(f.proposals.openCards.count == 3 && f.proposals.resolvedCards.isEmpty)
+
+        await f.store.update { state in
+            for id in state.prs[pr]?.questions.keys.map({ $0 }) ?? [] {
+                state.prs[pr]?.questions[id]?.thread = .resolved
+            }
+        }
+        f.panels.releaseBody(for: .answer)
+        await f.open()
+        #expect(f.proposals.openCards.isEmpty && f.proposals.showsResolved)
+        #expect(f.proposals.intro == nil && f.proposals.showsFooterLine)
+        f.proposals.toggleResolved()
+        #expect(!f.proposals.showsResolved)
         await f.end()
     }
 

@@ -291,8 +291,6 @@ package enum PushPlan {
     // The most pushes of one fix. A push that GitHub refuses because the branch moved fetches the
     // branch again before the next one.
     package static let maxTries = 2
-    // The most commits that the search for the commit that GitHub made checks.
-    package static let maxLookup = 20
 
     // Why Bifrost must not push to the target, or nil. Each value comes from the fresh read and
     // from local git: the branch is not the base branch or the default branch (in any case),

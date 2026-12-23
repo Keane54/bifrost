@@ -31,8 +31,8 @@ import Observation
 // which does not poll until start() turns it on. The app makes the services before its launch
 // ends, so the system notifier is the delegate of the notification centre in time for a click.
 // openUIStores() first runs the one-time import of the Electron data (ElectronImport), then opens
-// ui-state.json and window-state.json before the window shows. Then start() does the work of the
-// start, in this order:
+// ui-state.json, window-state.json and unsent-text.json before the window shows. Then start() does
+// the work of the start, in this order:
 // 0. Wait for the end of the import (one task for the two calls), so no store opens before it.
 // 1. Open settings.json and registry.json. The settings property gets the store at once, so the
 //    window can apply the settings before the slow steps. A release app then saves the real state
@@ -87,9 +87,10 @@ public final class AppServices {
     // claude. Its owner sets its callbacks, gives each view to the session input and each chat
     // view to the chat terminals.
     public private(set) var ptys: PTYManager?
-    // The UI state and the window state, after openUIStores().
+    // The UI state, the window state and the unsent text, after openUIStores().
     public private(set) var uiState: UIStateStore?
     public private(set) var windowState: WindowStateStore?
+    public private(set) var unsentText: UnsentTextStore?
     // Why the last change of the login item failed, so Settings can show its text. nil when the
     // last change worked, or before any change.
     public private(set) var loginItemProblem: LoginItemError?
@@ -313,10 +314,11 @@ public final class AppServices {
         return AnalyzerEngine()
     }
 
-    // Import the Electron data one time, then open ui-state.json and window-state.json from the
-    // files of the plan. The import, the read and the parse run off the main actor. The app calls
-    // this one time, before the window shows and before start(). A call after the first call
-    // ended opens nothing. Each store tells the health log about a failed save.
+    // Import the Electron data one time, then open ui-state.json, window-state.json and
+    // unsent-text.json from the files of the plan. The import, the read and the parse run off the
+    // main actor. The app calls this one time, before the window shows and before start(). A call
+    // after the first call ended opens nothing, and each store tells the health log about a failed
+    // save.
     public func openUIStores() async {
         await importElectronData()
         if uiState == nil {
@@ -324,6 +326,10 @@ public final class AppServices {
         }
         if windowState == nil {
             windowState = await WindowStateStore.open(file: plan.windowStateFile, log: storeLog)
+        }
+        if unsentText == nil {
+            unsentText = await UnsentTextStore.open(
+                file: plan.unsentTextFile, clock: clock, log: storeLog)
         }
     }
 
@@ -524,18 +530,18 @@ public final class AppServices {
         guard phase == .starting else { return }
         let monitor = UsageAlertMonitor(
             store: store, home: plan.sharedHome, enabled: { settings.settings.notifications },
-            notify: { [weak self] in self?.notifyUsage(title: $0, body: $1) }, now: now)
+            notify: { [weak self] in self?.notifyUsage($0) }, now: now)
         monitor.follow(
             session: { [weak self] in self?.registry?.usage },
             account: { [weak self] in self?.poller?.value })
         usageAlerts = monitor
     }
 
-    // The usage notification goes straight to the notifier: unlike a box alert, it shows also
+    // A usage notification goes straight to the notifier: unlike a box alert, it shows also
     // while the window has the focus. A click shows the window and opens the Usage HUD.
-    private func notifyUsage(title: String, body: String) {
+    private func notifyUsage(_ note: AlertNote) {
         notifier.show(
-            AlertNote(title: title, body: body, source: .usageLimit),
+            note,
             onClick: { [weak self] _ in self?.onUsageClick() },
             onFailed: { [weak self] in self?.notificationRefused() })
     }

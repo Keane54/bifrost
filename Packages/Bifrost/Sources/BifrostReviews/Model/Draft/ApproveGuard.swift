@@ -2,15 +2,18 @@
 // write of the Approve button or of the Review panel (FreshPR), the checks of an approval and the
 // guard that makes its one write. Only a click of the user starts an approval, and Bifrost reads
 // the PR again just before the write: the write goes only to the PR that GitHub gives for the
-// row, only on the commit that Claude reviewed, and only with no text or with the post of the
-// Review panel (the findings of the mark that the user ticked). Approve never submits a draft
-// review: Claude's old Approve draft opens in the Review panel, so the user sees it first.
+// row, only on the commit that Claude reviewed, only when that read says CI passed on that commit,
+// and only with no text or with the post of the Review panel (the findings of the mark that the
+// user ticked). Approve never submits a draft review: Claude's old Approve draft opens in the
+// Review panel, so the user sees it first.
 import BifrostFoundation
 import Foundation
 
 // The PR as GitHub gives it just before a write of the Approve button or of the Review panel
 // (DraftQueries.fresh).
 package struct FreshPR: Sendable, Equatable {
+    // The login that gh is signed in with now. The user can have switched accounts since the poll.
+    package var account: String
     // The node ID of the PR, for an approval with no draft.
     package var id: NodeID
     // The address of the PR that GitHub gives. The guard takes the PR key from it.
@@ -18,38 +21,54 @@ package struct FreshPR: Sendable, Equatable {
     package var state: PRLifecycle
     package var author: String
     package var headSHA: CommitID
-    package var ci: CIState?
+    // The checks of the newest commit. Only their verdict says whether CI passed.
+    package var checks: HeadChecks
+    // What may still be to come on that commit after a pass.
+    package var toCome: PendingChecks
+    // The branch the PR is for. A value made without one matches no review.
+    package var target: String
     // The pending review of the viewer, or nil.
     package var pending: PendingDraft?
     // The newest opinions of the viewer (approvals, change requests and dismissals).
     package var opinions: [ViewerOpinion]
+    // The IDs of the viewer's newest reviews, so a later read can tell a new one from these.
+    package var ownReviews: [String]
 
     package init(
-        id: NodeID, url: String, state: PRLifecycle = .open, author: String, headSHA: CommitID,
-        ci: CIState? = nil, pending: PendingDraft? = nil, opinions: [ViewerOpinion] = []
+        account: String, id: NodeID, url: String, state: PRLifecycle = .open, author: String,
+        headSHA: CommitID, target: String = "",
+        checks: HeadChecks = HeadChecks(), toCome: PendingChecks = .unread,
+        pending: PendingDraft? = nil, opinions: [ViewerOpinion] = [], ownReviews: [String] = []
     ) {
+        self.account = account
         self.id = id
         self.url = url
         self.state = state
         self.author = author
         self.headSHA = headSHA
-        self.ci = ci
+        self.checks = checks
+        self.toCome = toCome
+        self.target = target
         self.pending = pending
         self.opinions = opinions
+        self.ownReviews = ownReviews
     }
 
     // The PR key of the address that GitHub gave, or nil.
     package var key: PRKey? { PRKey(url: url) }
 
     // The answer of the read. An answer with errors fails, also next to data, so a part of the
-    // data never looks whole. A PR with no ID, no known state or no head commit is a bad answer.
+    // data never looks whole, and checks that an error left out never look like a commit with no
+    // checks. A PR with no ID, no known state or no head commit is a bad answer, and so is an
+    // answer that doesn't say which account it's for.
     package static func decode(_ data: Data) -> Result<FreshPR, GitHubError> {
         ReviewAnswer.pullRequest(data).flatMap { node in
             guard let id = node["id"]?.string.flatMap(NodeID.init),
                 let state = node["state"]?.string.flatMap(PRLifecycle.init(rawValue:)),
-                let head = node["headRefOid"]?.string.flatMap(CommitID.init)
+                let head = node["headRefOid"]?.string.flatMap(CommitID.init),
+                let wire = try? JSONDecoder().decode(FreshWire.self, from: data)
             else { return .failure(.badAnswer) }
-            let commit = node["commits"].nodes.last?["commit"]?.object
+            var faults = WireFaults()
             let pending = node["pending"].nodes.lazy.compactMap { item -> PendingDraft? in
                 guard item["viewerDidAuthor"] == .bool(true),
                     let review = item["id"]?.string.flatMap(NodeID.init)
@@ -59,15 +78,32 @@ package struct FreshPR: Sendable, Equatable {
                     commit: item["commit"]?.object?["oid"]?.string.flatMap(CommitID.init))
             }.first
             let opinions = ViewerOpinion.list(node["opinions"].nodes)
+            guard node["own"]?.object != nil, let target = node["baseRefName"]?.string else {
+                return .failure(.badAnswer)
+            }
+            let own = node["own"].nodes.compactMap { $0["id"]?.string }
+            let checks = wire.data.repository.pullRequest.headChecks(&faults)
             return .success(
                 FreshPR(
-                    id: id, url: node["url"]?.string ?? "", state: state,
+                    account: wire.data.viewer.login, id: id, url: node["url"]?.string ?? "",
+                    state: state,
                     author: node["author"]?.object?["login"]?.string ?? "", headSHA: head,
-                    ci: CIState(
-                        rollup: commit?["statusCheckRollup"]?.object?["state"]?.string,
-                        commit: commit?["oid"]?.string, head: head.hex),
-                    pending: pending, opinions: opinions))
+                    target: target, checks: checks,
+                    toCome: PendingChecks(node, head: head, checks: checks),
+                    pending: pending, opinions: opinions, ownReviews: own))
         }
+    }
+
+    // The account of the answer and the checks, read with the poll's own reader
+    // (PullRequestWire.headChecks).
+    private struct FreshWire: Decodable {
+        struct Body: Decodable {
+            struct Viewer: Decodable { var login: String }
+            struct Repository: Decodable { var pullRequest: PullRequestWire }
+            var viewer: Viewer
+            var repository: Repository
+        }
+        var data: Body
     }
 }
 
@@ -93,6 +129,8 @@ extension ViewerOpinion {
 package enum ApproveRefusal: Error, Sendable, Equatable {
     // Reviews does not run, or has no good poll yet.
     case notReady
+    // gh is signed in to another account than the one the last poll was for.
+    case otherAccount
     case closed
     case ownPR
     // The mark of the PR does not let the user approve (any more), or a round runs or waits.
@@ -102,10 +140,28 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     case alreadyApproved
     case ciFailing
     case ciRunning
+    // GitHub says the commit has no checks: they haven't started, or the repository has no CI. For
+    // now a repository with no CI can't be approved from Bifrost (user decision, 2026-12-22).
+    case noChecks
+    // The newest result GitHub has is of another commit.
+    case checksBehind
+    // Bifrost can't read the result, or GitHub gave a word it doesn't know.
+    case checksUnread
+    // CI passed so far, but nobody has reported these checks, and the base branch asks for them.
+    case checksMissing([String])
     // The user has a pending review of their own: an approval can't go next to it.
     case pendingReview
+    // The review isn't surely one of every change (ApproveGuard.isWhole, user decision,
+    // 2026-12-22). Nothing was sent.
+    case notWhole
+    // Approve on the row sends no text, and the user ticked a nit or typed something in the Review
+    // panel, so the panel opens instead. Nothing was sent.
+    case hasMoreToSend
     // The guard refused the write: it didn't match Claude's review. Nothing was sent.
     case guardRefused
+    // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
+    // sent.
+    case notSaved
     // The fresh read failed. Nothing was sent.
     case readFailed(GitHubError)
     // An approval of the PR runs now, and an approval of the Review panel never waits for it.
@@ -114,6 +170,13 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     // A review write of the findings form of the PR may have gone, and no poll after it has
     // shown the true state on GitHub (ReviewWrites.waitsForPoll). Nothing was sent.
     case waitsForPoll
+    // The same, but only the user can end the wait (FindingsRefusal.unclear). Nothing was sent.
+    case unclear
+    // Bifrost leaves the saved file of the PR alone, and it may hold a review that's on its way.
+    // Nothing was sent.
+    case shut(SavedReview.Shut)
+    // The same for the one result of the row (FindingsRefusal.resultUnread). Nothing was sent.
+    case resultUnread
     // GitHub refused the write; the Event log has its line.
     case refusedByGitHub
     // The write didn't go, for a reason of gh (not installed, not logged in, ...).
@@ -131,10 +194,23 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         }
     }
 
+    // True when GitHub shows more, or the next step is there: the error line then links to the PR.
+    package var linksToGitHub: Bool {
+        switch self {
+        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread, .checksMissing,
+            .pendingReview, .unclear, .shut, .resultUnread, .notWhole:
+            true
+        default: false
+        }
+    }
+
     package var message: String {
         switch self {
         case .notReady:
             "Reviews isn't running right now, so Bifrost didn't approve this pull request."
+        case .otherAccount:
+            "The GitHub CLI is signed in to another account now, so Bifrost sent nothing. Click "
+                + "Refresh, then try again."
         case .closed: "This pull request is closed or merged, so Bifrost didn't approve it."
         case .ownPR: "You can't approve your own pull request."
         case .notSuggested:
@@ -146,9 +222,28 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         case .alreadyApproved: "You already approved this commit on GitHub."
         case .ciFailing: "CI is failing on this pull request, so Bifrost didn't approve it."
         case .ciRunning: "CI is still running. Approve when it has passed."
+        case .noChecks:
+            "This commit has no CI results, and Bifrost only approves when CI has passed. If the "
+                + "repository has no CI, approve on GitHub."
+        case .checksBehind:
+            "GitHub has no CI result for the latest commit yet. Approve when it has passed."
+        case .checksUnread:
+            "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, "
+                + "or approve on GitHub."
+        case .checksMissing(let names):
+            names.count == 1
+                ? "CI has passed so far, but the required check \(names[0]) hasn't reported yet. "
+                    + "Approve when it has passed."
+                : "CI has passed so far, but \(names.count) required checks haven't reported yet. "
+                    + "Approve when they have passed."
         case .pendingReview:
-            "You have a draft review on this pull request. Submit or delete it on GitHub first, "
-                + "then try again."
+            "You have a pending review on GitHub. Submit or delete it before submitting this one."
+        case .notSaved: FindingsRefusal.notSaved.message
+        case .notWhole:
+            "This review may not cover every change for the pull request's current target branch, "
+                + "so Bifrost can't approve it. Start a new review, or approve on GitHub."
+        case .hasMoreToSend:
+            "You've changed this review, so open it and approve it from there."
         case .guardRefused:
             "Bifrost stopped this approval because it didn't match Claude's review. Nothing was "
                 + "posted."
@@ -157,6 +252,9 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
                 + error.message
         case .busy: "This pull request is still being approved, so try again once it's done."
         case .waitsForPoll: FindingsRefusal.unknown.message
+        case .unclear: FindingsRefusal.unclear.message
+        case .shut(let shut): shut.message
+        case .resultUnread: FindingsRefusal.resultUnread.message
         case .refusedByGitHub:
             "GitHub didn't accept the approval. The Event log has the details."
         case .notSent(let error): "Bifrost couldn't approve this pull request. \(error.message)"
@@ -176,46 +274,80 @@ package enum ApproveGuard {
     }
 
     // The fresh check of an approval: the reason not to write, or nil. The first rule that holds
-    // wins.
+    // wins. panel: the approval comes from the findings form, where the user can approve against
+    // the suggestion with the findings in front of them. base: what the review was compared with.
     package static func refusal(
-        _ fresh: FreshPR, viewer: String, mark: RecommendationMark
+        _ fresh: FreshPR, viewer: String, mark: RecommendationMark, base: ReviewedBase?,
+        panel: Bool = false
     ) -> ApproveRefusal? {
+        if fresh.account.lowercased() != viewer.lowercased() { return .otherAccount }
         if fresh.state != .open { return .closed }
         if fresh.author.lowercased() == viewer.lowercased() { return .ownPR }
-        if !isApprovable(mark) { return .notSuggested }
+        if !isApprovable(mark) && !(panel && FindingsPlan.offers(mark)) { return .notSuggested }
         // Approve never submits a draft: Claude's old Approve draft opens in the Review panel.
         if mark.reviewID != nil { return .notSuggested }
         if fresh.headSHA != mark.headSHA { return .headMoved }
-        switch fresh.ci {
-        case .failing?: return .ciFailing
-        case .running?: return .ciRunning
-        case .passed?, nil: break
-        }
+        if let refusal = checksRefusal(fresh) { return refusal }
         if ToReviewRules.approvedOnHead(fresh.opinions, head: fresh.headSHA.hex) {
             return .alreadyApproved
         }
         // GitHub keeps one pending review for each user: an approval can't go next to one.
-        return fresh.pending == nil ? nil : .pendingReview
+        if fresh.pending != nil { return .pendingReview }
+        return isWhole(base, for: fresh.target) ? nil : .notWhole
+    }
+
+    // True when the review surely was one of every change: it was compared from the one merge base,
+    // with the branch the PR is for now. With more than one, the diff from the first can miss a
+    // change, and a review from before Bifrost saved this doesn't say. Without a target, only the
+    // merge base counts. Of the target only the name counts: new commits there are no change, and a
+    // renamed branch looks the same as another one.
+    package static func isWhole(_ base: ReviewedBase?, for target: String? = nil) -> Bool {
+        guard let base, base.mergeBases.count == 1 else { return false }
+        return target == nil || base.branch == target
+    }
+
+    // Why the checks don't let an approval go, or nil. Only an explicit pass of the head does (user
+    // decision, 2026-12-22), with nothing still to come: no checks, a result of another commit and
+    // one Bifrost can't read are never taken for one.
+    package static func checksRefusal(_ fresh: FreshPR) -> ApproveRefusal? {
+        let checks = fresh.checks
+        return switch checks.verdict {
+        case .passed:
+            switch fresh.toCome {
+            case .none: nil
+            case .running: .ciRunning
+            case .notReported(let names): .checksMissing(names)
+            case .unread: .checksUnread
+            }
+        case .failing: .ciFailing
+        case .running: .ciRunning
+        case .noChecks: .noChecks
+        case .unread where !checks.onHead: .checksBehind
+        // It did fail, but the list of its checks is cut.
+        case .unread where checks.rollup == .failing: .ciFailing
+        case .unread: .checksUnread
+        }
     }
 
     // The one write of the approval, or nil when the guard refuses it. The write goes only to the
-    // PR of the row (the key of the address that GitHub gave), only on the reviewed commit, and
-    // only for a mark with no draft: it approves the head commit with no text. A post of the
-    // Review panel that is not empty goes in one review write with the event Approve, and only
-    // with line comments of the findings of the mark (FindingsPlan.review). A mark with a draft
-    // gives no write, with or without a post.
+    // PR of the row (the key of the address that GitHub gave), only on the reviewed commit, only
+    // when CI passed on it, only with no pending review of the user, only for a review of every
+    // change, and only for a mark with no draft: it approves the head commit with no text. An
+    // approval of the Review panel with a summary or a finding goes in one review write with the
+    // event Approve (FindingsPlan.write).
     package static func write(
-        _ fresh: FreshPR, pr: PRKey, mark: RecommendationMark, post: ReviewPost? = nil,
-        click: UserClick
+        _ fresh: FreshPR, pr: PRKey, mark: RecommendationMark, base: ReviewedBase?,
+        panel: PanelApproval? = nil, click: UserClick
     ) -> GitHubWrite? {
-        guard fresh.key == pr, isApprovable(mark), mark.reviewID == nil,
-            fresh.headSHA == mark.headSHA
+        guard fresh.key == pr, isApprovable(mark) || panel?.mark == mark, mark.reviewID == nil,
+            fresh.headSHA == mark.headSHA, checksRefusal(fresh) == nil, fresh.pending == nil,
+            isWhole(base, for: fresh.target)
         else { return nil }
-        guard let post = post.flatMap({ $0.isEmpty ? nil : $0 }) else {
+        guard let run = panel?.run, !FindingsPlan.review(run, .approve).isEmpty else {
             return .approveCommit(pr: fresh.id, commit: fresh.headSHA, click: click)
         }
-        return FindingsPlan.review(
-            fresh, pr: pr, mark: mark, post: post, event: .approve, click: click)
+        return FindingsPlan.write(
+            fresh, pr: pr, mark: mark, run: run, event: .approve, click: click)
     }
 
     // The result of the write from the answer of GitHub: nil when GitHub approved. An answer with

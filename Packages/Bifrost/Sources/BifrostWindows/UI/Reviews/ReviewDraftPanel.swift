@@ -1,69 +1,65 @@
 // The Review panel (docs/behaviour/reviews.md, "The Review panel"; PanelID.reviewDraft) for one
 // To review row. It has two forms, and it shows one of them at a time:
-// - The draft form: the user checks Claude's draft review, edits it, and sends it, discards it or
-//   approves instead. The flow (DraftFlow) reads the draft from GitHub at the open and again
-//   before each write, and holds the edits until Send review.
-// - The findings form (ReviewFindingsPanel.swift): the user reads Claude's note and findings of
-//   an approval, ticks the findings to post, can type a summary, and then comments, requests
-//   changes or approves. The flow (FindingsFlow) reads only the state at the open.
+// - The findings form (ReviewFindingsPanel.swift): the user reads the result of a review round,
+//   edits, dismisses and ticks its findings, edits the summary, and then comments, requests
+//   changes or approves. The flow (FindingsFlow) reads only what's on this Mac at the open.
+// - The draft form: a pending review that an older Bifrost left on GitHub, as it is there now. The
+//   user finishes it on GitHub, or deletes it here. The flow (DraftFlow) reads it at the open and
+//   again before the delete.
 //
-// - Comment or Request changes on a row (or in its menu) opens the draft form for that PR: it
-//   reads the draft and starts with no edits. Approve on Claude's old Approve draft opens the
-//   same form. Approve on a finding above a nit, and See Claude's review, open the findings form:
-//   the bug and minor findings start ticked, the nits start unticked under the closed Nits row.
+// - Comment or Request changes on a row (or in its menu), Approve on a finding above a nit, and See
+//   Claude's review open the findings form. They open the draft form for a row whose result is
+//   such a pending review.
 // - While the panel is open for that PR and shows what the row offers, or an action runs, a
-//   second open of the same form only brings it forward, and the edits (or the ticks and the
-//   summary), the action and its result stay. A close drops them.
+//   second open of the same form only brings it forward, and the action and its result stay. What
+//   you typed, ticked or dismissed is on disk (ReviewFiles), so it's there again after a close or
+//   a restart. Text of an earlier review shows above the form until you delete it (EarlierText).
+//   See your text on a row opens the panel on just that text, when the row offers no review.
 // - When Reviews stops (Watch GitHub off), the panel closes.
-// - The draft form shows Claude's suggestion and its reason, Claude's private note, the summary,
-//   and each comment with its place, the last lines of its diff hunk and "Added by you" for a
-//   comment that the user added on GitHub. A comment can be removed and brought back (Undo). All
-//   text from GitHub and from Claude's result shows as plain text only. The note never goes into
-//   a write.
-// - The footer has Discard draft and Approve instead, the "Send as" switch (Comment or Request
-//   changes, at first Claude's suggestion) and Send review. Each button makes the click of the
-//   user in its action, and the action starts in the click. A PR that changed after the review
-//   allows only Discard draft, and a row that no longer offers the draft allows nothing and says
-//   so. While a send of the draft runs, its progress takes the place of Send review
-//   (WriteProgressLabel), as on the row, so a second click finds no button. The place of the
-//   button keeps one width, so "Send as" and the switch do not move (SendSlot).
-// - While a review write of the PR may have gone and no poll after it has shown the true state
-//   (ReviewWrites.waitsForPoll), no button of either form acts, and a strip above the footer says
-//   why, so the panel explains itself however you got there.
-// - A delete of a draft that holds comments of the user asks first (Keep draft, or the button
-//   again in the strip).
-// - An action that worked closes the panel. A refusal shows in the error line, and the edits stay.
+// - While the user has a pending review on GitHub, whoever made it, the findings form sends
+//   nothing. A strip says so, with the way to it.
+// - The delete of a draft always asks first (Keep draft, or the button again in the strip), as it
+//   can't be undone and Bifrost can't tell who wrote what in it.
+// - While a review of the PR may have gone and no read has settled it (ReviewWrites.waitsForPoll),
+//   no button of the findings form acts, and a strip above the footer says why, so the panel
+//   explains itself however you got there. When GitHub has a new review that may be that one, the
+//   strip also has the two answers that end the wait (isUnclear).
+// - An action that worked closes the panel. A refusal shows in the error line, and the text stays.
 import AppKit
 import BifrostFoundation
 import BifrostLayout
 import BifrostLook
 import BifrostReviews
+import BifrostSessions
 import Observation
 import SwiftUI
 
 @MainActor
 @Observable
 package final class ReviewDraftPanels: PanelBodiesPart {
-    // A delete that waits for the confirm of the user.
-    package enum Confirm: Sendable, Equatable {
-        case discard, approve
-    }
-
     nonisolated package static let nothingText = "Nothing to review right now."
     nonisolated package static let loadingText = "Loading the draft from GitHub\u{2026}"
     nonisolated package static let notOpenedText = "Bifrost couldn't open the draft."
-    nonisolated package static let changedText =
-        "This pull request changed after Claude's review, so you can't send or approve this "
-        + "draft. You can still discard it."
     nonisolated package static let lockedText =
         "You can't change this draft right now. The row in the Reviews panel shows why."
+    nonisolated package static let draftText =
+        "This pending review is on GitHub. Bifrost doesn't change it: edit and submit it there, or "
+        + "delete it."
     nonisolated package static let notOpenedFindingsText = "Bifrost couldn't open Claude's review."
+    nonisolated package static let pendingText =
+        "Pending review on GitHub. Submit or delete it before submitting this one."
+    nonisolated package static let differsText = FindingsRefusal.differs.message
+    nonisolated package static let uncheckedText =
+        "Your review was submitted, but Bifrost hasn't checked it on GitHub yet. Click Refresh to "
+        + "check."
     nonisolated package static let lockedFindingsText =
         "You can't send this review right now, its row in the Reviews panel shows why."
 
-    // The form of the last open: Claude's draft, or Claude's findings.
+    // The form of the last open: the draft on GitHub, or the findings on this Mac.
     enum Form {
         case draft, findings
+        // No review: only the texts the user typed on an earlier one.
+        case kept
     }
 
     // The PR of the panel, or nil.
@@ -76,14 +72,22 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     package private(set) var findings: FindingsFlow?
     // True while the Nits row of the findings form is open. Each open closes it.
     package private(set) var nitsOpen = false
-    // The "Send as" switch.
-    package var event = DraftEvent.comment
-    // The delete that waits for the confirm, or nil.
-    package private(set) var confirm: Confirm?
+    // The findings whose text the user is editing, by ID. Each open starts with none.
+    package private(set) var editing: Set<String> = []
+    // True while the delete of the draft waits for the confirm.
+    package private(set) var confirmsDelete = false
     // The reason of the open or of the last action that didn't work, until the user closes it.
     package private(set) var error: String? {
-        didSet { if error == nil { errorMayHaveChanged = false } }
+        didSet {
+            errorLinks = false
+            errorReloads = false
+            if error == nil { errorMayHaveChanged = false }
+        }
     }
+    // True when the error line links to the PR on GitHub, where the next step is.
+    package private(set) var errorLinks = false
+    // True when the error line can load the draft again, because it changed on GitHub.
+    package private(set) var errorReloads = false
     // True when the error line is about a write that GitHub may have acted on, so it already says
     // as much as the wait strip would, in its own words.
     private var errorMayHaveChanged = false
@@ -103,11 +107,10 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         PanelStyle(metrics: look.metrics, transparency: look.panelTransparency)
     }
 
-    // Open the panel for Claude's draft of the PR. While the panel is open for the PR and its
-    // flow runs an action or shows the draft that the row offers, the open only brings it
-    // forward: the flow keeps the edits, the action and its result. Else (an open that failed, a
-    // newer draft of Claude) a new flow reads the draft from GitHub. An action of an earlier flow
-    // goes on to its end (a write is never cut), and its result no longer shows.
+    // Open the panel for the pending review of the PR on GitHub. While the panel is open for the PR
+    // and its flow runs an action or shows the draft that the row offers, the open only brings it
+    // forward. Else a new flow reads the draft from GitHub. An action of an earlier flow goes on to
+    // its end (a write is never cut), and its result no longer shows.
     package func open(_ pr: PRKey) {
         if pr == self.pr, let flow, flow.busy || flow.isCurrent {
             links.openPanel(.reviewDraft)
@@ -117,9 +120,9 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         form = .draft
         findings = nil
         nitsOpen = false
-        confirm = nil
+        editing = []
+        confirmsDelete = false
         error = nil
-        event = .comment
         let flow = links.makeDraftFlow()
         self.flow = flow
         links.openPanel(.reviewDraft)
@@ -127,11 +130,21 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             error = DraftRefusal.notOffered.message
             return
         }
+        read(flow, pr)
+    }
+
+    // Load the draft again after it changed on GitHub.
+    package func startAgain() {
+        guard let flow, let pr, !flow.busy else { return }
+        confirmsDelete = false
+        error = nil
+        read(flow, pr)
+    }
+
+    private func read(_ flow: DraftFlow, _ pr: PRKey) {
         task = Task { [weak self] in
             do throws(DraftRefusal) {
                 try await flow.open(pr)
-                guard let self, self.flow === flow, let shown = flow.shown else { return }
-                event = shown.recommendation == .requestChanges ? .requestChanges : .comment
             } catch {
                 guard let self, self.flow === flow else { return }
                 self.error = error.message
@@ -139,12 +152,11 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         }
     }
 
-    // Open the panel on Claude's findings of the PR. While the panel shows the findings of the
-    // PR that the row offers, or an action of the findings form runs, the open only brings it
-    // forward: the ticks, the summary, the Nits row, the action and its result stay. Else a new
-    // flow shows the note and the findings of the mark, which are in the state, so the open reads
-    // nothing from GitHub. An action of an earlier flow goes on to its end, and its result no
-    // longer shows.
+    // Open the panel on Claude's findings of the PR. While the panel shows the findings of the PR
+    // that the row offers, or an action of the findings form runs, the open only brings it forward:
+    // the Nits row, the action and its result stay. Else a new flow shows the result of the round
+    // as the user left it, which is on this Mac, so the open reads nothing from GitHub. An action
+    // of an earlier flow goes on to its end, and its result no longer shows.
     package func openFindings(_ pr: PRKey) {
         if pr == self.pr, let findings, findings.busy || findings.isCurrent {
             links.openPanel(.reviewDraft)
@@ -153,9 +165,10 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         self.pr = pr
         form = .findings
         flow = nil
-        confirm = nil
+        confirmsDelete = false
         error = nil
         nitsOpen = false
+        editing = []
         let findings = links.makeFindingsFlow()
         self.findings = findings
         links.openPanel(.reviewDraft)
@@ -167,7 +180,23 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             try findings.open(pr)
         } catch {
             self.error = error.message
+            errorLinks = error.linksToGitHub
         }
+    }
+
+    // Open the panel on the texts the user typed on an earlier review of the PR, for a row that
+    // offers no review now, as after a push. An action of an earlier flow goes on to its end, and
+    // its result no longer shows.
+    package func openKept(_ pr: PRKey) {
+        self.pr = pr
+        form = .kept
+        flow = nil
+        findings = nil
+        nitsOpen = false
+        editing = []
+        confirmsDelete = false
+        error = nil
+        links.openPanel(.reviewDraft)
     }
 
     // MARK: - What the panel shows
@@ -185,9 +214,6 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         return row?.offersDraft != true
     }
 
-    // The count of the comments that the user added to the draft on GitHub.
-    package var yoursCount: Int { flow?.comments.count(where: \.yours) ?? 0 }
-
     // True while a review write of the PR may have gone and no poll after it has shown the true
     // state on GitHub (ReviewWrites.waitsForPoll). No button of the panel acts then.
     var waitsForPoll: Bool {
@@ -195,52 +221,109 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         return links.writes()?.waitsForPoll(pr) == true
     }
 
-    // What the strip above the footer says while the PR waits for a poll, or nil. It shows in both
-    // forms, also after a close and a new open or when the wait started elsewhere, but not while
-    // the error line is about a write that GitHub may have acted on: that line already explains
-    // the wait, and two takes on it would only disagree.
-    package var waitText: String? {
-        guard waitsForPoll, flow?.shown != nil || findings?.shown != nil else { return nil }
-        if error != nil && errorMayHaveChanged { return nil }
-        return FindingsRefusal.unknown.message
+    // True while only the user can end that wait (ReviewWrites.isUnclear): the strip has the
+    // buttons.
+    package var isUnclear: Bool {
+        guard let pr else { return false }
+        return links.writes()?.isUnclear(pr) == true
     }
 
-    // Discard draft acts while a draft shows, no action runs, the row offers the draft and no
-    // review write of the PR waits for a poll.
-    package var canDiscard: Bool {
+    // Why nothing can be sent or kept for the PR (ReviewFiles.shut), or nil.
+    private var shut: SavedReview.Shut? { pr.flatMap { files?.shut($0) } }
+
+    // The strip above the footer of the findings form: why nothing can go now, with whether the way
+    // on is on GitHub, or nil. While the error line is about a write that GitHub may have acted on,
+    // that line already explains it, and two takes on it would only disagree.
+    package var stopText: (text: String, linksToGitHub: Bool)? {
+        guard let findings, findings.shown != nil, !findings.busy else { return nil }
+        if let shut { return error == shut.message ? nil : (shut.message, true) }
+        if isUnclear { return (FindingsRefusal.unclear.message, true) }
+        if let submitted = findings.submitted {
+            if error != nil && errorMayHaveChanged { return nil }
+            return submitted.differs ? (Self.differsText, true) : (Self.uncheckedText, false)
+        }
+        if waitsForPoll {
+            if error != nil && errorMayHaveChanged { return nil }
+            return (FindingsRefusal.unknown.message, false)
+        }
+        if findingsLocked { return (Self.lockedFindingsText, false) }
+        if hasNewCommits { return (FindingsRefusal.headMoved.message, false) }
+        return row?.pendingOnGitHub == true ? (Self.pendingText, true) : nil
+    }
+
+    // The author pushed since the review, so the findings only read: their lines are lines of the
+    // commit the agent saw.
+    private var hasNewCommits: Bool { row?.state == .toReview(.newCommits) }
+
+    // Delete draft acts while a draft shows, no action runs and the row offers the draft.
+    package var canDelete: Bool {
         guard let flow, flow.shown != nil, !flow.busy else { return false }
-        return !isLocked && !waitsForPoll
+        return !isLocked
     }
 
-    // Send review and Approve instead also need the reviewed commit as the head of the PR.
-    package var canSend: Bool {
-        canDiscard && flow?.shown?.headMoved == false
+    // The files of what you typed, while Reviews runs.
+    private var files: ReviewFiles? { links.writes()?.files }
+
+    // True while a form shows, so there's a review that the earlier texts aren't in.
+    var showsForm: Bool { flow?.shown != nil || findings?.shown != nil }
+
+    // The texts you typed on an earlier review of this PR.
+    package var earlier: [String] {
+        pr.flatMap { files?[$0].earlierTexts(besides: findings?.run) } ?? []
     }
 
-    // The review of the send of the draft of the PR while it runs, or nil (ReviewWrites). Its
-    // progress shows in the place of Send review.
-    package var sending: ReviewVerdict? {
-        guard let pr, case .running(let review)? = links.writes()?.progress(pr),
-            review != .approve
-        else { return nil }
-        return review
+    // Delete those texts.
+    package func deleteEarlier() {
+        guard let pr else { return }
+        let shown = findings?.run
+        files?.type(pr) { $0.deleteEarlier(besides: shown) }
+    }
+
+    // What's in the draft of a PR that this panel shows no review of, as after a merge.
+    package var draftTexts: [String] {
+        guard let pr, !showsForm, let draft = files?[pr].draft, !draft.isSpent else { return [] }
+        return draft.texts
+    }
+
+    // False while a submission holds a part of the draft, as that may not have gone, and with
+    // nothing in it that this Bifrost can read.
+    package var canDeleteDraft: Bool {
+        guard let pr, let review = files?[pr] else { return false }
+        var rest = review.draft
+        rest.delete()
+        return review.submissionCount == nil && rest != review.draft
+    }
+
+    // Delete the draft.
+    package func deleteDraft() {
+        guard let pr, canDeleteDraft else { return }
+        files?.type(pr) { $0.draft.delete() }
+    }
+
+    // What the panel says when it couldn't read the text it had saved for this PR, or nil.
+    package var unreadableText: String? {
+        guard let pr, let name = files?.unreadable(pr) else { return nil }
+        return "Bifrost couldn't read the text it had saved for this pull request, so it kept the "
+            + "file as \(name). If you sent a review from here, check GitHub before you send it "
+            + "again."
     }
 
     // MARK: - What the findings form shows
 
     // True when the row no longer offers the findings that the form shows (a round, a newer mark
-    // of Claude, an answer that changed the row, Reviews off), or a check found your unsure
-    // Comment on GitHub, while no action of the form runs.
+    // of Claude, an answer that changed the row, Reviews off), while no action of the form runs.
     package var findingsLocked: Bool {
         guard let findings, findings.shown != nil, !findings.busy else { return false }
-        return row?.findingsPanel != true || !findings.isCurrent || findings.commentFound
+        return row?.findingsPanel != true || !findings.isCurrent
     }
 
     // Comment, Request changes and Approve act while the findings show, no action runs, the form
-    // is not locked, no review write of the PR runs and none waits for a poll.
+    // is not locked, the PR has no new commits, the user has no pending review on GitHub, and no
+    // review of the form runs, waits for a read or is there already.
     package var canPost: Bool {
-        guard let findings, findings.shown != nil, !findings.busy else { return false }
-        return !findingsLocked && !findings.waitsForPoll && posting == nil
+        guard let findings, findings.canEdit else { return false }
+        return !findingsLocked && !hasNewCommits && row?.pendingOnGitHub != true && posting == nil
+            && shut == nil
     }
 
     // The review of the write of the PR while it runs and the findings form shows, or nil
@@ -270,16 +353,41 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     // The line above the three buttons: what a button posts now. It counts the ticked findings,
     // and a summary that is all white space counts as no summary.
     package var postHint: String {
-        guard let findings, let shown = findings.shown else { return "" }
-        let count = findings.ticked.count(where: { shown.findings.indices.contains($0) })
+        guard let findings, findings.shown != nil else { return "" }
+        let count = findings.ticked.count
         let summary = !findings.summary.trimmed().isEmpty
         let ticks = count == 1 ? "the finding you ticked" : "the \(count) findings you ticked"
         switch (count > 0, summary) {
         case (false, false): return "Approve will post just your approval, with no comment."
         case (true, false): return "Your review will include \(ticks)."
-        case (false, true): return "Your review will include your summary."
-        case (true, true): return "Your review will include your summary and \(ticks)."
+        case (false, true): return "Your review will include the summary."
+        case (true, true): return "Your review will include the summary and \(ticks)."
         }
+    }
+
+    // The finding at the index as the user left it.
+    func saved(_ index: Int) -> SavedFinding? {
+        guard let found = findings?.run?.findings, found.indices.contains(index) else { return nil }
+        return found[index]
+    }
+
+    // The text of the finding at the index, as the review sends it.
+    func findingText(_ index: Int) -> Binding<String> {
+        Binding(
+            get: { [weak self] in self?.saved(index)?.current.body ?? "" },
+            set: { [weak self] text in self?.findings?.edit(index, text) })
+    }
+
+    // Start or end the edit of a finding.
+    package func toggleEdit(_ index: Int) {
+        guard let id = saved(index)?.id else { return }
+        if editing.remove(id) == nil { editing.insert(id) }
+    }
+
+    // Take a finding off the list, or bring it back.
+    package func dismiss(_ index: Int, _ dismissed: Bool) {
+        findings?.dismiss(index, dismissed)
+        if let id = saved(index)?.id { editing.remove(id) }
     }
 
     // The tick of the finding at the index of the mark.
@@ -309,41 +417,40 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     }
 
     // The text of the confirm strip.
-    package func confirmText(_ confirm: Confirm) -> String {
-        let button = confirm == .discard ? "Discard draft" : "Approve instead"
-        let count = yoursCount
-        let what = count == 1 ? "the comment" : "the \(count) comments"
-        return "\(button) also deletes \(what) you added to this draft on GitHub."
+    package var confirmText: String {
+        let count = flow?.shown?.comments.count ?? 0
+        let comments = count == 1 ? "1 comment" : "\(count) comments"
+        return "Delete this pending review and its \(comments) from GitHub? You can't undo this."
     }
 
     // MARK: - The actions
 
-    // Send review with the event of the switch.
-    package func send(click: UserClick) {
-        guard canSend, let flow else { return }
-        let event = event
-        run(flow) { () async throws(DraftRefusal) in try await flow.send(event, click: click) }
-    }
-
-    // Discard draft. A draft with comments of the user asks first.
-    package func discard(click: UserClick) {
-        guard canDiscard, let flow else { return }
-        if yoursCount > 0 && confirm != .discard {
-            confirm = .discard
+    // Delete the draft on GitHub. The first click only asks.
+    package func delete(click: UserClick) {
+        guard canDelete, let flow else { return }
+        guard confirmsDelete else {
+            confirmsDelete = true
             return
         }
-        run(flow) { () async throws(DraftRefusal) in try await flow.discard(click: click) }
-    }
-
-    // Approve instead. A draft with comments of the user asks first.
-    package func approveInstead(click: UserClick) {
-        guard canSend, let flow else { return }
-        if yoursCount > 0 && confirm != .approve {
-            confirm = .approve
-            return
-        }
-        run(flow) { () async throws(DraftRefusal) in
-            try await flow.approveInstead(click: click)
+        error = nil
+        // The action starts in the click, so the flow is busy before a second click can come.
+        task = Task.immediate { [weak self] in
+            let refusal: DraftRefusal?
+            do throws(DraftRefusal) {
+                try await flow.discard(click: click)
+                refusal = nil
+            } catch {
+                refusal = error
+            }
+            guard let self, self.flow === flow else { return }
+            confirmsDelete = false
+            if let refusal {
+                error = refusal.message
+                errorMayHaveChanged = refusal.mayHaveChanged
+                errorReloads = refusal == .edited
+            } else {
+                links.closePanel(.reviewDraft)
+            }
         }
     }
 
@@ -365,67 +472,40 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         }
     }
 
+    // The user looked on GitHub: the review from here is there, so the panel closes as after a send
+    // that worked, or it isn't, so the form opens again.
+    package func checkedOnGitHub(isThere: Bool, click: UserClick) {
+        guard isUnclear, let findings else { return }
+        error = nil
+        findings.checked(isThere: isThere, click: click)
+        if isThere { links.closePanel(.reviewDraft) }
+    }
+
     // Keep draft: the user does not confirm the delete.
     package func keepDraft() {
-        confirm = nil
+        confirmsDelete = false
     }
 
     package func closeError() {
         error = nil
     }
 
-    // The text of a comment in the panel, by its ID.
-    func text(of comment: NodeID) -> Binding<String> {
-        Binding(
-            get: { [weak self] in
-                self?.flow?.comments.first { $0.id == comment }?.text ?? ""
-            },
-            set: { [weak self] text in
-                guard let flow = self?.flow,
-                    let index = flow.comments.firstIndex(where: { $0.id == comment })
-                else { return }
-                flow.comments[index].text = text
-            })
-    }
-
-    // Remove the comment, or bring it back.
-    func setRemoved(_ comment: NodeID, _ removed: Bool) {
-        guard let flow, let index = flow.comments.firstIndex(where: { $0.id == comment }) else {
-            return
-        }
-        flow.comments[index].removed = removed
-    }
-
-    // Run an action of the flow. One that worked closes the panel. After a refusal the edits
-    // stay, so the user can try again. The result of a flow of an earlier open does not show.
-    // The action starts in the click, so the flow is busy and a send shows its progress before a
-    // second click can come.
-    private func run(
-        _ flow: DraftFlow, _ action: @escaping @MainActor () async throws(DraftRefusal) -> Void
-    ) {
-        error = nil
-        task = Task.immediate { [weak self] in
-            let refusal: DraftRefusal?
-            do throws(DraftRefusal) {
-                try await action()
-                refusal = nil
+    // Open the PR of the panel on GitHub.
+    package func openOnGitHub() {
+        guard let pr else { return }
+        task = Task { [weak self, links] in
+            do throws(ActionRefusal) {
+                try await links.openOnGitHub(pr)
             } catch {
-                refusal = error
-            }
-            guard let self, self.flow === flow else { return }
-            confirm = nil
-            if let refusal {
-                error = refusal.message
-                errorMayHaveChanged = refusal.mayHaveChanged
-            } else {
-                links.closePanel(.reviewDraft)
+                self?.error = error.message
             }
         }
     }
 
-    // Run an action of the findings form, as run does for the draft form. One that worked closes
-    // the panel. After a refusal the ticks and the summary stay. The result of a flow of an
-    // earlier open does not show.
+    // Run an action of the findings form. One that worked closes the panel. After a refusal the
+    // form stays as it was. The result of a flow of an earlier open does not show. The action
+    // starts in the click, so the form is busy and shows its progress before a second click can
+    // come.
     private func runFindings(
         _ findings: FindingsFlow,
         _ action: @escaping @MainActor () async throws(FindingsRefusal) -> Void
@@ -443,22 +523,24 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             if let refusal {
                 error = refusal.message
                 errorMayHaveChanged = refusal.mayHaveChanged
+                errorLinks = refusal.linksToGitHub
             } else {
                 links.closePanel(.reviewDraft)
             }
         }
     }
 
-    // Reviews stopped: the panel closes, and the flows with the edits and the ticks go, because a
-    // flow holds the closed store. An action that runs goes on to its end, and its result does
-    // not show.
+    // Reviews stopped: the panel closes, and the flows go, because a flow holds the closed store.
+    // The store saves what you typed as it closes. An action that runs goes on to its end, and its
+    // result does not show.
     package func reviewsStopped() {
         let open = pr != nil || host != nil
         pr = nil
         flow = nil
         findings = nil
         nitsOpen = false
-        confirm = nil
+        editing = []
+        confirmsDelete = false
         error = nil
         if open { links.closePanel(.reviewDraft) }
     }
@@ -480,7 +562,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         return "\(pr.repo) #\(pr.number)"
     }
 
-    // The panel closed: the flows with the edits and the ticks go.
+    // The panel closed: the flows go. What you typed is on disk for the next open.
     package func releaseBody(for panel: PanelID) {
         guard panel == .reviewDraft else { return }
         host = nil
@@ -488,7 +570,8 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         flow = nil
         findings = nil
         nitsOpen = false
-        confirm = nil
+        editing = []
+        confirmsDelete = false
         error = nil
     }
 }
@@ -506,14 +589,21 @@ struct ReviewDraftPanel: View {
             } else if let flow = panels.flow, let shown = flow.shown {
                 draft(flow, shown, style)
             } else {
-                Text(placeholder)
-                    .foregroundStyle(style.dim)
+                // Also when an open fails, what the user typed is there to copy.
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: style.points(4)) {
+                        if let placeholder { Text(placeholder).foregroundStyle(style.dim) }
+                        EarlierText(panels: panels, style: style)
+                    }
                     .padding(.horizontal, style.points(12))
                     .padding(.vertical, style.points(8))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
             }
             if let error = panels.error {
-                ErrorLineView(text: error, metrics: style.metrics) { panels.closeError() }
+                ErrorLineView(text: error, metrics: style.metrics, link: errorLink) {
+                    panels.closeError()
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -521,11 +611,20 @@ struct ReviewDraftPanel: View {
         .foregroundStyle(ThemeTokens.text.color)
     }
 
+    private var errorLink: ErrorLink? {
+        if panels.errorReloads { return ErrorLink("Load new draft") { panels.startAgain() } }
+        return panels.errorLinks
+            ? ErrorLink("Open on GitHub") { panels.openOnGitHub() } : nil
+    }
+
     // The open of the findings form reads nothing, so it never loads: with no findings shown,
     // it failed.
-    private var placeholder: String {
+    private var placeholder: String? {
         guard panels.pr != nil else { return ReviewDraftPanels.nothingText }
         switch panels.form {
+        case .kept:
+            return panels.earlier.isEmpty && panels.draftTexts.isEmpty
+                ? ReviewDraftPanels.nothingText : nil
         case .findings: return ReviewDraftPanels.notOpenedFindingsText
         case .draft:
             return panels.error == nil
@@ -539,41 +638,29 @@ struct ReviewDraftPanel: View {
     {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: style.points(4)) {
+                EarlierText(panels: panels, style: style)
                 SuggestionLine(recommendation: shown.recommendation, why: shown.why)
                 NoteBox(note: shown.note, style: style)
-                if shown.headMoved {
-                    Text(ReviewDraftPanels.changedText).foregroundStyle(style.dim)
-                }
+                Text(ReviewDraftPanels.draftText)
+                    .foregroundStyle(style.dim)
+                    .fixedSize(horizontal: false, vertical: true)
                 Self.label("Summary", style)
-                ReviewTextArea(
-                    text: Binding(get: { flow.summary }, set: { flow.summary = $0 }),
-                    placeholder: "Write a summary", lines: 4, style: style
-                )
-                .disabled(flow.busy)
-                Self.label("Comments (\(flow.comments.count))", style)
-                if flow.comments.isEmpty {
+                PlainBox(
+                    text: shown.draft.body.isEmpty ? "No summary." : shown.draft.body, style: style)
+                Self.label("Comments (\(shown.comments.count))", style)
+                if shown.comments.isEmpty {
                     Text("No comments in this draft.").foregroundStyle(style.dim)
                 }
-                ForEach(flow.comments) { comment in
-                    CommentBox(panels: panels, comment: comment, busy: flow.busy, style: style)
-                }
+                ForEach(shown.comments) { CommentBox(comment: $0, style: style) }
             }
             .padding(.horizontal, style.points(12))
             .padding(.vertical, style.points(8))
         }
-        if let confirm = panels.confirm { confirmStrip(confirm, style) }
+        if panels.confirmsDelete { confirmStrip(style) }
         if panels.isLocked {
             Self.strip(style) { Text(ReviewDraftPanels.lockedText).foregroundStyle(style.dim) }
         }
-        if let wait = panels.waitText { Self.waitStrip(wait, style) }
         DraftFooter(panels: panels, style: style)
-    }
-
-    // The strip that says why the buttons are off while the PR waits for a poll.
-    static func waitStrip(_ text: String, _ style: PanelStyle) -> some View {
-        strip(style) {
-            Text(text).foregroundStyle(style.dim).fixedSize(horizontal: false, vertical: true)
-        }
     }
 
     // A label of a part of a form: the text in capitals, in the small dim font.
@@ -584,25 +671,17 @@ struct ReviewDraftPanel: View {
             .padding(.top, style.points(8))
     }
 
-    private func confirmStrip(_ confirm: ReviewDraftPanels.Confirm, _ style: PanelStyle)
-        -> some View
-    {
+    private func confirmStrip(_ style: PanelStyle) -> some View {
         Self.strip(style) {
-            Text(panels.confirmText(confirm)).fixedSize(horizontal: false, vertical: true)
+            Text(panels.confirmText).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: style.points(8))
             Button("Keep draft") { panels.keepDraft() }
                 .buttonStyle(RowButtonStyle(tone: .plain, style: style))
                 .focusable(false)
-            Button(confirm == .discard ? "Discard draft" : "Approve instead") {
-                if confirm == .discard {
-                    panels.discard(click: UserClick())
-                } else {
-                    panels.approveInstead(click: UserClick())
-                }
-            }
-            .buttonStyle(RowButtonStyle(tone: .plain, style: style))
-            .disabled(confirm == .discard ? !panels.canDiscard : !panels.canSend)
-            .focusable(false)
+            Button("Delete draft") { panels.delete(click: UserClick()) }
+                .buttonStyle(RowButtonStyle(tone: .tinted(.red), style: style))
+                .disabled(!panels.canDelete)
+                .focusable(false)
         }
     }
 
@@ -623,162 +702,140 @@ struct ReviewDraftPanel: View {
         case .requestChanges: .red
         }
     }
+}
 
-    static func tone(_ event: DraftEvent) -> RowTone {
-        event == .comment ? .amber : .red
+// Above both forms: the texts you typed on an earlier review of the PR, as text to copy with a
+// button that deletes them, and the line about a file of typed text that Bifrost couldn't read.
+// Without a form your draft is there too. None of it goes into a review.
+struct EarlierText: View {
+    let panels: ReviewDraftPanels
+    let style: PanelStyle
+
+    static let label = "Earlier text"
+    static let hint = "You typed this on an earlier review. It isn't in this one."
+    // With no review below it.
+    static let hintAlone = "You typed this on an earlier review of this pull request."
+    static let delete = "Delete earlier text"
+    static let draftLabel = "Unsent draft"
+    static let draftHint = "You wrote this for a review of this pull request and didn't send it."
+    static let deleteDraft = "Delete draft"
+
+    var body: some View {
+        if let text = panels.unreadableText {
+            Text(text).foregroundStyle(style.dim).fixedSize(horizontal: false, vertical: true)
+        }
+        if !panels.draftTexts.isEmpty {
+            texts(
+                panels.draftTexts, Self.draftLabel, Self.draftHint,
+                delete: panels.canDeleteDraft ? Self.deleteDraft : nil
+            ) { panels.deleteDraft() }
+        }
+        if !panels.earlier.isEmpty {
+            texts(
+                panels.earlier, Self.label, panels.showsForm ? Self.hint : Self.hintAlone,
+                delete: Self.delete
+            ) { panels.deleteEarlier() }
+        }
+    }
+
+    @ViewBuilder
+    private func texts(
+        _ texts: [String], _ label: String, _ hint: String, delete: String?,
+        _ action: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
+            ReviewDraftPanel.label(label, style)
+            Spacer(minLength: 0)
+            if let delete {
+                Button(delete, action: action)
+                    .buttonStyle(.plain)
+                    .underline()
+                    .foregroundStyle(style.dim)
+                    .focusable(false)
+            }
+        }
+        Text(hint)
+            .font(style.font(11))
+            .foregroundStyle(style.dim)
+            .fixedSize(horizontal: false, vertical: true)
+        ForEach(Array(texts.enumerated()), id: \.offset) { _, text in
+            PlainBox(text: text, style: style)
+        }
     }
 }
 
-// The footer of the draft form: Discard draft and Approve instead, then "Send as", the switch and
-// Send review on the right. The panel opens wide enough for all of it on one line, and if you make
-// it narrower the right part drops to a second line instead of being cut off. Send review keeps
-// the same width either way.
+// A text of the panel that can only be copied, in a box. Its line breaks stay.
+struct PlainBox: View {
+    let text: String
+    let style: PanelStyle
+
+    var body: some View {
+        Text(verbatim: text)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, style.points(8))
+            .padding(.vertical, style.points(6))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.black.opacity(0.35))
+            .overlay { Rectangle().strokeBorder(style.edge, lineWidth: style.points(1)) }
+    }
+}
+
+// The footer of the draft form: Delete draft, then Open on GitHub on the right.
 struct DraftFooter: View {
     let panels: ReviewDraftPanels
     let style: PanelStyle
 
     var body: some View {
         ReviewDraftPanel.strip(style) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: style.points(6)) {
-                    draftButtons
-                    Spacer(minLength: style.points(8))
-                    sendBar
-                }
-                VStack(alignment: .leading, spacing: style.points(6)) {
-                    HStack(spacing: style.points(6)) { draftButtons }
-                    HStack(spacing: style.points(6)) {
-                        Spacer(minLength: 0)
-                        sendBar
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var draftButtons: some View {
-        Button("Discard draft") { panels.discard(click: UserClick()) }
-            .buttonStyle(RowButtonStyle(tone: .plain, style: style))
-            .disabled(!panels.canDiscard)
-            .focusable(false)
-        Button("Approve instead") { panels.approveInstead(click: UserClick()) }
-            .buttonStyle(RowButtonStyle(tone: .tinted(.green), style: style))
-            .disabled(!panels.canSend)
-            .focusable(false)
-    }
-
-    // "Send as", the switch and Send review.
-    @ViewBuilder
-    private var sendBar: some View {
-        Text("Send as").foregroundStyle(style.dim).fixedSize()
-        HStack(spacing: 0) {
-            ForEach([DraftEvent.comment, .requestChanges], id: \.self) { event in
-                SendAsButton(
-                    title: event == .comment ? "Comment" : "Request changes",
-                    on: panels.event == event, tone: ReviewDraftPanel.tone(event), style: style
-                ) { panels.event = event }
-                .disabled(panels.flow?.busy != false)
-            }
-        }
-        .overlay { Rectangle().strokeBorder(style.edge, lineWidth: style.points(1)) }
-        DraftSendButton(panels: panels, style: style)
-    }
-}
-
-// Send review of the draft form, with the progress of a send of the draft in its place. The place
-// keeps one width (SendSlot), so "Send as" and the switch to its left do not move.
-struct DraftSendButton: View {
-    let panels: ReviewDraftPanels
-    let style: PanelStyle
-
-    var body: some View {
-        SendSlot(progress: panels.sending, style: style) { live in
-            Button("Send review") { panels.send(click: UserClick()) }
-                .buttonStyle(
-                    RowButtonStyle(tone: .tinted(ReviewDraftPanel.tone(panels.event)), style: style)
-                )
-                .disabled(!live || !panels.canSend)
+            Button("Delete draft\u{2026}") { panels.delete(click: UserClick()) }
+                .buttonStyle(RowButtonStyle(tone: .plain, style: style))
+                .disabled(!panels.canDelete || panels.confirmsDelete)
+                .focusable(false)
+            Spacer(minLength: style.points(8))
+            Button("Open on GitHub") { panels.openOnGitHub() }
+                .buttonStyle(RowButtonStyle(tone: .plain, style: style))
                 .focusable(false)
         }
     }
 }
 
-// One comment of the draft: the place, "Added by you", Remove or Undo, the last lines of the diff
-// hunk and the text.
+// One comment of the draft: the place, "Added by you", the last lines of the diff hunk and the
+// text.
 private struct CommentBox: View {
-    let panels: ReviewDraftPanels
-    let comment: DraftCommentEdit
-    let busy: Bool
+    let comment: ShownComment
     let style: PanelStyle
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
-                Text(comment.place)
+                Text(verbatim: comment.place)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                 if comment.yours { Text("Added by you").foregroundStyle(style.dim) }
-                Button(comment.removed ? "Undo" : "Remove") {
-                    panels.setRemoved(comment.id, !comment.removed)
-                }
-                .buttonStyle(.plain)
-                .underline()
-                .foregroundStyle(style.dim)
-                .disabled(busy)
-                .focusable(false)
             }
             .padding(.horizontal, style.points(8))
             .padding(.vertical, style.points(2))
             .background(Color.white.opacity(0.04))
-            if comment.removed {
-                Text("You removed this comment.")
+            if !comment.hunk.isEmpty {
+                Text(verbatim: comment.hunk.joined(separator: "\n"))
+                    .font(.system(size: style.points(11), design: .monospaced))
                     .foregroundStyle(style.dim)
+                    .lineLimit(nil)
                     .padding(.horizontal, style.points(8))
                     .padding(.vertical, style.points(4))
-            } else {
-                if !comment.hunk.isEmpty {
-                    Text(comment.hunk.joined(separator: "\n"))
-                        .font(.system(size: style.points(11), design: .monospaced))
-                        .foregroundStyle(style.dim)
-                        .lineLimit(nil)
-                        .padding(.horizontal, style.points(8))
-                        .padding(.vertical, style.points(4))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.black.opacity(0.4))
-                }
-                ReviewTextArea(
-                    text: panels.text(of: comment.id), placeholder: "", lines: 3, style: style
-                )
-                .disabled(busy)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.4))
             }
+            Text(verbatim: comment.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, style.points(8))
+                .padding(.vertical, style.points(4))
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .overlay { Rectangle().strokeBorder(style.edge, lineWidth: style.points(1)) }
         .padding(.bottom, style.points(4))
-    }
-}
-
-// One side of the "Send as" switch: the colour of its event while it is on.
-private struct SendAsButton: View {
-    let title: String
-    let on: Bool
-    let tone: RowTone
-    let style: PanelStyle
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, style.points(6))
-                .frame(minHeight: style.points(16))
-                .foregroundStyle(on ? tone.colour : style.dim)
-                .background(on ? tone.colour.opacity(0.12) : .clear)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
     }
 }
 

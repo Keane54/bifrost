@@ -643,6 +643,12 @@ struct ReviewsWatcherTests {
         harness.watcher.notify(.trustNeeded(try #require(RepoName("owner-a/repo-b"))))
         #expect(harness.notifier.shown.count == 3)
         #expect(harness.notifier.shown.allSatisfy { $0.source == .reviews })
+        // The notice of a review that waits says that nothing has gone yet.
+        let review = harness.notifier.shown[0]
+        #expect(review.title == "Your review is ready to check")
+        #expect(
+            review.body
+                == "The review of \(key.text) is done. Nothing goes to GitHub until you send it.")
         // The notice of comments that need you counts them, with the PR.
         let one = harness.notifier.shown[1]
         #expect(one.title == "Comments need you")

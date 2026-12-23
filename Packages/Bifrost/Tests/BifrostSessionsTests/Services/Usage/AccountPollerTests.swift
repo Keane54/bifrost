@@ -39,6 +39,17 @@ private func usage(percent: Int, after seconds: Int = 0) -> AccountUsage {
         extraUsage: false)
 }
 
+// An answer with this spend of extra usage credits.
+private func spent(_ credits: Int) -> UsageResponse? {
+    UsageResponse(
+        status: 200,
+        body: Data(
+            """
+            {"five_hour":{"utilization":37,"resets_at":"2026-11-07T05:00:00+00:00"},\
+            "extra_usage":{"is_enabled":true,"used_credits":\(credits),"currency":"USD"}}
+            """.utf8))
+}
+
 // What a session reported, for the choice between the two sources.
 private let sessionUsage = UsageSnapshot(
     sessionId: "s", name: "api", updatedAt: nowMs,
@@ -210,6 +221,53 @@ struct AccountPollerTests {
                 .poll(.accountUsage, .noData), .stopped(.accountUsage),
                 .poll(.accountUsage, .failed), .stopped(.accountUsage),
             ])
+    }
+
+    // Each good answer is compared with the one before. Failed polls keep the rise until it's more
+    // than 15 minutes old, and then the end of a poll takes it away, so nothing needs a timer.
+    @Test func aRiseOfTheSpendStaysThroughFailedPollsUntilItIsOld() async {
+        let fixture = PollerFixture([spent(100), spent(150), nil], timeRuns: true)
+        await fixture.start()
+        #expect(fixture.poller.value?.credits?.used == 100)
+        #expect(fixture.poller.value?.rise == nil)
+        await fixture.nextPoll(after: .seconds(300))
+        let rise = CreditsRise(from: nowMs, to: nowMs + 300_000)
+        #expect(fixture.poller.value?.rise == rise)
+        for _ in 0..<3 {
+            await fixture.nextPoll(after: .seconds(300))
+            #expect(fixture.poller.lastResult == .failed)
+            #expect(fixture.poller.value?.rise == rise)
+        }
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.value?.rise == nil)
+        #expect(fixture.poller.value?.credits?.used == 150)
+    }
+
+    // An expired login clears the values, as the next one can be of another account. So the next
+    // answer is only a starting point, however much it says was spent.
+    @Test func theFirstAnswerAfterAnExpiredLoginShowsNoRise() async {
+        let expired = UsageResponse(status: 401, body: nil)
+        let fixture = PollerFixture([spent(100), expired, spent(900)], timeRuns: true)
+        await fixture.start()
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.value == nil)
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.value?.credits?.used == 900)
+        #expect(fixture.poller.value?.rise == nil)
+    }
+
+    // No answer to the Keychain question keeps the values and stops the polls. No later poll could
+    // take the rise away, so it goes at once.
+    @Test func aStopOfThePollsTakesTheRiseAway() async {
+        let fixture = PollerFixture([spent(100), spent(150)], timeRuns: true)
+        await fixture.start()
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.value?.rise != nil)
+        fixture.keychain.set(ExecResult(.timedOut))
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.problem == .notAllowed)
+        #expect(fixture.poller.value?.credits?.used == 150)
+        #expect(fixture.poller.value?.rise == nil)
     }
 
     @Test func aSecondStartDoesNothing() async {
