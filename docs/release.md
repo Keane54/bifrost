@@ -620,23 +620,21 @@ The first command prints the public key, which must be the value of `SPARKLE_PUB
 second exports the private key to a file outside the repo, the third stores it in the `release`
 environment next to the other signing secrets, and the last deletes the file.
 
-### How CI splits the checks
+### How CI runs the checks
 
-CI runs the phases of `scripts/check.sh` on four Macs at once, and a release needs all of them to
-pass. Application & SDK has the repository's own checks, the TypeScript and the Debug and Release
-apps. Swift · Pull Requests, Swift · Core & Interface and Swift · Heimdall & Integration each build
-and run a share of the test targets, which their summaries list, and the last one checks the module
-host too. `scripts/check-tests.sh` holds the shares, 1 to 3 in that order. A new test target goes in
-one of them, a new phase goes in a job of `ci.yml` and in that job's `CHECK_PHASES`, and the checks
-fail until it does. To run one share on your own Mac, use `scripts/check.sh --phase resolve`, then
-`scripts/check.sh --phase tests --share 1`. A plain `scripts/check.sh` still runs everything.
+CI's Application & SDK job runs the phases of `scripts/check.sh` one after another on one Mac, each
+as a step of its own, and a release needs all of them to pass. The Swift tests are three of the
+phases, `tests-1` to `tests-3`, and the job's summary lists the test targets in each.
+`scripts/check-tests.sh` holds those lists. A new test target goes in one of them, a new phase goes
+in `ci.yml` and in the job's `CHECK_PHASES`, and the checks fail until it does. To run one phase on
+your own Mac, use `scripts/check.sh --phase resolve`, then `scripts/check.sh --phase tests-1`.
 
 ### The pinned Xcode
 
 CI, the Release workflow and Heimdall Verification all pin Xcode 27.3 with `DEVELOPER_DIR`, on
 GitHub's `xcode-27` image, which runs macOS 27. If the image doesn't have that version, the step
-"Verify Xcode version" fails and lists the versions it does have. Change `DEVELOPER_DIR` in the two
-macOS jobs of `ci.yml`, in the build and sign jobs of `release.yml` and in the two jobs of
+"Verify Xcode version" fails and lists the versions it does have. Change `DEVELOPER_DIR` in
+`ci.yml`, in the build and sign jobs of `release.yml` and in the two jobs of
 `module-host-check.yml` that pin it, all together, as `modules/test/host-check-workflow.test.ts`
 fails when they differ. CI runs the renderer contract in the real module host on every change, so a
 new Xcode always gets one.

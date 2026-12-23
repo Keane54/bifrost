@@ -1,15 +1,14 @@
 #!/bin/sh
-# How scripts/check.sh runs the package's tests, all of them or one share. check.sh sources this
-# file, and modules/test/ci-workflow.test.ts tries it with a fake swift.
+# How scripts/check.sh runs the package's tests, in three shares. check.sh sources this file, and
+# modules/test/ci-workflow.test.ts tries it with a fake swift.
 #
-# The script that sources it sets logs, keep_going and share, and has package_swift, which runs
-# swift build or swift test on the package.
+# The script that sources it sets logs and keep_going, and has package_swift, which runs swift build
+# or swift test on the package.
 
-# The bundles of one of CI's shares, or nothing when there's no such share. Building a bundle takes
-# most of the time and goes by its lines, but Reviews' tests also run far longer than any other's,
-# and the third share's runner has the module host's checks too, which need HeimdallTests. Every
-# share builds the app's modules first, so more shares than this would mostly repeat that. A new
-# test target goes in whichever share is quickest by then, and a new share in ci.yml's matrix too.
+# The test bundles of a share, or nothing when there's no such share. Building a bundle takes most
+# of the time and goes by its lines, but Reviews' tests also run far longer than any other's, and
+# HeimdallTests' share goes with the module host's checks, which need that bundle. So they'd still
+# be about even if each had a Mac of its own. A new test target goes in one of them.
 # Usage: test_share <number>
 test_share() {
     case $1 in
@@ -48,51 +47,26 @@ check_shares() {
     [ "$wrong" = no ]
 }
 
-# Runs the package's tests in the test sandbox, all of them or one share. Warnings are errors. The
+# Builds and runs one share of the package's tests in the test sandbox. Warnings are errors. The
 # tests open no window in front and never activate the test process.
 #
+# Each bundle is a group of its own, one after another. Some of the tests that open no window run
+# timers on the real clock (the tag timing), and others load the main actor. Every test of a group
+# starts at once and its time limit runs while it waits for the main actor, so in one group with
+# the window tests Heimdall's tests spent most of theirs in that queue.
+#
 # With --keep-going every group runs, as one test that fails in the first says nothing about the
-# others, and the step still fails at the end. The build comes first by itself, so when it fails no
-# group runs against an older one.
+# others, and the step still fails at the end. The share's bundles are built first, so when one
+# doesn't build no group runs against an older one. swift test --skip-build wants every bundle of
+# the package to be there, whatever its filter, unless --test-product names one. swift test --help
+# leaves that option out, and it takes one bundle a run.
+# Usage: package_tests <share>
 package_tests() {
     failed_groups=""
     passed_tests=0
-    if [ -n "$share" ]; then
-        share_tests || return 1
-    else
-        all_tests || return 1
-    fi
-    if [ -n "$failed_groups" ]; then
-        echo "failed test groups:$failed_groups"
-        return 1
-    fi
-    step_tests=$passed_tests
-}
-
-# Every test, in three groups that share one build. The first group opens no window: Foundation,
-# Layout, Sessions, Live, Settings and Dictation. The second is HeimdallTests, and the third is the
-# rest, most of which open windows. Some tests of the first group run timers on the real clock (the
-# tag timing), and the others load the main actor, so no two groups run at the same time. Every
-# test of a group starts at once and its time limit runs while it waits for the main actor, so in
-# one group with the window tests Heimdall's tests spent most of theirs in that queue.
-no_window_tests='^Bifrost(Foundation|Layout|Sessions|Live|Settings|Dictation)Tests\.'
-heimdall_tests='^HeimdallTests\.'
-all_tests() {
-    package_swift build --build-tests || return 1
-    test_group no-window --filter "$no_window_tests" &&
-        test_group heimdall --filter "$heimdall_tests" &&
-        test_group rest --skip "$no_window_tests" --skip "$heimdall_tests"
-    return 0
-}
-
-# The bundles of the share, and only those get built. Each one is a group of its own, so the three
-# groups above stay apart here too. swift test --skip-build wants every bundle of the package to be
-# there, whatever its filter, unless --test-product names one. swift test --help leaves that option
-# out, and it takes one bundle a run.
-share_tests() {
-    bundles=$(test_share "$share")
+    bundles=$(test_share "$1")
     if [ -z "$bundles" ]; then
-        echo "error: there's no share $share (test_share in scripts/check-tests.sh)"
+        echo "error: there's no share $1 (test_share in scripts/check-tests.sh)"
         return 1
     fi
     for bundle in $bundles; do
@@ -101,6 +75,11 @@ share_tests() {
     for bundle in $bundles; do
         test_group "$bundle" --test-product "$bundle" || break
     done
+    if [ -n "$failed_groups" ]; then
+        echo "failed test groups:$failed_groups"
+        return 1
+    fi
+    step_tests=$passed_tests
 }
 
 # Runs one group of the package's tests on the build that's there. The first argument is the

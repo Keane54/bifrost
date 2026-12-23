@@ -2,16 +2,15 @@
 # The check of the whole repo. CI runs it on each push, and you run it before each commit.
 #
 # Usage: scripts/check.sh [--clean] [--keep-going] [--phase <phase>]
-#        scripts/check.sh [--keep-going] --phase tests --share <number>
 #        scripts/check.sh --summary
 #
 # The script runs each step in order. It prints "ok <step>" or "FAIL <step>" for each step.
-# The steps tests and smoke-debug run in the test sandbox (scripts/run-sandboxed.sh), which refuses
-# the real shared state and the network. The steps resolve and modules-install fetch packages, so
-# they run outside it. So does modules, as the module workspace's tests need pnpm's own store and
-# cache, though none of them reaches the network. So does old-clients, as the real module host it
-# runs can't put its own sandbox on inside another (scripts/module-host-check/old-clients.sh), and
-# contract for the same reason.
+# The steps tests-1 to tests-3 and smoke-debug run in the test sandbox (scripts/run-sandboxed.sh),
+# which refuses the real shared state and the network. The steps resolve and modules-install fetch
+# packages, so they run outside it. So does modules, as the module workspace's tests need pnpm's own
+# store and cache, though none of them reaches the network. So does old-clients, as the real module
+# host it runs can't put its own sandbox on inside another
+# (scripts/module-host-check/old-clients.sh), and contract for the same reason.
 # The full output of each step goes to .build/check/<step>.log.
 # The script stops at the first failed step and exits 1.
 # With --keep-going, it runs each step and reports each failure in one run, as CI does. A step
@@ -22,11 +21,9 @@
 # the last run of the other phases found. CI runs each phase as a step of its own that way, so the
 # run's page shows where it is. A new phase needs its step in .github/workflows/ci.yml too, which
 # modules/test/ci-workflow.test.ts checks.
-# With --share, the tests phase builds and runs only that share of the test bundles, as CI does on
-# three runners at once (scripts/check-tests.sh).
 # With --summary, it runs nothing and prints the results of the last run in Markdown, for CI. It
 # exits 1 unless every step passed. CHECK_PHASES holds the phases a CI job was given, and then only
-# those count. CHECK_SHARE holds its share of the tests, whose targets the summary lists.
+# those count.
 # With --clean, the script removes the .build folder when the run ends.
 #
 # The script never starts the Release build. It only builds that app.
@@ -37,11 +34,9 @@ set -u
 clean=no
 keep_going=no
 only_phase=""
-share=""
 summarise=no
 usage() {
     echo "usage: scripts/check.sh [--clean] [--keep-going] [--phase <phase>], or --summary"
-    echo "       scripts/check.sh [--keep-going] --phase tests --share <number>"
     exit 1
 }
 while [ $# -gt 0 ]; do
@@ -54,16 +49,10 @@ while [ $# -gt 0 ]; do
             [ -n "$only_phase" ] || usage
             shift
             ;;
-        --share)
-            share=${2:-}
-            [ -n "$share" ] || usage
-            shift
-            ;;
         *) usage ;;
     esac
     shift
 done
-[ -z "$share" ] || [ "$only_phase" = tests ] || usage
 
 # Go to the root of the repo, from any current folder.
 script_dir=$(cd "$(dirname "$0")" && pwd) || exit 1
@@ -388,8 +377,9 @@ run_step forbidden python3 -I scripts/check_forbidden.py Packages App
 # Node strips the types of the mod's TypeScript and runs it as it is, so the test of the Live
 # details mod needs no build and no packages.
 run_step live-mod node --test scripts/test-live-mod.ts
-# CI runs the test bundles in shares, so a target in none of them would never run there.
+# The tests run in shares, so a test target in none of them would never run.
 run_step test-shares check_shares Packages/Bifrost/Tests
+run_step sandbox-selftest scripts/test-run-sandboxed.sh
 
 phase protocol "Verify protocol compatibility"
 # The capability specs in modules/protocol against what's generated from them: it fails when a
@@ -416,9 +406,16 @@ run_step modules --after modules-install modules_test
 phase resolve "Resolve Swift packages"
 run_step resolve resolve_package
 
-phase tests "Run Swift test suites"
-run_step sandbox-selftest scripts/test-run-sandboxed.sh
-run_step tests --after resolve package_tests
+# The test targets in three shares (test_share in check-tests.sh), so CI's page shows which tests
+# it's at and how long each share took. They all use one build folder.
+phase tests-1 "Swift · Pull Requests"
+run_step tests-1 --after resolve package_tests 1
+
+phase tests-2 "Swift · Core & Interface"
+run_step tests-2 --after resolve package_tests 2
+
+phase tests-3 "Swift · Heimdall & Integration"
+run_step tests-3 --after resolve package_tests 3
 
 phase package-release "Check Swift release warnings"
 run_step package-release --after resolve package_release

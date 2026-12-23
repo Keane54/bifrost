@@ -15,8 +15,8 @@
 #   summarise   yes to run nothing and print the summary of the results
 #
 # CI's jobs each have some of the phases, and name theirs in CHECK_PHASES, with spaces, so the
-# summary only goes by those. A job with a share of the tests has its number in CHECK_SHARE, and the
-# summary lists that share's targets (test_share in check-tests.sh).
+# summary only goes by those. It lists the test targets of each phase
+# tests-<number>, which test_share in check-tests.sh names.
 
 results="$logs/results.tsv"
 # The names of the failed and the skipped steps of this run.
@@ -186,6 +186,7 @@ duration() {
 
 rows=""
 failures=""
+targets=""
 summary_failed=no
 phase_result=Passed
 phase_seconds=0
@@ -231,6 +232,12 @@ summarise_phase() {
     esac
     rows="$rows
 | $phase_title | $phase_result | $time | $phase_tests |"
+    case "$phase_id" in
+        tests-*)
+            targets="$targets
+- $phase_title: $(test_share "${phase_id#tests-}" | sed -e 's/[A-Za-z]\{1,\}/`&`/g' -e 's/ /, /g')"
+            ;;
+    esac
     phase_result=Passed
     phase_seconds=0
     phase_tests=""
@@ -253,7 +260,5 @@ print_summary() {
     fi
     [ -z "${LOGS_URL:-}" ] || printf '\n[Download the logs](%s)\n' "$LOGS_URL"
     printf '\n| Check | Result | Duration | Tests |\n| --- | --- | ---: | ---: |%s\n' "$rows"
-    [ -n "${CHECK_SHARE:-}" ] || return 0
-    printf '\nThe Swift test targets of this job:\n\n'
-    printf -- '- `%s`\n' $(test_share "$CHECK_SHARE")
+    [ -z "$targets" ] || printf '\nThe test targets of each Swift step:\n%s\n' "$targets"
 }

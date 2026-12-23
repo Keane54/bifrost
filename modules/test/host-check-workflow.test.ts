@@ -90,8 +90,8 @@ test('theXcodePinIsTheSameEverywhere', () => {
     // Nor does a step set it some other way, such as through GITHUB_ENV.
     assert.doesNotMatch(text, /DEVELOPER_DIR=/, file)
   }
-  // ci.yml's two macOS jobs, and the build and sign jobs of release.yml and of this one.
-  assert.equal(pins.length, 6)
+  // ci.yml's one macOS job, and the build and sign jobs of release.yml and of this one.
+  assert.equal(pins.length, 5)
   assert.deepEqual([...new Set(pins)], [pins[0]])
   assert.match(pins[0] ?? '', /^\/Applications\/Xcode_\d+(?:\.\d+)*\.app\/Contents\/Developer$/)
 })
@@ -150,7 +150,6 @@ test('everyJobSetsUpTheNodeInNodeVersion', () => {
   }
   assert.deepEqual(found, [
     'ci.yml checks',
-    'ci.yml swift-tests',
     'ci.yml release-config',
     'minimum-node.yml create-module',
     'module-host-check.yml build',

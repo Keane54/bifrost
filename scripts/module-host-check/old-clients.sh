@@ -21,8 +21,8 @@
 #
 # It needs the host scripts/build-module-host.sh builds into .build/module-host. The tests build
 # in .build/pkg with the same flags as check.sh's tests step, so after that step there's nothing
-# left to build. On a runner that has only its share of the bundles, --test-product keeps swift test
-# from building the rest (scripts/check-tests.sh). The run must end with each suite in the list
+# left to build. Where only HeimdallTests is built, --test-product keeps swift test from
+# building the rest (scripts/check-tests.sh). The run must end with each suite in the list
 # below passing on its own, so a filter that missed one, or a suite that was skipped, fails too,
 # and a green suite can't hide another that never ran. A new real-host suite goes in both the
 # filter and the list. A test that fails outside the listed suites, such as in the old clients'
