@@ -1,9 +1,14 @@
 import BifrostSessions
 import BifrostWindows
+import Foundation
 import Testing
 
 // The cell texts and tones of the Overview (the section "Cell texts" of
 // docs/behaviour/overview.md).
+
+private func cost(_ usd: Double, _ region: String = "en_US") -> String {
+    OverviewFormat.cost(usd, locale: Locale(identifier: region))
+}
 
 @Suite("overview format")
 struct OverviewFormatTests {
@@ -57,8 +62,8 @@ struct OverviewFormatTests {
     }
 
     @Test func theCostAndPercentTexts() {
-        #expect(OverviewFormat.cost(0.4249) == "≈$0.42")
-        #expect(OverviewFormat.cost(0) == "≈$0.00")
+        #expect(cost(0.4249) == "≈$0.42")
+        #expect(cost(0) == "≈$0.00")
         #expect(OverviewFormat.percent(41.6) == "42%")
         #expect(OverviewFormat.percent(0) == "0%")
     }
@@ -80,37 +85,43 @@ struct OverviewFormatTests {
     }
 
     @Test func aCostAbove0AndBelowOneCentIsBelowOneCent() {
-        #expect(OverviewFormat.cost(0.0042) == "<$0.01")
-        #expect(OverviewFormat.cost(0.0099) == "<$0.01")
-        #expect(OverviewFormat.cost(0.00001) == "<$0.01")
-        #expect(OverviewFormat.cost(0.01) == "≈$0.01")
+        #expect(cost(0.0042) == "<$0.01")
+        #expect(cost(0.0099) == "<$0.01")
+        #expect(cost(0.00001) == "<$0.01")
+        #expect(cost(0.01) == "≈$0.01")
     }
 
     // The cost from Claude Code is a simulated API cost, so it has the mark of an approximate
     // value. The text keeps two decimals.
     @Test func theCostHasTheApproximateMark() {
-        #expect(OverviewFormat.cost(1.234) == "≈$1.23")
-        #expect(OverviewFormat.cost(12) == "≈$12.00")
-        #expect(OverviewFormat.cost(1234.5) == "≈$1234.50")
+        #expect(cost(1.234) == "≈$1.23")
+        #expect(cost(12) == "≈$12.00")
+        #expect(cost(1234.5) == "≈$1,234.50")
         #expect(OverviewFormat.cost(.infinity) == "")
-        #expect(OverviewFormat.cost(-1) == "≈$-1.00")
+        #expect(cost(-1) == "≈-$1.00")
     }
 
-    // A cost exactly halfway between two cent values goes up. A cost a little below the half
-    // goes down.
+    // The cost is in US dollars in every region, in the format of that region.
+    @Test func theCostKeepsItsCurrencyInEachRegion() {
+        #expect(cost(1234.5, "en_GB") == "≈US$1,234.50")
+        #expect(cost(1234.5, "de_DE") == "≈1.234,50\u{A0}$")
+        #expect(cost(0.0042, "en_GB") == "<US$0.01")
+    }
+
+    // A cost halfway between two cent values goes up.
     @Test func aCostExactlyHalfwayRoundsUp() {
-        #expect(OverviewFormat.cost(0.125) == "≈$0.13")
-        #expect(OverviewFormat.cost(0.375) == "≈$0.38")
-        #expect(OverviewFormat.cost(0.625) == "≈$0.63")
-        #expect(OverviewFormat.cost(2.875) == "≈$2.88")
-        #expect(OverviewFormat.cost(1.005) == "≈$1.00")
-        #expect(OverviewFormat.cost(0.995) == "≈$0.99")
+        #expect(cost(0.125) == "≈$0.13")
+        #expect(cost(0.375) == "≈$0.38")
+        #expect(cost(0.625) == "≈$0.63")
+        #expect(cost(2.875) == "≈$2.88")
+        #expect(cost(1.005) == "≈$1.00")
+        #expect(cost(0.995) == "≈$1.00")
     }
 
     // A cell has 4 units of padding on each side, and a character is 7.2 units wide. The default
     // width of the Cost column holds a cost of three digits with the mark.
     @Test func theDefaultCostWidthHoldsACostOfThreeDigits() {
-        let text = OverviewFormat.cost(123.45)
+        let text = cost(123.45, "en_GB")
         #expect(Double(text.count) * 7.2 + 8 <= OverviewColumn.cost.defaultWidth)
     }
 

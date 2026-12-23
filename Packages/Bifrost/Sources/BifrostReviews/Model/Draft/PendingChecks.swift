@@ -18,7 +18,8 @@ package enum PendingChecks: Sendable, Equatable {
     // The fields of the PR this reads. Another app can open a suite on every commit and never use
     // it, so only a suite of GitHub Actions says that something is still to come. The required
     // checks come from the branch protection, in the form everybody can read, and from the
-    // rulesets.
+    // rulesets. In one of GitHub's stacks the rules are those of the branch the whole stack is for,
+    // and baseRef is only the branch right below.
     static let fields = """
         suites: commits(last: 1) {
           nodes {
@@ -31,6 +32,7 @@ package enum PendingChecks: Sendable, Equatable {
             }
           }
         }
+        stack { baseRefName }
         baseRef {
           refUpdateRule { requiredStatusCheckContexts }
           rules(first: 100) {
@@ -58,7 +60,7 @@ package enum PendingChecks: Sendable, Equatable {
             self = .unread
             return
         }
-        var unread = false
+        var unread = !Self.asksItsOwnBase(pull)
         for suite in suites {
             let status = suite.object?["status"]?.string ?? ""
             if status == "COMPLETED" { continue }
@@ -77,6 +79,15 @@ package enum PendingChecks: Sendable, Equatable {
         } else {
             self = missing.isEmpty ? .none : .notReported(missing)
         }
+    }
+
+    // True when the rules of baseRef are the ones that count: the PR isn't in a stack, or the stack
+    // is for that same branch.
+    private static func asksItsOwnBase(_ pull: [String: JSONValue]) -> Bool {
+        guard let stack = pull["stack"] else { return false }
+        if stack == .null { return true }
+        guard let base = stack.object?["baseRefName"]?.string else { return false }
+        return base == pull["baseRefName"]?.string
     }
 
     // The names of the checks the base branch asks for, each one time, or nil when the answer

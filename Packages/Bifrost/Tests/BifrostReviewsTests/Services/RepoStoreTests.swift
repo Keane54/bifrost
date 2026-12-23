@@ -427,6 +427,64 @@ extension RepoStoreTests.Worktrees {
         #expect(await f.store.unknownChanges(pr) == [])
     }
 
+    // A turn owns only the files its result lists, so a file that somebody saved while it ran
+    // counts as theirs. A listed file that didn't change adds nothing.
+    @Test func aTurnOwnsOnlyTheFilesItLists() async throws {
+        let f = try RepoFixture()
+        defer { f.folder.remove() }
+        let name = try repo("owner-a/repo-a")
+        let head = try await f.source(name, files: ["a.txt": "one\n", "b.txt": "two\n"])
+        try await f.store.ensureClone(name)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
+        let path = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
+        try "round\n".write(toFile: path + "a.txt", atomically: false, encoding: .utf8)
+        try "person\n".write(toFile: path + "c.txt", atomically: false, encoding: .utf8)
+        await f.store.markTurn(pr, listed: ["a.txt", "b.txt"])
+        #expect(f.store.hasRecord(pr))
+        #expect(await f.store.unknownChanges(pr) == ["c.txt"])
+        #expect(await f.store.resetIfKnown(pr) == false)
+        #expect(f.exists(path + "c.txt"))
+        try FileManager.default.removeItem(atPath: path + "c.txt")
+        #expect(await f.store.resetIfKnown(pr))
+        #expect(try String(contentsOfFile: path + "a.txt", encoding: .utf8) == "one\n")
+    }
+
+    // A reset deletes the files that git ignores too, so one that no round made keeps the copy and
+    // is on the list of a discard, but never among the changes a commit can take. A folder that's
+    // ignored whole and Finder's own files don't count, and one that was there at the end of a turn
+    // is the round's.
+    @Test func aFileThatGitIgnoresCountsAsWork() async throws {
+        let f = try RepoFixture()
+        defer { f.folder.remove() }
+        let name = try repo("owner-a/repo-a")
+        let head = try await f.source(
+            name, files: ["a.txt": "one\n", ".gitignore": ".env\n*.log\nbuild/\n.DS_Store\n"])
+        try await f.store.ensureClone(name)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
+        let path = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
+        for folder in ["build", "src"] {
+            try FileManager.default.createDirectory(
+                atPath: path + folder, withIntermediateDirectories: true)
+        }
+        for file in ["build/out.o", ".DS_Store", "src/.DS_Store"] {
+            try "made\n".write(toFile: path + file, atomically: false, encoding: .utf8)
+        }
+        #expect(await f.store.unknownChanges(pr) == [])
+        try "KEY=1\n".write(toFile: path + ".env", atomically: false, encoding: .utf8)
+        try "log\n".write(toFile: path + "src/run.log", atomically: false, encoding: .utf8)
+        #expect(await f.store.unknownChanges(pr) == [".env", "src/run.log"])
+        #expect(await f.store.pathsToDiscard(pr) == [".env", "src/run.log"])
+        #expect(await f.store.changedPaths(pr) == [])
+        #expect(await f.store.resetIfKnown(pr) == false)
+        #expect(f.exists(path + ".env"))
+        await f.store.markTurn(pr, listed: [])
+        #expect(await f.store.unknownChanges(pr) == [])
+        try "KEY=22\n".write(toFile: path + ".env", atomically: false, encoding: .utf8)
+        #expect(await f.store.unknownChanges(pr) == [".env"])
+        #expect(await f.store.discard(pr, to: head))
+        #expect(!f.exists(path + ".env") && !f.exists(path + "build"))
+    }
+
     // putBack puts a round's held files back to the head: a changed file comes back, a deleted one
     // returns and a new one goes, while a file a person edited since the turn's record stays. One
     // path that fails doesn't stop the rest and comes back for the Event log, and with no record,

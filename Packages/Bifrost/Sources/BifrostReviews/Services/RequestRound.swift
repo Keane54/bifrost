@@ -35,8 +35,9 @@
 //    late result of an earlier round has another name, so it never ends this turn. A prompt (for
 //    example the approval of a write to a settings, git or tool configuration file under
 //    --restricted) stops the session at once, and its result counts only when it is good. At the
-//    end of the turn, the changes of the worktree count as changes of the round
-//    (RepoStore.markLeftovers). An own request file shows that a request of the user ran in the
+//    end of the turn, the changes that the result lists count as changes of the round
+//    (RepoStore.markTurn), and any other one stays in the copy for the next round to name. An own
+// request file shows that a request of the user ran in the
 //    turn (a message that the user typed while the round ran): then no change counts as a change
 //    of the round, so no reset removes it, and the file goes as an own request after the round.
 // 7. The strict check of the result (RequestResult) against the changes of the worktree, and the
@@ -355,6 +356,11 @@ final class RequestRound {
                 session: session, startedAt: startedAt, resultFile: input.files.result,
                 begun: begun,
                 check: { (try? RequestResult.check($0, input: input).get()) != nil ? $0 : nil },
+                listed: { data in
+                    let outcome = try? RequestResult.check(data, input: input).get()
+                    let held = outcome?.heldPlans.flatMap(\.paths) ?? []
+                    return Set((outcome?.commit?.paths ?? []) + held)
+                },
                 reset: { await resetAfterTurn(session, stoppedIt: $0) })
         } catch .timeout {
             throw .failed(.timeout)

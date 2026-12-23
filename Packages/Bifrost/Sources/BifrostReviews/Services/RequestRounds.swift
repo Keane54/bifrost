@@ -141,13 +141,13 @@ extension ReviewRounds {
 
     // MARK: - Discard these changes
 
-    // The check of Discard these changes when the user picks it: the changed files of the
-    // worktree of the PR, sorted, for the confirm. A copy with no change now gives nothing, and
-    // the reason of the row clears (there is nothing to discard). notNow while the discard can't
-    // run (canDiscard), failed when git fails.
+    // The check of Discard these changes when the user picks it: the changed files of the worktree
+    // of the PR and the single files git ignores there, sorted, for the confirm. A copy with no
+    // change now gives nothing, and the reason of the row clears (there is nothing to discard).
+    // notNow while the discard can't run (canDiscard), failed when git fails.
     package func changesToDiscard(_ pr: PRKey) async -> DiscardOutcome {
         guard canDiscard(pr) else { return .notNow }
-        guard let paths = await repos.changedPaths(pr) else { return .failed }
+        guard let paths = await repos.pathsToDiscard(pr) else { return .failed }
         guard canDiscard(pr) else { return .notNow }
         guard !paths.isEmpty else {
             await clearWaiting(pr)
@@ -175,7 +175,7 @@ extension ReviewRounds {
     // A worktree at the merge with the markers of a conflict round goes back to the head of the
     // PR, so a later own request works on the head.
     private func discardNow(_ pr: PRKey) async -> DiscardOutcome {
-        guard let at = await repos.worktreeCommit(pr), let paths = await repos.changedPaths(pr)
+        guard let at = await repos.worktreeCommit(pr), let paths = await repos.pathsToDiscard(pr)
         else {
             eventLine("Reviews: Bifrost couldn't read its copy of \(pr.text), so it kept it.")
             return .failed

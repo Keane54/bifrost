@@ -145,6 +145,8 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     case noChecks
     // The newest result GitHub has is of another commit.
     case checksBehind
+    // CI passed on the head, and GitHub hasn't finished its test merge, which can have checks too.
+    case mergeUnsettled
     // Bifrost can't read the result, or GitHub gave a word it doesn't know.
     case checksUnread
     // CI passed so far, but nobody has reported these checks, and the base branch asks for them.
@@ -197,8 +199,8 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     // True when GitHub shows more, or the next step is there: the error line then links to the PR.
     package var linksToGitHub: Bool {
         switch self {
-        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread, .checksMissing,
-            .pendingReview, .unclear, .shut, .resultUnread, .notWhole:
+        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .mergeUnsettled, .checksUnread,
+            .checksMissing, .pendingReview, .unclear, .shut, .resultUnread, .notWhole:
             true
         default: false
         }
@@ -227,6 +229,9 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
                 + "repository has no CI, approve on GitHub."
         case .checksBehind:
             "GitHub has no CI result for the latest commit yet. Approve when it has passed."
+        case .mergeUnsettled:
+            "GitHub is still working out whether this pull request can be merged, and there may be "
+                + "checks on the result. Try again in a moment."
         case .checksUnread:
             "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, "
                 + "or approve on GitHub."
@@ -306,18 +311,32 @@ package enum ApproveGuard {
         return target == nil || base.branch == target
     }
 
-    // Why the checks don't let an approval go, or nil. Only an explicit pass of the head does (user
-    // decision, 2026-12-22), with nothing still to come: no checks, a result of another commit and
-    // one Bifrost can't read are never taken for one.
+    // Why the checks don't let an approval go, or nil: refusal(of:), then what's still to come,
+    // which only the read before an approval asks for.
     package static func checksRefusal(_ fresh: FreshPR) -> ApproveRefusal? {
-        let checks = fresh.checks
-        return switch checks.verdict {
+        if let refusal = refusal(of: fresh.checks) { return refusal }
+        return switch fresh.toCome {
+        case .none: nil
+        case .running: .ciRunning
+        case .notReported(let names): .checksMissing(names)
+        case .unread: .checksUnread
+        }
+    }
+
+    // Why these checks don't let an approval go, or nil. The row asks this too
+    // (ToReviewRules.approveOffer), so the two never disagree. Only an explicit pass of the head
+    // does (user decision, 2026-12-22): no checks, a result of another commit and one Bifrost can't
+    // read are never taken for one. After that pass, GitHub's test merge has to pass as well when
+    // it has a result of its own.
+    package static func refusal(of checks: HeadChecks) -> ApproveRefusal? {
+        switch checks.verdict {
         case .passed:
-            switch fresh.toCome {
-            case .none: nil
-            case .running: .ciRunning
-            case .notReported(let names): .checksMissing(names)
-            case .unread: .checksUnread
+            switch checks.testMerge {
+            case .none, .made(.passed), .made(.absent): nil
+            case .beingMade: .mergeUnsettled
+            case .made(.failing): .ciFailing
+            case .made(.running): .ciRunning
+            case .made(.unread), .unread: .checksUnread
             }
         case .failing: .ciFailing
         case .running: .ciRunning
