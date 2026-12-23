@@ -13,6 +13,9 @@
 #   keep_going  yes to go on after a failed step
 #   only_phase  the one phase to run, or nothing for all of them
 #   summarise   yes to run nothing and print the summary of the results
+#
+# CI's jobs each have some of the phases, and name theirs in CHECK_PHASES, with spaces, so the
+# summary only goes by those.
 
 results="$logs/results.tsv"
 # The names of the failed and the skipped steps of this run.
@@ -68,7 +71,7 @@ run_step() {
     name=$1
     shift
     if [ "$summarise" = yes ]; then
-        summarise_step "$name"
+        phase_counts && summarise_step "$name"
         return
     fi
     in_phase || return 0
@@ -112,9 +115,8 @@ run_step() {
 # On GitHub, prints the lines of a failed step's log that say what failed (Swift Testing's, a
 # compiler's and Vitest's), as they can be thousands of lines before the end, then the end of the
 # log, and names the step in an annotation, so most failures can be read without downloading the
-# logs. A test can print a line that reads as a
-# workflow command, so GitHub takes no commands until it sees the token. The empty line is for a
-# log whose last line doesn't end.
+# logs. A test can print a line that reads as a workflow command, so GitHub takes no commands until
+# it sees the token. The empty line is for a log whose last line doesn't end.
 show_failure() {
     [ "${GITHUB_ACTIONS:-}" = true ] || return 0
     token="resume-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
@@ -125,12 +127,22 @@ show_failure() {
     tail -n 40 "$logs/$1.log"
     echo
     echo "::$token::"
-    echo "::error title=$phase_title::The $1 check failed. Its whole log is in check-logs."
+    echo "::error title=$phase_title::The $1 check failed. Its log is in this job's check-logs."
 }
 
 # Ends the run with its result.
 finish_steps() {
     if [ "$summarise" = yes ]; then
+        summarise_phase
+        for expected in ${CHECK_PHASES:-}; do
+            case " $phases " in
+                *" $expected "*) ;;
+                *)
+                    echo "error: CHECK_PHASES has $expected, which is no phase of check.sh" >&2
+                    summary_failed=yes
+                    ;;
+            esac
+        done
         print_summary
         [ "$summary_failed" = no ]
         exit
@@ -178,6 +190,14 @@ phase_result=Passed
 phase_seconds=0
 phase_tests=""
 
+# Whether the current phase is one the summary goes by.
+phase_counts() {
+    case " ${CHECK_PHASES:-$phases} " in
+        *" ${phase_id:-none} "*) ;;
+        *) return 1 ;;
+    esac
+}
+
 # Adds a step to its phase's row, which takes the worst result of its steps.
 summarise_step() {
     case "$(result_of "$1" 3)" in
@@ -196,9 +216,9 @@ summarise_step() {
     case "$tests" in "" | *[!0-9]*) ;; *) phase_tests=$((${phase_tests:-0} + tests)) ;; esac
 }
 
-# Turns the phase that just ended into a row of the table.
+# Turns the phase that just ended into a row of the table, unless it's another job's.
 summarise_phase() {
-    [ -n "$phase_id" ] || return 0
+    phase_counts || return 0
     time=$(duration "$phase_seconds")
     case "$phase_result" in
         Passed) ;;
@@ -218,7 +238,6 @@ summarise_phase() {
 # Prints the summary in Markdown. JOB_STATUS is the job's own result, as a step outside check.sh
 # can fail too, and LOGS_URL is where the logs went, when they did.
 print_summary() {
-    summarise_phase
     if [ "$summary_failed" = no ] && [ "${JOB_STATUS:-success}" = success ]; then
         echo "### Checks passed"
     else

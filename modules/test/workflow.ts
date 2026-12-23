@@ -39,9 +39,31 @@ export function workflowHead(text: string): string {
   return lines.slice(0, jobs).join('\n')
 }
 
+// The text with each step that's a YAML alias, such as "- *node", written out as the step marked
+// "- &node", as GitHub reads it, so a job's text always has its steps in full.
+function withAliases(text: string): string {
+  const marked = new Map<string, string>()
+  const items = text.split(/^(?= {6}- |.{0,5}\S)/m).map(item => {
+    const id = /^ {6}- &([\w-]+)\n {8}/.exec(item)?.[1]
+    if (id === undefined) return item
+    const plain = item.replace(/- &[\w-]+\n {8}/, '- ')
+    marked.set(id, plain.replace(/\n(?:\s*\n| *#.*\n)*$/, '\n'))
+    return plain
+  })
+  return items
+    .map(item =>
+      item.replace(/^ {6}- \*([\w-]+)\n/, (_, id: string) => {
+        const found = marked.get(id)
+        assert.ok(found !== undefined, `no step is marked &${id}`)
+        return found
+      }),
+    )
+    .join('')
+}
+
 // Each job's text under jobs:, from its key to the next job's.
 export function readJobs(text: string): Map<string, string> {
-  const lines = text.split('\n')
+  const lines = withAliases(text).split('\n')
   const jobs = new Map<string, string[]>()
   let current: string[] | undefined
   for (const line of lines.slice(lines.indexOf('jobs:') + 1)) {

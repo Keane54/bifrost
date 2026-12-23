@@ -1,5 +1,5 @@
 // The host check workflow, read job by job from module-host-check.yml. Its three jobs only ever
-// start by hand on main, and the renderer contract runs in CI's own checks job. Every workflow pins
+// start by hand on main, and the renderer contract runs in CI too. Every workflow pins
 // the same Xcode, and every job that sets up Node, the scaffold's included, takes the Node in
 // .node-version. No job in this workflow or the Release
 // one unpacks a ZIP before check-zip.sh has checked it in the same step, leaves the folder
@@ -65,7 +65,7 @@ test('theSignedRunOnlyStartsByHandOnMain', () => {
   assert.deepEqual(under(on, 'workflow_dispatch', 0), [])
 })
 
-// The renderer contract is a step of check.sh, which CI's checks job runs on every pull request and
+// The renderer contract is a step of check.sh, which CI runs on every pull request and
 // push to main (ci-workflow.test.ts), so a failure stops a release and there's no second macOS
 // runner to wait for.
 test('theContractRunsInTheMainCi', () => {
@@ -90,8 +90,8 @@ test('theXcodePinIsTheSameEverywhere', () => {
     // Nor does a step set it some other way, such as through GITHUB_ENV.
     assert.doesNotMatch(text, /DEVELOPER_DIR=/, file)
   }
-  // ci.yml's one job, release.yml's build and sign jobs, and this one's build and sign jobs.
-  assert.equal(pins.length, 5)
+  // ci.yml's two macOS jobs, and the build and sign jobs of release.yml and of this one.
+  assert.equal(pins.length, 6)
   assert.deepEqual([...new Set(pins)], [pins[0]])
   assert.match(pins[0] ?? '', /^\/Applications\/Xcode_\d+(?:\.\d+)*\.app\/Contents\/Developer$/)
 })
@@ -150,6 +150,7 @@ test('everyJobSetsUpTheNodeInNodeVersion', () => {
   }
   assert.deepEqual(found, [
     'ci.yml checks',
+    'ci.yml swift-tests',
     'ci.yml release-config',
     'minimum-node.yml create-module',
     'module-host-check.yml build',

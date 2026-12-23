@@ -1,61 +1,223 @@
-// CI's checks job and how scripts/check.sh runs its steps. The job gives each phase of check.sh an
-// Actions step of its own, so the first test holds the two lists together: a phase with no step in
-// ci.yml would never run there. The rest run scripts/check-steps.sh, which check.sh runs its steps
-// with, on a few fake ones, so nothing here builds anything.
+// How CI's jobs share out scripts/check.sh, and how check.sh runs its steps and its tests. Each
+// phase of check.sh is an Actions step in one of the jobs, and each test bundle is in one share, so
+// the first tests hold the lists together: one that's in no job would never run there. The rest run
+// scripts/check-steps.sh and scripts/check-tests.sh, which check.sh is made of, on a few fake steps
+// and a fake swift, so nothing here builds anything.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { TestContext } from 'vitest'
 import { test } from 'vitest'
 
-import { job, step, steps } from './workflow.ts'
+import { job, jobKeys, step, steps, under } from './workflow.ts'
 
 const repo = join(import.meta.dirname, '..', '..')
-const checks = job(readFileSync(join(repo, '.github', 'workflows', 'ci.yml'), 'utf8'), 'checks')
+const ci = readFileSync(join(repo, '.github', 'workflows', 'ci.yml'), 'utf8')
 const checkSh = readFileSync(join(repo, 'scripts', 'check.sh'), 'utf8')
+const checks = job(ci, 'checks')
+const swiftTests = job(ci, 'swift-tests')
+const shares = [1, 2, 3]
 
-test('ciRunsEveryPhaseOfCheckSh', () => {
+// What check.sh names after phase, in its order.
+function phases() {
   const lines = checkSh.split('\n').filter(line => /^(phase|run_step) /.test(line))
   assert.match(lines[0] ?? '', /^phase /, 'a step comes before the first phase')
-  const phases = lines.flatMap(line => {
+  return lines.flatMap(line => {
     if (!line.startsWith('phase ')) return []
     const [, id, title] = /^phase ([\w-]+) "([^"]+)"$/.exec(line) ?? []
     assert.ok(id !== undefined && title !== undefined, line)
     return [{ id, title }]
   })
-  assert.equal(new Set(phases.map(each => each.id)).size, phases.length)
-  const found = steps(checks)
-  const baseline = found.findIndex(each => each.id === 'baseline')
-  // Right after the last of the set-up, in check.sh's order, each going on after a failure but not
-  // after a cancel or a set-up that failed.
-  assert.deepEqual(
-    found
-      .slice(baseline + 1, baseline + 1 + phases.length)
-      .map(each => ({ name: each.name, if: each.if, run: each.run })),
-    phases.map(({ id, title }) => ({
-      name: title,
-      if: "${{ !cancelled() && steps.baseline.outcome == 'success' }}",
-      run: `scripts/check.sh --keep-going --phase ${id}`,
-    })),
+}
+
+// The runners CI's phases go to: the job, its share of the tests when it has one, and the text of
+// the job as that runner gets it.
+const runners = [
+  { name: 'checks', body: checks, ready: 'baseline' },
+  ...shares.map(share => ({
+    name: `swift-tests ${share}`,
+    body: swiftTests
+      .replace(/\$\{\{ matrix\.share == 3 && '([^']+)' \|\| '' \}\}/, share === 3 ? '$1' : '')
+      .replaceAll('${{ matrix.share }}', String(share))
+      .replaceAll(' && matrix.share == 3', share === 3 ? '' : ' && false'),
+    ready: 'node',
+  })),
+]
+
+test('eachRunnerRunsThePhasesItWasGivenAndTogetherTheyRunThemAll', () => {
+  const all = phases()
+  assert.equal(new Set(all.map(each => each.id)).size, all.length)
+  const given = new Map<string, string[]>()
+  for (const { name, body, ready } of runners) {
+    // CHECK_PHASES is what the gate goes by, so a phase in it with no step fails the job.
+    const env = under(body, 'env', 4)
+    const at = env.indexOf('CHECK_PHASES: >-')
+    const end = env.findIndex((line, index) => index > at && !line.startsWith('  '))
+    const own = env
+      .slice(at + 1, end)
+      .join(' ')
+      .trim()
+      .split(/\s+/)
+    given.set(name, own)
+    const found = steps(body)
+    const readyAt = found.findIndex(each => each.id === ready)
+    const ran = found.filter(each => each.run?.includes('--phase') && !each.if?.includes('false'))
+    // Each goes on after a failure, but not after a cancel or a set-up that failed.
+    assert.deepEqual(
+      ran.map(each => ({ name: each.name, if: each.if, run: each.run })),
+      own.map(id => ({
+        name: all.find(each => each.id === id)?.title,
+        if: `\${{ !cancelled() && steps.${ready}.outcome == 'success' }}`,
+        run:
+          `scripts/check.sh --keep-going --phase ${id}` +
+          (id === 'tests' ? ` --share ${name.at(-1)}` : ''),
+      })),
+      name,
+    )
+    // They come right after the last of the set-up, and what they need comes before them.
+    const confirmAt = found.findIndex(each => each.id === 'confirm')
+    const between = found.slice(readyAt + 1, confirmAt)
+    assert.ok(readyAt >= 0 && between.every(each => each.run?.includes('--phase')), name)
+    const needs = checkSh.matchAll(/^run_step ([\w-]+) --after ([\w,-]+)/gm)
+    for (const [, id = '', after = ''] of needs) {
+      const phaseOf = (check: string) => {
+        const before = checkSh.slice(0, checkSh.indexOf(`\nrun_step ${check} `))
+        return [...before.matchAll(/^phase ([\w-]+)/gm)].at(-1)?.[1] ?? ''
+      }
+      if (!own.includes(phaseOf(id))) continue
+      for (const need of after.split(',')) {
+        const place = own.indexOf(phaseOf(need))
+        assert.ok(place >= 0 && place <= own.indexOf(phaseOf(id)), `${name}: ${id} needs ${need}`)
+      }
+    }
+    // The check of all the results comes next and stops the job, as it has no if of its own. The
+    // build is kept from a failed run too.
+    const confirm = step(body, 'confirm')
+    assert.deepEqual([confirm.if, confirm.run], [undefined, 'scripts/check.sh --summary'], name)
+    assert.match(step(body, 'summary').run ?? '', /^scripts\/check\.sh --summary >> /)
+    assert.match(step(body, 'save-times').if ?? '', /^\$\{\{ !cancelled\(\) && /)
+    assert.equal(step(body, 'logs').if, 'failure()')
+    // Only the summary can fail without failing the job, which nothing else can say either.
+    const lenient = body.split(/^(?= {6}- )/m).filter(each => /\bcontinue-on-error\b/.test(each))
+    assert.deepEqual(
+      lenient.map(each => /^ {8}id: (.*)$/m.exec(each)?.[1]),
+      ['summary'],
+      name,
+    )
+    assert.equal(jobKeys(body).has('if'), false, name)
+  }
+  // Each phase has one runner, apart from the installs, which each runner that needs them does, and
+  // the tests, which every share has.
+  for (const { id } of all) {
+    const has = [...given].flatMap(([name, own]) => (own.includes(id) ? [name] : []))
+    if (id === 'tests')
+      assert.deepEqual(
+        has,
+        shares.map(share => `swift-tests ${share}`),
+      )
+    else if (['resolve', 'modules-install'].includes(id)) assert.ok(has.length > 0, id)
+    else assert.equal(has.length, 1, `${id} runs in ${has.join(', ') || 'no job'}`)
+  }
+})
+
+// Each runner's build cache and logs are its own, as two of one name would replace each other.
+test('eachRunnerHasItsOwnNameForItsCacheAndLogs', () => {
+  const names = runners.map(({ body }) =>
+    under(body, 'env', 4).find(line => line.startsWith('JOB_NAME: ')),
   )
-  assert.equal(found.filter(each => each.run?.includes('--phase')).length, phases.length)
-  // Only the summary can fail without failing the job, which nothing else can say either.
-  const lenient = checks.split(/^(?= {6}- )/m).filter(each => /\bcontinue-on-error\b/.test(each))
-  assert.deepEqual(
-    lenient.map(each => /^ {8}id: (.*)$/m.exec(each)?.[1]),
-    ['summary'],
+  assert.equal(new Set(names).size, runners.length)
+  for (const { body } of runners) {
+    assert.match(step(body, 'build-cache').run ?? '', /^base="build-\$JOB_NAME-/m)
+    assert.ok(step(body, 'logs').with.includes('name: check-logs-${{ env.JOB_NAME }}'))
+  }
+})
+
+const checkTests = join(repo, 'scripts', 'check-tests.sh')
+const sh = (script: string, ...args: string[]) => {
+  const done = spawnSync('/bin/sh', ['-c', `. "$0"\n${script}`, checkTests, ...args], {
+    encoding: 'utf8',
+  })
+  return { status: done.status, lines: (done.stdout + done.stderr).trim().split('\n') }
+}
+
+test('everyTestTargetIsInOneOfTheSharesCiRuns', t => {
+  const strategy = under(swiftTests, 'strategy', 4)
+  assert.deepEqual(strategy, ['fail-fast: false', 'matrix:', `  share: [${shares.join(', ')}]`])
+  const targets = join(repo, 'Packages', 'Bifrost', 'Tests')
+  const shared = shares.flatMap(share => sh(`test_share ${share}`).lines.join(' ').split(' '))
+  assert.deepEqual(shared.sort(), readdirSync(targets).sort())
+  // A share ci.yml doesn't run would be left out.
+  assert.deepEqual(sh(`test_share ${shares.length + 1}`).lines, [''])
+  assert.match(checkSh, /^run_step test-shares check_shares Packages\/Bifrost\/Tests$/m)
+  assert.equal(sh('check_shares "$1"', targets).status, 0)
+
+  // A target in no share, one in two, and a share with a target that's gone.
+  const folder = mkdtempSync(join(tmpdir(), 'bifrost-shares-'))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+  for (const name of ['ATests', 'BTests', 'NewTests']) mkdirSync(join(folder, name))
+  const two =
+    'test_share() { case $1 in 1) echo ATests BTests ;; 2) echo ATests GoneTests ;; esac; }'
+  const wrong = sh(`${two}\ncheck_shares "$1"`, folder)
+  assert.equal(wrong.status, 1)
+  const said = wrong.lines.map(line =>
+    /^error: (\w+) .* it's in (\d)/.exec(line)?.slice(1).join(' '),
   )
-  // The check of all the results comes right after the phases and stops the job, as it has no if of
-  // its own. The build is kept from a failed run too.
-  const confirm = step(checks, 'confirm')
-  assert.deepEqual([confirm.if, confirm.run], [undefined, 'scripts/check.sh --summary'])
-  assert.equal(found[baseline + 1 + phases.length]?.id, 'confirm')
-  assert.match(step(checks, 'summary').run ?? '', /^scripts\/check\.sh --summary >> /)
-  assert.match(step(checks, 'save-times').if ?? '', /^\$\{\{ !cancelled\(\) && /)
-  assert.equal(step(checks, 'logs').if, 'failure()')
+  assert.deepEqual([...new Set(said)], ['ATests 2', 'NewTests 0', 'GoneTests 1'])
+})
+
+// A share with two bundles and a fake swift, which leaves what it was asked in calls. A bundle's
+// answer is what its tests print and the exit they end with.
+test('aShareBuildsAndRunsOnlyItsOwnBundles', t => {
+  const logs = mkdtempSync(join(tmpdir(), 'bifrost-share-'))
+  t.onTestFinished(() => rmSync(logs, { recursive: true, force: true }))
+  const started = 'echo "Test run started."'
+  const good = `${started}; echo "Test run with 7 tests in 2 suites passed after 0.1 seconds."`
+  const share = (env: Record<string, string> = {}) => {
+    const script = `
+      logs=$1; share=\${SHARE:-1}; keep_going=\${KEEP_GOING:-yes}; step_tests=""
+      test_share() { [ "$1" != 1 ] || echo ATests BTests; }
+      package_swift() {
+        echo "swift $*" >>"$logs/calls"
+        case "$*" in
+          "build --product $NO_BUILD") echo "error: no product named $NO_BUILD"; return 1 ;;
+          *ATests) [ "$1" = build ] || sh -c "$A" ;;
+          *BTests) [ "$1" = build ] || sh -c "$B" ;;
+        esac
+      }
+      : >"$logs/calls"
+      package_tests >"$logs/out"
+      echo "$? $step_tests"`
+    const done = spawnSync('/bin/sh', ['-c', `. "$0"\n${script}`, checkTests, logs], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', NO_BUILD: 'none', A: good, B: good, ...env },
+    })
+    assert.equal(done.stderr, '')
+    const read = (name: string) => readFileSync(join(logs, name), 'utf8').trim().split('\n')
+    return { result: done.stdout.trim(), calls: read('calls'), last: read('out').at(-1) }
+  }
+  const builds = ['swift build --product ATests', 'swift build --product BTests']
+  const runs = ['ATests', 'BTests'].map(name => `swift test --skip-build --test-product ${name}`)
+  const passed = share()
+  assert.deepEqual([passed.result, passed.calls], ['0 14', [...builds, ...runs]])
+  // A bundle that doesn't build, or isn't there, stops the share before it runs an older one.
+  const unbuilt = share({ NO_BUILD: 'BTests' })
+  assert.deepEqual([unbuilt.result, unbuilt.calls], ['1', builds])
+  assert.equal(unbuilt.last, 'error: no product named BTests')
+  // One that fails doesn't keep the other from running, unless the run stops at a failure.
+  const failed = share({ A: `${started}; exit 1` })
+  assert.deepEqual([failed.result, failed.calls], ['1', [...builds, ...runs]])
+  assert.equal(failed.last, 'failed test groups: ATests')
+  assert.deepEqual(share({ A: 'exit 1', KEEP_GOING: 'no' }).calls, [...builds, runs[0]])
+  // One that leaves part way with exit 0, and one that never started.
+  for (const B of [started, 'true']) {
+    const left = share({ B })
+    assert.deepEqual([left.result, left.last], ['1', 'failed test groups: BTests'])
+  }
+  const none = share({ SHARE: '4' })
+  assert.deepEqual([none.result, none.calls], ['1', ['']])
 })
 
 // Four steps in three phases, where c needs a, and d needs c. A, B, C and D are what they run.
@@ -182,7 +344,7 @@ test('aFailedStepsLogCantRunAWorkflowCommand', t => {
     ...Array.from({ length: 39 }, (_, index) => String(index + 22)),
     'no line end',
     `::${token}::`,
-    '::error title=First things::The a check failed. Its whole log is in check-logs.',
+    "::error title=First things::The a check failed. Its log is in this job's check-logs.",
     'failed or skipped: a',
   ])
 })
@@ -221,6 +383,10 @@ test('theSummaryShowsEveryPhase', t => {
     status: 0,
     lines: ['### Checks passed', ...passed],
   })
+  // A job that only has some of the phases goes by those, and one check.sh doesn't have fails it.
+  const some = summary({ CHECK_PHASES: 'first third' })
+  assert.deepEqual([some.status, some.lines.length], [0, 6])
+  assert.equal(summary({ CHECK_PHASES: 'first fourth' }).status, 1)
   // Another step of the job can fail when every check passed.
   assert.deepEqual(summary({ JOB_STATUS: 'failure' }).lines, [
     '### Checks failed',
@@ -228,6 +394,12 @@ test('theSummaryShowsEveryPhase', t => {
     'Every check below passed, but another step of the job failed.',
     ...passed,
   ])
+  // Another job's phases don't count either way.
+  const { phase } = checker(t)
+  phase('first')
+  const mine = { PHASE: '', SUMMARISE: 'yes' }
+  assert.equal(phase('', { ...mine, CHECK_PHASES: 'first' }).status, 0)
+  assert.equal(phase('', { ...mine, CHECK_PHASES: 'first second' }).status, 1)
   run({ A: 'echo "<b>from a test</b>"; sleep 1; false' })
   assert.deepEqual(summary({ JOB_STATUS: 'failure', LOGS_URL: 'https://example.com/logs' }).lines, [
     '### Checks failed',

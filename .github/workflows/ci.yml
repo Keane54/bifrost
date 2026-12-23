@@ -15,27 +15,40 @@ concurrency:
 permissions:
   contents: read
 
+# The Mac's checks run on four runners at once, and GitHub gives a repo like this five. Each job
+# has some of the phases of scripts/check.sh, named in its CHECK_PHASES, and its own build cache.
+# modules/test/ci-workflow.test.ts checks that together they have every phase and every test
+# bundle. The steps both macOS jobs need are written once, in the first, and the second repeats them
+# with YAML aliases (*xcode is the step marked &xcode).
 jobs:
   checks:
-    name: macOS Build & Test
+    name: App Builds
     runs-on: xcode-27
-    # About twice what a run takes, so it only stops one that hangs, and well before GitHub's own
-    # limit of 6 hours.
+    # Well over what it takes, so it only stops one that hangs, and well before GitHub's own limit
+    # of 6 hours.
     timeout-minutes: 75
     env:
+      # The TypeScript tests are here as nobody has run them all on Linux yet.
+      CHECK_PHASES: >-
+        repository protocol modules-install modules resolve package-release build-debug
+        release-scripts bundle build-release smoke
+      # What this job's build cache and logs are called.
+      JOB_NAME: app
       # The pinned Xcode. The Release workflow pins the same version. docs/release.md tells how to
       # change it.
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
-      - name: Check out code
+      - &checkout
+        name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # The runner image has more than one Xcode. DEVELOPER_DIR selects the pinned one for each
       # step.
-      - name: Verify Xcode version
+      - &xcode
+        name: Verify Xcode version
         run: |
           if [ ! -d "$DEVELOPER_DIR" ]; then
             message="The runner has no $DEVELOPER_DIR."
@@ -48,7 +61,8 @@ jobs:
 
       # Apple ships the Metal compiler apart from Xcode and the runner image leaves it out, and the
       # shader of the background needs it.
-      - name: Install Metal Toolchain
+      - &metal
+        name: Install Metal Toolchain
         run: |
           xcrun metal --version > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
           xcrun metal --version
@@ -65,14 +79,15 @@ jobs:
           restore-keys: spm-${{ runner.os }}-
 
       # The builds of check.sh, SwiftPM's in .build/pkg and Xcode's Debug and Release builds, stay
-      # between runs: each run restores the newest earlier build and saves its own at the end,
-      # about 1 GB compressed. A failing run saves too, or the run with the fix would build it all
-      # again. The name starts with the Xcode build and the package versions, so a new compiler or
-      # a dependency update builds from scratch, and then has the files that hold build settings. A
-      # settings change, like a new target, falls back to the newest build with the same Xcode and
-      # packages, and SwiftPM and Xcode rebuild only what the change touches. The Release workflow
-      # never uses it.
-      - name: Generate build cache key
+      # between runs: each job restores the newest build it made before and saves its own at the
+      # end, with only the folders of what it builds, as GitHub keeps 10 GB in all. A failing run
+      # saves too, or the run with the fix would build it all again. The name starts with the job,
+      # the Xcode build and the package versions, so a new compiler or a dependency update builds
+      # from scratch, and then has the files that hold build settings. A settings change, like a
+      # new target, falls back to the newest build with the same Xcode and packages, and SwiftPM
+      # and Xcode rebuild only what the change touches. The Release workflow never uses it.
+      - &build-cache
+        name: Generate build cache key
         id: build-cache
         env:
           PACKAGES_HASH: >-
@@ -89,11 +104,12 @@ jobs:
             echo "::error::xcodebuild -version gave no build version."
             exit 1
           fi
-          base="build-$RUNNER_OS-xcode-$xcode-$PACKAGES_HASH-"
+          base="build-$JOB_NAME-$RUNNER_OS-xcode-$xcode-$PACKAGES_HASH-"
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "prefix=$base$SETTINGS_HASH-" >> "$GITHUB_OUTPUT"
 
-      - name: Restore build outputs
+      - &restore
+        name: Restore build outputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -109,25 +125,30 @@ jobs:
       # Checkout gives every file a new time, so this puts back the time each unchanged file had
       # when the restored build was saved, and the builds only compile what changed. It deletes a
       # build it can't vouch for, so the run builds from scratch rather than fail.
-      - name: Restore build timestamps
+      - &restore-times
+        name: Restore build timestamps
         run: python3 -I scripts/ci_build_times.py restore
 
       # Xcode's build system has a switch to ignore a file's device and inode numbers, which every
       # checked out and restored file gets new. New inodes alone didn't cause a rebuild in a test
       # on a Mac, but a fresh runner's disk can also have a new device number, so this rules it
       # out and Xcode goes by the time and size alone.
-      - name: Configure incremental builds
+      - &incremental
+        name: Configure incremental builds
         run: defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
 
       # check.sh's modules steps install the module workspace with pnpm, which reads its version
       # from the packageManager field.
-      - name: Install pnpm
+      - &pnpm
+        name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # The live-mod and modules steps of check.sh run TypeScript in Node, which strips the types,
       # on the newest patch of the major in .node-version, as every workflow does. The modules
       # steps install from the registry on each run, with no cache.
-      - name: Set up Node.js
+      - &node
+        name: Set up Node.js
+        id: node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -216,27 +237,11 @@ jobs:
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase resolve
 
-      - name: Run Swift tests
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase tests
-
       # Xcode hides the warnings of a package it builds, so this finds the ones only a release build
       # has.
       - name: Check Release build warnings
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase package-release
-
-      - name: Build module host
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase module-host
-
-      - name: Verify backwards compatibility
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase old-clients
-
-      - name: Verify renderer contract
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase contract
 
       - name: Build Debug app
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
@@ -261,7 +266,8 @@ jobs:
 
       # A phase that's missing here, or whose failure was let through, stops the job at this step.
       # It only prints to the log, and the last step writes the same table to the run's page.
-      - name: Confirm every check passed
+      - &confirm
+        name: Confirm every check passed
         id: confirm
         run: scripts/check.sh --summary
 
@@ -272,12 +278,14 @@ jobs:
           scripts/release/check-sparkle.sh
           .build/xcode-release/Build/Products/Release/Bifrost.app Config/Release.xcconfig
 
-      - name: Save build timestamps
+      - &save-times
+        name: Save build timestamps
         id: save-times
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: python3 -I scripts/ci_build_times.py save
 
-      - name: Save build outputs
+      - &save
+        name: Save build outputs
         if: ${{ !cancelled() && steps.save-times.outcome == 'success' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -288,18 +296,20 @@ jobs:
             .build/ci-build-times.json
           key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
 
-      - name: Upload check logs
+      - &logs
+        name: Upload check logs
         id: logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: check-logs
+          name: check-logs-${{ env.JOB_NAME }}
           path: .build/check/
           retention-days: 14
 
       # check.sh prints the table from its own results. A summary that can't be written never
       # changes the result of the job.
-      - name: Write summary
+      - &summary
+        name: Write summary
         id: summary
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -307,6 +317,66 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           LOGS_URL: ${{ steps.logs.outputs.artifact-url }}
         run: scripts/check.sh --summary >> "$GITHUB_STEP_SUMMARY"
+
+  # The test bundles in three shares (scripts/check-tests.sh), as building them is most of the time
+  # CI takes. The third runner also checks the module host, which needs the bundle it has built.
+  swift-tests:
+    name: Swift Tests ${{ matrix.share }}
+    runs-on: xcode-27
+    timeout-minutes: 75
+    strategy:
+      # A share that fails doesn't stop the others, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3]
+    env:
+      CHECK_PHASES: >-
+        resolve tests
+        ${{ matrix.share == 3 && 'modules-install module-host old-clients contract' || '' }}
+      JOB_NAME: tests-${{ matrix.share }}
+      # The same Xcode as above.
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
+    steps:
+      - *checkout
+      - *xcode
+      - *metal
+      - *build-cache
+      - *restore
+      - *restore-times
+      - *incremental
+      - *pnpm
+      - *node
+
+      - name: Resolve Swift packages
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase resolve
+
+      - name: Run Swift tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase tests --share ${{ matrix.share }}
+
+      - name: Install module dependencies
+        if: ${{ !cancelled() && steps.node.outcome == 'success' && matrix.share == 3 }}
+        run: scripts/check.sh --keep-going --phase modules-install
+
+      - name: Build module host
+        if: ${{ !cancelled() && steps.node.outcome == 'success' && matrix.share == 3 }}
+        run: scripts/check.sh --keep-going --phase module-host
+
+      - name: Verify backwards compatibility
+        if: ${{ !cancelled() && steps.node.outcome == 'success' && matrix.share == 3 }}
+        run: scripts/check.sh --keep-going --phase old-clients
+
+      - name: Verify renderer contract
+        if: ${{ !cancelled() && steps.node.outcome == 'success' && matrix.share == 3 }}
+        run: scripts/check.sh --keep-going --phase contract
+
+      - *confirm
+      - *save-times
+      - *save
+      - *logs
+      - *summary
 
   release-config:
     name: Release Configuration

@@ -2,6 +2,7 @@
 # The check of the whole repo. CI runs it on each push, and you run it before each commit.
 #
 # Usage: scripts/check.sh [--clean] [--keep-going] [--phase <phase>]
+#        scripts/check.sh [--keep-going] --phase tests --share <number>
 #        scripts/check.sh --summary
 #
 # The script runs each step in order. It prints "ok <step>" or "FAIL <step>" for each step.
@@ -21,8 +22,11 @@
 # the last run of the other phases found. CI runs each phase as a step of its own that way, so the
 # run's page shows where it is. A new phase needs its step in .github/workflows/ci.yml too, which
 # modules/test/ci-workflow.test.ts checks.
+# With --share, the tests phase builds and runs only that share of the test bundles, as CI does on
+# three runners at once (scripts/check-tests.sh).
 # With --summary, it runs nothing and prints the results of the last run in Markdown, for CI. It
-# exits 1 unless every step passed.
+# exits 1 unless every step passed. CHECK_PHASES holds the phases a CI job was given, and then only
+# those count.
 # With --clean, the script removes the .build folder when the run ends.
 #
 # The script never starts the Release build. It only builds that app.
@@ -33,9 +37,11 @@ set -u
 clean=no
 keep_going=no
 only_phase=""
+share=""
 summarise=no
 usage() {
     echo "usage: scripts/check.sh [--clean] [--keep-going] [--phase <phase>], or --summary"
+    echo "       scripts/check.sh [--keep-going] --phase tests --share <number>"
     exit 1
 }
 while [ $# -gt 0 ]; do
@@ -48,10 +54,16 @@ while [ $# -gt 0 ]; do
             [ -n "$only_phase" ] || usage
             shift
             ;;
+        --share)
+            share=${2:-}
+            [ -n "$share" ] || usage
+            shift
+            ;;
         *) usage ;;
     esac
     shift
 done
+[ -z "$share" ] || [ "$only_phase" = tests ] || usage
 
 # Go to the root of the repo, from any current folder.
 script_dir=$(cd "$(dirname "$0")" && pwd) || exit 1
@@ -82,6 +94,7 @@ trap finish EXIT
 trap 'exit 1' HUP INT TERM
 
 . "$script_dir/check-steps.sh"
+. "$script_dir/check-tests.sh"
 begin_steps
 
 # Xcode asks a person one time to trust each build plug-in of a Swift package (SwiftTerm has one).
@@ -312,59 +325,6 @@ resolve_package() {
     swift package resolve --package-path Packages/Bifrost --scratch-path .build/pkg
 }
 
-# Runs the tests of all modules of the package in the test sandbox, in three groups that share one
-# build. The first group opens no window: Foundation, Layout, Sessions, Live, Settings and
-# Dictation. The second is HeimdallTests, and the third is the rest, most of which open windows.
-# Some tests of the first group run timers on the real clock (the tag timing), and the others load
-# the main actor, so no two groups run at the same time. Every test of a group starts at once and
-# its time limit runs while it waits for the main actor, so in one group with the window tests
-# Heimdall's tests spent most of theirs in that queue. Warnings are errors. The tests open no window
-# in front and never activate the test process.
-#
-# With --keep-going every group runs, as one test that fails in the first says nothing about the
-# others, and the step still fails at the end. The build comes first by itself, so when it fails no
-# group runs against an older one.
-no_window_tests='^Bifrost(Foundation|Layout|Sessions|Live|Settings|Dictation)Tests\.'
-heimdall_tests='^HeimdallTests\.'
-package_tests() {
-    failed_groups=""
-    package_swift build --build-tests || return 1
-    test_group no-window --filter "$no_window_tests" &&
-        test_group heimdall --filter "$heimdall_tests" &&
-        test_group rest --skip "$no_window_tests" --skip "$heimdall_tests"
-    if [ -n "$failed_groups" ]; then
-        echo "failed test groups:$failed_groups"
-        return 1
-    fi
-    # How many tests ran, from the line each good run ends with, which test_group has counted.
-    step_tests=$(LC_ALL=C sed -n 's/.*Test run with \([0-9]*\) tests* .*passed after.*/\1/p' \
-        "$logs"/tests-no-window.log "$logs"/tests-heimdall.log "$logs"/tests-rest.log |
-        awk '{ sum += $1 } END { print sum }')
-}
-
-# Runs one group of the package's tests on the build that's there. The first argument is the
-# group's name and the rest choose its tests. It fails only when the groups after it shouldn't run.
-# Since Xcode 27 each test target in a group is a run of its own, and a group only passes when
-# every run that started has the line Swift Testing ends a good one with, as a test process can
-# leave part way with exit 0, which happened once with 207 tests still going.
-test_group() {
-    group=$1
-    shift
-    echo "test group $group"
-    group_log="$logs/tests-$group.log"
-    package_swift test --skip-build "$@" >"$group_log" 2>&1
-    group_status=$?
-    cat "$group_log"
-    if [ "$group_status" -eq 0 ]; then
-        runs=$(LC_ALL=C grep -c 'Test run started' "$group_log")
-        passed=$(LC_ALL=C grep -c 'Test run with [0-9]* tests* .*passed after' "$group_log")
-        [ "$runs" -gt 0 ] && [ "$runs" -eq "$passed" ] && return
-        echo "test group $group: only $passed of its $runs runs got to the end"
-    fi
-    failed_groups="$failed_groups $group"
-    [ "$keep_going" = yes ]
-}
-
 # Runs swift build or swift test on the package in the test sandbox, with the flags both need to
 # share one build. The first argument is the command and the rest are its own.
 package_swift() {
@@ -424,6 +384,8 @@ run_step forbidden python3 -I scripts/check_forbidden.py Packages App
 # Node strips the types of the mod's TypeScript and runs it as it is, so the test of the Live
 # details mod needs no build and no packages.
 run_step live-mod node --test scripts/test-live-mod.ts
+# CI runs the test bundles in shares, so a target in none of them would never run there.
+run_step test-shares check_shares Packages/Bifrost/Tests
 
 phase protocol "Verify protocol compatibility"
 # The capability specs in modules/protocol against what's generated from them: it fails when a
