@@ -1,21 +1,8 @@
 name: Module host check
 
-# Two kinds of run check the module host, the process Heimdall runs each module in.
-#
-# The contract job runs on each pull request and push to main that changes what the renderer or
-# the host is made of: the Node it builds with, the module workspace's lockfile and shared
-# settings, the framework's source and build settings, the check app and its test module, the
-# host's Swift and its package, the scripts that build them, and this workflow. It builds the
-# check app ad hoc with scripts/module-host-check/contract.sh, with no secrets and no signing, and
-# runs the test module in the real host, so a React or react-reconciler bump that breaks the
-# renderer fails on its PR before it merges. A new push to a pull request stops that PR's old
-# contract run, but a run on main always completes. Its report stays as an artifact for seven days.
-#
-# It also runs on any change to ci.yml or release.yml, as they pin the same Xcode as this workflow
-# (modules/test/host-check-workflow.test.ts holds the pins together), so a new Xcode always gets a
-# contract run. That's the "after each Xcode pin change" half of T4a, and the Release workflow's
-# check-app job is the other half. A path filter can't look inside a file, so any other change to
-# those two workflows starts a contract run too.
+# Checks the module host, the process Heimdall runs each module in, signed as a release signs it.
+# The renderer contract, which runs in an unsigned host, is a step of scripts/check.sh, so CI runs
+# that on each pull request and push to main.
 #
 # The signed run proves the host works when it's built like a release: signed with the Developer
 # ID and the hardened runtime, notarised and stapled. It only runs by hand on main, from Actions >
@@ -35,52 +22,6 @@ name: Module host check
 # gives the tag of that commit.
 on:
   workflow_dispatch:
-  # The contract job's paths, the same for pull requests and pushes, which
-  # modules/test/host-check-workflow.test.ts holds together.
-  pull_request:
-    branches: [main]
-    paths:
-      - .node-version
-      - modules/pnpm-lock.yaml
-      - modules/package.json
-      - modules/pnpm-workspace.yaml
-      - modules/tsconfig.base.json
-      - modules/tsconfig.node.json
-      - modules/framework/package.json
-      - modules/framework/tsconfig*.json
-      - modules/framework/src/**
-      - modules/host-check/**
-      - tools/module-host-check/**
-      - Packages/Bifrost/Package.swift
-      - Packages/Bifrost/Package.resolved
-      - Packages/Bifrost/Sources/BifrostModuleHost*/**
-      - scripts/module-host-check/**
-      - scripts/release/lib.sh
-      - .github/workflows/module-host-check.yml
-      - .github/workflows/ci.yml
-      - .github/workflows/release.yml
-  push:
-    branches: [main]
-    paths:
-      - .node-version
-      - modules/pnpm-lock.yaml
-      - modules/package.json
-      - modules/pnpm-workspace.yaml
-      - modules/tsconfig.base.json
-      - modules/tsconfig.node.json
-      - modules/framework/package.json
-      - modules/framework/tsconfig*.json
-      - modules/framework/src/**
-      - modules/host-check/**
-      - tools/module-host-check/**
-      - Packages/Bifrost/Package.swift
-      - Packages/Bifrost/Package.resolved
-      - Packages/Bifrost/Sources/BifrostModuleHost*/**
-      - scripts/module-host-check/**
-      - scripts/release/lib.sh
-      - .github/workflows/module-host-check.yml
-      - .github/workflows/ci.yml
-      - .github/workflows/release.yml
 
 permissions:
   contents: read
@@ -385,62 +326,4 @@ jobs:
         with:
           name: module-host-check-${{ matrix.image }}
           path: ${{ runner.temp }}/out/
-          retention-days: 7
-
-  contract:
-    name: Run the renderer contract in the real host (no secrets)
-    # Pull requests and pushes only, as a run by hand is the signed run.
-    if: github.event_name != 'workflow_dispatch'
-    # A new push to a pull request stops that PR's old run, as macOS runners can queue for a long
-    # time, but a run on main always completes, as in ci.yml.
-    concurrency:
-      group: module-host-check-contract-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: xcode-27
-    timeout-minutes: 30
-    env:
-      # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check the Xcode version
-        run: |
-          if [ ! -d "$DEVELOPER_DIR" ]; then
-            message="The runner has no $DEVELOPER_DIR."
-            echo "::error::$message Pin an Xcode of the runner image (docs/release.md)."
-            ls -d /Applications/Xcode*.app
-            exit 1
-          fi
-          xcodebuild -version
-          echo "macOS SDK $(xcrun --sdk macosx --show-sdk-version)"
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      # The test module's build runs its TypeScript in Node, which strips the types, on the newest
-      # patch of the major in .node-version. No cache, so each run installs from the lockfile it's
-      # checking.
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          check-latest: true
-          package-manager-cache: false
-
-      # Builds the check app ad hoc, runs its checks with --ci and fails on any FAIL.
-      - name: Run the renderer contract
-        run: scripts/module-host-check/contract.sh
-
-      # Also after a failed run, so a failed contract still gives its report.
-      - name: Upload the report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: module-host-check-contract
-          path: .build/module-host-check/contract-report.json
           retention-days: 7

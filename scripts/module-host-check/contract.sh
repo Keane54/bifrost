@@ -1,8 +1,7 @@
 #!/bin/sh
 # Runs the renderer contract: the host check app, built ad hoc from this checkout, runs the test
-# module in the real module host, so the renderer's output meets what Heimdall accepts. The
-# contract job of the host check workflow runs it on each pull request and push to main that
-# changes React, the renderer, the host or the check app, and it runs the same way on a Mac.
+# module in the real module host, so the renderer's output meets what Heimdall accepts. It's a step
+# of scripts/check.sh, so CI runs it on each pull request and push to main.
 #
 # Usage: scripts/module-host-check/contract.sh
 #

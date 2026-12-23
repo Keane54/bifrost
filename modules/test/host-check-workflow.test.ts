@@ -1,8 +1,7 @@
-// The host check workflow, read job by job from module-host-check.yml. A pull request runs the
-// branch's own code, so the contract job it starts holds no secret and can't ask for a token, and
-// the three jobs of the signed run only ever start by hand on main. Every workflow pins the same
-// Xcode, and a change to any of them starts a contract run, and every job that sets up Node, the
-// scaffold's included, takes the Node in .node-version. No job in this workflow or the Release
+// The host check workflow, read job by job from module-host-check.yml. Its three jobs only ever
+// start by hand on main, and the renderer contract runs in CI's own checks job. Every workflow pins
+// the same Xcode, and every job that sets up Node, the scaffold's included, takes the Node in
+// .node-version. No job in this workflow or the Release
 // one unpacks a ZIP before check-zip.sh has checked it in the same step, leaves the folder
 // unchecked after, or can carry on past a failed check through its shell, a set or
 // continue-on-error. The sign jobs in both remove the key files, and the Release one its
@@ -49,7 +48,7 @@ const signedRun = "github.event_name == 'workflow_dispatch' && github.ref == 're
 
 test('theSignedRunOnlyStartsByHandOnMain', () => {
   const jobs = readJobs(workflow)
-  assert.deepEqual([...jobs.keys()], ['build', 'sign', 'check', 'contract'])
+  assert.deepEqual([...jobs.keys()], ['build', 'sign', 'check'])
   for (const name of ['build', 'sign', 'check']) {
     assert.equal(jobKeys(job(workflow, name)).get('if'), signedRun, name)
   }
@@ -66,107 +65,19 @@ test('theSignedRunOnlyStartsByHandOnMain', () => {
   assert.deepEqual(under(on, 'workflow_dispatch', 0), [])
 })
 
-test('theContractRunsOnEveryChangeToTheRendererOrTheHost', () => {
+// The renderer contract is a step of check.sh, which CI's checks job runs on every pull request and
+// push to main, so a failure stops a release and there's no second macOS runner to wait for.
+test('theContractRunsInTheMainCi', () => {
   const on = under(workflow.split('\n'), 'on', 0)
-  assert.deepEqual(
-    on.filter(line => !line.startsWith(' ')),
-    ['workflow_dispatch:', 'pull_request:', 'push:'],
-  )
-  const paths = [
-    '.node-version',
-    'modules/pnpm-lock.yaml',
-    'modules/package.json',
-    'modules/pnpm-workspace.yaml',
-    'modules/tsconfig.base.json',
-    'modules/tsconfig.node.json',
-    'modules/framework/package.json',
-    'modules/framework/tsconfig*.json',
-    'modules/framework/src/**',
-    'modules/host-check/**',
-    'tools/module-host-check/**',
-    'Packages/Bifrost/Package.swift',
-    'Packages/Bifrost/Package.resolved',
-    'Packages/Bifrost/Sources/BifrostModuleHost*/**',
-    'scripts/module-host-check/**',
-    'scripts/release/lib.sh',
-    '.github/workflows/module-host-check.yml',
-    '.github/workflows/ci.yml',
-    '.github/workflows/release.yml',
-  ]
-  for (const event of ['pull_request', 'push']) {
-    const trigger = under(on, event, 0)
-    assert.deepEqual(
-      trigger.filter(line => !line.startsWith(' ')),
-      ['branches: [main]', 'paths:'],
-      event,
-    )
-    assert.deepEqual(
-      under(trigger, 'paths', 0),
-      paths.map(path => `- ${path}`),
-      event,
-    )
-  }
-
-  const contract = job(workflow, 'contract')
-  const keys = jobKeys(contract)
-  // Pull requests and pushes only: a run by hand is the signed run, which checks the same host.
-  assert.equal(keys.get('if'), "github.event_name != 'workflow_dispatch'")
-  assert.equal(keys.get('runs-on'), 'xcode-27')
-  assert.equal(keys.get('timeout-minutes'), '30')
-  assert.equal(keys.has('needs'), false)
-  assert.equal(keys.has('environment'), false)
-  assert.equal(namesSecrets(contract), false)
-  assert.doesNotMatch(contract, /id-token/)
-  // A new push to a pull request stops that PR's old run, and a run on main is never stopped.
-  assert.deepEqual(under(contract.split('\n'), 'concurrency', 4), [
-    'group: module-host-check-contract-${{ github.event.pull_request.number || github.ref }}',
-    "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-  ])
-  // The signed run has no group, so nothing a contract run does can stop it.
-  for (const name of ['build', 'sign', 'check']) {
-    assert.equal(jobKeys(job(workflow, name)).has('concurrency'), false, name)
-  }
-  assert.equal(workflow.split('\n').includes('concurrency:'), false)
-  // The Xcode the build job pins.
-  const developerDir = (body: string) => under(body.split('\n'), 'env', 4)
-  assert.deepEqual(developerDir(contract), developerDir(job(workflow, 'build')))
-
-  // Only GitHub's and pnpm's own actions, and one real step, which is the contract script.
-  const found = steps(contract)
-  assert.deepEqual(
-    found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])),
-    ['actions/checkout', 'pnpm/action-setup', 'actions/setup-node', 'actions/upload-artifact'],
-  )
-  assert.deepEqual(step(contract, 'Checkout code').with, ['persist-credentials: false'])
-  assert.deepEqual(step(contract, 'Setup Node.js').with, [
-    'node-version-file: .node-version',
-    'check-latest: true',
-    'package-manager-cache: false',
-  ])
-  assert.deepEqual(
-    found.flatMap(each => (each.run ? [each.name] : [])),
-    ['Check the Xcode version', 'Run the renderer contract'],
-  )
-  assert.equal(
-    step(contract, 'Check the Xcode version').run,
-    step(job(workflow, 'build'), 'Check the Xcode version').run,
-  )
-  assert.equal(
-    step(contract, 'Run the renderer contract').run,
-    'scripts/module-host-check/contract.sh',
-  )
-  // The report goes up after a failed contract too.
-  const upload = step(contract, 'Upload the report')
-  assert.equal(upload.if, 'always()')
-  assert.deepEqual(upload.with, [
-    'name: module-host-check-contract',
-    'path: .build/module-host-check/contract-report.json',
-    'retention-days: 7',
-  ])
+  assert.deepEqual(on, ['workflow_dispatch:'])
+  const check = readFileSync(join(repo, 'scripts', 'check.sh'), 'utf8')
+  assert.match(check, /^run_step contract .*scripts\/module-host-check\/contract\.sh$/m)
+  const ci = readFileSync(join(workflows, 'ci.yml'), 'utf8')
+  assert.match(step(job(ci, 'checks'), 'Run the checks').run ?? '', /scripts\/check\.sh/)
 })
 
-// Every workflow that builds or signs pins one Xcode, and the contract job runs on a change to any
-// of them, so a new pin always gets a contract run (T4a).
+// Every workflow that builds or signs pins one Xcode. CI runs the renderer contract on every
+// change, so a new pin always gets a contract run (T4a).
 test('theXcodePinIsTheSameEverywhere', () => {
   const pins: string[] = []
   for (const file of ['ci.yml', 'release.yml', 'module-host-check.yml']) {
@@ -180,18 +91,10 @@ test('theXcodePinIsTheSameEverywhere', () => {
     // Nor does a step set it some other way, such as through GITHUB_ENV.
     assert.doesNotMatch(text, /DEVELOPER_DIR=/, file)
   }
-  // ci.yml's one job, release.yml's build and sign jobs, and this one's build, sign and contract.
-  assert.equal(pins.length, 6)
+  // ci.yml's one job, release.yml's build and sign jobs, and this one's build and sign jobs.
+  assert.equal(pins.length, 5)
   assert.deepEqual([...new Set(pins)], [pins[0]])
   assert.match(pins[0] ?? '', /^\/Applications\/Xcode_\d+(?:\.\d+)*\.app\/Contents\/Developer$/)
-
-  const on = under(workflow.split('\n'), 'on', 0)
-  for (const event of ['pull_request', 'push']) {
-    const paths = under(under(on, event, 0), 'paths', 0)
-    for (const file of ['ci.yml', 'release.yml', 'module-host-check.yml']) {
-      assert.ok(paths.includes(`- .github/workflows/${file}`), `${event} misses ${file}`)
-    }
-  }
 })
 
 // Every job that sets up Node, in every workflow and the scaffold's, gets the newest patch of the
@@ -200,8 +103,7 @@ test('theXcodePinIsTheSameEverywhere', () => {
 // a checkout reads the file once it's checked out. npm-publish checks nothing out, and the
 // scaffold's workflow runs in a module's own repo, which has no .node-version, so those two name
 // the same major. The one exception is the minimum Node job, which runs the oldest release the
-// packages accept on purpose (minimum-node-workflow.test.ts). A change to the file starts a
-// contract run, as the contract job builds with that Node.
+// packages accept on purpose (minimum-node-workflow.test.ts).
 test('everyJobSetsUpTheNodeInNodeVersion', () => {
   const pinned = readFileSync(join(repo, '.node-version'), 'utf8')
   // A patch pinned in the file would hold back only the jobs that read it, while npm-publish and
@@ -252,7 +154,6 @@ test('everyJobSetsUpTheNodeInNodeVersion', () => {
     'ci.yml release-config',
     'minimum-node.yml create-module',
     'module-host-check.yml build',
-    'module-host-check.yml contract',
     'release.yml check',
     'release.yml publish',
     'release.yml npm-pack',
@@ -260,12 +161,6 @@ test('everyJobSetsUpTheNodeInNodeVersion', () => {
     'scaffold check',
     'scaffold release',
   ])
-
-  const on = under(workflow.split('\n'), 'on', 0)
-  for (const event of ['pull_request', 'push']) {
-    const paths = under(under(on, event, 0), 'paths', 0)
-    assert.ok(paths.includes('- .node-version'), `${event} misses .node-version`)
-  }
 })
 
 // Every unpack in every job of both workflows is checked before and after (checkedUnpacks): the

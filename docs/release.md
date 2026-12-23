@@ -623,10 +623,10 @@ environment next to the other signing secrets, and the last deletes the file.
 CI, the Release workflow and the module host check all pin Xcode 27.3 with `DEVELOPER_DIR`, on
 GitHub's `xcode-27` image, which runs macOS 27. If the image doesn't have that version, the step
 "Check the Xcode version" fails and lists the versions it does have. Change `DEVELOPER_DIR` in
-`ci.yml`, in the build and sign jobs of `release.yml` and in the three jobs of
+`ci.yml`, in the build and sign jobs of `release.yml` and in the two jobs of
 `module-host-check.yml` that pin it, all together, as `modules/test/host-check-workflow.test.ts`
-fails when they differ. A change to `ci.yml` or `release.yml` also starts the module host check's
-contract run, so a new Xcode always gets one.
+fails when they differ. CI runs the renderer contract in the real module host on every change, so a
+new Xcode always gets one.
 
 The jobs that only run the finished app, release's check-app and the module host check's signed
 check, stay on `macos-26` or include it, as macOS 26 is the oldest Bifrost runs on. The Swift tests

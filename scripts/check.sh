@@ -8,7 +8,8 @@
 # the real shared state and the network. The steps resolve and modules-install fetch packages, so
 # they run outside it. So does modules, as the module workspace's tests need pnpm's own store and
 # cache, though none of them reaches the network. So does old-clients, as the real module host it
-# runs can't put its own sandbox on inside another (scripts/module-host-check/old-clients.sh).
+# runs can't put its own sandbox on inside another (scripts/module-host-check/old-clients.sh), and
+# contract for the same reason.
 # The full output of each step goes to .build/check/<step>.log.
 # The script stops at the first failed step and exits 1.
 # With --keep-going, it runs each step and reports each failure in one run, as CI does. A step
@@ -444,6 +445,9 @@ run_step module-host --after resolve scripts/build-module-host.sh
 # from the step above. It reuses the test step's build but doesn't need that step to pass, as it
 # builds the tests itself when they aren't there.
 run_step old-clients --after resolve,module-host scripts/module-host-check/old-clients.sh
+# The renderer's output in the real module host, through the host check app, so a React or
+# react-reconciler bump that breaks how modules draw fails here.
+run_step contract --after modules-install,resolve,module-host scripts/module-host-check/contract.sh
 run_step build-debug xcode_build Debug "$debug_data"
 # The self-test of the release scripts. It needs the Sparkle tools that the Debug build resolves
 # into .build/spm. The test of the semantic-release config needs the pnpm packages, so CI runs it
