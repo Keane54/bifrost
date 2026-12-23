@@ -27,6 +27,9 @@ package struct SavedReview: Sendable, Equatable {
     package var earlier: [String] = []
     // The review that may have reached GitHub, or that differs from what you sent.
     package var submission: Submission?
+    // What was there before the first try of something you took out of a list since, so that one
+    // that got there after all is still found when you send it again (SubmissionList).
+    package var tried: [String: [String]] = [:]
     // When a poll first said that the PR has closed or left every list, or nil while it's open.
     package var goneSince: Date?
     // The runs that this Bifrost can't read, as they are in the file.
@@ -200,10 +203,18 @@ package struct SavedReview: Sendable, Equatable {
             guard let submission = Submission(submission) else { return .later }
             review.submission = submission
         }
+        if let tried = fields["tried"] {
+            guard let items = tried.object else { return .later }
+            for (key, value) in items {
+                guard let before = value.every(\.string) else { return .later }
+                review.tried[key] = before
+            }
+        }
         // It only serves the clean-up, so one that doesn't read starts the time again.
         review.goneSince = fields["goneSince"]?.time
         var known: Set = [
-            "version", "pr", "draft", "place", "runs", "earlier", "submission", "goneSince",
+            "version", "pr", "draft", "place", "runs", "earlier", "submission", "tried",
+            "goneSince",
         ]
         if typed != nil { known.insert("typed") }
         if fields["viewed"]?.object != nil { known.insert("viewed") }
@@ -244,6 +255,9 @@ package struct SavedReview: Sendable, Equatable {
         if !runs.isEmpty { fields["runs"] = .array(runs) }
         if !earlier.isEmpty { fields["earlier"] = .array(earlier.map(JSONValue.string)) }
         fields["submission"] = submission?.json
+        if !tried.isEmpty {
+            fields["tried"] = .object(tried.mapValues { .array($0.map(JSONValue.string)) })
+        }
         if let goneSince { fields["goneSince"] = .time(goneSince) }
         return .object(unknown.merged(with: fields))
     }

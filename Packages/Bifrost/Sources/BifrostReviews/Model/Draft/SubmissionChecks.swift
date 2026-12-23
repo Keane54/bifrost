@@ -11,10 +11,31 @@ import Foundation
 package enum ConversationStanding: Sendable, Equatable {
     case open
     case resolved
-    // Somebody wrote there after the comment you'd seen, which each reply and tick has (lastSeen).
+    // Somebody wrote there, or changed what they'd written, after what you'd seen (lastSeen).
     case newComment
     case gone
     case notKnown
+
+    // By one complete read of the conversation. reply: the one this list has just made there, which
+    // is no news. shown: the comments you've been shown since, each with its time then.
+    // GitHub's times are whole seconds. With two comments from the second of lastSeen nobody can
+    // tell whether both were on the screen, so that holds until you've been shown them.
+    package init(
+        _ thread: PRThread, lastSeen: Date, reply: NodeID? = nil, shown: [NodeID: Date] = [:]
+    ) {
+        var known = shown
+        if let reply { known[reply] = .distantFuture }
+        switch MayGo.of(thread, seen: lastSeen, known: known) {
+        case .resolved: self = .resolved
+        case .newComment: self = .newComment
+        case .notKnown: self = .notKnown
+        case .yes:
+            let unclear = thread.comments.count {
+                $0.changedAt == lastSeen && known[$0.id, default: .distantPast] < $0.changedAt
+            }
+            self = unclear > 1 ? .newComment : .open
+        }
+    }
 }
 
 // What one complete read says just before a write.

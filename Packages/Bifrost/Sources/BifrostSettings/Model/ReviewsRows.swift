@@ -19,6 +19,7 @@ package enum ReviewsSettingsRow: String, Sendable, CaseIterable {
     case requestModel = "Model for request sessions"
     case reviewModel = "Model for review sessions"
     case ticketEdits = "Ticket edits"
+    case folders = "Folders that rounds may read"
     case ignore = "Repositories to ignore"
     case removeClones = "Remove all clones"
 

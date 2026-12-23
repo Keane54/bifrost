@@ -547,6 +547,7 @@ extension ConflictRoundTests.Rounds {
         #expect(
             Set(names) == [
                 "input-\(id).json", "mode-\(id).md", "ours-\(id).diff", "theirs-\(id).diff",
+                "access-\(id).json",
             ])
         try f.resolve()
         try await f.endTurn(result: f.result())
@@ -671,6 +672,44 @@ extension ConflictRoundTests.Rounds {
         #expect(await f.worktreeHead() == f.head)
         #expect(f.store.state.prs[f.pr]?.round == nil)
         #expect(f.store.state.prs[f.pr]?.lastError == nil)
+        await f.end()
+    }
+
+    // A line that neither side had may hold a token: the merge isn't pushed, the row says where to
+    // look, and the worktree goes back to the head.
+    @Test func aMergeThatMayHoldATokenIsNotPushed() async throws {
+        let f = try await ConflictFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.resolve("ghp_" + String(repeating: "a", count: 36))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(
+            f.mark?.outcome
+                == .failed(
+                    "Nothing was pushed, as the merge may contain a token in src/a.swift. Resolve "
+                        + "it yourself, or choose Resolve now to try again."))
+        #expect(try await f.branch() == f.head)
+        #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // A merge whose lines Bifrost can't read isn't pushed either.
+    @Test func aMergeThatCannotBeReadIsNotPushed() async throws {
+        let runner = LongDiffRunner()
+        let f = try await ConflictFixture(runner: runner)
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.resolve()
+        runner.arm()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(
+            f.mark?.outcome
+                == .failed(
+                    "Nothing was pushed, as the merge may contain something Bifrost couldn't "
+                        + "check. Resolve it yourself, or choose Resolve now to try again."))
+        #expect(try await f.branch() == f.head)
         await f.end()
     }
 

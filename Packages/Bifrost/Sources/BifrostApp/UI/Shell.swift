@@ -1328,7 +1328,8 @@ public final class Shell {
                 workflowScopeMissing: { [weak services] in
                     services?.reviews?.workflowScopeMissing ?? false
                 },
-                readScopes: { [weak services] in await services?.reviews?.readScopes() }),
+                readScopes: { [weak services] in await services?.reviews?.readScopes() },
+                userHome: { [weak services] in services?.reviews?.userHome }),
             updates: UpdatesLinks(
                 version: updater.version, state: updater.state, check: updater.check,
                 openReleaseNotes: { [weak self] in _ = self?.openReleaseNotes() }),

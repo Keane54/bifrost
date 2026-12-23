@@ -37,6 +37,9 @@ package enum RoundFailure: Error, Sendable, Equatable {
     case prepareFailed
     // claude did not start the session.
     case startFailed
+    // The path of Bifrost's copy has a pattern character, so Claude Code would leave the home
+    // folder open to the commands of the round (SessionPaths.canCloseHome).
+    case homeStaysOpen
     // Claude Code does not trust the clone of the repository: the round waits for the trust step.
     case notTrusted
     // Bifrost could not save the state before a write to GitHub, so it wrote nothing.
@@ -207,6 +210,9 @@ package enum RoundFailure: Error, Sendable, Equatable {
                 + "Try again."
         case .startFailed:
             "Bifrost couldn't start the review session. Nothing was posted. Try again."
+        case .homeStaysOpen:
+            "Bifrost couldn't close your home folder to this round, as the path of its copy has a "
+                + "character such as * or [ in it. The round didn't start."
         case .notTrusted:
             "Claude Code doesn't trust Bifrost's copy of this repository yet. Click Trust at "
                 + "the top of the panel."
