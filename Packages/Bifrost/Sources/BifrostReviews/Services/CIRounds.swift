@@ -94,7 +94,7 @@ extension ReviewRounds {
     }
 
     // A held CI fix goes out of date once a poll shows the head moved off it or passed
-    // (CIHold.isStale), so its card only offers I'll handle it and it stops blocking a new round.
+    // (CIHold.polled), so its card only offers I'll handle it and it stops blocking a new round.
     // When the head it moved to is the fix itself, it got there after all, so it's recorded. One
     // that may be on GitHub (its commit is in the chain) is looked for on the branch first
     // (lookForCIFix). One that an Apply covers, as it runs or in an applying outbox, stays, so that
@@ -104,21 +104,12 @@ extension ReviewRounds {
         let state = store.state
         var (landed, moved, stale): ([PRKey: CommitID], [PRKey], [PRKey]) = ([:], [], [])
         for pr in poll.mine {
-            guard let prState = state.prs[pr.key], let held = CIHold.waiting(in: prState),
-                ProposalRules.takesAnswer(
-                    CIHold.item, in: prState, applying: taken(pr.key))
-            else { continue }
-            let change = held.change
-            if pr.headSHA == change.commit.hex {
-                landed[pr.key] = change.commit
-            } else if held.question.outOfDate || !CIHold.isStale(pr, change) {
-                continue
-            } else if pr.headSHA != change.base.hex,
-                prState.ci?.chain.contains(change.commit) == true
-            {
-                moved.append(pr.key)
-            } else {
-                stale.append(pr.key)
+            guard let prState = state.prs[pr.key] else { continue }
+            switch CIHold.polled(pr, prState, applying: taken(pr.key)) {
+            case .nothing: break
+            case .landed(let commit): landed[pr.key] = commit
+            case .look: moved.append(pr.key)
+            case .outOfDate: stale.append(pr.key)
             }
         }
         for pr in moved { lookForCIFix(pr) }
@@ -144,30 +135,20 @@ extension ReviewRounds {
     // read (retryUnreadFixes).
     private func endPassedCI(_ poll: PollAnswer) {
         let state = store.state
-        let passed = poll.mine.filter { pr in
-            guard pr.checks.verdict == .passed, let prState = state.prs[pr.key],
-                prState.round?.kind != .ci, let ci = prState.ci
-            else { return false }
-            return ci.retrying?.hex == pr.headSHA
-                || (ci.question?.head.hex == pr.headSHA && Self.isIdle(ci, pr.key, state))
-        }.map(\.key)
+        var passed: [PRKey: CIMark] = [:]
+        for pr in poll.mine where pr.checks.verdict == .passed {
+            guard let prState = state.prs[pr.key], prState.round?.kind != .ci,
+                let ci = prState.ci
+            else { continue }
+            let waits = state.queue.contains(where: { $0.pr == pr.key && $0.kind == .ci })
+            let after = ci.afterPass(on: pr.headSHA, roundWaits: waits)
+            if after != ci { passed[pr.key] = after }
+        }
         guard !passed.isEmpty else { return }
         store.change { state in
-            for pr in passed {
-                state.prs[pr]?.ci?.retrying = nil
-                if let ci = state.prs[pr]?.ci, Self.isIdle(ci, pr, state) {
-                    state.prs[pr]?.ci?.question = nil
-                }
-            }
+            for (pr, ci) in passed { state.prs[pr]?.ci = ci }
         }
         changed()
-    }
-
-    // True when the CI question has no answer and keeps no fix, or no queued round is there to read
-    // the answer it has.
-    private static func isIdle(_ ci: CIMark, _ pr: PRKey, _ state: ReviewsState) -> Bool {
-        if ci.question?.answer == nil { return ci.question?.fix == nil }
-        return !state.queue.contains(where: { $0.pr == pr && $0.kind == .ci })
     }
 
     // True while a round ended with no text on this head and these failed jobs less than
@@ -219,17 +200,7 @@ extension ReviewRounds {
             guard !text.isEmpty, text.utf16.count <= Question.maxAnswer else { return false }
             let time = now()
             let saved = await store.update { state in
-                guard var ci = state.prs[pr]?.ci, var question = ci.question,
-                    question.head == head, question.answer == nil
-                else { return }
-                question.answer = text
-                ci.question = question
-                if ci.userHandles == head { ci.userHandles = nil }
-                if ci.handledHead == head {
-                    ci.handledHead = nil
-                    ci.handled = []
-                }
-                state.prs[pr]?.ci = ci
+                guard state.prs[pr]?.ci?.answer(text, on: head) == true else { return }
                 if !state.queue.contains(where: { $0.pr == pr && $0.kind == .ci }) {
                     state.queue.append(QueueEntry(pr: pr, kind: .ci, at: time))
                 }
@@ -265,13 +236,7 @@ extension ReviewRounds {
         let time = now()
         var took = false
         await store.update { state in
-            guard var ci = state.prs[pr]?.ci, ci.question == question else { return }
-            ci.question = question.triedAgain
-            if ci.handledHead == question.head {
-                ci.handledHead = nil
-                ci.handled = []
-            }
-            state.prs[pr]?.ci = ci
+            guard state.prs[pr]?.ci?.tryAgain(question) == true else { return }
             if !state.queue.contains(where: { $0.pr == pr && $0.kind == .ci }) {
                 state.queue.append(QueueEntry(pr: pr, kind: .ci, at: time))
             }
@@ -313,7 +278,9 @@ extension ReviewRounds {
         // The read took a moment, and an Apply or Remove all clones may have started in it.
         guard !removing else { return false }
         let applying = taken(pr)
-        if let read, read.head != base || read.checks.verdict == .passed {
+        switch CIHold.sendBack(read, base: base) {
+        case .redo: break
+        case .outOfDate:
             await store.update { state in
                 guard let prState = state.prs[pr],
                     prState.questions[CIHold.item] == held.question,
@@ -324,9 +291,7 @@ extension ReviewRounds {
             }
             changed()
             return false
-        }
-        guard case .failing(let failed)? = read?.checks.verdict, !failed.isEmpty else {
-            let why = read?.checks.verdict == .running ? CIHoldReason.running : .cantTell
+        case .say(let why):
             await store.update { state in
                 guard let prState = state.prs[pr],
                     prState.questions[CIHold.item] == held.question,
@@ -348,10 +313,7 @@ extension ReviewRounds {
             prState.questions[CIHold.item] = nil
             var ci = prState.ci ?? CIMark(chain: [base])
             ci.question = asked
-            if ci.handledHead == base {
-                ci.handledHead = nil
-                ci.handled = []
-            }
+            ci.clearKey(of: base)
             prState.ci = ci
             prState.dropStaleScopeReason()
             state.prs[pr] = prState
@@ -463,21 +425,12 @@ extension ReviewRounds {
                 if let failure, store.state.allowsCIFix(config.fixCI) {
                     quietCI[pr] = (failure.head, failure.key, timeline.now())
                 }
-                await endCI(pr) { prState in
-                    prState.ci = Self.keyBack(prState.ci, round.saved)
-                    prState.ci?.join(round.begunFix)
-                    // The gate closed before the first re-run write, so no re-run runs.
-                    if let head = round.unsentRetry, prState.ci?.retrying == head {
-                        prState.ci?.retrying = nil
-                    }
-                }
-            case .untried:
-                await endCI(pr) { $0.ci = Self.keyBack($0.ci, round.saved) }
-            case .forYou(let waiting):
-                await endCI(pr) { prState in
-                    prState.ci = Self.keyBack(prState.ci, round.saved)
-                    prState.keepWaiting(waiting, adoptsKind: true)
-                }
+                // The gate closed before the first re-run write, so no re-run runs.
+                await endCI(
+                    round,
+                    .quiet(round.saved, begun: round.begunFix, unsentRerun: round.unsentRetry))
+            case .untried: await endCI(round, .quiet(round.saved))
+            case .forYou(let waiting): await endCI(round, .forYou(round.saved, waiting))
             case .ownRequestFirst:
                 await putKeyBack(pr, round)
                 await yieldToOwnRequest(
@@ -501,69 +454,40 @@ extension ReviewRounds {
 
     // MARK: - The ends
 
-    // A good end of a round: the round goes, and the CI mark of the head gets the result.
+    // A good end of a round: the CI mark of the head gets the result (PRState.endCIRound), and the
+    // user hears of it.
     private func endedCI(_ pr: PRKey, _ end: CIRound.Ended, round: CIRound) async {
-        let (head, jobs, time) = (round.head, round.jobNames, now())
         switch end {
         case .limits, .takenOff: break
         case .pushed, .retried, .asked, .held, .unused: log.worked(.round(.ci, pr))
         }
         switch end {
         case .pushed(let commit):
-            // The fix joins the chain of the head, so it counts in the budget of that head. The
-            // round proved the copy clean (the safety net before the turn, and the check of the
-            // work of a person before the commit), so an old reason to wait goes.
-            await endCI(pr) { prState in
-                prState.waiting = nil
-                guard let head else { return }
-                var ci = CIRule.chainMark(prState.ci, head: head)
-                if !ci.chain.contains(commit) { ci.chain.append(commit) }
-                if ci.question?.answer != nil { ci.question = nil }
-                prState.ci = ci
-            }
+            await endCI(round, .pushed(commit))
             ended()
         case .retried:
-            await endCI(pr) { prState in
-                if prState.ci?.question?.answer != nil { prState.ci?.question = nil }
-            }
+            await endCI(round, .retried)
             ended()
         case .asked(let text):
-            await endCI(pr) { prState in
-                guard let head else { return }
-                var ci = CIRule.chainMark(prState.ci, head: head)
-                ci.question = CIQuestion(
-                    text: text, head: head, jobs: jobs, at: time, byClaude: true)
-                prState.ci = ci
-            }
+            await endCI(round, .asked(text))
             notify(.needsYou(pr, questions: 1))
         case .held:
-            // The round saved the held fix and ended itself in one save.
-            await endCI(pr) { _ in }
+            await endCI(round, .kept)
             notify(.ciFixHeld(pr))
         case .unused(let why):
-            // The round saved the fix and ended itself in one save. The last poll is behind
-            // GitHub, so a new one goes at once.
+            // The last poll is behind GitHub, so a new one goes at once.
             eventLine(why.eventLine(for: pr))
-            await endCI(pr) { _ in }
+            await endCI(round, .kept)
             ended()
-        case .limits, .takenOff:
-            // The round had no session: the mark of its chain keeps the failure, so it asks one
-            // time.
-            let (mark, key) = (round.mark, round.key)
-            let text =
-                if case .takenOff = end { ProposalTexts.ciFixTakenOff } else {
-                    CIStop.limits.question
-                }
-            await endCI(pr) { prState in
-                guard let head, var ci = mark else { return }
-                ci.handledHead = head
-                ci.handled = key
-                ci.question = CIQuestion(
-                    text: text, head: head, jobs: jobs, at: time, byClaude: false)
-                prState.ci = ci
-            }
-            notify(.needsYou(pr, questions: 1))
+        case .limits: await askWithNoTurn(round, CIStop.limits.question)
+        case .takenOff: await askWithNoTurn(round, ProposalTexts.ciFixTakenOff)
         }
+    }
+
+    // The round had no session: the mark of its chain keeps the failure, so it asks one time.
+    private func askWithNoTurn(_ round: CIRound, _ text: String) async {
+        await endCI(round, round.mark.map { .noTurn($0, key: round.key, text: text) } ?? .kept)
+        notify(.needsYou(round.pr, questions: 1))
     }
 
     // A failed CI round: the round goes, and the CI question of the head gets the text
@@ -576,34 +500,20 @@ extension ReviewRounds {
     func failCI(_ pr: PRKey, _ failure: CIStop, round: CIRound) async {
         let (asked, unread) = (store.state.prs[pr]?.ci?.question, round.unreadFix)
         if let unread, asked?.fix == unread {
-            await keepUnread(pr, unread, asked)
+            await keepUnread(round, unread, asked)
             return
         }
         logFailure(failure.record(for: pr))
-        let (message, time, head, jobs, fix) = (
-            failure.question, now(), round.head, round.jobNames,
-            round.unknownFix ?? round.begunFix ?? unread
-        )
-        await endCI(pr) { prState in
-            guard let head else { return }
-            var ci = CIRule.chainMark(prState.ci, head: head)
-            ci.join(fix)
-            if !message.isEmpty {
-                ci.question = CIQuestion(
-                    text: message, head: head, jobs: jobs, at: time, byClaude: false, fix: unread,
-                    step: unread == nil ? failure.step : nil,
-                    answered: ci.question?.taken(on: head))
-            } else if ci.question?.answer != nil {
-                ci.question = nil
-            }
-            prState.ci = ci
-        }
+        await endCI(
+            round,
+            .failed(failure, mayBeThere: round.unknownFix ?? round.begunFix, unread: unread))
     }
 
     // git still couldn't read the finished fix at a poll. The question stays as it is, with no line
     // in the Event log, until the last try, when both say that Bifrost has stopped. A restart gives
     // it a few more tries, and says nothing twice.
-    private func keepUnread(_ pr: PRKey, _ fix: CommitID, _ asked: CIQuestion?) async {
+    private func keepUnread(_ round: CIRound, _ fix: CommitID, _ asked: CIQuestion?) async {
+        let pr = round.pr
         let count = unreadTries(pr, fix) + 1
         unreadFixes[pr] = (fix, count)
         var asked = asked
@@ -613,24 +523,13 @@ extension ReviewRounds {
                 "Reviews: git still can't read the finished CI fix for \(pr.text), so Bifrost has "
                     + "stopped trying.")
         }
-        let question = asked
-        await endCI(pr) { $0.ci?.question = question }
+        await endCI(round, .stillUnread(asked))
     }
 
-    // The end of a CI round in one save: the round goes, and the question that kept its fix, then
-    // change.
-    private func endCI(_ pr: PRKey, _ change: (inout PRState) -> Void) async {
-        await store.update { state in
-            guard var prState = state.prs[pr] else { return }
-            if let round = prState.round, round.kind == .ci {
-                if let fix = round.fixSHA, prState.ci?.question?.fix == fix {
-                    prState.ci?.question = nil
-                }
-                prState.round = nil
-            }
-            change(&prState)
-            state.prs[pr] = prState
-        }
+    // The end of a CI round in one save (PRState.endCIRound).
+    private func endCI(_ round: CIRound, _ end: CIRoundEnd) async {
+        let (pr, head, jobs, time) = (round.pr, round.head, round.jobNames, now())
+        await store.update { $0.prs[pr]?.endCIRound(end, head: head, jobs: jobs, at: time) }
         changed()
     }
 
@@ -660,9 +559,8 @@ extension ReviewRounds {
     // The mark of a round that never got its turn: the job key of its head clears, so the round
     // of the queue saves it again.
     nonisolated static func untriedKey(_ mark: CIMark?, head: CommitID?) -> CIMark? {
-        guard var mark, let head, mark.handledHead == head else { return mark }
-        mark.handledHead = nil
-        mark.handled = []
+        guard var mark, let head else { return mark }
+        mark.clearKey(of: head)
         return mark
     }
 

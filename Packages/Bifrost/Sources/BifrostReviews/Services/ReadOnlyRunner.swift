@@ -25,16 +25,17 @@ package struct ReadOnlyRunner: CommandRunner {
     // here is refused. A command that reading gains may need its options added.
     private static let gitOptions = Set(
         """
-        --all --ancestry-path --branches --cc --dst-prefix=b/ --diff-algorithm=myers --directory \
-        --exclude-standard --filter=blob:none --find-renames --fixed-strings --full-index \
-        --full-name --full-tree --ignore-case --ignore-missing --ignore-submodules=all \
-        --ignore-submodules=none --ignored --indent-heuristic --inter-hunk-context=0 \
-        --is-ancestor --line-number --max-count=1 --max-count=1000 --missing=print --name-only \
-        --no-abbrev --no-checkout --no-color --no-column --no-commit-id --no-deref \
-        --no-empty-directory --no-ext-diff --no-messages --no-recurse-submodules --no-renames \
-        --no-tags --no-textconv --no-walk --not --origin --others --parents --patch --progress \
-        --quiet --raw --remotes --single-branch --src-prefix=a/ --stage --submodule=short \
-        --template= --unified=3 --verify --write-tree -I -O/dev/null -d -e -l -l1000 -p -r -s -v -z
+        --all --ancestry-path --branches --cc --date-order --diff-algorithm=myers --directory \
+        --dst-prefix=b/ --exclude-standard --filter=blob:none --find-renames --fixed-strings \
+        --full-index --full-name --full-tree --ignore-case --ignore-missing \
+        --ignore-submodules=all --ignore-submodules=none --ignored --indent-heuristic \
+        --inter-hunk-context=0 --is-ancestor --line-number --max-count=1 --max-count=1000 \
+        --missing=print --name-only --no-abbrev --no-checkout --no-color --no-column \
+        --no-commit-id --no-deref --no-empty-directory --no-ext-diff --no-messages \
+        --no-recurse-submodules --no-renames --no-tags --no-textconv --no-walk --not --numstat \
+        --origin --others --parents --patch --progress --quiet --raw --remotes --single-branch \
+        --src-prefix=a/ --stage --submodule=short --template= --unified=3 --verify --write-tree \
+        -I -O/dev/null -d -e -l -l1000 -p -r -s -v -z
         """.split(separator: " ").map(String.init))
     // The ones with a value of their own, which none of these can run.
     private static let gitValues = [
@@ -43,7 +44,8 @@ package struct ReadOnlyRunner: CommandRunner {
     // A format is listed whole, as one that asks about a signature runs your gpg.program.
     private static let gitFormats: Set = [
         "--format=%(objectname) %(refname)", "--format=%(refname)",
-        "--format=%(refname:lstrip=3)", "--format=%T %P", "--format=%H %ct %s",
+        "--format=%(refname:lstrip=3)", "--format=%T %P",
+        "--format=%H%x00%P%x00%ct%x00%an%x00%s",
     ]
     // What GitCommand sets for one command. Any other setting could name a program.
     private static let gitSettings: Set = [

@@ -88,13 +88,16 @@ struct ShowInfoPanelTests {
         let p = Parts()
         p.source.apply(rows: [row()], error: nil)
         let model = try p.model()
-        #expect(sections(model).map(\.title) == [
-            "Session", "Files", "Git", "Model", "Time", "Cost and context", "Limits and version",
-        ])
-        #expect(prLine(model) == "Loading...")
+        expectEqual(
+            sections(model).map(\.title),
+            [
+                "Session", "Files", "Git", "Model", "Time", "Cost and context",
+                "Limits and version",
+            ])
+        expectEqual(prLine(model), "Loading...")
         await waitUntil { model.pr != nil }
-        #expect(prLine(model) == "#12 Fix (open)")
-        #expect(p.runner.commands.map(\.directory) == ["/p"])
+        expectEqual(prLine(model), "#12 Fix (open)")
+        expectEqual(p.runner.commands.map(\.directory), ["/p"])
     }
 
     @Test func aRowWithNoLiveDataShowsTheHint() throws {
@@ -117,11 +120,11 @@ struct ShowInfoPanelTests {
     @Test func thePanelWaitsForTheListThenSaysWhenTheRowIsGone() throws {
         let p = Parts()
         let model = try p.model()
-        #expect(model.content == .waiting)
-        #expect(model.content.text == "Waiting for the session list...")
+        expectEqual(model.content, .waiting)
+        expectEqual(model.content.text, "Waiting for the session list...")
         p.source.apply(rows: [], error: nil)
-        #expect(model.content == .gone)
-        #expect(model.content.text == "This session isn't in the list any more.")
+        expectEqual(model.content, .gone)
+        expectEqual(model.content.text, "This session isn't in the list any more.")
     }
 
     // A new folder or branch needs a new answer. A row that changes only its state does not:
@@ -142,15 +145,15 @@ struct ShowInfoPanelTests {
         working.state = .working
         p.source.apply(rows: [working], error: nil)
         for _ in 0..<5 { await Task.yield() }
-        #expect(model.pr == PRInfo.none)
+        expectEqual(model.pr, PRInfo.none)
         #expect(!values.values.contains(nil))
-        #expect(p.runner.commands.count == 1)
+        expectEqual(p.runner.commands.count, 1)
         p.source.apply(rows: [row(branch: "fix-b")], error: nil)
         await waitUntil { p.runner.commands.count == 2 }
         await waitUntil { model.pr == PRInfo.none && values.values.last == PRInfo.none }
         // Only the new branch made the line "Loading..." again.
         #expect(values.values.filter { $0 == nil }.count <= 1)
-        #expect(p.runner.commands.count == 2)
+        expectEqual(p.runner.commands.count, 2)
     }
 
     @Test func copySessionIdCopiesTheIdThatResumesTheSession() throws {
@@ -160,7 +163,7 @@ struct ShowInfoPanelTests {
         p.source.apply(rows: [external], error: nil)
         let model = try p.model()
         model.copySessionId()
-        #expect(p.clipboard.texts == [conversationId])
+        expectEqual(p.clipboard.texts, [conversationId])
         #expect(model.error == nil)
     }
 
@@ -175,8 +178,8 @@ struct ShowInfoPanelTests {
         let model = try p.model()
         model.copySessionId()
         #expect(p.clipboard.texts.isEmpty)
-        #expect(model.error == ActionRefusal.noResumeId.message)
-        #expect(model.error?.hasPrefix("Bifrost doesn't know which ID resumes") == true)
+        expectEqual(model.error, ActionRefusal.noResumeId.message)
+        expectEqual(model.error?.hasPrefix("Bifrost doesn't know which ID resumes"), true)
         model.closeError()
         #expect(model.error == nil)
     }
@@ -187,7 +190,7 @@ struct ShowInfoPanelTests {
         let model = try p.model()
         await waitUntil { model.pr != nil }
         await model.openPR()
-        #expect(p.opener.calls == [.browse("https://github.com/o/r/pull/12")])
+        expectEqual(p.opener.calls, [.browse("https://github.com/o/r/pull/12")])
         #expect(model.error == nil)
     }
 
@@ -197,7 +200,7 @@ struct ShowInfoPanelTests {
         p.source.apply(rows: [row()], error: nil)
         let model = try p.model()
         await model.openPR()
-        #expect(model.error == "No browser is set.")
+        expectEqual(model.error, "No browser is set.")
     }
 
     // The duration moves while the panel shows: the time of the panel moves each second.
@@ -220,7 +223,7 @@ struct ShowInfoPanelTests {
         #expect(!host.acceptsFirstResponder)
         #expect(!host.canBecomeKeyView)
         let other = PanelID.showInfo("1db82d17-d5fd-4e53-a042-7dd67ea654d8")
-        #expect(try p.model(other).session.text == conversationId)
+        try expectEqual(p.model(other).session.text, conversationId)
         // A release ends the work of the body, and a later open makes a new body.
         p.panels.releaseBody(for: panelID)
         #expect(p.panels.body(for: panelID) !== host)
@@ -241,7 +244,7 @@ struct ShowInfoPanelTests {
         defer { window.close() }
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        #expect(tips(in: host) == ["Copy session ID"])
+        expectEqual(tips(in: host), ["Copy session ID"])
         host.rootView.model.copySessionId()
         await waitUntil {
             host.layoutSubtreeIfNeeded()

@@ -16,6 +16,21 @@ package struct UsageBar: Sendable, Equatable {
     }
 }
 
+// Where the values came from. The strip at the top of the Usage HUD has the name on the left and
+// the age on the right, or only the name when there's no data. VoiceOver and the test port get the
+// same as one sentence.
+package struct UsageSourceLine: Sendable, Equatable {
+    package var name: String
+    package var age: String?
+    package var sentence: String
+
+    package init(name: String, age: String? = nil, sentence: String) {
+        self.name = name
+        self.age = age
+        self.sentence = sentence
+    }
+}
+
 // The bars and the texts of the Usage HUD (docs/behaviour/usage.md, "The Usage HUD").
 package enum UsageView {
     private static let fiveHourLabel = "5-hour limit"
@@ -29,30 +44,36 @@ package enum UsageView {
     // uses the same choice.
     package static func of(
         _ snapshot: UsageSnapshot?, now: Int, account: AccountUsage?, zone: TimeZone = .current
-    ) -> (bars: [UsageBar], source: String) {
+    ) -> (bars: [UsageBar], source: UsageSourceLine) {
         switch UsageSource.pick(snapshot, now: now, account) {
         case .account(let account):
             let age = TimeText.age(since: account.fetchedAt, now: now)
             return (
                 bars(account.limits, now: now, zone: zone, noFiveHour: noFiveHour),
-                "From your Anthropic account, updated \(age) ago."
+                UsageSourceLine(
+                    name: "Anthropic account", age: "\(age) ago",
+                    sentence: "From your Anthropic account, updated \(age) ago.")
             )
         case .session(let snapshot):
             let age = TimeText.age(since: snapshot.updatedAt, now: now)
             return (
                 bars(snapshot.limits, now: now, zone: zone, noFiveHour: noWindow),
-                "From \(snapshot.name), \(age) ago."
+                UsageSourceLine(
+                    name: "From \(snapshot.name)", age: "\(age) ago",
+                    sentence: "From \(snapshot.name), \(age) ago.")
             )
         case nil:
+            let text =
+                account.map {
+                    let at = TimeText.clockOrDay($0.fetchedAt, now: now, zone: zone)
+                    return "No usage data since \(at)."
+                } ?? "No usage data yet."
             return (
                 [
                     UsageBar(label: fiveHourLabel, percent: nil, level: .normal, detail: noData),
                     UsageBar(label: sevenDayLabel, percent: nil, level: .normal, detail: noData),
                 ],
-                account.map {
-                    let at = TimeText.clockOrDay($0.fetchedAt, now: now, zone: zone)
-                    return "No usage data since \(at)."
-                } ?? "No usage data yet."
+                UsageSourceLine(name: text, sentence: text)
             )
         }
     }

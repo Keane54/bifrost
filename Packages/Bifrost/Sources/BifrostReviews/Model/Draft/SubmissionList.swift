@@ -605,7 +605,10 @@ extension SavedReview {
             let sent = Dictionary(
                 zip(review.notes, review.comments.map(\.body)), uniquingKeysWith: { $1 })
             draft.comments.removeAll { sent[$0.id] == $0.text }
-            if draft.summary == review.body { draft.summary = "" }
+            if draft.summary == review.body {
+                draft.summary = ""
+                summaryWent()
+            }
             if asEarlier { earlier += review.texts.filter(isWord) }
         case .push(let push):
             // A reply or a tick that's still to go has nothing to wait for any more.

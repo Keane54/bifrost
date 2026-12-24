@@ -41,13 +41,14 @@ struct SessionIconViewTests {
         let flash = try #require(
             view.brackets.layer?.animation(forKey: SessionIconView.flashKey)
                 as? CAKeyframeAnimation)
-        #expect(flash.keyPath == "opacity")
-        #expect((flash.values as? [NSNumber])?.map(\.doubleValue) == [1, 0.25, 1])
-        #expect((flash.keyTimes)?.map(\.doubleValue) == [0, 0.5, 1])
-        #expect(flash.duration == 1)
-        #expect(flash.repeatCount == .infinity)
-        #expect(
-            flash.timingFunctions == [
+        expectEqual(flash.keyPath, "opacity")
+        expectEqual((flash.values as? [NSNumber])?.map(\.doubleValue), [1, 0.25, 1])
+        expectEqual((flash.keyTimes)?.map(\.doubleValue), [0, 0.5, 1])
+        expectEqual(flash.duration, 1)
+        expectEqual(flash.repeatCount, .infinity)
+        expectEqual(
+            flash.timingFunctions,
+            [
                 CAMediaTimingFunction(name: .easeInEaseOut),
                 CAMediaTimingFunction(name: .easeInEaseOut),
             ])
@@ -69,8 +70,8 @@ struct SessionIconViewTests {
     }
 
     @Test func theBracketsHaveTheBoxColour() throws {
-        #expect(icon(boxed(.yellow(since: 1))).brackets.colour == ThemeTokens.boxYellow)
-        #expect(icon(boxed(.red(.error, since: 1))).brackets.colour == ThemeTokens.boxRed)
+        expectEqual(icon(boxed(.yellow(since: 1))).brackets.colour, ThemeTokens.boxYellow)
+        expectEqual(icon(boxed(.red(.error, since: 1))).brackets.colour, ThemeTokens.boxRed)
         let none = icon(boxed(.none))
         #expect(none.brackets.colour == nil)
         #expect(none.brackets.isHidden)
@@ -97,34 +98,34 @@ struct SessionIconViewTests {
         let row = SessionRow.test(cwd: "/work/demo/app")
         let index = SessionIconRules.projectColourIndex(SessionIconRules.projectKey(row.cwd))
         let owned = icon(row)
-        #expect(owned.look?.glyph == .mark)
-        #expect(owned.glyphView.contentTintColor == ThemeTokens.projects[index - 1].nsColor)
-        #expect(owned.look?.title == "Owned session")
-        #expect(owned.accessibilityLabel() == "Owned session")
+        expectEqual(owned.look?.glyph, .mark)
+        expectEqual(owned.glyphView.contentTintColor, ThemeTokens.projects[index - 1].nsColor)
+        expectEqual(owned.look?.title, "Owned session")
+        expectEqual(owned.accessibilityLabel(), "Owned session")
         // A worktree of the repository has the colour of the repository.
         let worktree = icon(SessionRow.test(cwd: "/work/demo/app/.claude/worktrees/fix"))
-        #expect(worktree.glyphView.contentTintColor == owned.glyphView.contentTintColor)
+        expectEqual(worktree.glyphView.contentTintColor, owned.glyphView.contentTintColor)
         // An external row with no app icon shows the terminal glyph in the project colour.
         let external = icon(SessionRow.test(kind: .external, cwd: row.cwd))
-        #expect(external.look?.glyph == .terminal)
-        #expect(external.glyphView.contentTintColor == owned.glyphView.contentTintColor)
-        #expect(external.look?.title == "External session")
+        expectEqual(external.look?.glyph, .terminal)
+        expectEqual(external.glyphView.contentTintColor, owned.glyphView.contentTintColor)
+        expectEqual(external.look?.title, "External session")
         // A parked row has the mark in the parked colour, also an external row.
         let parked = icon(SessionRow.test(kind: .external, cwd: row.cwd, state: .parked))
-        #expect(parked.look?.glyph == .mark)
-        #expect(parked.glyphView.contentTintColor == ThemeTokens.parked.nsColor)
-        #expect(parked.look?.title == "Parked session")
+        expectEqual(parked.look?.glyph, .mark)
+        expectEqual(parked.glyphView.contentTintColor, ThemeTokens.parked.nsColor)
+        expectEqual(parked.look?.title, "Parked session")
         // The icon of a terminal app keeps its own colours and has the name of the app.
         let image = NSImage(size: NSSize(width: 32, height: 32))
         let term = AppIcon(image: image, name: "Example Term")
         let app = icon(SessionRow.test(kind: .external, cwd: row.cwd), app: term)
-        #expect(app.look?.glyph == .app(image))
+        expectEqual(app.look?.glyph, .app(image))
         #expect(app.glyphView.image === image)
         #expect(app.glyphView.contentTintColor == nil)
-        #expect(app.look?.title == "Example Term")
+        expectEqual(app.look?.title, "Example Term")
         // The glyph is 2/3 of the side, and the icon of an app 7/8.
-        #expect(owned.glyphView.frame.width == 12)
-        #expect(app.glyphView.frame.width == 16)
+        expectEqual(owned.glyphView.frame.width, 12)
+        expectEqual(app.glyphView.frame.width, 16)
     }
 
     // An owned row that an app shows has the icon of that app in place of the mark: the icon of
@@ -134,13 +135,13 @@ struct SessionIconViewTests {
         let image = NSImage(size: NSSize(width: 32, height: 32))
         let bifrost = AppIcon(image: image, name: SessionAppIcons.bifrostName)
         let inChat = icon(SessionRow.test(), app: bifrost)
-        #expect(inChat.look?.glyph == .app(image))
-        #expect(inChat.look?.title == "Bifrost")
+        expectEqual(inChat.look?.glyph, .app(image))
+        expectEqual(inChat.look?.title, "Bifrost")
         #expect(inChat.glyphView.contentTintColor == nil)
         let warp = AppIcon(image: image, name: "Warp")
-        #expect(icon(SessionRow.test(), app: warp).look?.title == "Warp")
+        expectEqual(icon(SessionRow.test(), app: warp).look?.title, "Warp")
         let parked = icon(SessionRow.test(state: .parked), app: warp)
-        #expect(parked.look?.glyph == .mark)
-        #expect(parked.look?.title == "Parked session")
+        expectEqual(parked.look?.glyph, .mark)
+        expectEqual(parked.look?.title, "Parked session")
     }
 }

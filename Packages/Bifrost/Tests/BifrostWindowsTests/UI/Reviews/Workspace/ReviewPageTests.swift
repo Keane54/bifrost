@@ -1,5 +1,6 @@
 import BifrostTestSupport
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import BifrostReviews
@@ -15,7 +16,7 @@ struct ReviewPageTests {
         page.open(try Workspace.key(1))
         page.section = .files
         await page.files.loading?.value
-        #expect(page.files.changes == .shown)
+        expectEqual(page.files.changes, .shown)
         return page
     }
 
@@ -29,7 +30,7 @@ struct ReviewPageTests {
         page.files.heard(.drawn(comparison: first))
         #expect(page.comparisonShown == nil)
         page.files.heard(.drawn(comparison: page.files.comparisonID))
-        #expect(page.comparisonShown?.bases.base.branch == "release")
+        expectEqual(page.comparisonShown?.bases.base.branch, "release")
     }
 
     @Test func aDrawnComparisonStopsCountingWithAnotherPR() async throws {
@@ -79,7 +80,7 @@ struct ReviewPageTests {
         await page.files.loading?.value
         gate.send()
         await late?.value
-        #expect(page.files.comparison?.bases.base.branch == "for-2")
+        expectEqual(page.files.comparison?.bases.base.branch, "for-2")
     }
 
     @Test func aFailedReadSaysSoAndCanBeTriedAgain() async throws {
@@ -94,7 +95,7 @@ struct ReviewPageTests {
         workspace.links.compare = compare
         page.files.load()
         await page.files.loading?.value
-        #expect(page.files.changes == .shown)
+        expectEqual(page.files.changes, .shown)
     }
 
     // MARK: - What GitHub says
@@ -109,13 +110,13 @@ struct ReviewPageTests {
         workspace.page.open(try Workspace.key(1))
         _ = try? await facts.headRead?.value
         await facts.talkRead?.value
-        #expect(facts.head == .unread(GitHubError.timedOut.message))
+        expectEqual(facts.head, .unread(GitHubError.timedOut.message))
         #expect(facts.talk == .unread(GitHubError.timedOut.message) && !facts.isTalkOld)
         (workspace.links.head, workspace.links.talk) = (head, talk)
         workspace.talk.truncated = true
         await workspace.poll()
-        #expect(facts.head == .whole(workspace.head, at: Workspace.now))
-        #expect(facts.talk == .part(workspace.talk, at: Workspace.now))
+        expectEqual(facts.head, .whole(workspace.head, at: Workspace.now))
+        expectEqual(facts.talk, .part(workspace.talk, at: Workspace.now))
         workspace.links.head = { _ in throw GitHubError.timedOut }
         await workspace.poll()
         #expect(facts.head?.value == workspace.head && facts.isHeadOld && !facts.isTalkOld)
@@ -133,7 +134,7 @@ struct ReviewPageTests {
         page.open(row.id)
         _ = try await page.facts.headRead?.value
         await page.facts.talkRead?.value
-        #expect(page.checkMark == .failed)
+        expectEqual(page.checkMark, .failed)
         #expect(page.needs.contains { $0.state == .failed && $0.text == "2 checks failed" })
         #expect(!page.isUnread)
     }
@@ -167,8 +168,8 @@ struct ReviewPageTests {
         ]
         draft.fixes = [DraftFix(id: try #require(NodeID("F_1")), commit: commit)]
         workspace.review.draft = draft
-        #expect(workspace.page.draftLines.map(\.name) == ["Resolve", "Fix", "Summary"])
-        #expect(QueueRow.Unsent(workspace.review)?.ready == workspace.page.draftLines.count)
+        expectEqual(workspace.page.draftLines.map(\.name), ["Resolve", "Fix", "Comment"])
+        expectEqual(QueueRow.Unsent(workspace.review)?.ready, workspace.page.draftLines.count)
     }
 
     @Test func itIsReadAgainOnlyAfterAnotherLookAtGitHub() async throws {
@@ -180,7 +181,7 @@ struct ReviewPageTests {
         #expect(facts.headRead == nil)
         workspace.head.read.state = .merged
         await workspace.poll()
-        #expect(facts.head?.value?.read.state == .merged)
+        expectEqual(facts.head?.value?.read.state, .merged)
         workspace.page.open(try Workspace.key(2))
         #expect(facts.head == nil && facts.talk == nil)
     }
@@ -194,7 +195,31 @@ struct ReviewPageTests {
         workspace.page.open(one)
         workspace.page.open(two)
         workspace.page.stop()
-        #expect(workspace.opened == [one, two])
+        expectEqual(workspace.opened, [one, two])
+    }
+
+    // It's read ahead, without a copy of its repository and without being opened.
+    @Test func aRowUnderThePointerIsOnlyRead() async throws {
+        let workspace = try Workspace()
+        var copied: [PRKey] = []
+        workspace.links.hasCopy = {
+            copied.append($0)
+            return true
+        }
+        let (page, two) = (workspace.page, try Workspace.key(2))
+        page.open(try Workspace.key(1))
+        _ = try await page.facts.headRead?.value
+        await page.facts.talkRead?.value
+        _ = await page.files.copying?.result
+        page.pointer(isOn: PRListController.id(two))
+        await workspace.clock.waitForSleepers(1)
+        workspace.clock.advance(by: PRFacts.rest)
+        await waitUntil { page.facts.isKept(two) }
+        #expect(page.pr?.number == 1 && workspace.opened.isEmpty)
+        #expect(copied.map(\.number) == [1] && workspace.asked.isEmpty)
+        page.pointer(isOn: "group:waiting")
+        page.open(two)
+        #expect(page.facts.head != nil && page.facts.headRead == nil)
     }
 
     @Test func theRowsStayWhereTheyAreUnderThePointer() async throws {
@@ -205,9 +230,9 @@ struct ReviewPageTests {
             try Workspace.row(3), try Workspace.row(1, .reviewed), try Workspace.row(2),
         ])
         let mine = { page.queue.groups.first { $0.id == .needsAttention }?.rows.map(\.id.number) }
-        #expect(mine() == [1, 2])
+        expectEqual(mine(), [1, 2])
         page.pointer(isOverList: false)
-        #expect(mine() == [2, 3])
+        expectEqual(mine(), [2, 3])
         // One that's only parked there lets go after a while.
         page.pointer(isOverList: true)
         workspace.source.list.queue = try Workspace.queue([4])
@@ -226,10 +251,25 @@ struct ReviewPageTests {
         row.mark = .failed
         workspace.source.list.queue = PRQueue([row])
         workspace.page.open(row.id)
-        #expect(workspace.page.points.map(\.name) == ["Review requested"])
+        expectEqual(workspace.page.points.map(\.name), ["Review requested"])
         workspace.source.list.queue = try Workspace.queue([1])
         #expect(workspace.page.row?.title == "Change 2" && workspace.page.row?.mark == nil)
         #expect(workspace.page.points.isEmpty)
+    }
+
+    // Down to the panel's narrowest there's room for the whole name of each tab, with its number.
+    @Test func theTabsOfThePanelAreNeverCutOff() {
+        func width(_ counts: [Int]) -> CGFloat {
+            NSHostingView(
+                rootView: PanelTabs(
+                    picked: .conversations, counts: Array(zip(PanelTab.allCases, counts)),
+                    pick: { _ in })
+            ).fittingSize.width
+        }
+        #expect(width([0, 0, 0]) > 200)
+        let full = width([88, 88, 88])
+        #expect(full <= PanelTabs.least)
+        expectEqual(width([1000, 88, 88]), width([100, 88, 88]))
     }
 
     // A line of the panel goes to its place in the code, and one without a place there to Overview,
@@ -255,17 +295,96 @@ struct ReviewPageTests {
         ]
         page.open(try Workspace.key(1))
         await page.facts.talkRead?.value
-        #expect(page.talkLines.map(\.id) == ["T_1", "T_2", "T_0"])
-        #expect(page.talkLines.map(\.state) == [nil, nil, "Resolved"])
-        #expect(page.talkLines[0].text == "Why this?")
+        expectEqual(page.talkLines.map(\.id), ["T_1", "T_2", "T_0"])
+        expectEqual(page.talkLines.map(\.state), [nil, nil, "Resolved"])
+        expectEqual(page.talkLines[0].text, "Why this?")
         page.section = .files
         await page.files.loading?.value
         page.section = .checks
         page.follow(page.talkLines[0].goal)
         #expect(page.section == .files && page.wanted == nil)
         page.follow(page.talkLines[1].goal)
-        #expect(page.section == .overview)
-        #expect(page.wanted == page.talkLines[1].goal)
+        expectEqual(page.section, .overview)
+        expectEqual(page.wanted, page.talkLines[1].goal)
+    }
+
+    // A list you've opened in Overview is still open when you come back to it, and another pull
+    // request starts with everything folded.
+    @Test func whatYouOpenInOverviewStaysOpen() throws {
+        let page = try Workspace().page
+        page.open(try Workspace.key(1))
+        func isOpen(_ part: TalkFolds.Part) -> Bool {
+            !page.talkFolds.isFolded(part, usually: true)
+        }
+        #expect(!isOpen(.said) && !isOpen(.commits))
+        page.fold(.said)
+        page.section = .files
+        page.section = .overview
+        page.talkFolds.start(page.pr)
+        #expect(isOpen(.said) && !isOpen(.commits))
+        page.fold(.said)
+        #expect(!isOpen(.said))
+        page.fold(.said)
+        page.open(try Workspace.key(2))
+        page.talkFolds.start(page.pr)
+        #expect(!isOpen(.said))
+    }
+
+    // The resolved ones wait until you ask for them, or a line leads to one. J and K go through
+    // what you see.
+    @Test func theConversationsStepAndUnfold() async throws {
+        let workspace = try Workspace()
+        let page = workspace.page
+        func thread(_ id: String, _ review: String?, at: Double, isResolved: Bool) throws
+            -> FullThread
+        {
+            FullThread(
+                thread: PRThread(
+                    id: try #require(NodeID(id)), resolved: isResolved,
+                    path: "Sources/File1.swift", line: nil,
+                    reviewID: review.flatMap(NodeID.init),
+                    comments: [
+                        PRComment(
+                            id: try #require(NodeID("C\(id)")), databaseID: 1,
+                            author: Author(login: "user-b", isBot: false, association: .member),
+                            body: "Why?", createdAt: Workspace.now.addingTimeInterval(at))
+                    ]), isOutdated: true, diffHunk: "", viewerCanReply: true)
+        }
+        workspace.talk.reviews = [
+            PRReview(
+                id: try #require(NodeID("R1")), databaseID: 1,
+                author: Author(login: "user-b", isBot: false, association: .member),
+                state: .commented, body: "", submittedAt: Workspace.now.addingTimeInterval(10))
+        ]
+        workspace.talk.threads = [
+            try thread("T1", "R1", at: 1, isResolved: false),
+            try thread("T2", "R1", at: 2, isResolved: true),
+            try thread("T3", "R1", at: 3, isResolved: false),
+            try thread("T4", nil, at: 20, isResolved: false),
+        ]
+        page.open(try Workspace.key(1))
+        await page.facts.talkRead?.value
+        page.talkFolds.start(page.pr)
+        #expect(page.stepsTalks && page.talkOrder.map(\.text) == ["T4", "T1", "T3"])
+        var steps: [String?] = []
+        for step in [1, 1, 1, 1, -1] {
+            page.stepTalk(step)
+            steps.append(page.talkFolds.current?.text)
+        }
+        expectEqual(steps, ["T4", "T1", "T3", "T3", "T1"])
+        // One that isn't on the screen any more isn't where the next step starts.
+        page.talkFolds.fold(.talks("R1"), true)
+        expectEqual(page.talkOrder.map(\.text), ["T4"])
+        page.stepTalk(1)
+        expectEqual(page.talkFolds.current?.text, "T4")
+        page.reveal("T2")
+        expectEqual(page.talkOrder.map(\.text), ["T4", "T1", "T2", "T3"])
+        let card = try #require(page.talkCards.last)
+        #expect(!page.isFolded(card) && card.talks.allSatisfy { !page.isFolded($0) })
+        page.talkFolds.start(try Workspace.key(2))
+        #expect(!page.talkFolds.showsAll && page.talkFolds.current == nil)
+        page.section = .checks
+        #expect(!page.stepsTalks)
     }
 
     @Test func itOpensTheOneYouLeftOrTheFirstThatNeedsYou() throws {
@@ -278,16 +397,16 @@ struct ReviewPageTests {
             try Workspace.row(1, .waiting), try Workspace.row(2), try Workspace.row(3, .reviewed),
         ])
         page.openFirst()
-        #expect(page.pr?.number == 2)
+        expectEqual(page.pr?.number, 2)
         let again = try Workspace()
         let left = try Workspace.key(3)
         again.links.lastOpened = { left }
         again.page.openFirst()
-        #expect(again.page.pr == left)
+        expectEqual(again.page.pr, left)
         // Only when nothing's open.
         again.page.open(try Workspace.key(1))
         again.page.openFirst()
-        #expect(again.page.pr?.number == 1)
+        expectEqual(again.page.pr?.number, 1)
     }
 
     // A list that GitHub gave only a part of never says there's nothing.
@@ -300,9 +419,9 @@ struct ReviewPageTests {
         workspace.source.list.queue = PRQueue([try Workspace.row(1, .waiting)], isPart: true)
         #expect(rows().contains("nothing true"))
         workspace.source.list.queue = PRQueue([], isPart: true)
-        #expect(rows().first?.contains("whole list") == true)
+        expectEqual(rows().first?.contains("whole list"), true)
         workspace.source.list.queue = PRQueue()
-        #expect(rows().first?.contains("none") == true)
+        expectEqual(rows().first?.contains("none"), true)
     }
 
     @Test func foldedGroupsAreSkippedAndASearchOpensThem() throws {
@@ -311,12 +430,12 @@ struct ReviewPageTests {
             try Workspace.row(1), try Workspace.row(2, .waiting), try Workspace.row(3, .closed),
         ])
         let page = workspace.page
-        #expect(page.neighbour(1)?.number == 1)
+        expectEqual(page.neighbour(1)?.number, 1)
         page.open(try Workspace.key(2))
         #expect(page.neighbour(1) == nil && page.neighbour(-1)?.number == 1)
         #expect(page.isFolded(.closed) && !page.isFolded(.waiting))
         page.fold(.closed)
-        #expect(page.neighbour(1)?.number == 3)
+        expectEqual(page.neighbour(1)?.number, 3)
         page.fold(.closed)
         page.search = "Change 3"
         #expect(!page.isFolded(.closed) && page.neighbour(1)?.number == 3)
@@ -324,7 +443,7 @@ struct ReviewPageTests {
 
     @Test func theClockOnlyRunsWhileTheWindowIsOpen() async throws {
         let workspace = try Workspace()
-        #expect(workspace.clock.sleeperCount == 0)
+        expectEqual(workspace.clock.sleeperCount, 0)
         workspace.page.start()
         await workspace.clock.waitForSleepers(1)
         workspace.clock.advance(by: ReviewPage.tick)
@@ -336,11 +455,11 @@ struct ReviewPageTests {
     @Test func theCodeSizeHasLimits() throws {
         let page = try Workspace().page
         for _ in 0..<40 { page.zoom(.zoomIn) }
-        #expect(page.codeSize == 24)
+        expectEqual(page.codeSize, 24)
         for _ in 0..<40 { page.zoom(.zoomOut) }
-        #expect(page.codeSize == 9)
+        expectEqual(page.codeSize, 9)
         page.zoom(.reset)
-        #expect(page.codeSize == 12)
+        expectEqual(page.codeSize, 12)
     }
 
     // It only takes a line of its own when what you see isn't all there is.
@@ -349,9 +468,9 @@ struct ReviewPageTests {
         func updated() -> String? { QueueFoot.updated(list, now: Workspace.now, zone: .gmt) }
         #expect(updated() == "Updated 12:00" && QueueFoot.trouble(list) == nil)
         list.queue = PRQueue([], isPart: true)
-        #expect(QueueFoot.trouble(list) == "Couldn\u{2019}t load the whole list")
+        expectEqual(QueueFoot.trouble(list), "Couldn\u{2019}t load the whole list")
         list.problem = .timedOut
-        #expect(QueueFoot.trouble(list) == "Couldn\u{2019}t refresh")
+        expectEqual(QueueFoot.trouble(list), "Couldn\u{2019}t refresh")
         list.lastPoll = nil
         #expect(updated() == nil && QueueFoot.trouble(list) == nil)
     }

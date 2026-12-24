@@ -1,4 +1,5 @@
 import BifrostSessions
+import BifrostTestSupport
 import BifrostWindows
 import Testing
 
@@ -59,11 +60,11 @@ private struct SplitMix64: RandomNumberGenerator {
 struct OverviewRowsTests {
     @Test func theStandardTabsFilterTheRows() throws {
         let tabs = OverviewConfig.standard.tabs
-        #expect(
-            tabs.map { ids(OverviewRows.filter(allRows, $0.filter)) }
-                == ["ABCDEG", "BCD", "", "A", "EG", "F"])
+        expectEqual(
+            tabs.map { ids(OverviewRows.filter(allRows, $0.filter)) },
+            ["ABCDEG", "BCD", "", "A", "EG", "F"])
         let all = try #require(tabs.first)
-        #expect(ids(OverviewRows.view(allRows, tab: all)) == "ABCDEG")
+        expectEqual(ids(OverviewRows.view(allRows, tab: all)), "ABCDEG")
     }
 
     @Test func theWatchedTabShowsTheWatchedRowsOfEveryState() throws {
@@ -73,7 +74,7 @@ struct OverviewRowsTests {
             overviewRow("b", watch: RowWatch(colour: .green, order: 0)),
             overviewRow("c", state: .parked, watch: RowWatch(colour: .white, order: 1)),
         ]
-        #expect(ids(OverviewRows.filter(rows, watched.filter)) == "bc")
+        expectEqual(ids(OverviewRows.filter(rows, watched.filter)), "bc")
     }
 
     @Test func watchedOnlyOffShowsTheRowsThatAreNotWatchedToo() {
@@ -81,24 +82,24 @@ struct OverviewRowsTests {
         let all = TabFilter(states: [.working], kinds: [.owned], boxOnly: false, watchedOnly: false)
         var watched = all
         watched.watchedOnly = true
-        #expect(ids(OverviewRows.filter(rows, all)) == "ab")
-        #expect(ids(OverviewRows.filter(rows, watched)) == "b")
+        expectEqual(ids(OverviewRows.filter(rows, all)), "ab")
+        expectEqual(ids(OverviewRows.filter(rows, watched)), "b")
     }
 
     @Test func theFilterShowsOnlyItsKinds() {
         func filter(_ kinds: [SessionKind]) -> TabFilter {
             TabFilter(states: liveStates, kinds: kinds, boxOnly: false, watchedOnly: false)
         }
-        #expect(ids(OverviewRows.filter(allRows, filter([.owned]))) == "ABDEG")
-        #expect(ids(OverviewRows.filter(allRows, filter([.external]))) == "C")
-        #expect(ids(OverviewRows.filter(allRows, filter([]))) == "")
+        expectEqual(ids(OverviewRows.filter(allRows, filter([.owned]))), "ABDEG")
+        expectEqual(ids(OverviewRows.filter(allRows, filter([.external]))), "C")
+        expectEqual(ids(OverviewRows.filter(allRows, filter([]))), "")
     }
 
     @Test func boxOnlyShowsTheRowsWithAYellowOrARedBox() {
         let filter = TabFilter(
             states: TabFilter.allStates, kinds: TabFilter.allKinds, boxOnly: true,
             watchedOnly: false)
-        #expect(ids(OverviewRows.filter(allRows, filter)) == "BCD")
+        expectEqual(ids(OverviewRows.filter(allRows, filter)), "BCD")
     }
 
     @Test func theNameSortIsNumericAndIgnoresCase() {
@@ -106,7 +107,7 @@ struct OverviewRowsTests {
             overviewRow("a", name: "s10"), overviewRow("b", name: "s2"),
             overviewRow("c", name: "Alpha"), overviewRow("d", name: "alpha"),
         ]
-        #expect(ids(sorted(rows, .name)) == "cdba")
+        expectEqual(ids(sorted(rows, .name)), "cdba")
     }
 
     // The order of the English collation with numbers: case and accents do not count, digit runs
@@ -118,14 +119,16 @@ struct OverviewRowsTests {
             "🚀 launch", "_tmp", "2fa", "10x",
         ]
         let rows = input.enumerated().map { overviewRow("\($0.offset)", name: $0.element) }
-        #expect(
-            names(sorted(rows, .name)) == [
+        expectEqual(
+            names(sorted(rows, .name)),
+            [
                 "_tmp", "😀 smile", "🚀 launch", "2fa", "10x", "a9b", "a10b", "Äpfel", "app",
                 "apple", "éclair", "Eclair", "eclair", "Item 2", "item 9", "item 10", "résumé",
                 "resume", "zebra", "Zebra", "",
             ])
-        #expect(
-            names(sorted(rows, .name, descending: true)) == [
+        expectEqual(
+            names(sorted(rows, .name, descending: true)),
+            [
                 "zebra", "Zebra", "résumé", "resume", "item 10", "item 9", "Item 2", "éclair",
                 "Eclair", "eclair", "apple", "app", "Äpfel", "a10b", "a9b", "10x", "2fa",
                 "🚀 launch", "😀 smile", "_tmp", "",
@@ -136,24 +139,24 @@ struct OverviewRowsTests {
         let byPriority = [
             overviewRow("a", priority: .p3), overviewRow("b"), overviewRow("c", priority: .p1),
         ]
-        #expect(ids(sorted(byPriority, .priority)) == "cab")
-        #expect(ids(sorted(byPriority, .priority, descending: true)) == "acb")
+        expectEqual(ids(sorted(byPriority, .priority)), "cab")
+        expectEqual(ids(sorted(byPriority, .priority, descending: true)), "acb")
         let byBranch = [
             overviewRow("a", branch: "main"), overviewRow("b", branch: ""), overviewRow("c"),
             overviewRow("d", branch: "fix"),
         ]
-        #expect(ids(sorted(byBranch, .branch)) == "dabc")
-        #expect(ids(sorted(byBranch, .branch, descending: true)) == "adbc")
+        expectEqual(ids(sorted(byBranch, .branch)), "dabc")
+        expectEqual(ids(sorted(byBranch, .branch, descending: true)), "adbc")
         let byName = [overviewRow("a", name: ""), overviewRow("b", name: "b")]
-        #expect(ids(sorted(byName, .name)) == "ba")
-        #expect(ids(sorted(byName, .name, descending: true)) == "ba")
+        expectEqual(ids(sorted(byName, .name)), "ba")
+        expectEqual(ids(sorted(byName, .name, descending: true)), "ba")
         let byContext = [
             overviewRow("a", usage: LiveUsage(contextPercent: .nan)),
             overviewRow("b", usage: LiveUsage(contextPercent: 10)), overviewRow("c"),
             overviewRow("d", usage: LiveUsage(contextPercent: 50)),
         ]
-        #expect(ids(sorted(byContext, .context)) == "bdac")
-        #expect(ids(sorted(byContext, .context, descending: true)) == "dbac")
+        expectEqual(ids(sorted(byContext, .context)), "bdac")
+        expectEqual(ids(sorted(byContext, .context, descending: true)), "dbac")
     }
 
     // 200 seeded rows with few values in each column, so most keys are equal. For each column and
@@ -202,20 +205,20 @@ struct OverviewRowsTests {
                     order.flatMap { group in rows.indices.filter { rank[$0] == group } }
                     + rows.indices.filter { rank[$0] == nil }
                 let result = sorted(rows, column, descending: descending)
-                #expect(
-                    result.map(\.sessionId) == expected.map { "\($0)" },
+                expectEqual(
+                    result.map(\.sessionId), expected.map { "\($0)" },
                     "\(column) descending \(descending)")
             }
         }
     }
 
     @Test func theStateSortGivesErrorAlertWorkingIdleParked() {
-        #expect(ids(sorted(allRows.reversed(), .state)) == "DCBAGEF")
+        expectEqual(ids(sorted(allRows.reversed(), .state)), "DCBAGEF")
     }
 
     @Test func theKindSortPutsOwnedSessionsFirst() {
-        #expect(ids(sorted(allRows, .kind)) == "ABDEFGC")
-        #expect(ids(sorted(allRows, .kind, descending: true)) == "CABDEFG")
+        expectEqual(ids(sorted(allRows, .kind)), "ABDEFGC")
+        expectEqual(ids(sorted(allRows, .kind, descending: true)), "CABDEFG")
     }
 
     // A box does not move a row: the State column sorts by the state only.
@@ -224,15 +227,15 @@ struct OverviewRowsTests {
         let yellow = overviewRow("a", state: .needsYou, alert: .yellow(since: 1))
         var turnedRed = yellow
         turnedRed.alert = .red(.escalated, since: 2)
-        #expect(ids(sorted([yellow, red], .state)) == "ab")
-        #expect(ids(sorted([turnedRed, red], .state)) == "ab")
+        expectEqual(ids(sorted([yellow, red], .state)), "ab")
+        expectEqual(ids(sorted([turnedRed, red], .state)), "ab")
     }
 
     @Test func theProjectSortUsesTheProjectLabel() {
         let rows = [
             overviewRow("a", cwd: "/z/b/.claude/worktrees/w"), overviewRow("b", cwd: "/z/a"),
         ]
-        #expect(ids(sorted(rows, .project)) == "ba")
+        expectEqual(ids(sorted(rows, .project)), "ba")
     }
 
     @Test func theModelContextAndActivitySortByTheirValues() {
@@ -245,14 +248,14 @@ struct OverviewRowsTests {
                 lastActivity: 100),
             overviewRow("c", usage: LiveUsage(contextPercent: 41), lastActivity: 200),
         ]
-        #expect(ids(sorted(rows, .model)) == "bac")
-        #expect(ids(sorted(rows, .context)) == "bca")
-        #expect(ids(sorted(rows, .activity, descending: true)) == "acb")
+        expectEqual(ids(sorted(rows, .model)), "bac")
+        expectEqual(ids(sorted(rows, .context)), "bca")
+        expectEqual(ids(sorted(rows, .activity, descending: true)), "acb")
     }
 
     @Test func theViewFiltersThenSorts() {
         var tab = OverviewConfig.standard.tabs[0]
         tab.sort = SortSpec(column: .name, descending: true)
-        #expect(ids(OverviewRows.view(allRows, tab: tab)) == "GEDCBA")
+        expectEqual(ids(OverviewRows.view(allRows, tab: tab)), "GEDCBA")
     }
 }

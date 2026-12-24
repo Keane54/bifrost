@@ -8,6 +8,7 @@
 // round types its prompt through a fake text input. No test reaches GitHub, runs claude or reads
 // the real ~/.claude or ~/.claude.json, and each test removes its folder at its end.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -128,7 +129,8 @@ private final class CIFixture {
                 at: repos.layout.folder, withIntermediateDirectories: true)
             try file.write(to: repos.layout.stateFile, atomically: false, encoding: .utf8)
         }
-        store = try await ReviewsStore.open(layout: repos.layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: repos.layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         // Claude Code trusts the clone (the .claude.json of the temporary home).
         let clone = String(repos.clone(repo).dropLast())
         try "{\"projects\": {\"\(clone)\": {\"hasTrustDialogAccepted\": true}}}".write(
@@ -1678,6 +1680,8 @@ extension CIRoundTests.Writes {
         #expect(f.mark?.retrying == nil)
         #expect(f.mark?.question?.text == CIStop.unknownRerun.question)
         f.rounds.afterPoll(f.poll)
+        // The poll also looked for an own request file of the session, and a round waits for that.
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
         #expect(f.rounds.queue.task(of: f.pr) == nil && f.reruns.count == 1)
         #expect(await f.rounds.answerCI(f.pr, .text("Try it again.")))
         let again = try #require(f.rounds.queue.task(of: f.pr))
@@ -3480,6 +3484,8 @@ extension CIRoundTests.Held {
         #expect(f.rounds.queue.task(of: f.pr) == nil)
         try f.github(head: f.head, jobs: [CIJob(id: 202, run: 9001, name: "test")])
         f.rounds.afterPoll(f.poll)
+        // The poll also looked for an own request file of the session, and a round waits for that.
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
         #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
         #expect(try await f.branch() == f.head)
         let row = Rows.mine(f.poll, f.store.state, f.config).first
@@ -3511,6 +3517,8 @@ extension CIRoundTests.Held {
         #expect(f.mark?.fixes == 1 && f.store.state.prs[f.pr]?.round == nil)
         #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
         f.rounds.afterPoll(f.poll)
+        // The poll also looked for an own request file of the session, and a round waits for that.
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
         #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
         #expect(await f.rounds.answerCI(f.pr, .text("Try it again.")))
         let round = try #require(f.rounds.queue.task(of: f.pr))

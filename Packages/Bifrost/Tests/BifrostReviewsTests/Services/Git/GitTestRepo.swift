@@ -46,7 +46,7 @@ struct GitTestRepo {
         let root = folder.realPath
         let env = [
             "PATH": "/usr/bin:/bin", "HOME": root, "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_GLOBAL": testGitConfig,
         ]
         let layout = ReviewsLayout(
             folder: URL(filePath: root + "/reviews", directoryHint: .isDirectory))

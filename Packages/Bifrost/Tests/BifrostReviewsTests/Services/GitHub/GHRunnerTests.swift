@@ -1,6 +1,7 @@
 // The gh runner of Reviews (docs/behaviour/reviews.md, "Safety"). A recording runner shows the
 // argv, the env, the folder, the stdin and the limits of each run. No gh runs.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

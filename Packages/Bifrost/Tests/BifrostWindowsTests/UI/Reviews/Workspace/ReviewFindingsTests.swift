@@ -49,7 +49,7 @@ struct ReviewFindingsTests {
                 lines: one.onDiff ? one.place.map { "let line\($0.line) = \($0.line)" } : nil)
         }
         workspace.review.keep(run)
-        workspace.source.agent = .idle
+        workspace.source.agent = AgentFacts()
     }
 
     private func load() async throws {
@@ -58,7 +58,7 @@ struct ReviewFindingsTests {
         await files.loading?.value
         files.heard(.needs(path: path))
         await files.diffs[path]?.value
-        #expect(files.changes == .shown)
+        expectEqual(files.changes, .shown)
     }
 
     private func card(_ id: String) -> CardPlace? {
@@ -71,48 +71,35 @@ struct ReviewFindingsTests {
 
     // MARK: - What it says
 
+    // One without a title is called by its place, so that has to say something for each.
+    @Test func itSaysWhereAFindingIs() {
+        let one = finding(3, "Off by one.").place
+        expectEqual(AgentReviewText.place(one), one.map(WritingText.place))
+        expectEqual(AgentReviewText.place(nil), AgentReviewText.isAboutAll)
+    }
+
     @Test func withoutAnAgentNoneOfItIsThere() async throws {
         try reviewed("a", [finding(3, "Off by one.")])
         workspace.source.agent = nil
         try await load()
-        #expect(findings.run == nil && findings.open.isEmpty && findings.says.isEmpty)
+        #expect(findings.run == nil && findings.open.isEmpty && findings.says == nil)
         #expect(findings.cards.isEmpty)
         // Writing is as good as ever.
         writing.comment(on: FindingPlace(path: path, line: 3, side: .right))
-        #expect(workspace.review.draft.comments.count == 1)
+        expectEqual(workspace.review.draft.comments.count, 1)
     }
 
-    @Test func eachStateSaysWhatItIs() async throws {
-        workspace.source.agent = .idle
+    @Test func aReviewSaysWhatItIsAbout() async throws {
+        workspace.source.agent = AgentFacts()
         try await load()
-        #expect(findings.says.isEmpty)
-        workspace.source.agent = .working
-        #expect(findings.says == ["The agent is reviewing this pull request."])
-        workspace.source.agent = .failed("It ran out of time.")
-        #expect(findings.says == ["The agent\u{2019}s review failed. It ran out of time."])
+        #expect(findings.says == nil)
         try reviewed("a", [])
-        #expect(findings.says == ["The agent found nothing."])
+        expectEqual(findings.says, "The agent found nothing.")
         try reviewed("c", [])
-        #expect(findings.says == ["The agent found nothing in ccccccc, an older commit."])
+        expectEqual(findings.says, "The agent found nothing in ccccccc, an older commit.")
         try reviewed("c", [finding(3, "Off by one.")])
-        workspace.source.agent = .working
-        #expect(
-            findings.says == [
-                "The agent is reviewing this pull request.",
-                "The agent reviewed ccccccc, an older commit.",
-            ])
-    }
-
-    @Test func aRowSaysWhatTheAgentDoes() throws {
-        func agent(_ state: ToReviewState) throws -> AgentReview {
-            AgentReview(
-                ReviewRow(
-                    id: try Workspace.key(1), state: .toReview(state), repo: "repo", title: "",
-                    status: RowLabel(text: "", tone: .dim, tip: nil)))
-        }
-        #expect(try agent(.reviewing) == .working && agent(.queued) == .waiting)
-        #expect(try agent(.failed("No")) == .failed("No") && agent(.reviewed) == .idle)
-        #expect(AgentReview(nil) == .idle)
+        expectEqual(findings.says, "The agent reviewed ccccccc, an older commit.")
+        expectEqual(findings.run.flatMap(AgentReviewText.reason), "It loses a row.")
     }
 
     // MARK: - Where they stand
@@ -122,9 +109,10 @@ struct ReviewFindingsTests {
         try await load()
         await waitUntil { !findings.cards.isEmpty }
         #expect(card("run-0")?.under?.line == 3 && findings.cards.count == 1)
+        expectEqual(findings.lines.map(\.line), [3])
         // The one about everything is in Overview.
-        #expect(findings.open.map(\.id) == ["run-0", "run-1"])
-        #expect(findings.spot(findings.open[1]) == .whole)
+        expectEqual(findings.open.map(\.id), ["run-0", "run-1"])
+        expectEqual(findings.spot(findings.open[1]), .whole)
     }
 
     // The same rule as for your comments: only lines that read the same take it along.
@@ -141,13 +129,13 @@ struct ReviewFindingsTests {
         }
         try await load()
         await waitUntil { findings.cards.count == 2 }
-        #expect(card("run-0")?.under?.line == 8)
+        expectEqual(card("run-0")?.under?.line, 8)
         let gone = try #require(findings.finding("run-1"))
         #expect(card("run-1") != nil && card("run-1")?.under == nil)
-        #expect(findings.spot(gone) == .changed)
+        expectEqual(findings.spot(gone), .changed)
         // It still becomes a comment, which waits for you to say where it goes.
         findings.addToReview("run-1")
-        #expect(writing.unplaced.map(\.text) == ["Gone."])
+        expectEqual(writing.unplaced.map(\.text), ["Gone."])
         findings.addToReview("run-0")
         let note = try #require(writing.draft.comments.last)
         #expect(note.anchor.place.line == 8 && writing.isPlaced(note))
@@ -189,15 +177,16 @@ struct ReviewFindingsTests {
         #expect(findings.isAgentsWords(note))
         // It's one thing and not two, and the Review panel can't send it as well.
         #expect(findings.cards.isEmpty && findings.open.isEmpty && state(0) == .drafted)
-        #expect(workspace.review.runs.first?.included.isEmpty == true)
-        #expect(SavedFinding.State(SavedFinding.State.drafted.name) == .drafted)
+        #expect(findings.lines.isEmpty)
+        expectEqual(workspace.review.runs.first?.included.isEmpty, true)
+        expectEqual(SavedFinding.State(SavedFinding.State.drafted.name), .drafted)
         findings.addToReview("run-0")
-        #expect(workspace.review.draft.comments.count == 1)
+        expectEqual(workspace.review.draft.comments.count, 1)
         // The finding itself stays as the agent wrote it.
         writing.edit(note.id)
         writing.type(note.id, "It's off by one.")
         #expect(!findings.isAgentsWords(try #require(writing.note(note.id))))
-        #expect(findings.finding("run-0")?.current.body == "Off by one.")
+        expectEqual(findings.finding("run-0")?.current.body, "Off by one.")
         // Without the comment it's a finding again.
         writing.delete(note.id)
         #expect(state(0) == .open && findings.open.count == 1)
@@ -208,6 +197,41 @@ struct ReviewFindingsTests {
         #expect(findings.open.isEmpty)
     }
 
+    // Your words come first and the draft after.
+    @Test func aFindingIsEditedBeforeItIsAdded() async throws {
+        try reviewed("a", [finding(3, "Off by one."), finding(nil, "No tests.")])
+        try await load()
+        await waitUntil { !findings.cards.isEmpty }
+        findings.edit("run-0")
+        #expect(findings.box("run-0") != nil && writing.focus == findings.box("run-0"))
+        findings.type("run-0", "One too many.")
+        // It's saved, and still only yours.
+        expectEqual(findings.finding("run-0")?.edited, "One too many.")
+        #expect(workspace.review.draft == ReviewDraft() && findings.open.count == 2)
+        findings.cancel("run-0")
+        #expect(findings.text("run-0") == "Off by one." && findings.box("run-0") == nil)
+        #expect(findings.finding("run-0")?.edited == nil && writing.focus == nil)
+        files.undo.undo()
+        expectEqual(findings.text("run-0"), "One too many.")
+        findings.edit("run-0")
+        // An empty box adds nothing, and leaves nothing empty behind.
+        findings.type("run-0", " ")
+        findings.add("run-0")
+        expectEqual(workspace.review.draft, ReviewDraft())
+        #expect(findings.finding("run-0")?.edited == nil && findings.text("run-0") == " ")
+        findings.type("run-0", "One too many here.")
+        findings.add("run-0")
+        let note = try #require(workspace.review.draft.comments.first)
+        #expect(note.text == "One too many here." && note.finished && state(0) == .drafted)
+        #expect(!findings.isAgentsWords(note) && findings.box("run-0") == nil)
+        // The other kind takes the same steps.
+        findings.edit("run-1")
+        findings.type("run-1", "Add a test.")
+        findings.add("run-1")
+        #expect(summary == "Add a test." && state(1) == .drafted && findings.open.isEmpty)
+        #expect(!findings.isSummaryAgentsWords)
+    }
+
     // A newer review doesn't make the words of an older one yours.
     @Test func theAgentsWordsStayItsOwnAfterItsNextReview() async throws {
         try reviewed("a", [finding(3, "Off by one.")])
@@ -215,12 +239,12 @@ struct ReviewFindingsTests {
         await waitUntil { !findings.cards.isEmpty }
         findings.addToReview("run-0")
         try reviewed("a", [], id: "later")
-        #expect(findings.run?.id == "later")
+        expectEqual(findings.run?.id, "later")
         let note = try #require(writing.draft.comments.first)
         #expect(findings.isAgentsWords(note))
         // The sheet counts them the same way.
-        #expect(findings.agentsWords == 1)
-        #expect(AgentReviewText.agentsWords(1) == "1 unedited agent comment")
+        expectEqual(findings.agentsWords, 1)
+        expectEqual(AgentReviewText.agentsWords(1), "1 unedited agent comment")
         writing.edit(note.id)
         writing.type(note.id, "It's off by one.")
         writing.finish(note.id)
@@ -235,11 +259,11 @@ struct ReviewFindingsTests {
         try reviewed("a", [], note: " Check the import. ", summary: "One row is lost.")
         try await load()
         let run = try #require(findings.run)
-        #expect(
-            AgentReviewText.verdict(run) == "The agent suggests: Request changes - it loses a row.")
+        expectEqual(
+            AgentReviewText.verdict(run), "The agent suggests: Request changes - it loses a row.")
         #expect(findings.note == "Check the import." && findings.summary == "One row is lost.")
         // Reading it puts nothing in your draft.
-        #expect(workspace.review.draft == ReviewDraft())
+        expectEqual(workspace.review.draft, ReviewDraft())
         try reviewed("a", [])
         #expect(findings.note == nil && findings.summary == nil && !findings.isInSummary)
     }
@@ -252,17 +276,17 @@ struct ReviewFindingsTests {
         #expect(summary == "Thanks for this.\n\nOne row is lost." && findings.isInSummary)
         // Once is enough.
         findings.addToSummary()
-        #expect(summary == "Thanks for this.\n\nOne row is lost.")
+        expectEqual(summary, "Thanks for this.\n\nOne row is lost.")
         // What you typed since stays.
         workspace.review.draft.summary += "\n\nSee line 3."
         files.undo.undo()
         #expect(summary == "Thanks for this.\n\nSee line 3." && !findings.isInSummary)
         files.undo.redo()
-        #expect(summary == "Thanks for this.\n\nSee line 3.\n\nOne row is lost.")
+        expectEqual(summary, "Thanks for this.\n\nSee line 3.\n\nOne row is lost.")
         // Once you've changed the text it's yours, and Cmd+Z leaves it alone.
         workspace.review.draft.summary = "Thanks for this. Two rows are lost."
         files.undo.undo()
-        #expect(summary == "Thanks for this. Two rows are lost.")
+        expectEqual(summary, "Thanks for this. Two rows are lost.")
     }
 
     @Test func aFindingAboutAllOfItGoesIntoTheSummary() async throws {
@@ -275,7 +299,7 @@ struct ReviewFindingsTests {
         #expect(summary.isEmpty && workspace.review.draft.comments.isEmpty)
         findings.addToSummary("run-0")
         #expect(summary == "No tests." && state(0) == .drafted)
-        #expect(findings.open.map(\.id) == ["run-1"])
+        expectEqual(findings.open.map(\.id), ["run-1"])
         workspace.review.draft.summary += "\n\nThanks."
         files.undo.undo()
         #expect(summary == "Thanks." && state(0) == .included && findings.open.count == 2)
@@ -285,6 +309,55 @@ struct ReviewFindingsTests {
         #expect(summary.isEmpty && state(0) == .open)
     }
 
+    // What's about the whole pull request is one comment in your draft, with what a comment has.
+    @Test func theDraftHasItAsAComment() async throws {
+        try reviewed("a", [finding(nil, "No tests.")], summary: "One row is lost.")
+        try await load()
+        let id = ReviewWriting.summary
+        findings.add("run-0")
+        findings.edit(nil)
+        findings.type(nil, "Two rows are lost.")
+        findings.cancel(nil)
+        findings.add(nil)
+        expectEqual(summary, "No tests.\n\nOne row is lost.")
+        #expect(findings.inSummary.map(\.id) == ["run-0"] && findings.hasAgentsSummary)
+        #expect(findings.isSummaryAgentsWords && findings.isInSummary)
+        expectEqual(workspace.page.draftLines.map(\.goal), [.draft(id)])
+        // Your own words don't bring the agent's back beside them.
+        writing.edit(id)
+        writing.type(id, "Tests, please.")
+        #expect(findings.open.isEmpty && findings.isInSummary && !findings.isSummaryAgentsWords)
+        writing.cancel(id)
+        #expect(summary == "No tests.\n\nOne row is lost." && !writing.isOpen(id))
+        writing.edit(id)
+        writing.type(id, "Tests, please.")
+        writing.finish(id)
+        // Deleting it does, and Cmd+Z takes it back.
+        writing.delete(id)
+        #expect(summary.isEmpty && state(0) == .open && !findings.isInSummary)
+        files.undo.undo()
+        expectEqual(summary, "Tests, please.")
+    }
+
+    @Test func undoingADeleteTakesTheFindingsAlong() async throws {
+        try reviewed("a", [finding(nil, "No tests.")], summary: "One row is lost.")
+        try await load()
+        // Each click is an event of its own in the app, and a test is only one.
+        files.undo.groupsByEvent = false
+        for step in [
+            { findings.add("run-0") }, { findings.add(nil) },
+            { writing.delete(ReviewWriting.summary) },
+        ] {
+            files.undo.beginUndoGrouping()
+            step()
+            files.undo.endUndoGrouping()
+        }
+        #expect(findings.open.count == 1 && !findings.hasAgentsSummary)
+        files.undo.undo()
+        expectEqual(summary, "No tests.\n\nOne row is lost.")
+        #expect(findings.open.isEmpty && findings.hasAgentsSummary)
+    }
+
     // It's drafted still, as its words are in there.
     @Test func aFindingYouWroteOnInTheSummaryStaysThere() async throws {
         try reviewed("a", [finding(nil, "Do not merge")])
@@ -292,7 +365,7 @@ struct ReviewFindingsTests {
         findings.addToSummary("run-0")
         workspace.review.draft.summary += " until the migration has completed."
         files.undo.undo()
-        #expect(summary == "Do not merge until the migration has completed.")
+        expectEqual(summary, "Do not merge until the migration has completed.")
         #expect(state(0) == .drafted && findings.open.isEmpty)
     }
 
@@ -321,7 +394,7 @@ struct ReviewFindingsTests {
         ]
         for (before, now, left) in cases {
             let added = AgentReviewText.adding(text, to: before).added
-            #expect(AgentReviewText.taking(added, outOf: now) == left, "\(now)")
+            expectEqual(AgentReviewText.taking(added, outOf: now), left, "\(now)")
         }
         // The two copies share a word.
         #expect(AgentReviewText.taking("a b a", outOf: "a b a b a") == nil)
@@ -351,10 +424,10 @@ struct ReviewFindingsTests {
         try reviewed("a", [finding(110, "Off by one.", onDiff: false)])
         try await load()
         await waitUntil { !findings.cards.isEmpty }
-        #expect(findings.whyNot(findings.open[0]) == WritingText.Refusal.outside.message)
+        expectEqual(findings.whyNot(findings.open[0]), WritingText.Refusal.outside.message)
         findings.addToReview("run-0")
         #expect(workspace.review.draft.comments.isEmpty)
         findings.dismiss("run-0")
-        #expect(state(0) == .dismissed)
+        expectEqual(state(0), .dismissed)
     }
 }

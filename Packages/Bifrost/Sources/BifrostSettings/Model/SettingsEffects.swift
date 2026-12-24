@@ -70,7 +70,8 @@ package enum SettingsEffects {
         let before = KeyMap(stored: old.keys)
         let after = KeyMap(stored: new.keys)
         return KeySlot.all.contains { slot in
-            (slot.isMenu || slot == .settings) && before[slot] != after[slot]
+            (slot.isMenu || slot == .settings || slot == .openReviewWindow)
+                && before[slot] != after[slot]
         }
     }
 }

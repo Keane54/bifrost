@@ -37,8 +37,8 @@ struct CodeLook {
     // How many rows stay to be read ahead of the caret, in the direction it's going.
     let ahead = 3.0
     let caret = 2.0
-    // Between the last selected line and the bar about it.
-    let bar = 4.0
+    // Between the last selected line and the menu under it.
+    let menuGap = 4.0
     // From the last letter that fits to the edge of its side.
     let margin = 16.0
     // A side is never narrower than this many characters, however small the window gets.
@@ -104,6 +104,9 @@ struct CodeLook {
     static let picked = pair(Look.accent.opacity(0.17), .rgb(0x1f, 0x9d, 0xb8, alpha: 0.14))
     static let pickedStripe = pair(Look.accent, .rgb(0x1f, 0x7d, 0x93))
     static let stripe = 3.0
+    // The lines the agent found something in: behind their numbers, and the line down to its box.
+    static let agentNumber = pair(Look.agent.opacity(0.28), .rgb(0x7a, 0x5c, 0xc8, alpha: 0.2))
+    static let agentStripe = pair(Look.agent, .rgb(0x7a, 0x5c, 0xc8))
     // What's selected: while the code has the keyboard, and while something else does.
     static let selected = pair(Look.accent.opacity(0.26), .rgb(0x8f, 0xdc, 0xec, alpha: 0.6))
     static let selectedAside = pair(Look.strong.opacity(0.14), .rgb(0, 0, 0, alpha: 0.12))

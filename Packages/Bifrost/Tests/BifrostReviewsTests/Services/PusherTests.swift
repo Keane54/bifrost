@@ -2,6 +2,7 @@
 // local source that plays GitHub: its branch feat is the head branch of PR 7. A test moves or
 // rewrites feat as another person would, and checks what reached the source.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -249,6 +250,8 @@ extension PusherTests.Refusals {
         let repo = try await PushTestRepo.make()
         defer { repo.remove() }
         let hook = repo.repo.source + "/.git/hooks/pre-receive"
+        try FileManager.default.createDirectory(
+            atPath: (hook as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n".write(
             toFile: hook, atomically: false, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
@@ -295,6 +298,8 @@ extension PusherTests.Refusals {
         let repo = try await PushTestRepo.make()
         defer { repo.remove() }
         let hook = repo.repo.source + "/.git/hooks/pre-receive"
+        try FileManager.default.createDirectory(
+            atPath: (hook as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try "#!/bin/sh\necho 'without workflow scope' >&2\nexit 1\n".write(
             toFile: hook, atomically: false, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)

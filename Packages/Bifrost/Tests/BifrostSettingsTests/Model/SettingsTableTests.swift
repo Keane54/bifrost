@@ -188,8 +188,8 @@ struct SettingsTableTests {
         settings.reviewsResolveConflicts = true
         #expect(
             AutomaticWork.line(settings)
-                == "On your own pull requests, Bifrost handles new review comments, resolves merge "
-                + "conflicts and fixes failing CI without asking.")
+                == "On your own pull requests, Bifrost addresses new review comments, resolves "
+                + "merge conflicts and fixes failing CI without asking.")
         // Pushing a merge does nothing without the merge.
         settings = Settings()
         settings.reviewsWatch = true

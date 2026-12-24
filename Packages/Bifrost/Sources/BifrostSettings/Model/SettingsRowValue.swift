@@ -87,6 +87,7 @@ extension SettingsRow {
     @MainActor private static func value(_ row: ReviewsSettingsRow) -> SettingsRowValue? {
         switch row {
         case .watch: SettingsRowValue(\.reviewsWatch, onOff)
+        case .button: SettingsRowValue(\.reviewsButtonOpensWindow, onOff)
         case .autoFix: SettingsRowValue(\.reviewsAutoFix, onOff)
         case .resolveConflicts: SettingsRowValue(\.reviewsResolveConflicts, onOff)
         case .pushMerges: SettingsRowValue(\.reviewsPushMerges, onOff)

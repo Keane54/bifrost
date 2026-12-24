@@ -121,6 +121,8 @@ package struct ProposalCard: Identifiable, Equatable {
     // The place line: the file and line or the ticket and field, then the author.
     package var place: String
     package var url: URL?
+    // It's about a comment outside a conversation, so there's nothing to resolve.
+    package var isComment = false
     // The comment's author as the card names them, Copilot as "Copilot".
     package var author: String?
     // The reviewer's comment, folded away. Only with an author to name the fold by.
@@ -279,6 +281,7 @@ package enum ProposalCards {
             after: nil, ask: question.ask, phase: .ready, canApply: false,
             canAskForChanges: false, at: question.at)
         card.leftOut = question.mayHold.map { ProposalTexts.leftOut($0, line: question.line) }
+        card.isComment = question.kind == .comment
         card.isQuiet = question.isQuiet
         card.note = note(question)
         switch question.ask {

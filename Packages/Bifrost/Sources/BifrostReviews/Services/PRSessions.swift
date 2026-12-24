@@ -81,6 +81,9 @@ package final class PRSessions {
     private var idleFollow: Task<Void, Never>?
     // The sessions that got their idle stop. A row that works again leaves the set.
     private var idleStopped: Set<String> = []
+    // The session that's up in the PR Workspace, and when each earlier one was let go there.
+    package private(set) var shown: String?
+    private var lastShown: [String: Date] = [:]
     // The count of the starts and resumes of PRSessions that expected each name. A remove in a
     // command task releases a name only when no start expected the name again in the meantime.
     private var nameClaims: [String: Int] = [:]
@@ -231,6 +234,28 @@ package final class PRSessions {
     // The task of the timer of the next idle stop, or nil. A test waits for it.
     package var idleTimerTask: Task<Void, Never>? { idleTimer.task }
 
+    // The PR's last review, when its findings can be asked for again.
+    func runToUpdate(_ pr: PRKey) -> ReviewRun? {
+        // A review that failed since had a session of its own.
+        guard let prState = store.state.prs[pr], prState.lastError == nil,
+            let mark = prState.recommendation, FindingsPlan.offers(mark),
+            let run = store.files[pr].run(of: mark), run.base?.mergeBases.isEmpty == false
+        else { return nil }
+        return run
+    }
+
+    // Say which session is up in the PR Workspace, or nil for none. It counts as open, so it gets
+    // no idle stop, and its 10 minutes start once it's gone from there.
+    package func show(_ id: String?) {
+        guard id != shown else { return }
+        let last = shown
+        shown = id
+        if let id { idleStopped.remove(id) }
+        guard let last else { return }
+        lastShown[last] = now()
+        if idleFollow != nil { checkIdle(registry.rows) }
+    }
+
     // Stop each PR session with no round that is idle with no box for idleStop, one time. Then
     // plan the check at the earliest next end of the idle time. After a restart of Bifrost a
     // session counts as idle since its start, so nothing stops before the first look for terminals
@@ -246,15 +271,21 @@ package final class PRSessions {
                 }
                 if row.state == .working { idleStopped.remove(row.sessionId) }
                 guard row.state == .idle, row.alert == .none, !Self.isYours(row, ref),
-                    !idleStopped.contains(row.sessionId)
+                    row.sessionId != shown, !idleStopped.contains(row.sessionId)
                 else { continue }
-                let end = Date(timeIntervalSince1970: Double(row.lastActivity) / 1000)
+                let active = Date(timeIntervalSince1970: Double(row.lastActivity) / 1000)
+                var end = max(active, lastShown[row.sessionId] ?? active)
                     .addingTimeInterval(Self.idleStop.seconds)
+                // A review session can't be resumed, so what you've talked about would go with it.
+                if ref == state.reviewSession, let talk = runToUpdate(pr)?.lastTalk(row) {
+                    end = max(end, talk.addingTimeInterval(ReviewRounds.answerLimit.seconds))
+                }
                 guard end <= time else {
                     next = min(next ?? end, end)
                     continue
                 }
                 idleStopped.insert(row.sessionId)
+                lastShown[row.sessionId] = nil
                 Self.logger.info(
                     "A PR session of \(pr.text, privacy: .private) was idle, so Bifrost stops it.")
                 let (actions, id) = (actions, row.sessionId)
@@ -609,7 +640,7 @@ package final class PRSessions {
     }
 
     // A live row that is idle with no box: no person uses the session now.
-    private static func isFree(_ row: SessionRow) -> Bool {
+    static func isFree(_ row: SessionRow) -> Bool {
         row.state == .idle && row.alert == .none
     }
 
@@ -948,10 +979,13 @@ package final class PRSessions {
     // refusal: why the bytes of a file that check refused break the form. The session then gets
     // that text one time and the turn goes on, within the same time limit. nil for a round that
     // went on after a restart, as nothing says whether it had its correction.
+    // questions: with it, a question doesn't end the turn. The wait then stands still until you've
+    // answered, for at most a time of its own (QuestionWait).
     package func waitForTurnEnd<Accepted: Sendable>(
         id: String, startedAt: Duration, resultFile: URL, limit: Duration,
         begun: SessionRow? = nil, check: @escaping @Sendable (Data) -> Accepted?,
-        refusal: (@Sendable (Data) -> ResultRefusal?)? = nil
+        refusal: (@Sendable (Data) -> ResultRefusal?)? = nil,
+        questions: QuestionWait? = nil
     ) async throws(RoundFailure) -> TurnEnd<Accepted> {
         let (wakes, wake) = AsyncStream.makeStream(
             of: Void.self, bufferingPolicy: .bufferingNewest(1))
@@ -975,6 +1009,9 @@ package final class PRSessions {
             wake.finish()
         }
         let rowsSince = timeline.now()
+        // The start without the time that went on questions, and when the open one came.
+        var startedAt = startedAt
+        var askedAt = questions?.askedAt
         var seenWorking = false
         var idleSince: Duration?
         // The latest busy sample that the wait knows of, and whether it knows the start of the
@@ -991,8 +1028,9 @@ package final class PRSessions {
             let accepted = await result.accepted()
             let now = timeline.now()
             let row = registry.rows.first { $0.sessionId == id }
-            let signal = row.map(SessionSignal.init)
+            var signal = row.map(SessionSignal.init)
             let idleBefore = idleSince
+            var worked = signal == .working
             switch signal {
             case .working?:
                 seenWorking = true
@@ -1004,6 +1042,7 @@ package final class PRSessions {
                 // two wakes of the wait, and is idle again from now.
                 if knowsStart, let busy = row?.lastBusyAt, busy > (lastBusy ?? Int.min) {
                     seenWorking = true
+                    worked = true
                     idleSince = now
                 }
                 if idleSince == nil { idleSince = now }
@@ -1016,10 +1055,26 @@ package final class PRSessions {
             }
             // Work, or a new idle time, needs a new confirm.
             if idleSince != idleBefore { confirmAfter = nil }
+            if let questions, let asked = askedAt {
+                if worked || accepted != nil {
+                    startedAt += now - asked
+                    askedAt = nil
+                    await questions.answered()
+                } else if row.map(Self.isStopped) != false {
+                    // Nobody can answer a session that's gone.
+                    signal = nil
+                } else {
+                    let end = asked + questions.limit
+                    guard now < end else { return .blocked(accepted: nil) }
+                    timer.start(after: end - now) { wake.yield() }
+                    continue
+                }
+            }
+            let began = startedAt + (askedAt.map { now - $0 } ?? .zero)
             let check = RoundEnd.check(
                 RoundEndInput(
                     row: signal, seenWorking: seenWorking, idleSince: idleSince,
-                    startedAt: startedAt, rowsSince: rowsSince, now: now,
+                    startedAt: began, rowsSince: rowsSince, now: now,
                     resultReady: accepted != nil, limit: limit))
             switch check {
             case .ended where accepted == nil:
@@ -1027,6 +1082,13 @@ package final class PRSessions {
                 // now must still show the row idle; until it comes, only the time limit can end
                 // the turn.
                 if let after = confirmAfter, registry.appliedListTurn > after {
+                    // It ended its turn to ask, and not because it was done.
+                    if let questions, row?.jobState == .blocked {
+                        askedAt = now
+                        await questions.asked(false)
+                        wake.yield()
+                        continue
+                    }
                     guard mayCorrect, let refusal,
                         await correct(id, resultFile, refusal)
                     else { return .ended(accepted: nil) }
@@ -1039,7 +1101,11 @@ package final class PRSessions {
                 if confirmAfter == nil { confirmAfter = registry.startedLists }
                 timer.start(after: max(startedAt + limit - now, .zero)) { wake.yield() }
             case .ended: return .ended(accepted: accepted)
-            case .blocked: return .blocked(accepted: accepted)
+            case .blocked:
+                guard let questions, accepted == nil else { return .blocked(accepted: accepted) }
+                askedAt = now
+                await questions.asked(true)
+                wake.yield()
             // A session that's stopped by now ended before the limit did, as after a restart of the
             // Mac. It has to be asked here, as the round stops the session itself after a timeout.
             case .timeout: throw row.map(Self.isStopped) == true ? .sessionEnded : .timeout
@@ -1049,6 +1115,12 @@ package final class PRSessions {
             }
         }
         throw .stopped
+    }
+
+    // Type a message of Bifrost's into the session of the review.
+    func tell(_ id: String, _ text: String) async throws(InputRefusal) {
+        guard let input = input() else { throw .noPid }
+        try await input.send(id, text)
     }
 
     // Type the one correction into the session of a turn that ended with a file that breaks the
@@ -1207,6 +1279,17 @@ package protocol PromptInput: AnyObject {
 }
 
 extension SessionInput: PromptInput {}
+
+// How a turn waits for your answer (PRSessions.waitForTurnEnd).
+@MainActor
+package struct QuestionWait {
+    // When a question from before a restart came.
+    package var askedAt: Duration?
+    package var limit: Duration
+    // True for a prompt, which the session list alerts you to by itself.
+    package var asked: @MainActor (Bool) async -> Void
+    package var answered: @MainActor () async -> Void
+}
 
 // A turn of the request session of a PR of the user (PRSessions.beginTurn).
 package struct MineTurn: Sendable {

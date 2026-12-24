@@ -8,6 +8,7 @@ import BifrostKeyboard
 import BifrostLayout
 import BifrostLive
 import BifrostLook
+import BifrostReviews
 import BifrostSessions
 import BifrostSettings
 import BifrostWindows
@@ -347,6 +348,10 @@ public final class Shell {
     private var windowVisible = false
     // The review window while it's open (ShellReviewWindow.swift). Closed, nothing of it is left.
     var reviewWindow: ReviewWindow?
+    // The session whose chat is in the review window (ShellReviewSession.swift).
+    var reviewChat: SessionID? {
+        didSet { services.reviews?.shownSession = reviewChat }
+    }
     // Where Explain doesn't ask. Settings and the card share it.
     lazy var explain = makeExplainStore()
     // One for every review window there is, as a run that was stopped still has the folder.
@@ -637,8 +642,6 @@ public final class Shell {
         // A button for each module panel. The hub's list is observed, so the buttons follow each
         // install, Load, Remove and Developer mode change.
         sideBar.modulePanels = { [modules] in Self.sideBarPanels(modules.modules) }
-        // The frame of a chat that listens shows the green look with its voice level.
-        chats.onDictationLook = { [weak canvas] in canvas?.setDictation($0, level: $1) }
         // Fixed's sessions column and chat header read the runner through the side bar, which
         // observes it, so they follow it when it comes after the start. The Settings button opens
         // Settings through the layout, which Fixed takes into its middle, and shows the side
@@ -730,6 +733,12 @@ public final class Shell {
         }
         window.onKeyChange = { [weak self] key in self?.keyChanged(key) }
         window.onClose = { [weak self] in self?.closed() }
+        // The frame of a chat that listens shows the green look with its voice level, and the
+        // review window says so.
+        chats.onDictationLook = { [weak self] in
+            self?.canvas.setDictation($0, level: $1)
+            self?.reviewChatListens($0, $1 != nil)
+        }
         chats.isActing = { [weak self] in self?.runner?.isRunning($0) == true }
         alerts.showWindow = { [weak self] in self?.showForAlert() }
         alerts.open = { [weak self] in self?.openNotified($0) }
@@ -805,6 +814,9 @@ public final class Shell {
         installed?.startChecking()
     }
 
+    // Brings the main window to the front, and out of the Dock when it's minimised.
+    public func openMainWindow() { showForAlert() }
+
     // The service of dictation, for the test port.
     public var dictation: DictationService { services.dictation }
 
@@ -814,8 +826,13 @@ public final class Shell {
     private func closed() {
         windowOpen = false
         alerts.windowClosed()
-        chats.detachAll()
-        services.dictation.stopAll()
+        // One in the review window goes on, also when you're talking to it.
+        if reviewChat == nil {
+            chats.detachAll()
+            services.dictation.stopAll()
+        } else {
+            syncChats()
+        }
         Task { [uiStore] in await uiStore.saveNow() }
         Task { [services] in await services.unsentText?.saveNow() }
     }
@@ -1023,25 +1040,34 @@ public final class Shell {
 
     // The chats follow the layout and the rows, while the window is open. In Fixed only the picked
     // session has a chat, shown and focused while it's in front of the middle, so a chat in a
-    // hidden frame detaches until the panels come back.
-    private func syncChats() {
-        guard windowOpen else { return }
-        let loaded = services.sessions.loaded
+    // hidden frame detaches until the panels come back. The review window's chat comes on top, and
+    // stays when the main window closes.
+    func syncChats() {
+        guard windowOpen || reviewChat != nil || !chats.sessionIds.isEmpty else { return }
+        let all = withReviewChat(windowOpen ? mainChats : MainChats())
+        chats.sync(open: all.open, views: all.views, loaded: services.sessions.loaded)
+    }
+
+    struct MainChats {
+        var open: [SessionID] = []
+        var views: [String: ChatView] = [:]
+    }
+
+    private var mainChats: MainChats {
         guard layout.router === fixed else {
-            chats.sync(layout: layout.layout, loaded: loaded)
-            return
+            return MainChats(
+                open: ChatViews.openChatIds(layout.layout.frames),
+                views: ChatViews.views(layout.layout))
         }
-        let chat = fixed.chatSession
+        guard let chat = fixed.chatSession else { return MainChats() }
         let front = fixed.front == .chat
-        let view = ChatView(visible: front, focused: front)
-        chats.sync(
-            open: chat.map { [$0] } ?? [], views: chat.map { [$0.text: view] } ?? [:],
-            loaded: loaded)
+        return MainChats(
+            open: [chat], views: [chat.text: ChatView(visible: front, focused: front)])
     }
 
     // Give the keyboard focus to the chat's terminal, unless a dialog holds it, as a chat does
     // when its frame comes to the top.
-    private func focusChat(_ session: SessionID?) {
+    func focusChat(_ session: SessionID?) {
         guard let session, let view = chats.terminal(session.text)?.view,
             let window = view.window, KeyFocus(window.firstResponder, in: window).zone != .modal
         else { return }
@@ -1155,8 +1181,7 @@ public final class Shell {
 
     // The links of Reviews that need the window: the open of the chat of a PR session through
     // the action runner, the confirm dialog of Discard these changes, Open Settings at
-    // Settings > Pull requests, and a click on a notification of
-    // Reviews, which shows the window and opens the Reviews panel. The notifications of Reviews
+    // Settings > Pull requests, and a click on a notification of Reviews. Those notifications
     // read the focus of the window as the box alerts do.
     private func wireReviews() {
         reviews.links.openChat = { [weak self] in self?.runner?.run(.open, $0) }
@@ -1171,12 +1196,45 @@ public final class Shell {
             guard let self else { return }
             (reviewWindow ?? newReviewWindow()).show(pr, at: place)
         }
+        reviews.links.openWindow = { [weak self] pr in
+            guard let self else { return }
+            (reviewWindow ?? newReviewWindow()).show(pr)
+        }
+        reviews.links.windowKey = { [weak services] in
+            // Without the spaces of the key editor, as a menu shows it.
+            KeyMap(stored: services?.settings?.settings.keys)[.openReviewWindow].chord?.shown
+                .replacing(" ", with: "")
+        }
+        sideBar.opensReviewWindow = { [weak self] in self?.reviewsOpenWindow ?? false }
+        sideBar.openReviewWindow = { [weak self] in self?.openReviewWindow() }
+        sideBar.menu = canvas.bifrostMenu
         services.reviewsFocused = { [weak self] in self?.alertFocused ?? false }
         services.onReviewsClose = { [weak self] in self?.reviews.reviewsStopped() }
-        services.onReviewsClick = { [weak self] in
-            self?.showForAlert()
-            self?.layout.apply(.open(.reviews))
+        services.onReviewsClick = { [weak self] in self?.openAlerted($0) }
+    }
+
+    // Reviews opens in the PR Workspace. With Watch GitHub off there's nothing in there yet, and
+    // the panel says how to turn it on.
+    private var reviewsOpenWindow: Bool {
+        guard let settings = services.settings?.settings else { return false }
+        return settings.reviewsWatch && settings.reviewsButtonOpensWindow
+    }
+
+    // A click on a notification of Reviews opens the pull request it's about where the Reviews
+    // button would. The agent's questions and the trust of a folder are only in the main window.
+    private func openAlerted(_ notice: ReviewsNotice) {
+        if reviewsOpenWindow {
+            let window = { [self] in reviewWindow ?? newReviewWindow() }
+            switch notice {
+            case .newRequest(let pr), .ciFixHeld(let pr), .reviewAsks(let pr):
+                return window().show(pr)
+            case .draftReady(let pr), .reviewed(let pr): return window().show(pr, at: .findings)
+            case .newRequests: return window().show()
+            case .needsYou, .trustNeeded: break
+            }
         }
+        showForAlert()
+        layout.apply(.open(.reviews))
     }
 
     // MARK: - The review window
@@ -1206,18 +1264,23 @@ public final class Shell {
             show: WindowShow.show(testHome: isTestHome, headless: headless))
     }
 
-    // What the review window leaves to the main one: an agent's questions, and its session.
+    // What the review window leaves to the main one: an agent's session when you want it there, and
+    // the Event log.
     private func withMainWindow(_ links: ReviewPageLinks) -> ReviewPageLinks {
         guard !services.readsOnly else { return links }
-        links.openQuestions = { [weak self] pr in
-            self?.show()
-            self?.reviews.links.openProposals(pr)
-        }
         links.openSession = { [weak self] pr in
             guard let session = self?.reviews.links.session(pr) else { return nil }
             return {
                 self?.show()
                 self?.reviews.links.openChat(session.sessionId)
+            }
+        }
+        seatSessions(links)
+        links.showInLog = { [weak self] pr in
+            guard self?.reviews.links.hasProblem(pr) == true else { return nil }
+            return {
+                self?.show()
+                self?.reviews.links.showInLog(pr)
             }
         }
         return links
@@ -1715,7 +1778,7 @@ public final class Shell {
         let view = UsageView.of(
             services.registry?.usage, now: services.now().millisecondsSince1970,
             account: services.poller?.value, zone: .autoupdatingCurrent)
-        return TestPortMessage.usage(bars: view.bars, source: view.source)
+        return TestPortMessage.usage(bars: view.bars, source: view.source.sentence)
     }
 
     // The Reviews panel: the rows of both tabs, the consent of the automatic rounds and the

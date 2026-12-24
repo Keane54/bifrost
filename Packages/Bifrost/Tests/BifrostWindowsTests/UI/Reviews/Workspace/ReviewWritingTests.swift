@@ -77,7 +77,7 @@ struct ReviewWritingTests {
     @Test func whatIsTypedStaysWhateverClosesTheBox() async throws {
         try await load()
         let id = try begin(3, "Half a tho")
-        #expect(workspace.review.draft.comments.first?.text == "Half a tho")
+        expectEqual(workspace.review.draft.comments.first?.text, "Half a tho")
         let empty = try #require(
             {
                 writing.comment(on: place(5))
@@ -94,11 +94,11 @@ struct ReviewWritingTests {
         workspace.page.section = .overview
         writing.close(id)
         #expect(!writing.isOpen(id) && writing.note(id)?.text == "Half a thought")
-        #expect(writing.note(id)?.finished == false)
+        expectEqual(writing.note(id)?.finished, false)
         // The window.
         writing.edit(id)
         workspace.page.stop()
-        #expect(workspace.review.draft.comments.map(\.text) == ["Half a thought"])
+        expectEqual(workspace.review.draft.comments.map(\.text), ["Half a thought"])
     }
 
     @Test func aPushLeavesTheTextWhereItCanBeSeen() async throws {
@@ -128,7 +128,7 @@ struct ReviewWritingTests {
         #expect(writing.canMoveHere)
         writing.moveHere(id)
         #expect(writing.unplaced.isEmpty && card(.note(id))?.under == line)
-        #expect(writing.note(id)?.text == "Here too")
+        expectEqual(writing.note(id)?.text, "Here too")
     }
 
     @Test func movingTheDraftTakesTheLinesAlong() async throws {
@@ -148,7 +148,7 @@ struct ReviewWritingTests {
         writing.moveDraft()
         await writing.moving?.value
         #expect(writing.unplaced.isEmpty && writing.note(id)?.anchor.place.line == 7)
-        #expect(card(.note(id))?.under?.line == 7)
+        expectEqual(card(.note(id))?.under?.line, 7)
     }
 
     // MARK: - A box
@@ -156,15 +156,15 @@ struct ReviewWritingTests {
     @Test func aFinishedTextIsUnfinishedOnlyWhileItDiffers() async throws {
         try await load()
         let id = try begin(3, "Use a set.")
-        #expect(writing.note(id)?.finished == false)
+        expectEqual(writing.note(id)?.finished, false)
         writing.finish(id)
         #expect(writing.note(id)?.finished == true && !writing.isOpen(id))
         writing.edit(id)
-        #expect(writing.note(id)?.finished == true)
+        expectEqual(writing.note(id)?.finished, true)
         writing.type(id, "Use a set")
-        #expect(writing.note(id)?.finished == false)
+        expectEqual(writing.note(id)?.finished, false)
         writing.type(id, "Use a set.")
-        #expect(writing.note(id)?.finished == true)
+        expectEqual(writing.note(id)?.finished, true)
         writing.type(id, " ")
         writing.finish(id)
         #expect(writing.note(id) == nil && writing.cards.isEmpty)
@@ -179,7 +179,7 @@ struct ReviewWritingTests {
         // A finished one is a comment of its own.
         writing.finish(id)
         writing.comment(on: place(3))
-        #expect(workspace.review.draft.comments.count == 2)
+        expectEqual(workspace.review.draft.comments.count, 2)
     }
 
     @Test func aDeletedCommentComesBack() async throws {
@@ -192,6 +192,29 @@ struct ReviewWritingTests {
         #expect(writing.note(id)?.text == "Use a set." && card(.note(id)) != nil)
         files.undo.redo()
         #expect(workspace.review.draft.comments.isEmpty)
+    }
+
+    // One that's in your draft is finished whatever you do in its box.
+    @Test func cancelPutsTheOldWordsBack() async throws {
+        try await load()
+        writing.comment(on: FindingPlace(path: path, line: 3, side: .right))
+        let id = try #require(writing.draft.comments.first?.id)
+        writing.type(id, "Why?")
+        // There's nothing to go back to yet.
+        #expect(!writing.isChanging(id))
+        writing.finish(id)
+        writing.edit(id)
+        writing.type(id, "Why not?")
+        // Edit again, from the panel, doesn't make that the old one.
+        writing.edit(id)
+        #expect(writing.isChanging(id) && writing.note(id)?.finished == false)
+        writing.cancel(id)
+        #expect(writing.note(id)?.text == "Why?" && writing.note(id)?.finished == true)
+        #expect(!writing.isOpen(id) && !writing.isChanging(id))
+        files.undo.undo()
+        #expect(writing.note(id)?.text == "Why not?" && writing.note(id)?.finished == true)
+        files.undo.redo()
+        expectEqual(writing.note(id)?.text, "Why?")
     }
 
     @Test func aClearedCommentComesBackAsItWas() async throws {
@@ -211,22 +234,22 @@ struct ReviewWritingTests {
         writing.comment(on: place(4, from: 3))
         let id = try #require(workspace.review.draft.comments.first?.id)
         writing.suggest(id)
-        #expect(
-            writing.note(id)?.text
-                == "```suggestion\nlet line3 = 3\nlet line4 = 4\n```")
-        #expect(writing.note(id)?.anchor.text == "let line3 = 3\nlet line4 = 4")
+        expectEqual(
+            writing.note(id)?.text,
+            "```suggestion\nlet line3 = 3\nlet line4 = 4\n```")
+        expectEqual(writing.note(id)?.anchor.text, "let line3 = 3\nlet line4 = 4")
     }
 
     // The caret waits at the header there, and a box nobody sees would hold back every key.
     @Test func aKeyInAFoldedFileOnlyOpensIt() async throws {
         try await load()
         files.toggleViewed(path)
-        #expect(files.file(path)?.folded == true)
+        expectEqual(files.file(path)?.folded, true)
         files.heard(
             .moved(caret: LinePlace(path: path, side: .right, line: 1), selection: []))
         writing.comment()
         #expect(workspace.review.draft.comments.isEmpty && writing.focus == nil)
-        #expect(files.file(path)?.folded == false)
+        expectEqual(files.file(path)?.folded, false)
     }
 
     // MARK: - Lines that take none
@@ -235,25 +258,25 @@ struct ReviewWritingTests {
         try await load()
         writing.comment(on: place(110))
         #expect(writing.refused?.why == .outside && workspace.review.draft.comments.isEmpty)
-        #expect(card(.refusal)?.under?.line == 110)
+        expectEqual(card(.refusal)?.under?.line, 110)
         // A line that does takes it away.
         _ = try begin(3, "Here")
         #expect(writing.refused == nil && card(.refusal) == nil)
         workspace.source.trouble = .shut(.later)
-        #expect(writing.refusal(place(3)) == .draft(.shut(.later)))
+        expectEqual(writing.refusal(place(3)), .draft(.shut(.later)))
         // A save that fails is tried again, so you can go on.
         workspace.source.trouble = .unsaved
         #expect(writing.refusal(place(3)) == nil)
         workspace.head.read.state = .merged
         await workspace.poll()
-        #expect(writing.refusal(place(3)) == .notOpen(.merged))
+        expectEqual(writing.refusal(place(3)), .notOpen(.merged))
     }
 
     @Test func anOldLineOfAnotherComparisonTakesNone() async throws {
         workspace.reviewed = [try Workspace.key(1)]
         try await load()
         #expect(files.isSince)
-        #expect(writing.refusal(place(3, .left)) == .allChanges)
+        expectEqual(writing.refusal(place(3, .left)), .allChanges)
         #expect(writing.refusal(place(3)) == nil)
     }
 
@@ -290,7 +313,7 @@ struct ReviewWritingTests {
         try await load()
         let first = try #require(NodeID("T1"))
         await waitUntil { writing.cards.count == 2 }
-        #expect(card(.conversation(first))?.under?.line == 4)
+        expectEqual(card(.conversation(first))?.under?.line, 4)
         #expect(card(.conversation(try #require(NodeID("T3"))))?.under == nil)
         // A push. What GitHub says now is about lines you don't see yet.
         workspace.talk.headSHA = try #require(CommitID(String(repeating: "c", count: 40)))
@@ -300,7 +323,7 @@ struct ReviewWritingTests {
         ]
         await workspace.poll()
         await waitUntil { card(.conversation(first)) != nil && writing.cards.count == 2 }
-        #expect(card(.conversation(first))?.under?.line == 4)
+        expectEqual(card(.conversation(first))?.under?.line, 4)
         #expect(card(.conversation(try #require(NodeID("T4"))))?.under == nil)
     }
 
@@ -319,50 +342,63 @@ struct ReviewWritingTests {
                 "T1", line: 4, comments: [try comment("C1", at: 0), try comment("C2", at: 50)])
         ]
         await workspace.poll()
-        #expect(writing.reply(in: id)?.lastSeen == Workspace.now)
+        expectEqual(writing.reply(in: id)?.lastSeen, Workspace.now)
         writing.finish(reply.id)
         let later = Workspace.now.addingTimeInterval(50)
-        #expect(writing.reply(in: id)?.lastSeen == later)
+        expectEqual(writing.reply(in: id)?.lastSeen, later)
         // The tick is from before it, and only a new one knows about it.
-        #expect(workspace.review.draft.resolves.map(\.lastSeen) == [Workspace.now])
+        expectEqual(workspace.review.draft.resolves.map(\.lastSeen), [Workspace.now])
         writing.resolve(id, false)
         #expect(workspace.review.draft.resolves.isEmpty && writing.reply(in: id) != nil)
         writing.resolve(id, true)
-        #expect(workspace.review.draft.resolves.map(\.lastSeen) == [later])
+        expectEqual(workspace.review.draft.resolves.map(\.lastSeen), [later])
         // A second reply there is the first one.
         writing.reply(to: id)
-        #expect(workspace.review.draft.replies.count == 1)
+        expectEqual(workspace.review.draft.replies.count, 1)
     }
 
-    // What Bifrost takes as seen has to be on the screen, also where a conversation is folded.
+    // What Bifrost takes as seen has to be on the screen, so one you've ticked or answered isn't
+    // folded, wherever it is.
     @Test func whatYouAnswerIsShownWhole() async throws {
         let id = try #require(NodeID("T1"))
-        func ask(_ ids: [String]) throws {
+        func ask(_ ids: [String], isResolved: Bool = false) throws {
             let comments = try ids.enumerated().map { try comment($1, at: Double($0) * 50) }
-            workspace.talk.threads = [try thread("T1", line: 4, comments: comments)]
+            var full = try thread("T1", line: 4, isResolved: isResolved, comments: comments)
+            full.thread.reviewID = NodeID("R1")
+            workspace.talk.threads = [full]
         }
+        workspace.talk.reviews = [
+            PRReview(
+                id: try #require(NodeID("R1")), databaseID: 1,
+                author: Author(login: "user-b", isBot: false, association: .member),
+                state: .approved, body: "", submittedAt: Workspace.now)
+        ]
         try ask(["C1", "C2"])
         try await load()
-        func shown() throws -> [Date] {
-            PRText.talk(try #require(writing.thread(id)))
-                .shown(isWhole: writing.isAnswering(id)).map(\.at)
+        let page = workspace.page
+        page.talkFolds.start(page.pr)
+        page.talkFolds.fold(.talk(id), true)
+        page.talkFolds.fold(.talks("R1"), true)
+        func isFolded() throws -> [Bool] {
+            let card = try #require(page.talkCards.first)
+            return [page.isFolded(card), page.isFolded(try #require(card.talks.first))]
         }
-        #expect(try shown() == [Workspace.now])
+        #expect(try isFolded() == [true, true] && page.talkOrder.isEmpty)
         writing.resolve(id, true)
         let tick = try #require(workspace.review.draft.resolves.first)
-        #expect(try shown().last == tick.lastSeen)
-        // A later question is there to read, and the tick doesn't claim that you had seen it.
-        try ask(["C1", "C2", "C3"])
+        expectEqual(tick.lastSeen, Workspace.now.addingTimeInterval(50))
+        #expect(try isFolded() == [false, false] && page.talkOrder == [id])
+        // A later question is there to read, and the tick doesn't claim that you had seen it. Nor
+        // does it go away when somebody resolves it.
+        try ask(["C1", "C2", "C3"], isResolved: true)
         await workspace.poll()
-        #expect(try shown().count == 3)
-        #expect(workspace.review.draft.resolves.map(\.lastSeen) == [tick.lastSeen])
+        #expect(try isFolded() == [false, false] && page.talkOrder == [id])
+        expectEqual(page.talkCards.first?.talks.first?.said.count, 3)
+        expectEqual(workspace.review.draft.resolves.map(\.lastSeen), [tick.lastSeen])
         writing.resolve(id, false)
-        #expect(try shown().count == 1)
+        try expectEqual(isFolded(), [true, true])
         writing.reply(to: id)
-        let reply = try #require(writing.reply(in: id))
-        writing.type(reply.id, "Because")
-        writing.finish(reply.id)
-        #expect(try shown().last == writing.reply(in: id)?.lastSeen)
+        try expectEqual(isFolded(), [false, false])
     }
 
     @Test func aReplyOutlivesItsConversation() async throws {
@@ -379,7 +415,7 @@ struct ReviewWritingTests {
         #expect(writing.lostReplies.isEmpty)
         workspace.talk.truncated = false
         await workspace.poll()
-        #expect(writing.lostReplies.map(\.text) == ["Because"])
+        expectEqual(writing.lostReplies.map(\.text), ["Because"])
         writing.delete(reply.id)
         #expect(writing.lostReplies.isEmpty && workspace.review.draft.replies.isEmpty)
     }
@@ -405,7 +441,7 @@ struct ReviewWritingTests {
         writing.reopen(id, click: UserClick())
         await writing.reopens?.value
         #expect(sent.isEmpty)
-        #expect(writing.says[id] == "There\u{2019}s a new comment in this conversation.")
+        expectEqual(writing.says[id], "There\u{2019}s a new comment in this conversation.")
         // It's on the screen now.
         await workspace.page.facts.talkRead?.value
         writing.reopen(id, click: UserClick())
@@ -433,7 +469,7 @@ struct ReviewWritingTests {
         ]
         await workspace.poll()
         let facts = try #require(writing.submitFacts)
-        #expect(facts.comments == [try #require(NodeID("C1")): Workspace.now])
+        expectEqual(facts.comments, [try #require(NodeID("C1")): Workspace.now])
         #expect(facts.isOwn && writing.submitTitle == "Submit comments\u{2026} \u{00b7} 1 not sent")
         #expect(facts.shows(place(3).comment("")) && !facts.shows(place(110).comment("")))
     }
@@ -457,15 +493,15 @@ struct ReviewWritingTests {
         ]
         workspace.talk.requested = ["User-E"]
         try await load()
-        #expect(writing.submitFacts?.reviewers.map(\.login) == ["user-b", "user-c"])
-        #expect(writing.submitFacts?.reviewers.first?.id == NodeID("U_user-b"))
+        expectEqual(writing.submitFacts?.reviewers.map(\.login), ["user-b", "user-c"])
+        expectEqual(writing.submitFacts?.reviewers.first?.id, NodeID("U_user-b"))
 
         workspace.talk.truncated = true
         await workspace.poll()
-        #expect(writing.submitFacts?.reviewers == [])
+        expectEqual(writing.submitFacts?.reviewers, [])
         workspace.talk.truncated = false
         await workspace.poll()
-        #expect(writing.submitFacts?.reviewers.count == 2)
+        expectEqual(writing.submitFacts?.reviewers.count, 2)
 
         // Somebody else's isn't yours to ask for.
         workspace.talk.author = "user-f"
@@ -473,10 +509,33 @@ struct ReviewWritingTests {
         #expect(writing.submitFacts?.isOwn == false && writing.submitFacts?.reviewers == [])
         workspace.talk.author = "user-a"
         await workspace.poll()
-        #expect(writing.submitFacts?.reviewers.count == 2)
+        expectEqual(writing.submitFacts?.reviewers.count, 2)
+
+        // Coming back, the kept conversations are up at once and offer nobody until the new ones
+        // are there.
+        workspace.page.open(try Workspace.key(2))
+        await workspace.poll()
+        workspace.page.open(try Workspace.key(1))
+        await workspace.page.files.loading?.value
+        await workspace.page.facts.talkRead?.value
+        expectEqual(writing.submitFacts?.reviewers.count, 2)
+        let gate = TestSignal()
+        let talk = workspace.links.talk
+        workspace.links.talk = {
+            _ = await gate.value(within: testWaitLimit)
+            return try await talk($0)
+        }
+        workspace.page.open(try Workspace.key(2))
+        workspace.source.list.lastPoll = Workspace.now.addingTimeInterval(3600)
+        workspace.page.open(try Workspace.key(1))
+        await workspace.page.files.loading?.value
+        #expect(writing.submitFacts != nil && writing.submitFacts?.reviewers == [])
+        gate.send()
+        await workspace.page.facts.talkRead?.value
+        expectEqual(writing.submitFacts?.reviewers.count, 2)
 
         workspace.links.talk = { _ in throw Workspace.NotThere() }
         await workspace.poll()
-        #expect(writing.submitFacts?.reviewers == [])
+        expectEqual(writing.submitFacts?.reviewers, [])
     }
 }

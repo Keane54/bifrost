@@ -34,17 +34,17 @@ struct BackgroundPressTests {
             #expect(hit === f.canvas)
             #expect(f.window.firstResponder === f.window)
             #expect(f.model.layout.focusedFrame == nil)
-            #expect(f.model.layout.topFrame?.id == b)
+            expectEqual(f.model.layout.topFrame?.id, b)
             // The top frame loses the focus look in 250 ms, as when another frame comes to the
             // front.
             #expect(!f.view(b).isTop)
             #expect(!f.view(a).isTop)
-            #expect(f.view(b).look.fill == ThemeTokens.panel(transparency: 15).cgColor)
+            expectEqual(f.view(b).look.fill, ThemeTokens.panel(transparency: 15).cgColor)
             let fill = try #require(f.view(b).fillLayer.animation(forKey: "backgroundColor"))
-            #expect(fill.duration == 0.25)
+            expectEqual(fill.duration, 0.25)
             // A press on the frame that was on top gives it the focus again.
             f.mouse.down(at: CGPoint(x: 750, y: 250), in: f.canvas)
-            #expect(f.model.layout.focusedFrame?.id == b)
+            expectEqual(f.model.layout.focusedFrame?.id, b)
             #expect(f.view(b).isTop)
         }
     }
@@ -67,10 +67,10 @@ struct BackgroundPressTests {
             CGPoint(x: 750, y: 250),
         ]
         for point in onFrames {
-            #expect(f.mouse.hitView(at: point, in: f.canvas)?.isDescendant(of: f.canvas) == true)
+            expectEqual(f.mouse.hitView(at: point, in: f.canvas)?.isDescendant(of: f.canvas), true)
             #expect(f.mouse.firstDown(at: point, in: f.canvas) == nil)
         }
-        #expect(f.model.layout.focusedFrame?.id == b)
+        expectEqual(f.model.layout.focusedFrame?.id, b)
         #expect(f.window.firstResponder === body)
         #expect(f.mouse.firstDown(at: Self.background, in: f.canvas) === f.canvas)
         #expect(f.window.firstResponder === f.window)
@@ -92,7 +92,7 @@ struct BackgroundPressTests {
             #expect(f.window.makeFirstResponder(body))
             let hit = f.mouse.down(at: edge, in: f.canvas, type: type)
             #expect(hit === f.view(a))
-            #expect(f.model.layout.focusedFrame?.id == a)
+            expectEqual(f.model.layout.focusedFrame?.id, a)
             #expect(f.view(a).isTop)
             #expect(f.window.firstResponder === body)
         }
@@ -122,10 +122,10 @@ struct BackgroundPressTests {
         f.canvas.mouseDown(with: press)
         #expect(host.isOpen)
         #expect(host.view.holdsFocus(of: window))
-        #expect(f.model.layout.focusedFrame?.id == a)
+        expectEqual(f.model.layout.focusedFrame?.id, a)
         #expect(f.view(a).isTop)
         host.escape()
-        #expect(await ask.value == false)
+        await expectEqual(ask.value, false)
         #expect(window.firstResponder === body)
     }
 
@@ -151,9 +151,9 @@ struct BackgroundPressTests {
         host.view.isHidden = true
         #expect(f.mouse.down(at: Self.background, in: f.canvas) === f.canvas)
         #expect(host.view.holdsFocus(of: window))
-        #expect(f.model.layout.focusedFrame?.id == a)
+        expectEqual(f.model.layout.focusedFrame?.id, a)
         host.escape()
-        #expect(await ask.value == false)
+        await expectEqual(ask.value, false)
         #expect(window.firstResponder === body)
         #expect(f.view(a).isTop)
     }

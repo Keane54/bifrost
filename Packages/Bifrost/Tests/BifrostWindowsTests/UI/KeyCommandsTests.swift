@@ -84,15 +84,15 @@ struct KeyCommandsTests {
     func nextStackTabWraps() async throws {
         let p = try await Parts()
         p.run("next-stack-tab:mod")
-        #expect(p.top?.active == panel("selected-item"))
+        expectEqual(p.top?.active, panel("selected-item"))
         // The chat is the active tab again, so the previous tab wraps to selected-item too.
         p.model.apply(.activate(panel("chat:\(Self.s1)")))
         p.run("prev-stack-tab:mod")
-        #expect(p.top?.active == panel("selected-item"))
+        expectEqual(p.top?.active, panel("selected-item"))
         let one = try await Parts(frames: [Parts.f1])
         let before = one.model.layout
         one.run("next-stack-tab:mod")
-        #expect(one.model.layout == before)
+        expectEqual(one.model.layout, before)
     }
 
     @Test
@@ -113,20 +113,26 @@ struct KeyCommandsTests {
             openChat: { _ in }, menu: { _ in })
         let slot = keySlot("load-layout.3:mod")
         commands.run(slot)
-        #expect(p.model.layout.frames.map(\.panels) == [[panel("watchlist")]])
+        expectEqual(p.model.layout.frames.map(\.panels), [[panel("watchlist")]])
         // There is no layout at index 3, so load-layout.4 does nothing. The layout changes
         // first, so a load of the last layout in its place changes it back and fails the check.
         p.model.apply(.open(panel("settings")))
         let four = keySlot("load-layout.4:mod")
         let loaded = p.model.layout
         commands.run(four)
-        #expect(p.model.layout == loaded)
-        #expect(p.model.layout.frames.count == 2)
+        expectEqual(p.model.layout, loaded)
+        expectEqual(p.model.layout.frames.count, 2)
         let save = keySlot("save-layout:mod")
         commands.run(save)
         #expect(sideBar.popoverOpen)
-        #expect(sideBar.popoverFocusRequest == 1)
-        #expect(p.model.layout == loaded)
+        expectEqual(sideBar.popoverFocusRequest, 1)
+        expectEqual(p.model.layout, loaded)
+    }
+
+    @Test func theReviewWindowKeyActsAsTheMenuItem() async throws {
+        let p = try await Parts()
+        p.run("open-review-window:mod")
+        expectEqual(p.menu, [.openReviewWindow])
     }
 
     // The keys of the Event log and the Usage HUD open their panels. A panel that is open comes
@@ -134,19 +140,19 @@ struct KeyCommandsTests {
     @Test func eventLogModAndUsageHudModOpenTheirPanels() async throws {
         let p = try await Parts()
         p.run("event-log:mod")
-        #expect(p.top?.active == .eventLog)
+        expectEqual(p.top?.active, .eventLog)
         p.run("usage-hud:mod")
-        #expect(p.top?.active == .usageHud)
-        #expect(p.model.layout.frames.count == 4)
+        expectEqual(p.top?.active, .usageHud)
+        expectEqual(p.model.layout.frames.count, 4)
         p.run("event-log:mod")
-        #expect(p.top?.active == .eventLog)
+        expectEqual(p.top?.active, .eventLog)
         let hud = try #require(p.model.layout.frame(of: .usageHud))
         p.model.apply(.minimise(hud.id))
         p.run("usage-hud:mod")
-        #expect(p.top?.id == hud.id)
-        #expect(p.top?.minimised == false)
-        #expect(p.model.layout.frames.count == 4)
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(p.top?.id, hud.id)
+        expectEqual(p.top?.minimised, false)
+        expectEqual(p.model.layout.frames.count, 4)
+        expectEqual(p.selection.selectedId, Self.s2)
         #expect(p.opened.isEmpty)
     }
 
@@ -154,27 +160,27 @@ struct KeyCommandsTests {
     func focusOverviewGivesTheFocusedOverview() async throws {
         let p = try await Parts()
         p.run("focus-overview:mod")
-        #expect(p.top?.active == panel("overview:1"))
+        expectEqual(p.top?.active, panel("overview:1"))
         // No frame shows an Overview: overview:1 opens.
         let chat = try await Parts(frames: [Parts.f2])
         chat.run("focus-overview:mod")
-        #expect(chat.top?.active == panel("overview:1"))
-        #expect(chat.model.layout.frames.count == 2)
+        expectEqual(chat.top?.active, panel("overview:1"))
+        expectEqual(chat.model.layout.frames.count, 2)
     }
 
     @Test
     func selectRowSelectsTheNthRow() async throws {
         let p = try await Parts()
         p.run("select-row.1:mod")
-        #expect(p.selection.selectedId == Self.s1)
+        expectEqual(p.selection.selectedId, Self.s1)
         p.run("select-row.3:mod")
-        #expect(p.selection.selectedId == Self.s3)
+        expectEqual(p.selection.selectedId, Self.s3)
         p.run("select-row.4:mod")
-        #expect(p.selection.selectedId == Self.s3)
+        expectEqual(p.selection.selectedId, Self.s3)
         // With no focused Overview, the row keys do nothing.
         let chat = try await Parts(frames: [Parts.f2])
         chat.run("select-row.1:mod")
-        #expect(chat.selection.selectedId == Self.s2)
+        expectEqual(chat.selection.selectedId, Self.s2)
     }
 
     @Test
@@ -182,18 +188,18 @@ struct KeyCommandsTests {
         let p = try await Parts()
         p.selection.selectedId = nil
         p.run("select-next:key")
-        #expect(p.selection.selectedId == Self.s1)
+        expectEqual(p.selection.selectedId, Self.s1)
         p.run("select-next:key")
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(p.selection.selectedId, Self.s2)
         p.selection.selectedId = Self.s3
         p.run("select-next:key")
-        #expect(p.selection.selectedId == Self.s3)
+        expectEqual(p.selection.selectedId, Self.s3)
         p.selection.selectedId = Self.s1
         p.run("select-prev:key")
-        #expect(p.selection.selectedId == Self.s1)
+        expectEqual(p.selection.selectedId, Self.s1)
         p.selection.selectedId = nil
         p.run("select-prev:mod")
-        #expect(p.selection.selectedId == Self.s3)
+        expectEqual(p.selection.selectedId, Self.s3)
     }
 
     @Test
@@ -226,12 +232,12 @@ struct KeyCommandsTests {
         p.run("open:key")
         p.run("open:mod")
         p.run("open:key2")
-        #expect(p.opened == [Self.s2, Self.s2, Self.s2])
+        expectEqual(p.opened, [Self.s2, Self.s2, Self.s2])
         p.rows.apply(ids: [Self.s1, Self.s2, Self.s3], owned: [Self.s1])
         p.run("open:key")
         p.selection.selectedId = "gone"
         p.run("open:key")
-        #expect(p.opened == [Self.s2, Self.s2, Self.s2])
+        expectEqual(p.opened, [Self.s2, Self.s2, Self.s2])
     }
 
     // The hold click of open:hold opens the chat of the clicked row and keeps the selection. The
@@ -240,11 +246,11 @@ struct KeyCommandsTests {
         let p = try await Parts()
         let open = keySlot("open:hold")
         p.commands.runHold(open, row: Self.s3)
-        #expect(p.opened == [Self.s3])
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(p.opened, [Self.s3])
+        expectEqual(p.selection.selectedId, Self.s2)
         let priority = keySlot("set-priority.4:hold")
         p.commands.runHold(priority, row: Self.s3)
-        #expect(p.opened == [Self.s3])
+        expectEqual(p.opened, [Self.s3])
     }
 
     // Close panel closes the active panel of the top frame. Toggle fullscreen runs the action of
@@ -253,9 +259,9 @@ struct KeyCommandsTests {
         let p = try await Parts()
         p.run("close-panel:mod")
         #expect(p.model.layout.frame(of: panel("chat:\(Self.s1)")) == nil)
-        #expect(p.top?.panels == [panel("selected-item")])
+        expectEqual(p.top?.panels, [panel("selected-item")])
         p.run("toggle-fullscreen:mod")
-        #expect(p.menu == [.toggleFullScreen])
+        expectEqual(p.menu, [.toggleFullScreen])
     }
 
     // Each slot that does not act in run(_:) changes nothing. The session keys and the keys of
@@ -271,16 +277,16 @@ struct KeyCommandsTests {
             }
         }
         let later = KeySlot.all.filter { !actsNow($0.command) }
-        #expect(later.map(\.text) == ["escape:key", "dictation:hold"])
+        expectEqual(later.map(\.text), ["escape:key", "dictation:hold"])
         let config = p.config
         let layout = p.model.layout
         for slot in later { p.commands.run(slot) }
-        #expect(p.model.layout == layout)
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(p.model.layout, layout)
+        expectEqual(p.selection.selectedId, Self.s2)
         #expect(p.opened.isEmpty)
         #expect(p.menu.isEmpty)
         #expect(!p.sideBar.popoverOpen)
-        #expect(p.config == config)
+        expectEqual(p.config, config)
     }
 
     // With no action runner (the services did not find claude yet), no session key and no
@@ -296,8 +302,8 @@ struct KeyCommandsTests {
             p.run(id)
         }
         p.commands.runHold(keySlot("interrupt:hold"), row: Self.s1)
-        #expect(p.model.layout == layout)
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(p.model.layout, layout)
+        expectEqual(p.selection.selectedId, Self.s2)
         #expect(p.opened.isEmpty)
         #expect(p.menu.isEmpty)
     }
@@ -315,22 +321,22 @@ struct KeyCommandsTests {
     @Test func prevOverviewTabWrapsToTheLastTab() async throws {
         let p = try await Parts()
         let tabs = p.config.tabs.map(\.id)
-        #expect(tabs.count == 6)
-        #expect(p.config.active == tabs[0])
+        expectEqual(tabs.count, 6)
+        expectEqual(p.config.active, tabs[0])
         p.run("prev-overview-tab:key")
-        #expect(p.config.active == tabs[5])
+        expectEqual(p.config.active, tabs[5])
         p.run("next-overview-tab:key")
-        #expect(p.config.active == tabs[0])
+        expectEqual(p.config.active, tabs[0])
         p.run("next-overview-tab:key")
-        #expect(p.config.active == tabs[1])
+        expectEqual(p.config.active, tabs[1])
         p.run("prev-overview-tab:key")
-        #expect(p.config.active == tabs[0])
+        expectEqual(p.config.active, tabs[0])
         // overview:1 is in no frame, so no Overview is focused.
         let chat = try await Parts(frames: [Parts.f2])
         chat.run("next-overview-tab:key")
         chat.run("prev-overview-tab:key")
-        #expect(chat.config.active == tabs[0])
-        #expect(chat.model.layout.frames.count == 1)
+        expectEqual(chat.config.active, tabs[0])
+        expectEqual(chat.model.layout.frames.count, 1)
     }
 
     // With overview:1 only in a minimised frame, and then only as a back tab of a stack that
@@ -353,14 +359,14 @@ struct KeyCommandsTests {
             ] {
                 p.run(id)
             }
-            #expect(p.selection.selectedId == Self.s2)
-            #expect(p.config.active == tab)
+            expectEqual(p.selection.selectedId, Self.s2)
+            expectEqual(p.config.active, tab)
             p.run("focus-overview:mod")
-            #expect(p.top?.active == .overview(1))
-            #expect(p.top?.minimised == false)
-            #expect(p.model.layout.frames.count == frames.count)
+            expectEqual(p.top?.active, .overview(1))
+            expectEqual(p.top?.minimised, false)
+            expectEqual(p.model.layout.frames.count, frames.count)
             p.run("select-row.1:mod")
-            #expect(p.selection.selectedId == Self.s1)
+            expectEqual(p.selection.selectedId, Self.s1)
             p.run("next-overview-tab:key")
             #expect(p.config.active != tab)
         }
@@ -378,7 +384,7 @@ struct KeyCommandsTests {
         #expect(c.window.firstResponder === c.window)
         // overview:1 is the active Overview of the highest frame that shows.
         c.run("focus-overview:mod")
-        #expect(c.layout.layout.topFrame?.id == one)
+        expectEqual(c.layout.layout.topFrame?.id, one)
         let rowsOne = try #require(c.rows(1))
         #expect(c.window.firstResponder === rowsOne)
         // No Overview is the active panel of a frame that shows: the top Overview of the side
@@ -389,16 +395,16 @@ struct KeyCommandsTests {
         c.layout.apply(.stack(two, onto: settings))
         c.layout.apply(.activate(panel("settings")))
         c.run("focus-overview:mod")
-        #expect(c.layout.layout.topFrame?.id == settings)
-        #expect(c.layout.layout.topFrame?.active == .overview(2))
-        #expect(c.layout.layout.frame(of: .overview(1))?.minimised == true)
+        expectEqual(c.layout.layout.topFrame?.id, settings)
+        expectEqual(c.layout.layout.topFrame?.active, .overview(2))
+        expectEqual(c.layout.layout.frame(of: .overview(1))?.minimised, true)
         let rowsTwo = try #require(c.rows(2))
         #expect(c.window.firstResponder === rowsTwo)
         // With no Overview in a frame, a new overview:1 opens, and its rows get the focus.
         c.layout.apply(.close(.overview(1)))
         c.layout.apply(.close(.overview(2)))
         c.run("focus-overview:mod")
-        #expect(c.layout.layout.topFrame?.active == .overview(1))
+        expectEqual(c.layout.layout.topFrame?.active, .overview(1))
         #expect(c.window.firstResponder === c.rows(1))
     }
 
@@ -415,35 +421,35 @@ struct KeyCommandsTests {
         c.model.update(.overview(2), .sortBy(tab, .name))
         let oneRows = c.model.viewRows(.overview(1)).map(\.sessionId)
         let twoRows = c.model.viewRows(.overview(2)).map(\.sessionId)
-        #expect(oneRows == [Self.s1, Self.s2, Self.s3])
-        #expect(twoRows == [Self.s3, Self.s2, Self.s1])
+        expectEqual(oneRows, [Self.s1, Self.s2, Self.s3])
+        expectEqual(twoRows, [Self.s3, Self.s2, Self.s1])
         // No rows view has the focus: the keys use overview:2, in the highest frame.
         c.run("select-row.1:mod")
-        #expect(c.selection.selectedId == Self.s3)
+        expectEqual(c.selection.selectedId, Self.s3)
         c.run("select-next:key")
-        #expect(c.selection.selectedId == Self.s2)
+        expectEqual(c.selection.selectedId, Self.s2)
         // The rows of overview:1 have the focus: the keys use overview:1, also below overview:2.
         let rowsOne = try #require(c.rows(1))
         rowsOne.focus()
         c.layout.apply(.focus(two))
         #expect(c.window.firstResponder === rowsOne)
         c.run("select-row.3:mod")
-        #expect(c.selection.selectedId == Self.s3)
+        expectEqual(c.selection.selectedId, Self.s3)
         c.run("select-next:key")
-        #expect(c.selection.selectedId == Self.s3)
+        expectEqual(c.selection.selectedId, Self.s3)
         c.run("select-row.1:mod")
-        #expect(c.selection.selectedId == Self.s1)
+        expectEqual(c.selection.selectedId, Self.s1)
         c.run("select-next:key")
-        #expect(c.selection.selectedId == Self.s2)
+        expectEqual(c.selection.selectedId, Self.s2)
         // The Tab key activates the next tab of overview:1, and the row keys use its rows. The
         // Alerts tab shows only the rows with a box, and these rows have none.
         c.run("next-overview-tab:key")
-        #expect(c.model.config(.overview(1)).activeTab.name == "Alerts")
-        #expect(c.model.config(.overview(2)).active == tab)
+        expectEqual(c.model.config(.overview(1)).activeTab.name, "Alerts")
+        expectEqual(c.model.config(.overview(2)).active, tab)
         c.run("select-row.1:mod")
         c.run("select-next:key")
         c.run("select-prev:key")
-        #expect(c.selection.selectedId == Self.s2)
+        expectEqual(c.selection.selectedId, Self.s2)
     }
 
     // A click on a tab or on Add tab of an Overview gives its rows the focus, so the Tab key and
@@ -460,15 +466,15 @@ struct KeyCommandsTests {
         bar.tabs[1].activate()
         #expect(c.window.firstResponder === c.rows(2))
         c.send("Tab")
-        #expect(c.model.config(.overview(2)).active == tabs[2])
-        #expect(c.model.config(.overview(1)).active == tabs[0])
+        expectEqual(c.model.config(.overview(2)).active, tabs[2])
+        expectEqual(c.model.config(.overview(1)).active, tabs[0])
         // Add tab: the new tab is active, and the rows of overview:2 keep the focus.
         rowsOne.focus()
         bar.addButton.action()
         #expect(c.window.firstResponder === c.rows(2))
         c.send("Tab", [.shift])
-        #expect(c.model.config(.overview(2)).active == tabs[5])
-        #expect(c.model.config(.overview(1)).active == tabs[0])
+        expectEqual(c.model.config(.overview(2)).active, tabs[5])
+        expectEqual(c.model.config(.overview(1)).active, tabs[0])
     }
 
     // Esc reads Settings on the top frame. A minimised Settings is not on top.
@@ -483,7 +489,7 @@ struct KeyCommandsTests {
         // The intent of the send box changes no layout: it only moves the focus.
         let layout = p.model.layout
         for intent in [EscapeIntent.none, .leaveSendBox] { p.commands.escape(intent) }
-        #expect(p.model.layout == layout)
+        expectEqual(p.model.layout, layout)
     }
 
     // While a router owns the window, Esc reads the router's top panel: Settings there is on top
@@ -517,9 +523,9 @@ struct KeyCommandsTests {
         ]
         for key in keys { p.run(key) }
         #expect(router.seen.isEmpty)
-        #expect(p.model.layout == layout)
-        #expect(p.selection.selectedId == Self.s2)
-        #expect(p.config.active == tab)
+        expectEqual(p.model.layout, layout)
+        expectEqual(p.selection.selectedId, Self.s2)
+        expectEqual(p.config.active, tab)
         #expect(!p.sideBar.popoverOpen)
     }
 
@@ -528,19 +534,19 @@ struct KeyCommandsTests {
     @Test func settingsModOpensSettings() async throws {
         let p = try await Parts()
         p.run("settings:mod")
-        #expect(p.top?.active == panel("settings"))
+        expectEqual(p.top?.active, panel("settings"))
         let frames = p.model.layout.frames.count
         p.run("settings:mod")
-        #expect(p.model.layout.frames.count == frames)
+        expectEqual(p.model.layout.frames.count, frames)
         p.model.apply(.open(panel("watchlist")))
         p.run("settings:mod")
-        #expect(p.top?.active == panel("settings"))
+        expectEqual(p.top?.active, panel("settings"))
         let settings = try #require(p.top?.id)
         p.model.apply(.minimise(settings))
         p.run("settings:mod")
-        #expect(p.top?.active == panel("settings"))
-        #expect(p.top?.minimised == false)
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(p.top?.active, panel("settings"))
+        expectEqual(p.top?.minimised, false)
+        expectEqual(p.selection.selectedId, Self.s2)
     }
 
     // Esc opens Settings and brings it to the front, and Esc on top of it closes it, through the
@@ -549,7 +555,7 @@ struct KeyCommandsTests {
     @Test func escOpensAndClosesSettings() async throws {
         let p = try await Parts()
         p.commands.escape(.openSettings)
-        #expect(p.top?.active == panel("settings"))
+        expectEqual(p.top?.active, panel("settings"))
         #expect(p.commands.settingsOnTop)
         p.commands.escape(.closeSettings)
         #expect(p.model.layout.frame(of: panel("settings")) == nil)
@@ -581,7 +587,7 @@ struct KeyCommandsTests {
         #expect(p.commands.settingsOnTop)
         escape()
         #expect(p.model.layout.frame(of: panel("settings")) == nil)
-        #expect(filter.isHolding == false)
+        expectEqual(filter.isHolding, false)
     }
 
     // Esc in the send box gives up the focus of the send box: the window becomes the first
@@ -601,11 +607,11 @@ struct KeyCommandsTests {
         let layout = p.model.layout
         press("Escape", in: window)
         #expect(window.firstResponder === window)
-        #expect(sendBox.string == "draft")
-        #expect(p.model.layout == layout)
+        expectEqual(sendBox.string, "draft")
+        expectEqual(p.model.layout, layout)
         press("Escape", in: window)
         #expect(p.commands.settingsOnTop)
-        #expect(filter.isHolding == false)
+        expectEqual(filter.isHolding, false)
     }
 }
 
@@ -698,20 +704,20 @@ struct SessionKeyTests {
             ("stop:key", .stop), ("delete:mod", .delete), ("delete:key", .delete),
         ]
         for (id, expected) in plain {
-            #expect(action(id) == KeyAction(id: expected, arg: nil), "\(id)")
+            expectEqual(action(id), KeyAction(id: expected, arg: nil), "\(id)")
         }
         for number in 1...5 {
             let priority = MenuArg.priority(SessionPriority(rawValue: number))
             for variant in ["mod", "key", "hold"] {
                 let id = "set-priority.\(number):\(variant)"
-                #expect(action(id) == KeyAction(id: .setPriority, arg: priority), "\(id)")
+                expectEqual(action(id), KeyAction(id: .setPriority, arg: priority), "\(id)")
             }
         }
         for id in ["set-priority.0:mod", "set-priority.0:key"] {
-            #expect(action(id) == KeyAction(id: .setPriority, arg: .priority(nil)), "\(id)")
+            expectEqual(action(id), KeyAction(id: .setPriority, arg: .priority(nil)), "\(id)")
         }
         for id in ["open-project:mod", "open-project:key"] {
-            #expect(action(id) == KeyAction(id: .openProject, arg: .app(.zed)), "\(id)")
+            expectEqual(action(id), KeyAction(id: .openProject, arg: .app(.zed)), "\(id)")
             #expect(action(id, app: nil) == nil, "\(id)")
         }
         // The global keys, Open and the window keys are no session action of a row.
@@ -730,22 +736,23 @@ struct SessionKeyTests {
         h.selection.selectedId = s2
         k.run("set-priority.5:key")
         await h.settle()
-        #expect(h.row(s1)?.priority == .p2)
-        #expect(h.row(s2)?.priority == .p5)
+        expectEqual(h.row(s1)?.priority, .p2)
+        expectEqual(h.row(s2)?.priority, .p5)
         k.run("set-priority.0:mod")
         await h.settle()
         #expect(h.row(s2)?.priority == nil)
-        #expect(h.row(s1)?.priority == .p2)
+        expectEqual(h.row(s1)?.priority, .p2)
         k.run("copy-id:key")
         await h.settle()
-        #expect(h.clipboard.texts == [s2])
+        expectEqual(h.clipboard.texts, [s2])
         k.run("show-info:mod")
         let s2Session = try #require(SessionID(s2))
-        #expect(h.layout.layout.topFrame?.active == .showInfo(s2Session))
+        expectEqual(h.layout.layout.topFrame?.active, .showInfo(s2Session))
         k.run("send-message:key")
         k.run("run-slash:mod")
-        #expect(
-            h.sendBoxFocuses == [
+        expectEqual(
+            h.sendBoxFocuses,
+            [
                 SendBoxFocus(session: s2, slash: false), SendBoxFocus(session: s2, slash: true),
             ])
         k.run("rename:key")
@@ -796,15 +803,16 @@ struct SessionKeyTests {
         h.values.settings.projectApp = .zed
         k.run("open-project:mod")
         await h.settle()
-        #expect(
-            h.opener.calls == [
+        expectEqual(
+            h.opener.calls,
+            [
                 .open(file: "/p", app: "/Apps/VS Code.app"),
                 .open(file: "/p", app: "/Apps/Zed.app"),
             ])
         h.opener.failure = .unknownApp
         k.run("open-project:key")
         await h.settle()
-        #expect(h.runner.error == ActionRefusal.unknownApp.message)
+        expectEqual(h.runner.error, ActionRefusal.unknownApp.message)
     }
 
     // Each Interrupt key goes through the runner: Cmd+., X and the X hold each start a run, and
@@ -824,8 +832,8 @@ struct SessionKeyTests {
             await h.drive(run)
             h.inputClock.advance(by: .milliseconds(1500))
         }
-        #expect(runs.count == 3)
-        #expect(h.typed.filter { $0 == "\u{1B}" }.count == 3)
+        expectEqual(runs.count, 3)
+        expectEqual(h.typed.filter { $0 == "\u{1B}" }.count, 3)
         #expect(h.runner.error == nil)
     }
 
@@ -853,7 +861,7 @@ struct SessionKeyTests {
         host.view.sessionId = s1
         content.addSubview(host.view)
         #expect(window.makeFirstResponder(host.view))
-        #expect(h.selection.selectedId == s1)
+        expectEqual(h.selection.selectedId, s1)
         for down in [true, false] {
             guard
                 let event = USKeyboard.keyEvent(
@@ -864,9 +872,9 @@ struct SessionKeyTests {
         }
         let run = try #require(h.runner.lastTask)
         await h.drive(run)
-        #expect(h.typed == "\u{1B}")
+        expectEqual(h.typed, "\u{1B}")
         #expect(h.runner.error == nil)
-        #expect(filter.isHolding == false)
+        expectEqual(filter.isHolding, false)
     }
 
     // Stop and Delete ask first. While the confirmation shows, a second press opens no second
@@ -888,7 +896,7 @@ struct SessionKeyTests {
                 return
             }
             #expect(shown === model, "\(id)")
-            #expect(h.runner.lastTask == task, "\(id)")
+            expectEqual(h.runner.lastTask, task, "\(id)")
             model.cancel()
             await h.settle()
             #expect(!h.dialogs.isOpen, "\(id)")
@@ -906,14 +914,14 @@ struct SessionKeyTests {
         h.selection.selectedId = s1
         k.hold("set-priority.3:hold", row: s2)
         await h.settle()
-        #expect(h.row(s2)?.priority == .p3)
+        expectEqual(h.row(s2)?.priority, .p3)
         #expect(h.row(s1)?.priority == nil)
         k.hold("show-info:hold", row: s2)
         let s2Session = try #require(SessionID(s2))
-        #expect(h.layout.layout.topFrame?.active == .showInfo(s2Session))
+        expectEqual(h.layout.layout.topFrame?.active, .showInfo(s2Session))
         k.hold("open:hold", row: s2)
         #expect(h.chatOpen(s2))
-        #expect(h.selection.selectedId == s1)
+        expectEqual(h.selection.selectedId, s1)
         // A row that is not in the list gets nothing.
         k.hold("set-priority.1:hold", row: s3)
         #expect(h.row(s3) == nil)
@@ -940,7 +948,7 @@ struct SessionKeyTests {
         h.calls.hold(gate)
         parked.run("resume-all:mod")
         await gate.waitUntilHolding(1)
-        #expect(h.calls.claudeRuns == [["--bg", "--resume", s1]])
+        expectEqual(h.calls.claudeRuns, [["--bg", "--resume", s1]])
         #expect(h.runner.globalContext.resumeAllRunning)
     }
 
@@ -961,18 +969,18 @@ struct SessionKeyTests {
         window.contentView?.addSubview(host.view)
         h.selection.selectedId = s2
         #expect(window.makeFirstResponder(host.view))
-        #expect(h.selection.selectedId == s1)
+        expectEqual(h.selection.selectedId, s1)
         press("3", [.meta, .ctrl], in: window)
         await h.settle()
-        #expect(h.row(s1)?.priority == .p3)
+        expectEqual(h.row(s1)?.priority, .p3)
         h.selection.selectedId = s2
         press("4", [.meta, .ctrl], in: window)
         await h.settle()
-        #expect(h.row(s2)?.priority == .p4)
-        #expect(h.row(s1)?.priority == .p3)
+        expectEqual(h.row(s2)?.priority, .p4)
+        expectEqual(h.row(s1)?.priority, .p3)
         press("1", in: window)
         await h.settle()
-        #expect(h.row(s2)?.priority == .p4)
-        #expect(filter.isHolding == false)
+        expectEqual(h.row(s2)?.priority, .p4)
+        expectEqual(filter.isHolding, false)
     }
 }

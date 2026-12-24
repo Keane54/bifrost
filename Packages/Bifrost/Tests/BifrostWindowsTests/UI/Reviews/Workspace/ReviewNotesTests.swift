@@ -51,10 +51,10 @@ struct ReviewNotesTests {
         try await load()
         let id = try write("Ask about", on: place(5, from: 3))
         #expect(review.notes.map(\.text) == ["Ask about"] && review.draft == ReviewDraft())
-        #expect(card(id)?.under?.line == 5)
-        #expect(review.notes.first?.anchor?.text == "let line3 = 3\nlet line4 = 4\nlet line5 = 5")
+        expectEqual(card(id)?.under?.line, 5)
+        expectEqual(review.notes.first?.anchor?.text, "let line3 = 3\nlet line4 = 4\nlet line5 = 5")
         notes.write(on: place(8))
-        #expect(notes.all.count == 2)
+        expectEqual(notes.all.count, 2)
         // Another pull request and back. Only the empty one is gone.
         workspace.page.open(try Workspace.key(2))
         #expect(notes.all.isEmpty && notes.cards.isEmpty && writing.focus == nil)
@@ -65,7 +65,7 @@ struct ReviewNotesTests {
         #expect(notes.all.count == 1 && notes.isOpen(id, in: .code))
         notes.type(id, "Ask about this")
         workspace.page.stop()
-        #expect(review.notes.map(\.text) == ["Ask about this"])
+        expectEqual(review.notes.map(\.text), ["Ask about this"])
     }
 
     // The code and the panel show the same note beside each other.
@@ -80,7 +80,7 @@ struct ReviewNotesTests {
         let whole = try #require(notes.all.last)
         #expect(whole.anchor == nil && notes.spot(whole) == .whole && card(whole.id) == nil)
         notes.writeOnAll()
-        #expect(notes.all.count == 2)
+        expectEqual(notes.all.count, 2)
     }
 
     @Test func aDeletedOrClearedNoteComesBack() async throws {
@@ -95,7 +95,7 @@ struct ReviewNotesTests {
         notes.close(id)
         #expect(review.notes.isEmpty)
         files.undo.undo()
-        #expect(notes.note(id)?.text == "Here")
+        expectEqual(notes.note(id)?.text, "Here")
     }
 
     // Also where GitHub takes no comment, and once it's merged.
@@ -106,14 +106,14 @@ struct ReviewNotesTests {
         #expect(writing.refusal(place(3)) != nil)
         let id = try write("For next time", on: place(3))
         #expect(writing.refused == nil)
-        #expect(notes.whyNot(try #require(notes.note(id))) == "This pull request is merged.")
+        expectEqual(notes.whyNot(try #require(notes.note(id))), "This pull request is merged.")
         notes.addToReview(id)
         #expect(review.draft.comments.isEmpty && review.notes.count == 1)
         workspace.source.trouble = .shut(.later)
         notes.write(on: place(4))
         #expect(writing.refused?.why == .draft(.shut(.later)) && notes.all.count == 1)
         notes.writeOnAll()
-        #expect(notes.all.count == 1)
+        expectEqual(notes.all.count, 1)
     }
 
     @Test func anOldLineOfAnotherComparisonTakesNone() async throws {
@@ -147,15 +147,15 @@ struct ReviewNotesTests {
                 PRNow(key: old.key, head: head, target: old.target, tip: old.tip), files: 3))
         await waitUntil { card(moved)?.under?.line == 8 && card(gone) != nil }
         #expect(card(gone)?.under == nil)
-        #expect(notes.spot(try #require(notes.note(gone))) == .changed)
+        expectEqual(notes.spot(try #require(notes.note(gone))), .changed)
         // The file still says where you wrote them.
-        #expect(review.notes == before)
+        expectEqual(review.notes, before)
         // As comments, one is on its new line and the other waits for you to place it.
         notes.addToReview(moved)
         notes.addToReview(gone)
-        #expect(writing.note(moved)?.anchor.place.line == 8)
-        #expect(writing.note(moved).map(writing.isPlaced) == true)
-        #expect(writing.unplaced.map(\.id) == [gone])
+        expectEqual(writing.note(moved)?.anchor.place.line, 8)
+        expectEqual(writing.note(moved).map(writing.isPlaced), true)
+        expectEqual(writing.unplaced.map(\.id), [gone])
     }
 
     @Test func linesThatCannotBeReadAreNotCalledChanged() async throws {
@@ -219,7 +219,7 @@ struct ReviewNotesTests {
         notes.addToSummary(id)
         workspace.review.draft.summary += " until the migration has completed."
         files.undo.undo()
-        #expect(review.draft.summary == "Do not merge until the migration has completed.")
+        expectEqual(review.draft.summary, "Do not merge until the migration has completed.")
         #expect(review.notes.isEmpty)
     }
 
@@ -232,12 +232,12 @@ struct ReviewNotesTests {
         try await load()
         #expect(stays().isEmpty)
         _ = try write("Here", on: place(3))
-        #expect(stays() == ["Note Here"])
+        expectEqual(stays(), ["Note Here"])
         notes.close(try write("There", on: place(4)))
         notes.write(on: place(6))
-        #expect(stays() == ["Note Here", "Note There"])
+        expectEqual(stays(), ["Note Here", "Note There"])
         // They're no reason for the button to say that something isn't sent.
-        #expect(writing.submitTitle == "Submit review\u{2026}")
+        expectEqual(writing.submitTitle, "Submit review\u{2026}")
     }
 
     @Test func yourOwnPullRequestHasThemToo() async throws {
@@ -245,6 +245,6 @@ struct ReviewNotesTests {
         try await load()
         #expect(writing.submitTitle.hasPrefix("Submit comments"))
         let id = try write("Check this again", on: place(3))
-        #expect(review.notes.map(\.id) == [id])
+        expectEqual(review.notes.map(\.id), [id])
     }
 }

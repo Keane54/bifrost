@@ -111,6 +111,11 @@ private struct VnodeWatch {
 // snapshot and reports each name whose signature changed. So a duplicate or a late event finds
 // nothing new, and a missed one is found by the next look, whatever starts it.
 //
+// Every changed name is reported and none is missed, but one may come twice. A rename shows the
+// file under its new name a moment before it stamps the file's change time, so a look between the
+// two reports the name, and so does the next one. The hub doesn't mind: it waits for the files to
+// go quiet, and leaves a module alone when its folder holds the build it already runs.
+//
 // Three sources start a look:
 // - kqueue on each folder, on each watched file that's there and on each folder's parent, so a
 //   rename into the folder, a write in place and the folder itself going or coming back all fire

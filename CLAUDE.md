@@ -10,6 +10,13 @@ AppKit way, never as a copy of the TypeScript code.
 - In-app text is friendly, plain English.
 - Build it, verify it, ship it, and let everyday use show what's next (see "How a release happens").
 - Run tests through `scripts/run-sandboxed.sh`; the full gate is `scripts/check.sh`.
+- In a Swift test, `expectEqual(a, b)` checks that two things are the same, and `#expect` checks
+  everything else, such as `!=`, a comparison with nil or any other condition. `expectEqual` is a
+  plain function, so it costs far less to compile, and it says how two values or lists differ.
+  `scripts/expect_equal.py` changes the old checks that surely mean the same, a folder at a time.
+- A fake that needs Reviews goes in `BifrostReviewsTestSupport` and one that needs the chat or the
+  canvas in `BifrostChatTestSupport`. Every test bundle waits for all that `BifrostTestSupport` uses
+  to compile, so that one stays low.
 - In `modules/`, `pnpm test` is the only full check of the TypeScript workspace. The commands in the
   README's "Build and test" for one test, one file, one package or a change, and `test:changed`,
   `test:types` and `test:coverage`, each run only part of it, so never take one of them passing for

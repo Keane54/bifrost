@@ -1,6 +1,7 @@
 // The words around each row of Settings: the line under it, the other words people use for the same
 // thing, and the choices of its menu. The search reads all three.
 import BifrostDailyUpdate
+import BifrostFoundation
 import BifrostLook
 
 extension SettingsRow {
@@ -28,6 +29,7 @@ extension SettingsRow {
         case .reviews(let row):
             switch row {
             case .watch: "Checks your pull requests and review requests with your gh login."
+            case .button: ReviewWindowText.settingHelp
             case .teamRequests: "Also shows a request that only names one of your teams."
             case .maxSessions:
                 "How many pull requests the agent works on at once. The others wait their turn."
@@ -176,6 +178,7 @@ extension SettingsRow {
                 + "rerun re-run"
         case .signedCommits: "sign commits signed verified gpg signature signing key"
         case .aiCoAuthor: "attribution credit co-authored-by coauthor trailer commits"
+        case .button: "reviews button side bar sidebar toolbar review window panel click"
         case .teamRequests: "group team reviews hide queue noise"
         case .maxSessions:
             "pull requests at a time parallel limit concurrent queue slow memory many"

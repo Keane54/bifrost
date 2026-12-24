@@ -6,6 +6,7 @@
 //
 // Safety: the test uses the fake attach of scripts/fake-claude in a test home, on a real PTY. The
 // window is never ordered front.
+import BifrostChatTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation

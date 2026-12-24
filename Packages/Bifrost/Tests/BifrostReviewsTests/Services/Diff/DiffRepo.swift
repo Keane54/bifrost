@@ -24,10 +24,11 @@ struct DiffRepo {
         work = root + "/work"
         name = try #require(RepoName("owner-a/repo-a"))
         let global = root + "/gitconfig"
-        try config.write(toFile: global, atomically: false, encoding: .utf8)
+        try "[include]\n    path = \(testGitConfig)\n\(config)".write(
+            toFile: global, atomically: false, encoding: .utf8)
         env = [
             "PATH": "/usr/bin:/bin", "HOME": root, "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_GLOBAL": testGitConfig,
         ]
         let layout = ReviewsLayout(
             folder: URL(filePath: root + "/reviews", directoryHint: .isDirectory))

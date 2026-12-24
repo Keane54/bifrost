@@ -48,31 +48,31 @@ struct SideBarModelTests {
     @Test func theOverviewButtonOpensTheTopOverview() async throws {
         let p = try await Parts()
         p.sideBar.openOverview()
-        #expect(p.model.layout.topFrame?.active == panel("overview:1"))
+        expectEqual(p.model.layout.topFrame?.active, panel("overview:1"))
         let two = p.open("overview:2")
         let three = p.open("overview:3")
         let settings = p.open("settings")
         p.model.apply(.minimise(three))
         p.sideBar.openOverview()
         // overview:2 is the top Overview that shows. overview:3 is higher but minimised.
-        #expect(p.model.layout.topFrame?.id == two)
+        expectEqual(p.model.layout.topFrame?.id, two)
         p.model.apply(.minimise(two))
         p.model.apply(.minimise(p.model.layout.frame(of: panel("overview:1"))?.id ?? two))
         p.sideBar.openOverview()
         // No Overview shows. overview:1 went to the side bar last, but overview:2 is higher in
         // the z-order, so it comes back.
-        #expect(p.model.layout.topFrame?.id == two)
-        #expect(p.model.layout.frame(of: panel("overview:1"))?.minimised == true)
+        expectEqual(p.model.layout.topFrame?.id, two)
+        expectEqual(p.model.layout.frame(of: panel("overview:1"))?.minimised, true)
         // A stack with an Overview as a back tab: the open makes it the active tab.
         let five = p.open("overview:5")
         p.model.apply(.stack(five, onto: settings))
         p.model.apply(.activate(panel("settings")))
         p.model.apply(.focus(settings))
         p.sideBar.openOverview()
-        #expect(p.model.layout.topFrame?.id == settings)
-        #expect(p.model.layout.topFrame?.active == panel("overview:5"))
-        #expect(
-            SideBarModel.topOverview(p.model.layout.frames) == panel("overview:5"))
+        expectEqual(p.model.layout.topFrame?.id, settings)
+        expectEqual(p.model.layout.topFrame?.active, panel("overview:5"))
+        expectEqual(
+            SideBarModel.topOverview(p.model.layout.frames), panel("overview:5"))
     }
 
     // New Overview opens the lowest Overview number with no frame. A minimised frame and a back
@@ -80,11 +80,11 @@ struct SideBarModelTests {
     @Test func newOverviewOpensTheLowestFreeNumber() async throws {
         let p = try await Parts()
         let view = SideBarView(model: p.sideBar, bodies: FakeBodies())
-        #expect(p.sideBar.freeOverview == .overview(1))
+        expectEqual(p.sideBar.freeOverview, .overview(1))
         p.sideBar.openNewOverview()
-        #expect(p.model.layout.topFrame?.active == .overview(1))
+        expectEqual(p.model.layout.topFrame?.active, .overview(1))
         view.newOverviewButton.action()
-        #expect(p.model.layout.topFrame?.active == .overview(2))
+        expectEqual(p.model.layout.topFrame?.active, .overview(2))
         let three = p.open("overview:3")
         p.model.apply(.minimise(three))
         let settings = p.open("settings")
@@ -92,14 +92,14 @@ struct SideBarModelTests {
         p.model.apply(.stack(four, onto: settings))
         p.model.apply(.activate(panel("settings")))
         p.model.apply(.close(.overview(2)))
-        #expect(p.sideBar.freeOverview == .overview(2))
+        expectEqual(p.sideBar.freeOverview, .overview(2))
         #expect(!view.newOverviewButton.disabled)
         p.sideBar.openNewOverview()
-        #expect(p.model.layout.topFrame?.active == .overview(2))
+        expectEqual(p.model.layout.topFrame?.active, .overview(2))
         // overview:3 is minimised and overview:4 is a back tab, so overview:5 is the next.
-        #expect(p.sideBar.freeOverview == .overview(5))
-        #expect(p.model.layout.frame(of: .overview(3))?.minimised == true)
-        #expect(p.model.layout.frame(of: .overview(4))?.active == panel("settings"))
+        expectEqual(p.sideBar.freeOverview, .overview(5))
+        expectEqual(p.model.layout.frame(of: .overview(3))?.minimised, true)
+        expectEqual(p.model.layout.frame(of: .overview(4))?.active, panel("settings"))
     }
 
     // With a frame for each of the 99 Overviews, New Overview is off and does nothing. A close
@@ -108,15 +108,15 @@ struct SideBarModelTests {
         let p = try await Parts()
         let view = SideBarView(model: p.sideBar, bodies: FakeBodies())
         for number in PanelID.overviewNumbers { p.model.apply(.open(.overview(number))) }
-        #expect(p.model.layout.frames.count == 99)
+        expectEqual(p.model.layout.frames.count, 99)
         #expect(p.sideBar.freeOverview == nil)
         #expect(view.newOverviewButton.disabled)
         let layout = p.model.layout
         p.sideBar.openNewOverview()
         view.newOverviewButton.action()
-        #expect(p.model.layout == layout)
+        expectEqual(p.model.layout, layout)
         p.model.apply(.close(.overview(42)))
-        #expect(p.sideBar.freeOverview == .overview(42))
+        expectEqual(p.sideBar.freeOverview, .overview(42))
         #expect(!view.newOverviewButton.disabled)
     }
 
@@ -130,19 +130,22 @@ struct SideBarModelTests {
         let top =
             [view.overviewButton, view.newOverviewButton, view.selectedItemButton]
             + view.panelButtons
-        #expect(
-            top.map(\.id) == [
+        expectEqual(
+            top.map(\.id),
+            [
                 "overview", "new-overview", "selected-item", "watchlist", "event-log", "usage-hud",
                 "service-status", "reviews", "daily-update", "performance",
             ])
-        #expect(
-            top.map(\.label) == [
+        expectEqual(
+            top.map(\.label),
+            [
                 "Overview", "New Overview", "Selected Item", "Watchlist", "Event log", "Usage HUD",
                 "Service status", "Reviews", "Daily update", "Performance",
             ])
-        #expect(view.panelButtons.map(\.tip) == view.panelButtons.map(\.label))
-        #expect(
-            view.panelButtons.map(\.icon) == [
+        expectEqual(view.panelButtons.map(\.tip), view.panelButtons.map(\.label))
+        expectEqual(
+            view.panelButtons.map(\.icon),
+            [
                 .eye, .scrollText, .gauge, .activity, .gitPullRequest, .messageSquareText,
                 .heartPulse,
             ])
@@ -152,24 +155,54 @@ struct SideBarModelTests {
         ]
         for (button, panel) in zip(view.panelButtons, panels) {
             button.action()
-            #expect(p.model.layout.topFrame?.active == panel)
+            expectEqual(p.model.layout.topFrame?.active, panel)
         }
-        #expect(p.model.layout.frames.count == 7)
+        expectEqual(p.model.layout.frames.count, 7)
         // An open panel comes to the front, and a minimised one comes back.
         view.panelButtons[0].action()
-        #expect(p.model.layout.topFrame?.active == .watchlist)
+        expectEqual(p.model.layout.topFrame?.active, .watchlist)
         let hud = try #require(p.model.layout.frame(of: .usageHud))
         p.model.apply(.minimise(hud.id))
         view.panelButtons[2].action()
-        #expect(p.model.layout.topFrame?.id == hud.id)
-        #expect(p.model.layout.topFrame?.minimised == false)
-        #expect(p.model.layout.frames.count == 7)
+        expectEqual(p.model.layout.topFrame?.id, hud.id)
+        expectEqual(p.model.layout.topFrame?.minimised, false)
+        expectEqual(p.model.layout.frames.count, 7)
     }
 
     // A value that a test changes after a closure took it.
     @MainActor
     private final class Flag {
         var on = false
+    }
+
+    // The Reviews button opens the window or the panel, and a right-click offers the other one.
+    @Test func theReviewsButtonOpensTheWindowOrThePanel() async throws {
+        let p = try await Parts()
+        var opened = 0
+        p.sideBar.opensReviewWindow = { true }
+        p.sideBar.openReviewWindow = { opened += 1 }
+        let menu = BifrostMenu(
+            look: PanelLook(), tooltips: TooltipController(), clock: ManualClock())
+        menu.appNotifications = NotificationCenter()
+        menu.visibleFrame = { _ in NSRect(x: 0, y: 0, width: 1200, height: 800) }
+        p.sideBar.menu = menu
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 420), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func offered() -> [String?]? {
+            p.sideBar.showReviewsMenu(at: NSPoint(x: 20, y: 300), in: window)
+            defer { menu.close() }
+            return menu.panels.first?.list.state.rows.map(\.spec?.label)
+        }
+        p.sideBar.openReviews()
+        #expect(opened == 1 && p.model.layout.frame(of: .reviews) == nil)
+        expectEqual(offered(), ["Open as panel"])
+        p.sideBar.opensReviewWindow = { false }
+        p.sideBar.openReviews()
+        #expect(opened == 1 && p.model.layout.topFrame?.active == .reviews)
+        expectEqual(offered(), ["Open in PR Workspace"])
     }
 
     // The Reviews button shows its dot while a pull request waits for the user, with the reason
@@ -187,11 +220,11 @@ struct SideBarModelTests {
         func reviews() -> SideBarButton? { view.panelButtons.first { $0.id == "reviews" } }
         #expect(reviews()?.dot == nil && reviews()?.tip == "Reviews")
         waits.on = true
-        #expect(SideBarView.reviewsAttention == "Reviews - a pull request waits for you")
-        #expect(reviews()?.dot == SideBarView.reviewsAttention)
-        #expect(reviews()?.tip == SideBarView.reviewsAttention)
-        #expect(reviews()?.label == "Reviews")
-        #expect(view.panelButtons.filter { $0.dot != nil }.map(\.id) == ["reviews"])
+        expectEqual(SideBarView.reviewsAttention, "Reviews - a pull request waits for you")
+        expectEqual(reviews()?.dot, SideBarView.reviewsAttention)
+        expectEqual(reviews()?.tip, SideBarView.reviewsAttention)
+        expectEqual(reviews()?.label, "Reviews")
+        expectEqual(view.panelButtons.filter { $0.dot != nil }.map(\.id), ["reviews"])
     }
 
     // The Usage HUD button's dot is amber, and its tooltip says the same in words.
@@ -206,10 +239,10 @@ struct SideBarModelTests {
             })
         let view = SideBarView(model: sideBar, bodies: FakeBodies())
         let usage = try #require(view.panelButtons.first { $0.id == "usage-hud" })
-        #expect(usage.label == "Usage HUD")
-        #expect(usage.tip == "Usage HUD - extra credits used recently")
-        #expect(usage.dot == usage.tip)
-        #expect(usage.dotColour == Look.needsYou)
+        expectEqual(usage.label, "Usage HUD")
+        expectEqual(usage.tip, "Usage HUD - extra credits used recently")
+        expectEqual(usage.dot, usage.tip)
+        expectEqual(usage.dotColour, Look.needsYou)
     }
 
     // The Daily update button shows its dot while the marker of the Daily update shows, with
@@ -227,13 +260,13 @@ struct SideBarModelTests {
         let daily = { view.panelButtons.first { $0.id == "daily-update" } }
         let plain = try #require(daily())
         #expect(plain.dot == nil)
-        #expect(plain.tip == "Daily update")
+        expectEqual(plain.tip, "Daily update")
         marker.on = true
         let marked = try #require(daily())
-        #expect(marked.dot == "Daily update - Not sent yet")
-        #expect(marked.tip == "Daily update - Not sent yet")
-        #expect(marked.dotColour == ThemeTokens.textStrong)
-        #expect(view.panelButtons.filter { $0.dot != nil }.map(\.id) == ["daily-update"])
+        expectEqual(marked.dot, "Daily update - Not sent yet")
+        expectEqual(marked.tip, "Daily update - Not sent yet")
+        expectEqual(marked.dotColour, ThemeTokens.textStrong)
+        expectEqual(view.panelButtons.filter { $0.dot != nil }.map(\.id), ["daily-update"])
         #expect(view.settingsButton.dot == nil)
     }
 
@@ -248,14 +281,14 @@ struct SideBarModelTests {
             dot: { $0 == .performance && dot.on ? warning : nil })
         let view = SideBarView(model: sideBar, bodies: FakeBodies())
         let plain = try #require(view.panelButtons.last)
-        #expect(plain.id == "performance")
+        expectEqual(plain.id, "performance")
         #expect(plain.dot == nil)
-        #expect(plain.tip == "Performance")
+        expectEqual(plain.tip, "Performance")
         dot.on = true
         let marked = try #require(view.panelButtons.last)
-        #expect(marked.dot == "Performance - Warning")
-        #expect(marked.tip == "Performance - Warning")
-        #expect(marked.dotColour == ThemeTokens.ctxMid)
+        expectEqual(marked.dot, "Performance - Warning")
+        expectEqual(marked.tip, "Performance - Warning")
+        expectEqual(marked.dotColour, ThemeTokens.ctxMid)
     }
 
     // The Selected Item button opens the Selected Item panel, or brings it to the front.
@@ -263,14 +296,14 @@ struct SideBarModelTests {
         let p = try await Parts()
         let view = SideBarView(model: p.sideBar, bodies: FakeBodies())
         let button = view.selectedItemButton
-        #expect([button.label, button.tip] == ["Selected Item", "Selected Item"])
-        #expect(button.icon == .crosshair)
+        expectEqual([button.label, button.tip], ["Selected Item", "Selected Item"])
+        expectEqual(button.icon, .crosshair)
         button.action()
-        #expect(p.model.layout.topFrame?.active == .selectedItem)
+        expectEqual(p.model.layout.topFrame?.active, .selectedItem)
         _ = p.open("settings")
         button.action()
-        #expect(p.model.layout.topFrame?.active == .selectedItem)
-        #expect(p.model.layout.frames.count == 2)
+        expectEqual(p.model.layout.topFrame?.active, .selectedItem)
+        expectEqual(p.model.layout.frames.count, 2)
     }
 
     // New session and Resume all are the global buttons. Each has the state of the action model
@@ -280,17 +313,17 @@ struct SideBarModelTests {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let sideBar = SideBarModel(layout: h.layout, store: h.store)
         let view = SideBarView(model: sideBar, bodies: FakeBodies())
-        #expect(view.globalButtons.map(\.tip) == ["New session", "Resume all"])
-        #expect(view.globalButtons.map(\.disabled) == [true, true])
+        expectEqual(view.globalButtons.map(\.tip), ["New session", "Resume all"])
+        expectEqual(view.globalButtons.map(\.disabled), [true, true])
         sideBar.runner = h.runner
         let buttons = view.globalButtons
-        #expect(buttons.map(\.id) == ["new-session", "resume-all"])
-        #expect(buttons.map(\.icon) == [.squarePlus, .rotateCcw])
-        #expect(buttons.map(\.iconSize) == [15, 15])
-        #expect(buttons.map(\.label) == ["New session", "Resume all"])
+        expectEqual(buttons.map(\.id), ["new-session", "resume-all"])
+        expectEqual(buttons.map(\.icon), [.squarePlus, .rotateCcw])
+        expectEqual(buttons.map(\.iconSize), [15, 15])
+        expectEqual(buttons.map(\.label), ["New session", "Resume all"])
         let nothing = ActionReasons.nothingToResume
-        #expect(buttons.map(\.tip) == ["New session", "Resume all\n\(nothing)"])
-        #expect(buttons.map(\.disabled) == [false, true])
+        expectEqual(buttons.map(\.tip), ["New session", "Resume all\n\(nothing)"])
+        expectEqual(buttons.map(\.disabled), [false, true])
         buttons[1].action()
         #expect(h.runner.lastTask == nil)
         buttons[0].action()
@@ -303,7 +336,7 @@ struct SideBarModelTests {
         other.runner = parked.runner
         let resume = SideBarView(model: other, bodies: FakeBodies()).globalButtons[1]
         #expect(!resume.disabled)
-        #expect(resume.tip == "Resume all")
+        expectEqual(resume.tip, "Resume all")
     }
 
     // The dialog layer covers only the canvas. So while a dialog shows, both global buttons are
@@ -316,13 +349,13 @@ struct SideBarModelTests {
         let sideBar = SideBarModel(layout: h.layout, store: h.store)
         sideBar.runner = h.runner
         let view = SideBarView(model: sideBar, bodies: FakeBodies())
-        #expect(view.globalButtons.map(\.disabled) == [false, false])
+        expectEqual(view.globalButtons.map(\.disabled), [false, false])
         h.runner.run(.stop, s1)
         let model = try await h.confirmation()
         let task = h.runner.lastTask
         let buttons = view.globalButtons
-        #expect(buttons.map(\.disabled) == [true, true])
-        #expect(buttons.map(\.tip) == ["New session", "Resume all"])
+        expectEqual(buttons.map(\.disabled), [true, true])
+        expectEqual(buttons.map(\.tip), ["New session", "Resume all"])
         for button in buttons { button.action() }
         sideBar.runGlobal(.resumeAll)
         guard case .confirm(let shown) = h.dialogs.dialog else {
@@ -330,11 +363,11 @@ struct SideBarModelTests {
             return
         }
         #expect(shown === model)
-        #expect(h.runner.lastTask == task)
+        expectEqual(h.runner.lastTask, task)
         #expect(!h.runner.globalContext.resumeAllRunning)
         model.cancel()
         await h.settle()
-        #expect(view.globalButtons.map(\.disabled) == [false, false])
+        expectEqual(view.globalButtons.map(\.disabled), [false, false])
         #expect(h.calls.claudeRuns.isEmpty)
     }
 
@@ -345,43 +378,43 @@ struct SideBarModelTests {
         let first = p.open("event-log")
         p.model.apply(.setRect(first, rect(10, 20, 300, 200)))
         let saved = p.model.layout.snapshot
-        #expect(p.sideBar.saveLayout("  Caf\u{E9}  ") == .saved)
-        #expect(p.sideBar.layoutNames == ["Caf\u{E9}"])
-        #expect(p.store.state.layouts.map(\.name) == ["Caf\u{E9}"])
+        expectEqual(p.sideBar.saveLayout("  Caf\u{E9}  "), .saved)
+        expectEqual(p.sideBar.layoutNames, ["Caf\u{E9}"])
+        expectEqual(p.store.state.layouts.map(\.name), ["Caf\u{E9}"])
         p.model.apply(.close(panel("event-log")))
         _ = p.open("watchlist")
         p.sideBar.loadLayout("Cafe\u{301}")
-        #expect(p.model.layout.snapshot.frames == saved.frames)
-        #expect(p.model.layout.frames.map(\.rect) == [rect(10, 20, 300, 200)])
+        expectEqual(p.model.layout.snapshot.frames, saved.frames)
+        expectEqual(p.model.layout.frames.map(\.rect), [rect(10, 20, 300, 200)])
         // A load of a name that is not there changes nothing.
         let layout = p.model.layout
         p.sideBar.loadLayout("Play")
-        #expect(p.model.layout == layout)
+        expectEqual(p.model.layout, layout)
         p.sideBar.deleteLayout("Cafe\u{301}")
-        #expect(p.sideBar.layoutNames == [])
+        expectEqual(p.sideBar.layoutNames, [])
         #expect(p.store.state.layouts.isEmpty)
     }
 
     @Test func aBadNameAndAFullListGiveTheirResults() async throws {
         let p = try await Parts()
         _ = p.open("settings")
-        #expect(p.sideBar.saveLayout("   ") == .badName)
-        #expect(p.sideBar.saveLayout(String(repeating: "x", count: 41)) == .badName)
-        #expect(p.sideBar.saveLayout(String(repeating: "x", count: 40)) == .saved)
-        for number in 2...20 { #expect(p.sideBar.saveLayout("Layout \(number)") == .saved) }
-        #expect(p.sideBar.layoutNames.count == 20)
-        #expect(p.sideBar.saveLayout("One more") == .full)
+        expectEqual(p.sideBar.saveLayout("   "), .badName)
+        expectEqual(p.sideBar.saveLayout(String(repeating: "x", count: 41)), .badName)
+        expectEqual(p.sideBar.saveLayout(String(repeating: "x", count: 40)), .saved)
+        for number in 2...20 { expectEqual(p.sideBar.saveLayout("Layout \(number)"), .saved) }
+        expectEqual(p.sideBar.layoutNames.count, 20)
+        expectEqual(p.sideBar.saveLayout("One more"), .full)
         // A name that is in the list gets the new layout, also with a full list.
-        #expect(p.sideBar.saveLayout("Layout 2") == .saved)
-        #expect(p.sideBar.layoutNames.count == 20)
-        #expect(LayoutPopover.message(for: .badName) == "Use 1 to 40 characters.")
-        #expect(LayoutPopover.message(for: .full) == "Delete a layout first. The limit is 20.")
+        expectEqual(p.sideBar.saveLayout("Layout 2"), .saved)
+        expectEqual(p.sideBar.layoutNames.count, 20)
+        expectEqual(LayoutPopover.message(for: .badName), "Use 1 to 40 characters.")
+        expectEqual(LayoutPopover.message(for: .full), "Delete a layout first. The limit is 20.")
         #expect(LayoutPopover.message(for: .saved) == nil)
         // Cmd+Option+S opens the popover and asks for the focus of the name field each time.
         p.sideBar.openLayoutSave()
         p.sideBar.openLayoutSave()
         #expect(p.sideBar.popoverOpen)
-        #expect(p.sideBar.popoverFocusRequest == 2)
+        expectEqual(p.sideBar.popoverFocusRequest, 2)
     }
 
     @Test func theMinimisedFramesAreInZOrder() async throws {
@@ -391,13 +424,13 @@ struct SideBarModelTests {
         let c = p.open("event-log")
         p.model.apply(.minimise(c))
         p.model.apply(.minimise(a))
-        #expect(p.sideBar.minimised.map(\.id) == [a, c])
+        expectEqual(p.sideBar.minimised.map(\.id), [a, c])
         p.model.apply(.focus(a))
-        #expect(p.sideBar.minimised.map(\.id) == [c, a])
+        expectEqual(p.sideBar.minimised.map(\.id), [c, a])
         p.sideBar.restore(c)
-        #expect(p.sideBar.minimised.map(\.id) == [a])
-        #expect(p.model.layout.topFrame?.id == c)
-        #expect(p.model.layout.frames.map(\.id) == [b, a, c])
+        expectEqual(p.sideBar.minimised.map(\.id), [a])
+        expectEqual(p.model.layout.topFrame?.id, c)
+        expectEqual(p.model.layout.frames.map(\.id), [b, a, c])
     }
 
     // MARK: - The tooltips
@@ -420,7 +453,7 @@ struct SideBarModelTests {
             let bodies = FakeBodies()
             bodies.titles = [panel("settings"): "Settings", panel("watchlist"): "Watchlist"]
             view = SideBarView(model: parts.sideBar, bodies: bodies)
-            host = NSHostingView(rootView: view)
+            host = SideBarView.host(model: parts.sideBar, bodies: bodies)
             window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 40, height: 600), styleMask: [.borderless],
                 backing: .buffered, defer: false)
@@ -455,8 +488,9 @@ struct SideBarModelTests {
         let shown = try await Shown(minimised: ["settings", "watchlist"])
         defer { shown.close() }
         let tips = shown.tips
-        #expect(
-            tips.map(\.text) == [
+        expectEqual(
+            tips.map(\.text),
+            [
                 "Overview", "New Overview", "Selected Item", "Watchlist", "Event log",
                 "Usage HUD", "Service status", "Reviews", "Daily update", "Performance",
                 "New session", "Resume all", "Settings", "Watchlist", "Layouts", "Settings",
@@ -464,6 +498,27 @@ struct SideBarModelTests {
         #expect(tips.allSatisfy { $0.side == .right })
         #expect(tips.allSatisfy { TooltipController.shared.text(of: $0) == $0.text })
         #expect(shown.views.allSatisfy { $0.toolTip == nil })
+    }
+
+    // A right-click only has a menu on the Reviews button.
+    @Test func aRightClickOnReviewsShowsItsMenu() async throws {
+        let shown = try await Shown(minimised: [])
+        defer { shown.close() }
+        let menu = BifrostMenu(
+            look: PanelLook(), tooltips: TooltipController(), clock: ManualClock())
+        menu.appNotifications = NotificationCenter()
+        menu.visibleFrame = { _ in NSRect(x: 0, y: 0, width: 1200, height: 800) }
+        shown.parts.sideBar.menu = menu
+        defer { menu.close() }
+        let driver = MouseDriver(window: shown.window)
+        for (text, opens) in [("Usage HUD", false), ("Reviews", true)] {
+            let tip = try #require(shown.tips.first { $0.text == text })
+            let middle = NSPoint(x: tip.bounds.midX, y: tip.bounds.midY)
+            let place = tip.convert(middle, to: nil)
+            shown.host.rightMouseDown(
+                with: try #require(driver.event(.rightMouseDown, at: place)))
+            expectEqual(menu.isOpen, opens, "\(text)")
+        }
     }
 
     // A keyboard focus on a side bar button opens its tooltip at once (focus-visible of base-ui),
@@ -502,7 +557,7 @@ struct SideBarModelTests {
         let frame = try #require(p.model.layout.frame(of: .chat(id)))
         p.model.apply(.minimise(frame.id))
         let view = SideBarView(model: p.sideBar, bodies: bodies)
-        #expect(view.minimisedButtons.map(\.tip) == ["alpha"])
+        expectEqual(view.minimisedButtons.map(\.tip), ["alpha"])
         let changes = Mutex(0)
         withObservationTracking {
             _ = view.minimisedButtons
@@ -510,9 +565,9 @@ struct SideBarModelTests {
             changes.withLock { $0 += 1 }
         }
         #expect(registry.setAlias(id.text, "beta"))
-        #expect(changes.withLock { $0 } == 1)
-        #expect(view.minimisedButtons.map(\.tip) == ["beta"])
-        #expect(view.minimisedButtons.map(\.label) == ["Restore beta"])
+        expectEqual(changes.withLock { $0 }, 1)
+        expectEqual(view.minimisedButtons.map(\.tip), ["beta"])
+        expectEqual(view.minimisedButtons.map(\.label), ["Restore beta"])
     }
 
     // The canvas follows the titles: a new title of an observed value shows in the frame of the
@@ -521,10 +576,10 @@ struct SideBarModelTests {
         let f = CanvasFixture()
         defer { f.close() }
         let a = f.open("settings", at: rect(100, 100, 400, 300))
-        #expect(f.view(a).accessibilityLabel() == "Settings")
+        expectEqual(f.view(a).accessibilityLabel(), "Settings")
         f.bodies.titles[panel("settings")] = "Preferences"
         await waitUntil { f.view(a).accessibilityLabel() == "Preferences" }
-        #expect(f.view(a).accessibilityLabel() == "Preferences")
+        expectEqual(f.view(a).accessibilityLabel(), "Preferences")
     }
 
     // A reload of the titles shows a new title in the frame of the panel.
@@ -532,10 +587,10 @@ struct SideBarModelTests {
         let f = CanvasFixture()
         defer { f.close() }
         let a = f.open("settings", at: rect(100, 100, 400, 300))
-        #expect(f.view(a).accessibilityLabel() == "Settings")
+        expectEqual(f.view(a).accessibilityLabel(), "Settings")
         f.bodies.titles[panel("settings")] = "Preferences"
         f.canvas.reloadTitles()
-        #expect(f.view(a).accessibilityLabel() == "Preferences")
+        expectEqual(f.view(a).accessibilityLabel(), "Preferences")
     }
 
     @Test
@@ -544,22 +599,22 @@ struct SideBarModelTests {
         defer { shown.close() }
         let tips = shown.tips
         let layoutsTip = try #require(tips.dropLast().last)
-        #expect(layoutsTip.text == "Layouts")
-        #expect(layoutsTip.side == .right)
+        expectEqual(layoutsTip.text, "Layouts")
+        expectEqual(layoutsTip.side, .right)
         #expect(shown.views.allSatisfy { $0.toolTip == nil })
         let layouts = shown.view.layoutsButton
-        #expect([layouts.label, layouts.tip] == ["Layouts", "Layouts"])
-        #expect(layouts.icon == .layoutGrid)
+        expectEqual([layouts.label, layouts.tip], ["Layouts", "Layouts"])
+        expectEqual(layouts.icon, .layoutGrid)
         layouts.action()
         #expect(shown.parts.sideBar.popoverOpen)
         layouts.action()
         #expect(!shown.parts.sideBar.popoverOpen)
         let overview = shown.view.overviewButton
-        #expect([overview.label, overview.tip] == ["Overview", "Overview"])
-        #expect(overview.icon == .list)
+        expectEqual([overview.label, overview.tip], ["Overview", "Overview"])
+        expectEqual(overview.icon, .list)
         let new = shown.view.newOverviewButton
-        #expect([new.label, new.tip] == ["New Overview", "New Overview"])
-        #expect(new.icon == .listPlus)
+        expectEqual([new.label, new.tip], ["New Overview", "New Overview"])
+        expectEqual(new.icon, .listPlus)
     }
 
     // The Settings button is the last button of the side bar. It opens Settings, or brings it to
@@ -568,38 +623,39 @@ struct SideBarModelTests {
         let shown = try await Shown(minimised: [])
         defer { shown.close() }
         let last = try #require(shown.tips.last)
-        #expect(last.text == "Settings")
-        #expect(last.side == .right)
+        expectEqual(last.text, "Settings")
+        expectEqual(last.side, .right)
         let settings = shown.view.settingsButton
-        #expect([settings.label, settings.tip] == ["Settings", "Settings"])
-        #expect(settings.icon == .settings)
+        expectEqual([settings.label, settings.tip], ["Settings", "Settings"])
+        expectEqual(settings.icon, .settings)
         settings.action()
         let model = shown.parts.model
-        #expect(model.layout.topFrame?.active == panel("settings"))
+        expectEqual(model.layout.topFrame?.active, panel("settings"))
         model.apply(.open(panel("watchlist")))
         settings.action()
-        #expect(model.layout.topFrame?.active == panel("settings"))
-        #expect(model.layout.frames.count == 2)
+        expectEqual(model.layout.topFrame?.active, panel("settings"))
+        expectEqual(model.layout.frames.count, 2)
     }
 
     @Test
     func aMinimisedFrameShowsAnIconButton() async throws {
         let shown = try await Shown(minimised: ["settings", "watchlist"])
         defer { shown.close() }
-        #expect(
-            shown.tips.map(\.text) == [
+        expectEqual(
+            shown.tips.map(\.text),
+            [
                 "Overview", "New Overview", "Selected Item", "Watchlist", "Event log",
                 "Usage HUD", "Service status", "Reviews", "Daily update", "Performance",
                 "New session", "Resume all", "Settings", "Watchlist", "Layouts", "Settings",
             ])
         let buttons = shown.view.minimisedButtons
-        #expect(buttons.map(\.label) == ["Restore Settings", "Restore Watchlist"])
-        #expect(buttons.map(\.tip) == ["Settings", "Watchlist"])
+        expectEqual(buttons.map(\.label), ["Restore Settings", "Restore Watchlist"])
+        expectEqual(buttons.map(\.tip), ["Settings", "Watchlist"])
         // The icon of the kind of the active panel.
-        #expect(buttons.map(\.icon) == [.settings, .eye])
+        expectEqual(buttons.map(\.icon), [.settings, .eye])
         // The button restores the frame.
         buttons.first?.action()
-        #expect(shown.parts.sideBar.minimised.map { $0.active } == [panel("watchlist")])
+        expectEqual(shown.parts.sideBar.minimised.map { $0.active }, [panel("watchlist")])
     }
 
     @Test
@@ -613,7 +669,7 @@ struct SideBarModelTests {
         #expect(!anchor.isAccessibilityElement())
         // The icon of each button has allowsHitTesting(false) (pointer-events-none).
         let icon = ButtonIcon(icon: .settings, size: 16).body
-        #expect(storedValue("allowsHitTesting", in: icon) as? Bool == false)
+        expectEqual(storedValue("allowsHitTesting", in: icon) as? Bool, false)
     }
 }
 

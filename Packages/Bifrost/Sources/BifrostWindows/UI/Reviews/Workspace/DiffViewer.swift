@@ -17,8 +17,10 @@ package struct DiffShown {
     package var card: (String) -> AnyView
     // The lines you're writing about.
     package var picked: [FindingPlace]
-    // After the last line of the selection.
-    package var bar: AnyView?
+    // The lines the agent's findings are about, each with its box under it.
+    package var agents: [FindingPlace]
+    // For the menus of the selection.
+    package var actions: CodeActions
     // Under the last file.
     package var foot: AnyView?
     // Without it there's no + beside the line under the pointer.
@@ -28,7 +30,8 @@ package struct DiffShown {
         layout: DiffLayout = .unified, comparison: UUID, files: [FileShown],
         cards: [CardPlace] = [], matches: [LineMatch] = [], match: LineMatch? = nil,
         header: @escaping (String) -> AnyView, card: @escaping (String) -> AnyView,
-        picked: [FindingPlace] = [], bar: AnyView? = nil, foot: AnyView? = nil,
+        picked: [FindingPlace] = [], agents: [FindingPlace] = [],
+        actions: CodeActions = CodeActions(), foot: AnyView? = nil,
         takesComments: Bool = true
     ) {
         self.layout = layout
@@ -40,7 +43,8 @@ package struct DiffShown {
         self.header = header
         self.card = card
         self.picked = picked
-        self.bar = bar
+        self.agents = agents
+        self.actions = actions
         self.foot = foot
         self.takesComments = takesComments
     }
@@ -91,11 +95,14 @@ package struct DiffJump: Equatable, Sendable {
     package let id: UUID
     package let to: Target
     package let takesFocus: Bool
+    // The one under the lines that it's really about (CardPlace.id), which has to be there to read.
+    package let card: String?
 
-    package init(id: UUID = UUID(), to: Target, takesFocus: Bool) {
+    package init(id: UUID = UUID(), to: Target, takesFocus: Bool, card: String? = nil) {
         self.id = id
         self.to = to
         self.takesFocus = takesFocus
+        self.card = card
     }
 }
 

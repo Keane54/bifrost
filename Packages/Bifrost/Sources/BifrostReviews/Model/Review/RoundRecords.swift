@@ -12,7 +12,7 @@ extension LogTask {
         let doing =
             switch kind {
             case .review: "Reviewing"
-            case .request: "Handling the comments"
+            case .request: "Addressing the comments"
             case .conflict: "Resolving the conflicts"
             case .ci: "Fixing the failed checks"
             }
@@ -155,7 +155,7 @@ extension RoundFailure {
             case .fixNotCommitted:
                 "Ask the agent in its session to finish it, or discard the changes."
             case .fixHadEdits:
-                "Ask the agent in its session to commit or undo the changes, then choose Handle "
+                "Ask the agent in its session to commit or undo the changes, then choose Address "
                     + "now."
             case .blocked where kind == .request || kind == .conflict:
                 "Make that change yourself."

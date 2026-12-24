@@ -29,6 +29,13 @@ private final class Target: NSObject, MainMenuTarget, NSMenuItemValidation {
     }
 }
 
+@MainActor
+private final class DockTarget: NSObject, DockMenuTarget {
+    var opened: [String] = []
+    func openReviewWindow() { opened.append("review") }
+    func openMainWindow() { opened.append("main") }
+}
+
 // Each item of a menu and of its submenus, in order.
 @MainActor
 private func allItems(_ menu: NSMenu) -> [NSMenuItem] {
@@ -205,23 +212,23 @@ struct MainMenuTests {
         let model = MenuModel.make(appName: "Bifrost Dev", keys: keys)
         let target = Target()
         let menu = MainMenu.build(model, target: target)
-        #expect(menu.items.map(\.title) == model.menus.map(\.title))
+        expectEqual(menu.items.map(\.title), model.menus.map(\.title))
         var custom: [(NSMenuItem, MenuItemModel.Action)] = []
         for (top, part) in zip(menu.items, model.menus) {
             let submenu = try #require(top.submenu)
-            #expect(submenu.title == part.title)
-            #expect(submenu.items.count == part.entries.count)
+            expectEqual(submenu.title, part.title)
+            expectEqual(submenu.items.count, part.entries.count)
             for (item, entry) in zip(submenu.items, part.entries) {
                 guard case .item(let expected) = entry else {
                     #expect(item.isSeparatorItem)
                     continue
                 }
-                #expect(item.title == expected.title)
-                #expect(
-                    item.keyEquivalent == (expected.key?.keyEquivalent ?? ""), "\(expected.title)")
-                #expect(item.keyEquivalentModifierMask == mask(expected.key), "\(expected.title)")
-                #expect(name(item.action) == expectedSelector(expected.action))
-                #expect(MainMenu.action(of: item) == expected.action)
+                expectEqual(item.title, expected.title)
+                expectEqual(
+                    item.keyEquivalent, (expected.key?.keyEquivalent ?? ""), "\(expected.title)")
+                expectEqual(item.keyEquivalentModifierMask, mask(expected.key), "\(expected.title)")
+                expectEqual(name(item.action), expectedSelector(expected.action))
+                expectEqual(MainMenu.action(of: item), expected.action)
                 if expectedSelector(expected.action) == "runMenuItem:" {
                     #expect(item.target === target)
                     custom.append((item, expected.action))
@@ -230,13 +237,13 @@ struct MainMenuTests {
                 }
             }
         }
-        #expect(custom.count == 15)
+        expectEqual(custom.count, 15)
         // Each Bifrost item gives its action to the target.
         for (item, _) in custom {
             let run = #selector((any MainMenuTarget).runMenuItem(_:))
             #expect(NSApp.sendAction(run, to: target, from: item))
         }
-        #expect(target.actions == custom.map(\.1))
+        expectEqual(target.actions, custom.map(\.1))
     }
 
     // The menu builds only for a key change. Each update of the View menu (AppKit runs one when
@@ -254,7 +261,7 @@ struct MainMenuTests {
             target.state.mode = mode
             view.update()
             let checked = view.items.filter { $0.state == .on }.map(\.title)
-            #expect(checked == [titles[mode]], "\(mode)")
+            expectEqual(checked, [titles[mode]], "\(mode)")
         }
         // The other menus have no check mark.
         for top in menu.items where top.title != "View" {
@@ -279,21 +286,21 @@ struct MainMenuTests {
         for top in menu.items { top.submenu?.update() }
         let bifrost = allItems(menu).filter { $0.target === target }
         let disabled = bifrost.filter { !$0.isEnabled }.map(\.title)
-        #expect(disabled == ["Window", "Borderless", "Fullscreen", "Close Panel"])
+        expectEqual(disabled, ["Window", "Borderless", "Fullscreen", "Close Panel"])
         let close = try #require(keyEvent(13, [.maskCommand]))
         #expect(!menu.performKeyEquivalent(with: close))
         #expect(target.actions.isEmpty)
         target.state.panelShows = true
         let again = try #require(keyEvent(13, [.maskCommand]))
         #expect(menu.performKeyEquivalent(with: again))
-        #expect(target.actions == [.closePanel])
+        expectEqual(target.actions, [.closePanel])
     }
 
     // AppKit gives a key equivalent to the main menu before the key filter. So no item of the
     // main menu may use the key of a Bifrost binding, except the two menu slots (Close Panel and
-    // Fullscreen) and Settings, which have the key of their own slot (the section "How state
-    // flows" of the architecture design). The test reads NSApp.mainMenu after one run-loop turn,
-    // with the items that AppKit adds.
+    // Fullscreen), Settings and the review window, which have the key of their own slot (the
+    // section "How state flows" of the architecture design). The test reads NSApp.mainMenu after
+    // one run-loop turn, with the items that AppKit adds.
     @Test func noMenuItemUsesTheKeyOfABindingExceptTheTwoMenuSlots() throws {
         var random = SeededGenerator(state: 0x0006_5EED)
         var maps = [KeyMap.defaults]
@@ -318,12 +325,14 @@ struct MainMenuTests {
                 switch MainMenu.action(of: item) {
                 case .closePanel?:
                     slotKeys += 1
-                    #expect(text == keys[.closePanel].chord?.description)
+                    expectEqual(text, keys[.closePanel].chord?.description)
                 case .toggleFullScreen?:
                     slotKeys += 1
-                    #expect(text == keys[.toggleFullscreen].chord?.description)
+                    expectEqual(text, keys[.toggleFullscreen].chord?.description)
                 case .settings?:
-                    #expect(text == keys[.settings].chord?.description)
+                    expectEqual(text, keys[.settings].chord?.description)
+                case .openReviewWindow?:
+                    expectEqual(text, keys[.openReviewWindow].chord?.description)
                 default:
                     #expect(!active.contains(text), "\(item.title) has \(text)")
                 }
@@ -336,13 +345,41 @@ struct MainMenuTests {
         #expect(emojiKeys > 10)
     }
 
+    // macOS keeps the list of open windows in the Window menu, also after the menu is built again.
+    // The review window hides its title and is still one of them.
+    @Test func theWindowMenuListsTheOpenWindows() throws {
+        let model = MenuModel.make(appName: "Bifrost Dev", keys: .defaults)
+        let review = try Workspace().window()
+        defer { review.window.close() }
+        #expect(!review.window.isExcludedFromWindowsMenu)
+        for _ in 0..<2 {
+            MainMenu.install(MainMenu.build(model, target: Target()))
+            let window = try #require(NSApp.mainMenu?.item(withTitle: "Window")?.submenu)
+            #expect(NSApp.windowsMenu === window)
+        }
+        // What macOS does by itself when a window comes up, which no test window does.
+        NSApp.addWindowsItem(review.window, title: review.window.title, filename: false)
+        defer { NSApp.removeWindowsItem(review.window) }
+        expectEqual(NSApp.windowsMenu?.items.last?.title, "PR Workspace - Change 1")
+    }
+
+    @Test func theDockMenuHasBothWindows() throws {
+        let target = DockTarget()
+        let menu = MainMenu.dock(appName: "Bifrost", hasMain: true, target: target)
+        expectEqual(menu.items.map(\.title), ["PR Workspace", "Bifrost"])
+        for index in menu.items.indices { menu.performActionForItem(at: index) }
+        expectEqual(target.opened, ["review", "main"])
+        let only = MainMenu.dock(appName: "Bifrost Inside", hasMain: false, target: target)
+        expectEqual(only.items.map(\.title), ["PR Workspace"])
+    }
+
     // AppKit adds no full-screen item and no tab item: the View menu has its own Fullscreen item.
     @Test func theFullscreenItemIsTheOnlyFullScreenItem() throws {
         let model = MenuModel.make(appName: "Bifrost Dev", keys: .defaults)
         MainMenu.install(MainMenu.build(model, target: Target()))
         runLoopTurn()
         let items = allItems(try #require(NSApp.mainMenu))
-        #expect(items.filter { $0.title == "Fullscreen" }.count == 1)
+        expectEqual(items.filter { $0.title == "Fullscreen" }.count, 1)
         #expect(!items.contains { $0.title.contains("Full Screen") })
         #expect(!items.contains { name($0.action) == "toggleFullScreen:" })
         let tabItems = [
@@ -352,7 +389,7 @@ struct MainMenuTests {
         #expect(!NSWindow.allowsAutomaticWindowTabbing)
         // The registered value, not a missing key (a missing key also reads as false).
         let registered = UserDefaults.standard.object(forKey: "NSFullScreenMenuItemEverywhere")
-        #expect(registered as? Bool == false)
+        expectEqual(registered as? Bool, false)
     }
 
     // The app registers the defaults of the menu before the launch ends, with no menu yet. The
@@ -366,7 +403,7 @@ struct MainMenuTests {
         #expect(UserDefaults.standard.object(forKey: "NSFullScreenMenuItemEverywhere") == nil)
         MainMenu.registerDefaults()
         let value = UserDefaults.standard.object(forKey: "NSFullScreenMenuItemEverywhere")
-        #expect(value as? Bool == false)
+        expectEqual(value as? Bool, false)
         #expect(!NSWindow.allowsAutomaticWindowTabbing)
     }
 
@@ -379,15 +416,15 @@ struct MainMenuTests {
             plain.charactersIgnoringModifiers == "]",
             "The test needs a keyboard layout with ] on the key code 30 (ANSI).")
         let keys = KeyMap(stored: .object([KeySlot.closePanel.description: .string("Mod+Shift+]")]))
-        #expect(keys[.closePanel].chord?.description == "Mod+Shift+]")
+        expectEqual(keys[.closePanel].chord?.description, "Mod+Shift+]")
         let target = Target()
         let menu = MainMenu.build(
             MenuModel.make(appName: "Bifrost Dev", keys: keys), target: target)
         MainMenu.install(menu)
         let press = try #require(keyEvent(30, [.maskCommand, .maskShift]))
-        #expect(press.charactersIgnoringModifiers == "}")
+        expectEqual(press.charactersIgnoringModifiers, "}")
         #expect(menu.performKeyEquivalent(with: press))
-        #expect(target.actions == [.closePanel])
+        expectEqual(target.actions, [.closePanel])
         // With the default key, the press is not a key of the menu. The press is a new event: an
         // event keeps the item that it matched, as each press of a key is a new event.
         let other = Target()

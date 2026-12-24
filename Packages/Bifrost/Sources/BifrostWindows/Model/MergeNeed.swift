@@ -8,8 +8,8 @@ import Foundation
 package struct MergeNeed: Sendable, Equatable, Identifiable {
     // In the order they're listed.
     package enum State: Int, Sendable {
-        // Broken, waiting for somebody, on its way, not known, and met.
-        case failed, open, running, unknown, passed
+        // Broken, worth a look, waiting for an approval, on its way, not known, met, and left out.
+        case failed, warning, approval, running, unknown, passed, skipped
     }
 
     package var state: State
@@ -38,16 +38,18 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
         listedConflict: MergeNeed? = nil
     ) -> [MergeNeed] {
         guard head.read.state == .open else { return [] }
-        var needs = [
-            conflicts(head, listedConflict), checks(head, listed), changes(head, talk, viewer),
-            approvals(head, talk, viewer),
-        ].compactMap(\.self)
-        if head.status == .behind { needs.append(MergeNeed(.open, "Behind \(head.read.baseRef)")) }
+        var needs = [conflicts(head, listedConflict)] + checks(head, listed)
+        needs += [changes(head, talk, viewer), approvals(head, talk, viewer), open(talk)]
+            .compactMap(\.self)
+        if head.status == .draft { needs.append(MergeNeed(.warning, "Still a draft")) }
+        if head.status == .behind {
+            needs.append(MergeNeed(.warning, "Behind \(head.read.baseRef)"))
+        }
         // GitHub doesn't say why, so this is only there when nothing above can be the reason.
         if head.status == .blocked,
             !needs.contains(where: { $0.state != .passed && !$0.isOptional })
         {
-            needs.append(MergeNeed(.open, "Blocked on GitHub", "GitHub doesn\u{2019}t say why"))
+            needs.append(MergeNeed(.warning, "Blocked on GitHub", "GitHub doesn\u{2019}t say why"))
         }
         // While the conflicts aren't known either, their line says it.
         if head.read.mergeable == .mergeable {
@@ -97,57 +99,74 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
     // merged. A required check that hasn't started isn't always in the list, so the list on its own
     // never says that all of the required ones passed.
     // listed: what the list knows about them, for when this read says nothing.
-    private static func checks(_ head: PRHead, _ listed: MergeNeed?) -> MergeNeed? {
+    private static func checks(_ head: PRHead, _ listed: MergeNeed?) -> [MergeNeed] {
         let checks = head.read.checks
         let state = CIState(checks)
-        if state == nil, checks.verdict == .noChecks { return nil }
+        if state == nil, checks.verdict == .noChecks { return [] }
         let isWhole = checks.onHead && !checks.cut && !checks.checks.isEmpty
         let isKnown = isWhole && checks.checks.allSatisfy { $0.need != .notKnown }
         let required = Count(isKnown ? checks.checks.filter { $0.need == .required } : [])
         let optional = Count(isKnown ? checks.checks.filter { $0.need == .notRequired } : [])
+        let skipped = isWhole ? checks.checks.count(where: \.isSkipped) : 0
         func line(
-            _ state: State, _ text: String, _ detail: String?..., isOptional: Bool = false
+            _ state: State, _ text: String, _ detail: String? = nil, isOptional: Bool = false
         ) -> MergeNeed {
-            let detail = detail.compactMap(\.self).joined(separator: ", ")
-            return MergeNeed(
-                state, text, detail.isEmpty ? nil : detail, opensChecks: true,
-                isOptional: isOptional)
+            MergeNeed(state, text, detail, opensChecks: true, isOptional: isOptional)
         }
-        let optionalFailed = optional.failed > 0 ? "\(optional.failed) optional failed" : nil
+        var lines: [MergeNeed] = []
+        if optional.failed > 0 {
+            lines.append(
+                line(
+                    .warning, "\(count(optional.failed, "optional check")) failed",
+                    "Not required to merge", isOptional: true))
+        }
+        if skipped > 0 {
+            // It's as good as passed.
+            lines.append(
+                line(.skipped, "\(count(skipped, "check")) skipped", isOptional: true))
+        }
+        if required.running > 0 {
+            lines.append(line(.running, "\(count(required.running, "required check")) running"))
+        }
         if required.failed > 0 {
-            return line(
-                .failed, "\(count(required.failed, "required check")) failed", optionalFailed,
-                required.running > 0 ? "\(required.running) running" : nil)
+            let names = checks.checks.filter { $0.need == .required && $0.isFailed }.map(\.name)
+            lines.append(
+                line(
+                    .failed, "\(count(required.failed, "required check")) failed",
+                    names.count > 2 ? nil : joined(names)))
+            return lines
         }
         switch head.status {
         case .clean, .hasHooks, .unstable:
-            if state == .passed, isWhole { return line(.passed, "All checks passed") }
-            return line(.passed, "All required checks passed", optionalFailed)
+            if state == .passed, isWhole {
+                if skipped == 0 { return lines + [line(.passed, "All checks passed")] }
+                if skipped == checks.checks.count { return lines }
+                return lines + [line(.passed, PRText.checks(checks))]
+            }
+            return lines + [line(.passed, "All required checks passed")]
         default: break
         }
-        if required.running > 0 {
-            return line(
-                .running, "\(count(required.running, "required check")) running", optionalFailed)
-        }
+        if required.running > 0 { return lines }
         // What's failed or running isn't required then, and the rest can't be told.
-        if isKnown, required.unknown == 0, optional.failed + optional.running > 0,
-            state == .failing && optional.failed > 0 || state == .running && optional.running > 0
-        {
-            return optional.failed > 0
-                ? line(
-                    .open, "\(count(optional.failed, "optional check")) failed", isOptional: true)
-                : line(
-                    .running, "\(count(optional.running, "optional check")) running",
-                    isOptional: true)
+        if isKnown, required.unknown == 0 {
+            if state == .failing, optional.failed > 0 { return lines }
+            if state == .running, optional.running > 0 {
+                let running = "\(count(optional.running, "optional check")) running"
+                return lines + [line(.running, running, isOptional: true)]
+            }
         }
-        return switch state {
-        case .failing: line(.failed, PRText.checks(checks))
-        case .running: line(.running, PRText.checks(checks))
-        // Only the ones in the list, as one that hasn't started may be missing from it.
-        case .passed where isWhole && required.unknown == 0: line(.passed, PRText.checks(checks))
-        case .passed: line(.unknown, "Not all checks could be read")
-        case nil: listed ?? line(.unknown, PRText.checks(checks))
-        }
+        let last =
+            switch state {
+            case .failing: line(.failed, PRText.checks(checks))
+            case .running: line(.running, PRText.checks(checks))
+            // Only the ones in the list, as one that hasn't started may be missing from it.
+            case .passed where isWhole && required.unknown == 0:
+                line(.passed, PRText.checks(checks))
+            case .passed: line(.unknown, "Not all checks could be read")
+            case nil: listed ?? line(.unknown, PRText.checks(checks))
+            }
+        return skipped == checks.checks.count && skipped > 0 && last.state == .passed
+            ? lines : lines + [last]
     }
 
     private static func count(_ count: Int, _ thing: String) -> String {
@@ -162,7 +181,7 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
     ) -> MergeNeed? {
         let who = people(talk, .changesRequested, viewer)
         if head.decision == .changesRequested || !who.isEmpty {
-            return MergeNeed(.open, "Changes requested", who.isEmpty ? nil : "By \(joined(who))")
+            return MergeNeed(.failed, "Changes requested", who.isEmpty ? nil : "By \(joined(who))")
         }
         // GitHub wouldn't call it approved with one of those open.
         let none = MergeNeed(.passed, "No changes requested")
@@ -185,15 +204,41 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
         case .approved:
             return MergeNeed(.passed, "Approved", who.isEmpty ? nil : "By \(joined(who))")
         case .reviewRequired:
-            if !who.isEmpty {
-                return MergeNeed(.open, "Review required", count(who.count, "approval"))
-            }
-            if case .whole? = talk { return MergeNeed(.open, "Approval required") }
-            return MergeNeed(.open, "Review required")
+            let detail = [
+                who.isEmpty ? nil : "\(joined(who)) approved", asked(talk, viewer),
+            ].compactMap(\.self).joined(separator: ", ")
+            // Only you get a capital, as a name is as GitHub has it.
+            let said = detail.hasPrefix("you ") ? "Y" + detail.dropFirst() : detail
+            return MergeNeed(.approval, "Needs approval", said.isEmpty ? nil : said)
         case .changesRequested: return nil
         case nil:
             return head.isPart ? MergeNeed(.unknown, "Approval status unavailable") : nil
         }
+    }
+
+    // The people GitHub is waiting for. A part of the answer would leave some of them out.
+    private static func asked(_ talk: Reading<FullPR>?, _ viewer: String) -> String? {
+        guard case .whole(let pr, _)? = talk, let first = pr.requested.first else { return nil }
+        let isYou = { (login: String) in login.lowercased() == viewer.lowercased() }
+        let you = pr.requested.contains(where: isYou)
+        let one = you ? "you" : first
+        return switch pr.requested.count {
+        case 1: "\(one) \(you ? "were" : "was") asked"
+        case 2: "\(one) and \(pr.requested.first { $0 != one && !isYou($0) } ?? "") were asked"
+        case let count: "\(one) and \(count - 1) more were asked"
+        }
+    }
+
+    // They only stop a merge where the target says so, which GitHub doesn't tell. Without a number
+    // when it isn't sure that they're all there.
+    private static func open(_ talk: Reading<FullPR>?) -> MergeNeed? {
+        guard let talk, let pr = talk.value else { return nil }
+        let open = pr.threads.count { !$0.thread.isResolved && !$0.thread.comments.isEmpty }
+        guard open > 0 else { return nil }
+        if case .whole = talk {
+            return MergeNeed(.warning, count(open, "open conversation"), isOptional: true)
+        }
+        return MergeNeed(.warning, "Open conversations", isOptional: true)
     }
 
     private static func people(

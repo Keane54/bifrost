@@ -5,8 +5,17 @@ left, and the one you've opened beside it, with its overview, its files and its 
 window of its own, so it can stand next to your sessions or on another screen, and Bifrost's main
 window goes on as if it weren't there.
 
-Open Review Window in the Window menu opens it. What you mark and write is saved on this Mac, and
-nothing goes to GitHub until you click for it. Reopen is the one button that doesn't work yet.
+In the app it's called the PR Workspace. Open PR Workspace in the Window menu opens it, and so does
+its shortcut, Cmd+P by default, from any window of Bifrost. The Reviews button in the side bar opens
+it too, unless you've set that to open the panel (see [The panel](reviews.md#the-panel)), and the
+Reviews panel has a button for it. If it's open already, each of them brings it to the front.
+
+The Dock and the Window menu list it with the first words of the pull request that's open, as in "PR
+Workspace - Make refunds safe to retry, so…". While the title isn't known it's the repository and
+the number.
+
+What you mark and write is saved on this Mac, and nothing goes to GitHub until you click for it.
+Reopen is the one button that doesn't work yet.
 
 `ReviewWindow` in `BifrostWindows/UI/Reviews/Workspace` is the window and `ReviewPage` is what it
 shows, with `PRFacts` for what GitHub says about the open pull request and `FilesPage` for its
@@ -22,32 +31,41 @@ Every pull request you can do something about is in the list once, in the first 
 
 | Group | What's in it |
 | --- | --- |
-| For review | Your review is asked for, or your team's |
+| For review | Your review is asked for, or your team's, or there are new commits since you asked for changes |
 | Needs attention | One of your own has a conflict, a failed check, requested changes, an open comment, or something from the agent that waits for you, or it's behind its target and nothing else is waited for |
 | Ready to merge | One of your own that GitHub lets you merge now |
 | Waiting | It's somebody else's move |
+| Drafts | A draft that needs nothing from you yet, your own or one you're asked to review |
 | Reviewed | You've approved it or commented on it |
 | Snoozed | You've put it off until later |
 | Closed | It has merged or closed since you reviewed it |
 
-- Each heading has the number of rows under it, and how many of them are new. The first number has a
-  plus after it when GitHub gave only a part of the list, as there may be more.
-- A click on a heading folds its group. Snoozed and Closed start folded, unless the pull request you
-  have open is in there. A group with nothing in it isn't shown. When nothing is for review and
-  nothing needs attention, the list says "Nothing needs attention". With only a part of the list
-  nobody can know that, so it says "Couldn't load the whole list" instead.
+- Waiting is always in small groups, by what it waits for: Awaiting review, Changes requested,
+  Checks running, Checking for conflicts and Blocked on GitHub, in that order and only the ones with
+  something in them. Their headings go by with the rows and don't fold.
+- Each heading has the number of rows under it in brackets, and how many of them are new. The first
+  number has a plus after it when GitHub gave only a part of the list, as there may be more.
+- A click on a heading folds its group. Drafts, Snoozed and Closed start folded, unless the pull
+  request you have open is in there. A group with nothing in it isn't shown. When nothing is for
+  review and nothing needs attention, the list says "Nothing needs attention". With only a part of
+  the list nobody can know that, so it says "Couldn't load the whole list" instead.
 - Ready to merge is what GitHub itself says: the required checks have passed, the approvals the
   target asks for are there, nothing conflicts, and it isn't a draft. Where no approval is needed it
   can be there before anybody has looked, and then the row says who you're still waiting for.
 - For review has what asks you by name first, then what asks your team, and last what others have
   approved already. In those three parts, in Needs attention and in Ready to merge the longest wait
   comes first, and in the other groups the newest. A row whose time nobody knows is the last one.
-- When GitHub blocks one of your own and doesn't say why, it's in Waiting with "Blocked on GitHub".
+- When GitHub blocks one of your own and doesn't say why, it's under Blocked on GitHub.
+- One you asked for changes on comes back as Re-review with "New commits" once there are any. One
+  you approved or only commented on stays in Reviewed.
 - One of your own is always listed as yours, also when a team you're in is asked to review it.
 - A row starts with what you'd do, such as Review or Reply, then has the title in two lines at most
   and the reasons it's there. Last come its author, repository and number, a pencil with what you've
-  written and not sent, and its age. Rows in Waiting, Reviewed, Snoozed and Closed don't ask for
-  anything, so they have no action and are quieter. Whatever is cut off is in the tooltip.
+  written and not sent, and its age. Rows in the other groups don't ask for anything, so they start
+  with the icon of how the pull request stands (see "Open, draft, merged or closed"). In Waiting the
+  small heading has the mark, so its rows have none and only add who was asked, or how many of all
+  the checks still run, as in "6 of 9 running". That number is only there when the list has every
+  check. Whatever is cut off is in the tooltip.
 - The queue has less room than the table, so there it's "1 check failed" without the name of the
   check, and "New commits". When the one that's open has commits since your review, its row says how
   many.
@@ -61,6 +79,8 @@ Every pull request you can do something about is in the list once, in the first 
   and takes it away again.
 - A comment on one of your own needs you until you've answered it, or opened the pull request and
   left it again. An open conversation needs you until you've answered, however often you look.
+- A review whose agent waits for your answer stays in For review and says "Needs you", as in the
+  Reviews panel. The mark for an agent at work is only there again once you've answered.
 - Requested changes stop being a reason once you've asked that person for another review.
 - The search finds the rows with every word you type in their title, author, repository, number or
   reasons, the folded ones too. Return opens the first one, and Esc clears the text and then leaves
@@ -72,17 +92,23 @@ Every pull request you can do something about is in the list once, in the first 
   When Bifrost couldn't look at GitHub it says so with the time of the list you still see, and with
   only a part of the list it says "Part of the list". When it last looked is in the tooltip of the
   button that looks again.
+- A draft of your own is in Needs attention when it needs you, and in Drafts otherwise, where the
+  row says it's yours.
+- Somebody else's draft waits in Drafts until it's ready for review. Until then it doesn't light the
+  dot on the Reviews button, flash or send an alert, and then it's in For review with the alert that
+  any new request gets. One you've snoozed or already reviewed is where those are.
 
 ## All pull requests
 
-With nothing open, a table of every pull request fills the window, with what to do, the title, the
-reasons, repository, author, size and age. The button in the bar brings it up at any time. A click
-or Return opens one, and Esc goes back to the one you had. The repositories are above it, so you can
-leave only one. When the window gets narrower the author and the size go first.
+With nothing open, a table of every pull request fills the window, with what to do, how it stands,
+the title, the reasons, repository, author, size and age. The button in the bar brings it up at any
+time. A click or Return opens one, and Esc goes back to the one you had. The repositories are above
+it, so you can leave only one. When the window gets narrower the author and the size go first.
 
 ## Opening it from a row
 
-A row of the Reviews panel opens the window on its pull request, at the agent's findings or at what
+A double-click on a row of the Reviews panel, or Open in Bifrost in its menu, opens the window on
+its pull request. The row's own buttons open it there too, at the agent's findings or at what
 you wrote, whichever you clicked (see [Opening a review](reviews.md#opening-a-review)). When the
 window is already there, it goes to that pull request.
 
@@ -119,6 +145,24 @@ and everything that's been said in it. It reads both again each time it has look
 the list, for as long as the pull request is open in the window, so Overview, Checks and Files all
 talk about the same moment.
 
+The last read of the 20 pull requests you were in most recently stays in memory (`PRFacts`), so
+going back to one shows it at once. It's read again behind that, and what's up stays put until the
+new answer is there. When the last read is less than a minute old and Bifrost hasn't looked at
+GitHub since, it isn't read again. A pull request that leaves the list is forgotten, and so is
+everything when another account signs in or the window closes. Files keeps the last five comparisons
+in the same way (`FilesPage`), each for the scope and your newest review. The kept one is there at
+once, and another takes its place only when there has been a push or the target has changed.
+
+When the pointer rests on a row for 0.2 seconds, Bifrost reads what it would read if you opened it,
+so it's often there by the time you click. It does that for at most two pull requests at a time and
+never copies or fetches a repository for it, and the row doesn't count as opened. One that's still
+waiting for its turn is dropped when the pointer leaves, and opening the row joins a read that's
+running.
+
+A kept read is only something to look at. Submit, Approve, Resolve, Update branch, Push merge and
+Ready for review each read GitHub themselves right before they write, and nobody is offered or named
+for another review until the new conversations are there.
+
 - A read that fails never looks like an empty answer. The part it's for says that it couldn't be
   loaded and why, with Try again. When there's an earlier answer that one stays up, with "Couldn't
   refresh" and how old it is.
@@ -149,35 +193,59 @@ or a comment and a finding on the same lines of the same commit. Each keeps its 
 said it and where it leads, as sharing lines doesn't mean that one answers the other. Nothing is
 joined because it sounds alike.
 
+Two or more comments that wait for you are one line, "2 new replies" or "3 new comments", with who
+they're from and when the newest came. A click on the line opens it, and then each of them is there
+with who said it, when, where and its first two lines, the newest first. View on the line goes to
+the newest one, and each has a View of its own. One you've started to answer, or that has a fix or a
+failed check, is still a point by itself.
+
 After a review of yours, the commits that were pushed since are a point too, right after the
-request, with the titles of the newest three. View shows the files since your review. What came in
-from the target branch isn't counted, and there's no number when the branch was rewritten or when
-there are more than a thousand. Git says all of this from Bifrost's own clone, so it's there once
-the files have been compared.
+request. It's one line with Review all and One by one on it, and it opens like the comments do. What
+you've opened stays open for as long as you're on that pull request. The list has the commit you
+reviewed and the newest one, how much changed between them, and each commit with its title, author,
+time and size, the oldest first. A click on one opens it by itself in Files, Review all opens
+everything since your review, and One by one starts with the oldest. A longer list shows eight until
+you ask for the rest. What came in from the target branch isn't listed, and a merge has no size, as
+what it brought in is somebody else's work.
+
+After a force-push your reviewed commit isn't in the branch any more, so the point says the commits
+were replaced, how many files differ from what you reviewed, and lists the ones that are there now.
+When there are more than a thousand, or when GitHub doesn't have the reviewed commit any more,
+there's no list and no number.
+
+Git says all of this from Bifrost's own clone, so it's there once the files have been compared,
+which starts by itself when you open a pull request. The sizes come a moment later, one after the
+other, as Git may still have to fetch the files of a commit (`CommitSteps.readSizes`).
 
 When somebody has asked for changes, the point says who and quotes them, and View goes to what they
-said. An agent's question has Answer, which opens the Proposals panel in the main window, as this
-window has no place for it. When the agent waits for you with something else, it's Open session.
+said. What the agent wants from you is in its strip over the points (see "The agent's work"), so
+it's no point as well.
 
 When several checks failed, the ones that don't have to pass are the last ones and say "(optional)".
 
 **Merge requirements** are at the side. Each says how it is now and never what's asked for, with
-what's in the way first. What GitHub hasn't answered has a mark of its own and never looks met.
-`MergeNeed` has the rules.
+what's in the way first. A red cross is broken, an amber "!" is worth a look, a blue person is a
+missing approval, and a grey dash is a skipped check. What GitHub hasn't answered has a mark of its
+own and never looks met. Checks and the points above use the same marks. `MergeNeed` has the rules.
 
 - When the checks couldn't be read here but the list says that they failed or are running, that's
   what the requirements, Checks and its tab say too, with the time the list is from. A conflict the
   list knows of is there in the same way. When the list
   says they passed it stays "Check status unavailable", as that may not be so any more.
 - A failed check that's required and one that isn't are told apart, as in "1 required check failed"
-  with "2 optional failed" under it. When GitHub's list is cut or doesn't say which are required,
-  it's only "3 checks failed".
+  with its name under it, and "2 optional checks failed" with "Not required to merge". When GitHub's
+  list is cut or doesn't say which are required, it's only "3 checks failed".
+- "1 check skipped" is there when the whole list was read, and those aren't in the number that
+  passed.
+- "3 open conversations" is what Overview shows as not resolved. Whether they stop the merge is up
+  to the target, so "Blocked on GitHub" can be there as well. It has no number when only a part of
+  them was read.
 - "All required checks passed" is there only when GitHub's own merge status proves it, as a required
   check that hasn't started isn't always in the list.
-- Bifrost doesn't read the rules of the target branch. "Approval required" is there while nobody has
-  approved. Once somebody has and GitHub still asks for a review it's "Review required" with "1
-  approval" under it, as GitHub doesn't say whether it's a number or a certain person that's
-  missing. When no review is required there's no line about it.
+- Bifrost doesn't read the rules of the target branch. "Needs approval" is there while GitHub asks
+  for a review, with who has approved and who was asked under it. It never says how many more it
+  takes, as GitHub doesn't say whether it's a number or a certain person that's missing. When no
+  review is required there's no line about it.
 - "Checking for conflicts…" is GitHub still working it out, and "Conflict status unavailable" means
   it couldn't be read. Being behind the target only shows once GitHub says it's in the way.
 - "Blocked on GitHub" is there when GitHub blocks the merge and nothing in the list can be the
@@ -192,22 +260,56 @@ page only says that, with a button to try again, and there's no Submit review.
 The agent's findings that are a point already, and that you can get to in the code, aren't listed
 again under it.
 
-The other conversations come last, the oldest first, and there's nothing there when there are none.
-One that's in the list above and has a place in
-the code isn't there twice, unless you're answering it. A conversation shows its first comment, with
-the number of replies to open the rest, and the resolved ones are one folded line at the end. You
-can answer a conversation here too, and your own comments are listed above them under "Your draft"
-(see "Writing"). A conversation on code says which file and line it's on, or that it's outdated, and
-one on a whole file only names the file. Texts are shown as they were typed, without the comments a
-template hides in them.
+## Conversations
+
+What's been said comes last in Overview, with the number of conversations that are open and done.
+It's in cards, the newest first (`TalkCard`):
+
+- **A review** says who, the verdict in its colour, when, and the summary. The conversations it
+  started hang from it with a line, in the order they were written. A review that only commented,
+  with no summary and nothing hanging from it, isn't there, as GitHub makes one of those for every
+  answer.
+- **A comment on the whole pull request** is a card of its own.
+- **A conversation** is a card of its own when GitHub doesn't say which review it's of, or that one
+  couldn't be read. Nothing hangs from something GitHub doesn't say it belongs to.
+
+A conversation has its file and line, which take you there in Files, and says whether it's open or
+resolved. Then come the last four lines of the code it's about, the first comment, and the replies
+hanging from that. The code is the piece GitHub sends along with the conversation, so it's how it
+was when the comment was written, and Bifrost never fetches anything for it. One on a whole file has
+no code, and an outdated one says so beside its file. At the foot are Reply and Resolve, and your
+own comments have Edit and Delete (see "Writing").
+
+- Open shows what isn't resolved, and "2 done" under a review says how many more there are. All
+  shows those too, each on one line that opens.
+- A click on the head of a conversation folds it, and a click on a line folds what hangs from it.
+  One you're answering or have ticked stays open, also when somebody resolves it meanwhile.
+- The summary of a bot is one line that opens when it's longer than four lines.
+- J and K go to the next and the previous conversation, in the order they're on the screen.
+- A point or a line of the panel that leads to one unfolds whatever it's under.
+- When the agent has a question about a conversation or a comment on the whole pull request, its
+  card has the question under what's been said, and you answer it there (see "Answering the agent").
+  A reply or a ticket edit it has ready is in the same place (see "A reply that's ready"). That card
+  stays open until it's done with, also when it's resolved or its review is folded.
+
+A point that leads to a conversation doesn't take it out of the list, so a review always has all of
+its conversations. What you've written and not sent is above them under "Your draft". Texts are
+shown as they were typed, without the comments a template hides in them.
+
+## Open, draft, merged or closed
+
+A pull request has the shape and the colour it has on GitHub: green for open, grey for a draft,
+purple for merged and red for closed. Beside the author in Overview it's a badge with the word
+(`PRBadge`). In the list it's only the icon, with the word in the tooltip. Rows in Waiting have
+none, and a row that starts with a step has no room for one, so a draft there says "Draft". The
+table has the icon at every title.
 
 ## A draft pull request
 
-A draft says "Draft" beside its author. On your own there's Ready for review under what there is to
-do, which asks people to look, so it says who before you click: the people and teams GitHub has as
-reviewers. GitHub also asks the code owners at that moment and doesn't say beforehand who they are,
-so the line only says that they may be asked. One click does it. There's no way back to a draft from
-here, but there is on GitHub.
+On your own draft there's Ready for review under what there is to do, which asks people to look, so
+it says who before you click: the people and teams GitHub has as reviewers. GitHub also asks the
+code owners at that moment and doesn't say beforehand who they are, so the line only says that they
+may be asked. One click does it. There's no way back to a draft from here, but there is on GitHub.
 
 Who's asked is read when you open the draft and after each look at GitHub. If that fails, it says so
 with Try again, and there's no button, as you wouldn't know who you're asking. The names stay up
@@ -358,6 +460,23 @@ Side by side, the order and the code size are remembered on this Mac.
 How the code is drawn, and what stays where it is while you read, is in
 [the code of a review](review-code.md).
 
+## One commit at a time
+
+With new commits since your review, the bar has two arrows that go one commit back or forward, and
+so do { and }, the keys of the pull requests with Shift. From the whole comparison, forward is the
+oldest. An arrow that leads nowhere isn't there, and the other one keeps its place. The bar then
+says which one it is, "2 of 3", with its title, and the line under it has the commit, the author and
+the time. All, Esc or a click on Files brings the whole comparison back, just as you left it.
+
+A commit is compared with the one before it. A merge is compared with the branch as it was, so it
+shows everything it brought in. J, K and U work as in Files, and the list of files is away.
+
+It's only for reading. A line in one commit can be somewhere else in the pull request, or not in it
+any more, so a comment from here could end up at the wrong place. Comments, notes, viewed marks and
+Explain stay with the whole comparison, and their keys say so with a button to the same file there.
+Submit works as always, and what you've seen of a single commit never counts for an approval.
+`CommitSteps.swift` has the rules. It keeps the last three commits you opened.
+
 ## Writing
 
 A comment, a suggestion and a reply all have the same kind of box, right under the line they're
@@ -366,7 +485,7 @@ of it goes from edge to edge and starts where the code does, and the stripe at t
 is: a conversation, something of yours, or something of the agent. The lines you're writing about
 have a tint of their own.
 
-You open one with the + beside a line, by dragging over line numbers, with Comment at the end of
+You open one with the + beside a line, by dragging over line numbers, with Comment in the menu of
 what you've selected, or with C for the line or the selection you're on. R answers the conversation
 on that line, and each conversation has a Reply button. When the caret is out of sight, C and R only
 take you back to it, so you never comment on a line you can't see. Pressing it on a line where you
@@ -379,8 +498,9 @@ what closes it: another file or pull request, a push, a layout, the window or Bi
 - Add to draft, or Cmd+Return, finishes it, and it goes with your next submission. Until then it
   says "Unfinished" and is never sent. Opening a finished one doesn't change that as long as the
   text is the same.
-- Close or Esc closes the box and keeps the text. Only a box with nothing in it goes away, and when
-  it was a finished comment that you cleared, Cmd+Z in the code brings it back.
+- Close or Esc closes the box and keeps the text. Only a box with nothing in it goes away.
+- One that's in your draft already has Save and Cancel instead when you edit it. Cancel or Esc puts
+  the text back as it was, and Cmd+Z in the code brings your change back.
 - Delete takes it out of the draft, and Cmd+Z in the code brings it back.
 - Suggest a change puts the lines in the box as a suggestion for you to change. GitHub has no
   suggestions for old lines, so it isn't there for those.
@@ -459,13 +579,28 @@ repository, the commit and the branches are in the head.
 A description, a comment, a reply, a finding, a note and an explanation are Markdown, and that's
 how they're drawn (`Prose`). A draft is too, as soon as you're not typing in it. Apple's parser
 reads the text (`ProseMarkdown`), and the Mac's own text view draws it (`ProseArea`), so it's one
-text you can select and copy. Only the look is made there: what you quote and edit, what an agent
-gets and what's sent is the text as it was typed.
+text you can select and copy, or one before a fold, one in it and one after it. Only the look is
+made there: what you quote and edit, what an agent gets and what's sent is the text as it was typed.
 
 It has headings, lists in lists, check boxes, quotes, code, tables, links and lines. A heading is
 never larger than the title of the pull request, and a check box is a sign that can't be clicked.
 The cells of a table wrap. When its columns still don't fit, the text scrolls sideways and its
 paragraphs stay as wide as what you see. Scrolling down always goes to the page around it.
+
+HTML is drawn too, as bots write a lot of it. `HTMLToken` finds the tags, and `ProseReader` gives
+them the same looks as Markdown has:
+
+- Bold, italics, struck through, code, keys, line breaks, paragraphs, headings, lists, quotes,
+  lines, tables and links do what you'd expect. What's in `<sub>` and `<sup>` is plain text.
+- `<details>` is a fold: a box with its summary, which opens on a click and starts closed.
+- `<script>`, `<style>`, `<iframe>`, `<object>`, `<embed>`, `<svg>`, `<math>`, `<template>` and the
+  parts of a form go, with everything in them.
+- Any other tag of HTML goes and its words stay.
+- What only looks like a tag stays as it was typed, such as `a < b`, `List<String>` or
+  `<your-name>`, and so does an `<input>` somebody writes about. HTML in a block of code or between
+  backticks is code.
+- A tag that's never closed does nothing, so it can't hide or change what comes after it. Tags that
+  close in the wrong order each still end at their own end.
 
 **It can come from anybody,** so nothing in it does anything by itself:
 
@@ -475,16 +610,19 @@ paragraphs stay as wide as what you see. Scrolling down always goes to the page 
   `https://github.com@other.example`. When the words of a link are an address with another host
   than the one it opens, the real one stands behind them. A hard press on a link shows no preview,
   as that would load the page.
-- HTML shows as text. Only `<br>`, `<details>` and `<summary>` go, and what's in them shows.
-  Its comments stay hidden in what's on GitHub, but not in a block of code, and not in your own
-  words or the agent's.
-- No word goes missing. `ProseMarkdown` compares what was typed with what's drawn, and when a
-  letter isn't there, such as a cell that a table has no column for, the whole text shows as it was
-  typed. So does one that can't be read. Where a link goes isn't part of that.
-
+- Nothing in a tag counts but where a link or a picture goes, the words for a picture and the number
+  a list starts at. A link in HTML goes through the same checks as any other.
+- The comments of HTML, and what goes with a script, stay hidden in what's on GitHub. In your own
+  words and the agent's they show, so you never send something you can't see.
+- No word goes missing. `ProseMarkdown` compares what was typed with what's drawn and with what it
+  took out on purpose, and when a letter isn't there, such as a cell that a table has no column for,
+  the whole text shows as it was typed. So does one that can't be read. Where a link goes isn't part
+  of that.
 - Nothing takes long to draw. A table shows as it was typed when it has more than 30 columns, or
   when all tables of the text have more than 3,000 cells together, as a few letters can ask for a
-  million of them. So does a text with more than 50 quotes or lists in each other.
+  million of them. One in HTML is a line for each row then. A text with more than 50 quotes or lists
+  in each other shows as it was typed too, and what's in more than 100 folds, or more than 5 in each
+  other, shows without the fold.
 
 A text of more than 8,000 characters shows its start with Show all under it, as reading and laying
 out all of it would hold up the window. A folded one shows its first few lines, and never a part of
@@ -516,24 +654,38 @@ There are no keys for these, just as there's none for anything else that's on Gi
 ## The agent's findings
 
 When an agent has reviewed the pull request, what it found stands under the lines it's about and in
-Overview. Each one says that it's the agent's and that only you can see it, so it's never taken for
-a comment on GitHub. In the code it's one line until you open it, or come to it with View in
-Overview. `ReviewFindings` is the model and `FindingViews.swift` draws them.
+Overview. Its colour and icon say that it's the agent's, and it says that only you can see it, once
+for all of them in Overview, so it's never taken for a comment on GitHub. In the code it's one line
+until you open it, or come to it with View in Overview. The purple line at its left goes on up
+beside the lines it's about, and those have purple behind their numbers. What was added and removed
+looks as it always does. Side by side the line is on the side the finding is about. When you take
+the finding away, all of that goes. `ReviewFindings` is the model and `FindingViews.swift` draws
+them.
 
-- What the agent suggests, its note to you and its summary come first. The suggestion is only there
-  to read: it never picks anything in the sheet.
-- **Add to summary** puts the agent's summary after whatever is in your draft's summary, and Cmd+Z
-  takes it out again without touching what you've typed since. It only does that while the text is
-  a paragraph of its own, as it was put in, and the only one with those words. Once you've written
-  on in it, it's yours, so Cmd+Z leaves it alone.
-- **Add to draft** makes a comment in your draft with the agent's words. It's a comment like any
-  other from then on: you edit it, delete it or send it. Until you change the words it says that the
-  agent wrote them, which only you see. When you delete the comment, the finding is back. Once it's
-  sent, it isn't.
+- In Overview each one is a box of its own with its title and how bad it is, the file and line, the
+  text, and one row of buttons. One without a title has the file and line as its title. What you've
+  dealt with is a quieter box without the purple: the dismissed ones there, and the ones you've
+  added under Your draft.
+- What the agent suggests and why is in the strip (see "The agent's work"), or over the boxes while
+  the strip is about something newer. It's only there to read: it never picks anything in the sheet.
+- The agent's summary is the first box until you add it to your draft, and its note to you is the
+  next.
+- **Add to draft** makes a comment in your draft with the agent's words, and moves it up to Your
+  draft. It's a comment like any other from then on: you edit it, delete it or send it. Until you
+  change the words it says that the agent wrote them, which only you see. When you delete the
+  comment, the finding is back. Once it's sent, it isn't.
+- **Edit** lets you change the words first. The box has Add to draft and Cancel. Your words are kept
+  with the finding, so they're still there after a restart, and Cancel puts the agent's back.
+- One about the whole pull request is only in Overview, and so is the agent's summary. They have the
+  same buttons. GitHub has one text for the whole pull request, the summary of the review, so
+  everything you add goes in there, one after the other, and Your draft has it as one comment,
+  "About the whole pull request". The sheet has the same text.
+- Cmd+Z takes one of those out again without touching what you've typed since. It only does that
+  while the text is a paragraph of its own, as it was put in, and the only one with those words.
+  Once you've written on in it, it's yours, so Cmd+Z leaves it alone. Delete that comment, clear the
+  summary in the sheet or delete the draft, and all of them are back.
 - **Dismiss** takes a finding away. Cmd+Z in the code brings it back, and so does Bring back in
   Overview, where the dismissed ones are one folded line.
-- One about the whole pull request is only in Overview, with Add to summary in place of Add to
-  draft. It's back when you take it out with Cmd+Z, clear the summary in one go or delete the draft.
 - One on a line GitHub doesn't take comments on can't be added, and says so.
 - Nothing gets to GitHub in any other way. When you submit, the sheet says how many comments still
   have the agent's words unedited, also when they're from an earlier review.
@@ -543,9 +695,181 @@ Overview. `ReviewFindings` is the model and `FindingViews.swift` draws them.
   and the lines it was about. If you add that one to your review, it's a comment you still have to
   place.
 
-Overview also says when the agent is working or waiting for its turn, when its review failed and
-why, when it found nothing, and when its review is of an older commit. Only the last review shows.
-Without an agent none of this is there, and everything else in the window works the same.
+Only the last review shows. Without an agent none of this is there, and everything else in the
+window works the same.
+
+## The agent's work
+
+One button in the bar and a strip under the title in Overview say what the agent is up to on the
+pull request that's open, and start, stop and open its work. Both draw the same `AgentWork`, and
+every word is in `AgentText`.
+
+| | The strip | The button in the bar |
+|---|---|---|
+| Not asked yet | Agent review | Review with agent |
+| Waiting | Waiting for a review slot, with how many are running | Waiting for a slot |
+| Reviewing | Reviewing, with the time since the round began | Reviewing, 3m |
+| Asking you something | Agent needs you | Needs you |
+| Updating | Updating findings, with the time as well | Updating, 1m |
+| Done | Suggests: Request changes, with how many findings are left | 3 findings, or Reviewed |
+| After a push | New commits since last review | Review again |
+| Failed | Review failed, with the reason | Try again |
+| Yours, with comments | 2 new comments, with who wrote them and when | Address 2 comments |
+| Yours, being worked on | Addressing 2 comments, Resolving conflicts or Fixing the failed checks | Addressing, 1m |
+| Yours, with a question | The question, two lines of it at most | Needs you |
+| Yours, with fixes | 2 fixes ready | 2 fixes ready |
+| Yours, with a reply | Reply ready | Reply ready |
+| Yours, with a ticket edit | Ticket edit ready | Ticket edit ready |
+| Yours, with several of these | 1 fix and 2 replies ready | 3 to review |
+| Yours, with a conflict | Conflicts with main | Resolve conflicts |
+
+- What's on offer comes from the menu of the row in the Reviews panel (`ReviewsMenu`), and the
+  commands do too, so the two places never differ. A click only does what's on offer at that moment.
+- A click on the button does the first thing of the strip. Where its label says how it stands and
+  not what you'd do, such as "Waiting for a slot", it opens the menu. It never stops anything by
+  itself.
+- The menu beside it is the same list every time, so you know where to look, and what there's
+  nothing to do for is grey. On your own it's Address comments and Resolve conflicts, on somebody
+  else's Review with agent or Review again, and then Open session and Stop session. Cancel is in the
+  place of Stop session while the agent hasn't started. What's ready for you isn't in it, as the
+  button goes to the first of it and the strip has a button for each kind. Something that's only on
+  offer now and then, such as Try again, gets a line of its own when the strip doesn't have it. With
+  nothing in it that acts there's no arrow, and none of it has a key.
+- **Open session** is there whenever there's a session to open, and opens it here (see "The
+  session"). Answer goes to the question (see "Answering the agent"). Show in Event log is in the
+  menu at the ··· of the bar. It opens the log in the main window, and it's there while something
+  that went wrong hasn't worked since.
+- When the checks of somebody else's pull request failed the agent can't review it, so the button is
+  off and says why.
+- "2 new comments" are the ones that wait for you to hand them over, as Address now has them in the
+  Reviews panel.
+- The number of commits the agent hasn't seen is only there when it's known, which is when you
+  reviewed the same commit as the agent. The files of a conflict are known once the agent has
+  resolved it.
+- What the strip says isn't a point under it as well. A finding, a fix or a reply that belongs to a
+  comment or to the failed checks stays there with it.
+- In a tight bar the title of the pull request goes first, then its repository, then the button's
+  words. A count or a time stays as long as it fits, and at the end it's only the icon and the menu.
+- In Bifrost Inside and the trial build no agent starts. The buttons are there and off, and say so.
+
+## Answering the agent
+
+What the agent asks about your own pull request is answered in Overview, in the card of the
+conversation or the comment it's about. A question about something without a card, such as the
+checks or a comment that's gone, is right under the strip with a line that says what it's about.
+
+- With choices there's a row for each, with "Suggested" on the one the agent would pick, and a click
+  on a row sends it at once. Under a choice is a line on what it means, when the agent gave one.
+  "Something else…" opens a box for your own answer, with Send and Cancel.
+- A plain question has the box straight away.
+- "I'll handle it" leaves it to you, and the question goes.
+
+Answer in the strip, in the bar's menu or beside a point goes to the first question that's still
+open, unfolds its card, and gives the keyboard to the first choice or to the box. Tab goes round the
+choices and the buttons whatever the Mac's own setting for that is, Return presses one, Esc lets go,
+and ⌘↩ sends what's in the box. With the keyboard nowhere in particular, Tab goes to the question
+too.
+
+While an answer is on its way the buttons are off, and after that the card says "Working on it,
+shouldn't take long..." until the agent is done or has given up. One that couldn't be sent says so,
+with everything you typed still there. What's half typed also stays when the page is read again, and
+when you look at another pull request and come back.
+
+They're the same cards as in the Proposals panel (`ProposalsFlow`), and one that's answered in
+either is answered in both. `ReviewQuestions` has what's behind it. What the agent asks while it
+reviews somebody else's pull request is asked and answered in its session. A choice counts as a
+question here and in the list, as there's nothing to look at yet, where the Reviews panel counts it
+with the proposals.
+
+## A reply that's ready
+
+When the agent thinks a comment on your own pull request needs an answer and no change, it writes
+the reply and leaves the sending to you. It's in the card of its conversation, in the same box as a
+question, and one whose comment is gone is right under the strip. The box says who it's for, that
+the agent wrote it, and has the reply as it'll look on GitHub. For a comment that isn't in a
+conversation that's with the quote GitHub gets as well. A reply longer than 12 lines is folded, with
+"Show all" under it.
+
+- **Reply and resolve** posts it and resolves the conversation. Outside a conversation there's
+  nothing to resolve, so it's **Post reply** there. The line over the buttons says what the click
+  does, with the name of anybody who gets asked for another review because of it. Only the people
+  it names are asked.
+- **Revise…** opens a box for what should change, and the agent writes it again. When the notes
+  couldn't be sent it says so and they're still there, also after you've been to another pull
+  request.
+- **Discard** drops it. The conversation stays as it is.
+- When it's out of date it has **Redo** in place of the first two, which takes along what you'd
+  typed.
+
+Once it's posted the box says so until you open another pull request, and the page is read again, so
+the reply is where it belongs. One that couldn't be posted says why and keeps its buttons. When
+somebody resolves the conversation on GitHub first, the box goes, and the Proposals panel keeps the
+reply under "Resolved on GitHub".
+
+"Reply ready" is also what the list says. "Review reply" in the strip and "View reply" beside a
+point go to the box, but the keyboard doesn't go to its first button by itself, as that one posts
+something. Tab gets you there.
+
+It's the same card as in the Proposals panel (`ProposalsFlow`), and there's one Apply at a time for
+a pull request (`ReviewRounds.applyProposals`). So a click here and one in the panel never post it
+twice: the other one shows that it's on its way, and then that it's gone. `ReviewQuestions` has
+what's behind it, `HeldText` the words and `HeldViews.swift` draws it.
+
+## A ticket edit
+
+Sometimes the comment is right and the ticket is what has to change. The agent's edit to it is in
+the same box, with the same buttons. It says which ticket and which field, and has the new text with
+what goes struck through and what comes in marked, and the reply that goes with it. A long text is
+folded to the changes with a little around them, so one at the end isn't missed. One that's too
+long to mark is only the new text, and says so.
+
+**Apply and resolve** updates the ticket, posts the reply and resolves the conversation, and nothing
+is posted when the ticket couldn't be updated. The rest depends on the ticket:
+
+- While its text is being read, which can take minutes, the box says so and has no Apply yet.
+- When it couldn't be read there's **Try again**. A text that's too long, or a board that takes no
+  edits, says so and leaves only Discard.
+- When somebody has changed the ticket since, **Redo** reads it again and puts the edit in the new
+  text. What you'd typed stays in its box.
+- When the edit may have been written and nobody can tell, the box asks you to look at the ticket.
+  Its button is **Reply and resolve** then, as only the reply is left to send.
+
+## The session
+
+Open session shows the agent's session with the pull request, under the code. The button in its head
+moves it to the side and back, and it stays where you put it for every pull request. The size you
+drag it to is kept as well, one for each place. `SessionSplit` has the places and
+`ReviewPage+Session.swift` what the buttons do.
+
+- **It's the same chat as in the main window**, and one session has only one. So opening it here
+  closes it there, and Open in main window, or opening it from there in any other way, takes it out
+  of here. The connection goes along, so nothing of it is lost. Closing it leaves the session
+  running, and closing the main window leaves this one open. It goes by itself when the session has
+  ended.
+- While it's up the session counts as open, so Bifrost doesn't stop it however long it's idle. Its
+  10 minutes start once you close it here or go to another pull request, and it's a day while the
+  findings don't include what you've talked about (see "PR sessions" in
+  `docs/behaviour/reviews.md`).
+- It belongs to the pull request you opened it for. Another one has no session up until you open
+  that, and coming back brings the first one back without taking the keys. When the agent starts a
+  new session it isn't up by itself.
+- **While it has the focus the keys are the session's**, Esc too, and none of the window's own do
+  anything. Only the ones of the menu bar, with Cmd, still work. Holding the dictation key talks to
+  it, and the head says Listening. Click anywhere else and the window has its keys again.
+- At the side it needs room, so the queue and then the files fold away for it as they do for Notes.
+  When there still isn't enough, because you asked for one of those yourself, it's under the code
+  until there is, and the button to move it is off.
+- The line under it says what a message is for: it's included in the review or the fixes while the
+  agent works, a reply lets a review go on that waits for your answer, and after a review you can
+  ask about a finding or correct it.
+- **Update findings** is in a box there once you've talked with the agent after its review, as the
+  findings don't include that yet. It asks the agent for them again and keeps what you've done to
+  them, and what's new comes in without a tick, as `docs/behaviour/reviews.md`, "Review rounds",
+  describes. It's off while the agent is busy, and when it didn't work the box says so and you can
+  try again.
+- **Discuss** on a finding opens the session with the finding's title and place in the prompt, for
+  you to finish and send. It doesn't do that while the agent waits for an answer, as the text would
+  be taken for one, and says so.
 
 ## Notes
 
@@ -570,8 +894,8 @@ still writing.
 
 **Add to draft** turns a note into a comment in your draft, which is then a comment like any other.
 Cmd+Z makes it a note again, with the words it has by then, unless it's already on its way. A note
-about the whole pull request goes after what's in your summary instead, and Cmd+Z takes it out again
-as it does with the agent's summary. When the draft can't take it, the button is off and its help
+about the whole pull request goes into the comment about that, and Cmd+Z takes it out again as it
+does with the agent's. When the draft can't take it, the button is off and its help
 says why.
 
 **After a push** a note follows its lines when they read exactly the same, by itself, as nothing
@@ -696,9 +1020,9 @@ take it back. The explanations themselves are never saved.
 There's one card at a time. It says which lines it's about, and "Not posted to GitHub". While the
 agent works it has Stop, and then Copy, or Try again when there's no answer. The answer is drawn
 like everything else that's been written (see "What's been written"). The lines it's about are
-marked like those of an open comment while the card is under them, and the bar at the selection
-makes room. Asking for the same lines again brings you back
-to the card and starts nothing. Closing the card, going to another pull request, closing the window
+marked like those of an open comment while the card is under them, and the menu of the
+selection stays closed there. Asking for the same lines again brings you back to the card and starts
+nothing. Closing the card, going to another pull request, closing the window
 or quitting ends the run and throws the card away.
 
 The card works without the mouse too. Cmd+Return is Share while it asks, and E never answers that
@@ -733,10 +1057,11 @@ three views, the button of your review, the menu with everything else, and the o
 panel at the right. `ReviewBar.swift` draws it.
 
 The panel at the right has three lists: the conversations, your draft, and what's private, which is
-what the agent found and your notes. A line takes you to its place in the code, or to Overview when
-it has none, and that's where you answer or change it. The draft has everything the number on Submit
-counts, so the conversations you've ticked, the fixes and your summary too, and that last one opens
-the sheet. Notes are the only thing you write in the panel itself. `PanelViews.swift` draws it.
+what the agent found and your notes. Their names are always whole, however narrow you make it. A
+line takes you to its place in the code, or to Overview when it has none, and that's where you
+answer or change it. The draft has everything the number on Submit counts, so the conversations
+you've ticked, the fixes and your summary too, and that last one opens the sheet. Notes are the only
+thing you write in the panel itself. `PanelViews.swift` draws it.
 
 The pull requests are at the left, that panel at the right, and Files has a list of the files beside
 the code. The two lists are a little wider in a large window. You drag the lines between them, and
@@ -765,9 +1090,10 @@ are as they were before. When a panel with the keyboard focus goes, the focus go
 | . | Only the code, in Files, and everything back as it was |
 | 0 | All pull requests |
 | [ and ] | The previous and the next pull request |
+| { and } | The previous and the next new commit, in Files |
 | / | Search the pull requests |
 | O | Open it on GitHub |
-| J and K | The next and the previous file |
+| J and K | The next and the previous file in Files, and conversation in Overview |
 | Option+Down and Option+Up | The next and the previous change, on into the next file |
 | The arrows | Move the caret in the code, as in any text of macOS (`review-code.md`) |
 | Option+Cmd+Left and Right | Side by side, the old and the new version |
@@ -793,8 +1119,9 @@ box.
 
 A letter is only a key while you aren't typing. With the focus in a text box it's text, and under a
 sheet it does nothing. In the moment before a new box has the focus, a letter does nothing either.
-The main window's shortcuts don't work here, and no key pressed here can get to a session. No key
-approves, requests changes, resolves, updates or merges: those are always a button.
+The main window's shortcuts don't work here, and a key only gets to a session while the one in here
+has the focus (see "The session"). No key approves, requests changes, resolves, updates or merges:
+those are always a button.
 
 The keys about files only act while Files shows. The menu bar has a Review menu while the window is
 in front. It shows the keys with Cmd and not the letters, because a letter in the menu bar would be

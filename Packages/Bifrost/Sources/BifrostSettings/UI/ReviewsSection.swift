@@ -4,7 +4,7 @@
 // refusal shows on its row.
 //
 // Each turn-on of Watch GitHub and of the four settings of the automatic work on the PRs of the
-// user ("Handle comments on my PRs automatically", "Resolve merge conflicts automatically", "Push
+// user ("Address comments on my PRs automatically", "Resolve merge conflicts automatically", "Push
 // resolved merges automatically" and "Fix failing CI automatically") asks first with the confirm
 // dialog of the window (SettingsLinks.confirm). A Cancel saves nothing, and with no confirm dialog
 // the box cannot turn on. A turn-off saves at once. After a confirmed turn-on of one of the four
@@ -42,7 +42,7 @@ import SwiftUI
 // the links of the model (SettingsLinks.reviews). Each link has a default that does nothing.
 @MainActor
 package struct ReviewsLinks {
-    // The user turned on "Handle comments on my PRs automatically" with its confirm, and the
+    // The user turned on "Address comments on my PRs automatically" with its confirm, and the
     // setting saved. The Reviews services record the consent of the automatic request rounds.
     package var confirmAutoFix: @MainActor () -> Void
     // The user turned on "Resolve merge conflicts automatically" with its confirm, and the
@@ -202,11 +202,11 @@ package struct ReviewsSection {
         confirm: "Turn on")
 
     nonisolated package static let autoFixConfirm = ConfirmText(
-        title: "Handle comments automatically?",
+        title: "Address comments automatically?",
         body: "When someone reviews one of your pull requests, the agent fixes or answers each new "
             + "comment. Bifrost then pushes the fixes to your branch, replies to each comment "
             + "and resolves its conversation. It never force-pushes, merges or approves. Comments "
-            + "from before now wait until you choose Handle now.",
+            + "from before now wait until you choose Address now.",
         confirm: "Turn on")
 
     nonisolated package static let resolveConflictsConfirm = ConfirmText(
@@ -551,6 +551,7 @@ package struct ReviewsSection {
         case .signedCommits:
             checkRow(row, hint: Self.signedCommitsHint, \.reviewsSignedCommits)
         case .aiCoAuthor: checkRow(row, hint: Self.aiCoAuthorHint, \.reviewsAICoAuthor)
+        case .button: checkRow(row, hint: nil, \.reviewsButtonOpensWindow)
         case .teamRequests: checkRow(row, hint: nil, \.reviewsTeamRequests)
         case .maxSessions:
             NumberRow(

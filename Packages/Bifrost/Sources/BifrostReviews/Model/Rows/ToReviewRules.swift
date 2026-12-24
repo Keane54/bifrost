@@ -188,16 +188,23 @@ enum ToReviewRules {
         let findings = findingsPanel(rowState, local)
         let note = RowText.oldTarget(pr.checks, base: pr.baseRef)
         var status = Self.status(pr, rowState, mark, result, heldUp: heldUp, now: now)
+        let asks = state.prs[pr.key]?.round?.askedAt != nil
+        if asks { status = RowText.asks }
         status.tip = RowText.joined(status.tip, note)
-        return ReviewRow(
+        var row = ReviewRow(
             id: pr.key, state: .toReview(rowState), repo: pr.key.repo.name, title: pr.title,
             dot: result?.dot, tag: pr.isDirectRequest ? nil : RowText.team, review: nil,
             reviewers: [], notes: notes, status: status,
-            reviewable: reviewable(rowState, pr.ci), approve: approve,
+            reviewable: reviewable(rowState, pr), approve: approve,
             draft: draftOffer(rowState, pendingMark(pr, state.prs[pr.key]) ?? local),
             approveCheck: approve == nil ? nil : approveCheck(mark), pendingOnGitHub: pending,
             findingsPanel: findings, nits: findings ? local?.findings.count(.nit) ?? 0 : 0,
-            ci: pr.ci, checksNote: note, next: state.prs[pr.key]?.next ?? .again)
+            ci: pr.ci, checksNote: note, next: state.prs[pr.key]?.next ?? .again,
+            isDraft: pr.isDraft)
+        row.asks = asks
+        row.isStoppedByChecks = pr.checksStopReview
+        row.failsOnlyOptional = pr.failsOnlyOptional
+        return row
     }
 
     // The note of a row whose user has a pending review on GitHub, whoever made it.
@@ -287,10 +294,10 @@ enum ToReviewRules {
         }
     }
 
-    // True when a review round can start: no round runs or waits, and CI does not fail (user
-    // decision, 2026-11-13).
-    private static func reviewable(_ state: ToReviewState, _ ci: CIState?) -> Bool {
-        guard ci != .failing else { return false }
+    // True when a review round can start: no round runs or waits, and no failed check stops it
+    // (user decisions, 2026-11-13 and 2026-12-24).
+    private static func reviewable(_ state: ToReviewState, _ pr: PullRequest) -> Bool {
+        guard !pr.checksStopReview else { return false }
         switch state {
         case .reviewing, .queued, .trustNeeded: return false
         case .newRequest, .draftReady, .reviewed, .newCommits, .failed, .waitingForYou, .paused,
@@ -310,8 +317,9 @@ enum ToReviewRules {
         if showsCI(rowState) {
             switch pr.ci {
             case .failing?:
-                return RowLabel(
-                    text: RowText.ciFailing, tone: .red, tip: stateTip ?? RowText.ciFailingTip)
+                let tip =
+                    pr.checksStopReview ? RowText.ciFailingTip : RowText.optionalFailingTip
+                return RowLabel(text: RowText.ciFailing, tone: .red, tip: stateTip ?? tip)
             case .running?:
                 return RowLabel(
                     text: RowText.ciRunning, tone: .dim, tip: stateTip ?? RowText.ciRunningTip)

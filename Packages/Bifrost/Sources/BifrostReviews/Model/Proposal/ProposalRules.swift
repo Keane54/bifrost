@@ -133,6 +133,22 @@ package enum ProposalRules {
         )
     }
 
+    // How many of those proposals are something else than a change to look at.
+    package static func openKinds(_ prState: PRState)
+        -> (choices: Int, replies: Int, ticketEdits: Int)
+    {
+        var (choices, replies, ticketEdits) = (0, 0, 0)
+        for question in prState.questions.values where question.answer == nil && !question.isQuiet {
+            switch question.ask {
+            case .choices: choices += 1
+            case .reply: replies += 1
+            case .ticket: ticketEdits += 1
+            case .change, .question: break
+            }
+        }
+        return (choices, replies, ticketEdits)
+    }
+
     // The item and every other card that holds the same held change, unanswered, out of date ones
     // included: the cards one Ask for changes or Redo it answers together (ReviewRounds.rework),
     // which the panel marks as reworking too. A card of another kind is on its own.

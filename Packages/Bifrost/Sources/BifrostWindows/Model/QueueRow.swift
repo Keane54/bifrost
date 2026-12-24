@@ -6,7 +6,8 @@ import Foundation
 
 package struct QueueRow: Hashable, Sendable {
     package struct Reason: Hashable, Sendable {
-        package enum Tone: Hashable, Sendable { case plain, new, bad }
+        // strong: all there is to say about it, as its heading says the rest.
+        package enum Tone: Hashable, Sendable { case plain, strong, new, bad }
 
         package var text: String
         package var tone: Tone
@@ -36,13 +37,16 @@ package struct QueueRow: Hashable, Sendable {
     }
 
     package var step: String?
+    package var badge: PRBadge
+    // The small heading of Waiting it's under. The mark is there, so the row has none.
+    package var wait: String?
     // The step is about something broken.
     package var isBad: Bool
     // Nothing's in the way of it.
     package var isReady: Bool
     package var title: String
     package var reasons: [Reason]
-    // Empty for your own: every one in Needs attention and Ready to merge is.
+    // Empty for your own, except in Drafts, where they're beside somebody else's.
     package var author: String
     package var repo: String
     package var number: String
@@ -59,22 +63,30 @@ package struct QueueRow: Hashable, Sendable {
         now: Date, zone: TimeZone
     ) {
         step = row.step?.title
+        badge = PRBadge(row.state, isDraft: row.isDraft)
         isBad = row.reason.isBad
         isReady = row.group == .readyToMerge
         title = row.title
         // With somebody else's, a failed check is only yours to know while it's your move.
         let isQuiet = !row.group.isYourMove && !row.isYours
-        reasons = row.said.map { reason in
+        wait = row.group == .waiting ? row.wait?.title : nil
+        let waitsFor = row.waitsFor.map { [Reason(text: $0, tone: .strong)] } ?? []
+        reasons =
+            wait != nil
+            ? waitsFor
+            : row.said.map { reason in
             // How many there are is only known while it's open.
             if reason.about == .commits, let newCommits {
-                return Reason(text: OverviewPoints.name(newCommits), tone: .new)
+                return Reason(
+                    text: CommitText.name(newCommits), tone: .new,
+                    short: newCommits.isReplaced ? "Commits replaced" : nil)
             }
             let isNew = reason.isNew || reason.about == .commits && row.isNew
             return Reason(
                 text: reason.text, tone: reason.isBad && !isQuiet ? .bad : isNew ? .new : .plain,
                 short: reason.short)
         }
-        author = row.isYours ? "" : row.author
+        author = !row.isYours ? row.author : row.group == .drafts ? "You" : ""
         repo = row.id.repo.name
         number = "#\(row.id.number)"
         size = row.size
@@ -86,21 +98,24 @@ package struct QueueRow: Hashable, Sendable {
         self.unsent = unsent
     }
 
-    // It's somebody else's move, so the row is quiet and has no step.
-    package var isCalm: Bool { step == nil }
-
     package var why: String { reasons.map(\.text).joined(separator: " \u{00b7} ") }
+
+    // What the icon says, unless the words do too.
+    private var status: String {
+        badge == .open || reasons.contains { $0.text == badge.title } ? "" : badge.title
+    }
 
     // Everything the row can cut off.
     package var tip: String {
-        [title, why, author, "\(repo) \(number)", unsent?.tip ?? ""]
+        [title, status, wait ?? "", why, author, "\(repo) \(number)", unsent?.tip ?? ""]
             .filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     // What VoiceOver reads: "New. Review. Fix VAT on gift cards. 4 checks failed. …"
     package var spoken: String {
         [
-            isNew ? "New" : "", step ?? "", title, reasons.map(\.text).joined(separator: ", "),
+            isNew ? "New" : "", step ?? "", title, status, wait ?? "",
+            reasons.map(\.text).joined(separator: ", "),
             isYours ? "Yours" : author, "\(repo) \(number)", age, unsent?.tip ?? "",
             isWorking ? "Agent working" : "",
         ].filter { !$0.isEmpty }.joined(separator: ". ")
@@ -122,6 +137,8 @@ package struct QueueRow: Hashable, Sendable {
 package struct TableColumns: Hashable, Sendable {
     package static let step = 70.0
     package static let gap = 14.0
+    // The state of the pull request, in front of its title.
+    package static let badge = 14.0 + 8
     package static let left = 22.0
     package static let right = 20.0
     package static let repo = 152.0
@@ -137,7 +154,7 @@ package struct TableColumns: Hashable, Sendable {
     package init(width: Double) {
         hasAuthorAndSize = width >= 1150
         let fixed =
-            Self.left + Self.right + Self.step + Self.repo + Self.age
+            Self.left + Self.right + Self.step + Self.badge + Self.repo + Self.age
             + (hasAuthorAndSize ? Self.author + Self.size + Self.gap * 6 : Self.gap * 4)
         let rest = max(0, width - fixed)
         reasons = max(min(150, rest / 2), (rest / 2.3).rounded(.down))
@@ -177,10 +194,11 @@ package struct PanelRoom: Equatable, Sendable {
     }
 
     // wants: what you've chosen. reading: "." is on, so all three are away. pinned: the ones you've
-    // asked for while there was no room for them, which stay.
+    // asked for while there was no room for them, which stay. session: what the session has at the
+    // side.
     package init(
         wants: PanelRoom, page: Page, reading: Bool, pinned: PanelRoom, width: Double,
-        listWidth: Double, filesWidth: Double, notesWidth: Double
+        listWidth: Double, filesWidth: Double, notesWidth: Double, session: Double = 0
     ) {
         let isCode = page == .code || page == .codeSideBySide
         list = wants.list && !reading
@@ -188,9 +206,11 @@ package struct PanelRoom: Equatable, Sendable {
         notes = wants.notes && !reading
         let least = Self.least(page)
         func room() -> Double {
-            width - (list ? listWidth : 0) - (files ? filesWidth : 0) - (notes ? notesWidth : 0)
+            width - session - (list ? listWidth : 0) - (files ? filesWidth : 0)
+                - (notes ? notesWidth : 0)
         }
-        if room() < least, list, !pinned.list, isCode || page == .fix || notes { list = false }
+        let isShared = isCode || page == .fix || notes || session > 0
+        if room() < least, list, !pinned.list, isShared { list = false }
         if room() < least, files, !pinned.files { files = false }
         // The files are hidden with the code anyway, so elsewhere they keep what you chose.
         if !isCode { files = wants.files }

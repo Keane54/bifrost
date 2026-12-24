@@ -74,8 +74,8 @@ private final class TrustSetup {
     // Wait until the panel shows claude in the project.
     func waitForTerminal() async {
         await waitUntil { trust.terminal != nil }
-        #expect(h.spawner.spawns.map(\.directory) == [project])
-        #expect(h.spawner.spawns.map(\.arguments) == [PTYManager.trustArguments])
+        expectEqual(h.spawner.spawns.map(\.directory), [project])
+        expectEqual(h.spawner.spawns.map(\.arguments), [PTYManager.trustArguments])
     }
 
     // What the person's yes in the terminal writes, by claude.
@@ -107,31 +107,31 @@ struct NewSessionTrustTests {
         try await s.start()
         await s.waitForTerminal()
         #expect(s.panelOpen)
-        #expect(s.fixed.opened == (inFixed ? [.trust] : []))
+        expectEqual(s.fixed.opened, (inFixed ? [.trust] : []))
         let row = try #require(h.runner.starting.first)
-        #expect(row.refused?.path == s.project)
-        #expect(CellContent.of(row, .state).text == CellContent.trustText)
-        #expect(FixedSessionGroups.groups([], starting: [row]).map(\.group) == [.needsYou])
+        expectEqual(row.refused?.path, s.project)
+        expectEqual(CellContent.of(row, .state).text, CellContent.trustText)
+        expectEqual(FixedSessionGroups.groups([], starting: [row]).map(\.group), [.needsYou])
         #expect(h.runner.error == nil)
-        #expect(h.calls.claudeRuns.count == 1)
+        expectEqual(h.calls.claudeRuns.count, 1)
         // A quit now would bring the prompt back.
         await h.unsent.saveNow()
         let file = h.folder.url.appending(path: "unsent-text.json")
         let after = await UnsentTextStore.open(
             file: file, clock: ManualClock(), log: Recorder<StoreEvent>())
-        #expect(after.promptToShow() == "a long prompt")
+        expectEqual(after.promptToShow(), "a long prompt")
 
         h.deps.lists.active = [Entry.running(newId, pid: 5151)]
         try s.accept()
         await h.settle()
-        #expect(h.calls.claudeRuns.count == 2)
-        #expect(Set(h.calls.claudeRuns).count == 1)
-        #expect(h.selection.selectedId == newId)
+        expectEqual(h.calls.claudeRuns.count, 2)
+        expectEqual(Set(h.calls.claudeRuns).count, 1)
+        expectEqual(h.selection.selectedId, newId)
         #expect(h.runner.starting.isEmpty)
         #expect(h.runner.error == nil)
         #expect(!s.panelOpen)
-        #expect(h.spawner.fakes.map(\.signals) == [[.hangup]])
-        #expect(h.unsent.promptToShow() == "")
+        expectEqual(h.spawner.fakes.map(\.signals), [[.hangup]])
+        expectEqual(h.unsent.promptToShow(), "")
     }
 
     // A close of the panel, or the end of its claude, with no trust: the row goes, the reason
@@ -148,13 +148,13 @@ struct NewSessionTrustTests {
             s.trust.links.closePanel(.trust)
         }
         await h.settle()
-        #expect(h.runner.error == s.failed)
+        expectEqual(h.runner.error, s.failed)
         #expect(h.runner.starting.isEmpty)
         #expect(!s.panelOpen)
-        #expect(s.opened.values == [.trust])
-        #expect(h.calls.claudeRuns.count == 2)
+        expectEqual(s.opened.values, [.trust])
+        expectEqual(h.calls.claudeRuns.count, 2)
         h.runner.runGlobal(.newSession)
-        #expect(try h.newSessionDialog().form.prompt == "a long prompt")
+        try expectEqual(h.newSessionDialog().form.prompt, "a long prompt")
     }
 
     // The home folder can't be trusted for good, so nothing opens and the text says what to do.
@@ -170,10 +170,10 @@ struct NewSessionTrustTests {
         try await s.start()
         await s.h.settle()
         #expect(s.opened.values.isEmpty)
-        #expect(s.h.calls.claudeRuns.count == 1)
-        #expect(
-            s.h.runner.error
-                == ActionRunner.startFailedText(name: "bifrost-test-n", .homeFolder))
+        expectEqual(s.h.calls.claudeRuns.count, 1)
+        expectEqual(
+            s.h.runner.error,
+            ActionRunner.startFailedText(name: "bifrost-test-n", .homeFolder))
     }
 
     // One trust panel. While a repository of Reviews has it, a New session says so, and while a
@@ -185,9 +185,9 @@ struct NewSessionTrustTests {
         s.trust.open(repo)
         try await s.start()
         await h.settle()
-        #expect(s.trust.repo == repo)
-        #expect(
-            h.runner.error == ActionRunner.startFailedText(name: "bifrost-test-n", .trustOpen))
+        expectEqual(s.trust.repo, repo)
+        expectEqual(
+            h.runner.error, ActionRunner.startFailedText(name: "bifrost-test-n", .trustOpen))
         s.trust.links.closePanel(.trust)
 
         try await s.start()
@@ -196,20 +196,20 @@ struct NewSessionTrustTests {
         s.trust.open(repo)
         s.trust.reviewsStopped()
         #expect(s.trust.repo == nil)
-        #expect(s.trust.terminal?.state == .running)
+        expectEqual(s.trust.terminal?.state, .running)
         h.runner.runGlobal(.newSession)
         let second = try h.newSessionDialog()
         second.apply(.cwd(s.project))
         second.apply(.name("bifrost-test-m"))
         second.apply(.prompt("another prompt"))
         await second.submit()
-        #expect(second.reason == ActionRefusal.trustOpen.message)
-        #expect(h.runner.starting.map(\.name) == ["bifrost-test-n"])
+        expectEqual(second.reason, ActionRefusal.trustOpen.message)
+        expectEqual(h.runner.starting.map(\.name), ["bifrost-test-n"])
         h.dialogs.escape()
         s.trust.links.closePanel(.trust)
         await h.finish(first)
         // Both prompts are still there.
-        #expect(h.unsent.promptToShow() == "a long prompt\n\nanother prompt")
+        expectEqual(h.unsent.promptToShow(), "a long prompt\n\nanother prompt")
     }
 
     // Only New session asks. A start for a module gets the refusal, and nothing opens.
@@ -247,7 +247,7 @@ struct NewSessionTrustTests {
             try await s.start()
             await s.h.settle()
             #expect(s.h.runner.error != nil)
-            #expect((layout.layout.frame(of: .selectedItem) != nil) == opens)
+            expectEqual((layout.layout.frame(of: .selectedItem) != nil), opens)
         }
     }
 }

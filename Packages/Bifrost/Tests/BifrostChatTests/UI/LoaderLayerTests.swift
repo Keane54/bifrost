@@ -3,6 +3,7 @@
 // manual clock: no child process starts, and the test gives the output of each attach. The window
 // is never ordered front.
 import AppKit
+import BifrostChatTestSupport
 import BifrostLayout
 import BifrostLook
 import BifrostSessions

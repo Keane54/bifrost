@@ -46,6 +46,8 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     var onStuck: (_ step: Int) -> Void = { _ in }
     // The pointer came over the rows, moved there, or left them.
     var onPointer: (Bool) -> Void = { _ in }
+    // Another row is under it now, or none.
+    var onPointed: (_ id: String?) -> Void = { _ in }
 
     // Above 0 while this view changes the table itself, so none of it counts as a person's doing.
     private var changing = 0
@@ -96,20 +98,21 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
         let new = new.filter { ids.insert($0.id).inserted }
         guard new != rows else { return }
         let focus = window?.firstResponder
-        let top = topRow()
+        let anchors = rowsInPlace()
         changing += 1
         let old = rows
         rows = new
-        update(from: old)
+        let moved = update(from: old)
         applySelection()
         layoutSubtreeIfNeeded()
-        if let top { keep(top, of: old) }
+        if let anchors { keep(anchors, of: old, besides: moved) }
         giveBack(focus)
         changing -= 1
         sightChanged(byHand: 0)
     }
 
-    private func update(from old: [TableRow]) {
+    // The rows that went to another place, for the caller.
+    private func update(from old: [TableRow]) -> Set<String> {
         let before = Dictionary(uniqueKeysWithValues: old.enumerated().map { ($1.id, $0) })
         let after = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
         let stayed = old.map(\.id).filter { after[$0] != nil }
@@ -140,6 +143,7 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
                 table.insertRows(at: turned, withAnimation: [])
             }
         }
+        return moved
     }
 
     private func cell(at index: Int) -> RowCell? {
@@ -153,23 +157,27 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
 
     // MARK: - What stays where it was
 
-    // The row at the top and how far it's scrolled past, or nil at the very top, where a new first
+    // The rows you see and how far each is scrolled past, or nil at the very top, where a new first
     // row should be seen.
-    private func topRow() -> (index: Int, past: CGFloat)? {
+    private func rowsInPlace() -> [(index: Int, past: CGFloat)]? {
         let y = contentView.bounds.minY
         guard y > 0 else { return nil }
-        let index = table.row(at: NSPoint(x: 1, y: y))
-        guard rows.indices.contains(index) else { return nil }
-        return (index, y - table.rect(ofRow: index).minY)
+        let seen = table.rows(in: contentView.bounds)
+        return (seen.lowerBound..<seen.upperBound).filter(rows.indices.contains).map {
+            ($0, y - table.rect(ofRow: $0).minY)
+        }
     }
 
-    // Puts that row back at its height, or the next one that's still there.
-    private func keep(_ top: (index: Int, past: CGFloat), of old: [TableRow]) {
+    // Puts the first of them that's still there back at its height, or else the next one of all.
+    // One that moved isn't followed to where it went.
+    private func keep(
+        _ anchors: [(index: Int, past: CGFloat)], of old: [TableRow], besides moved: Set<String>
+    ) {
         let now = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
-        for index in old.indices[top.index...] {
-            guard let place = now[old[index].id] else { continue }
-            let past = index == top.index ? top.past : 0
-            scroll(toY: table.rect(ofRow: place).minY + past)
+        let past = Dictionary(anchors.map { ($0.index, $0.past) }) { first, _ in first }
+        for index in old.indices[(anchors.first?.index ?? old.count)...] {
+            guard !moved.contains(old[index].id), let place = now[old[index].id] else { continue }
+            scroll(toY: table.rect(ofRow: place).minY + (past[index] ?? 0))
             return
         }
     }
@@ -448,6 +456,8 @@ final class RowTableView: NSTableView {
         pointed?.isPointedAt = false
         row?.isPointedAt = true
         pointed = row
+        let rows = owner?.rows ?? []
+        owner?.onPointed(row != nil && rows.indices.contains(index) ? rows[index].id : nil)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

@@ -1,4 +1,5 @@
 import BifrostReviews
+import BifrostTestSupport
 import Foundation
 
 // The GitHub of the tests: it answers each call from answers and records it. It does not send a

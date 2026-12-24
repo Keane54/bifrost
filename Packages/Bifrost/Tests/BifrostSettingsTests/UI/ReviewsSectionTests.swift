@@ -33,7 +33,7 @@ struct ReviewsSectionTests {
         p.model.links.reviews = ReviewsLinks(confirmAutoFix: { consents.count += 1 })
         let section = ReviewsSection(model: p.model)
         let path = setting.setting
-        // Handle comments on my PRs automatically is on by default: it goes off first.
+        // Address comments on my PRs automatically is on by default: it goes off first.
         #expect(await section.change(setting, to: false))
         #expect(p.store.settings[keyPath: path] == false)
         #expect(await section.change(setting, to: true) == false)
@@ -282,13 +282,13 @@ struct ReviewsSectionTests {
                 + "itself unless you've turned that on and agreed to it, each kind of work on its "
                 + "own. Bifrost sends a review or an approval only when you click to send it.")
         let autoFix = ReviewsSection.autoFixConfirm
-        #expect(autoFix.title == "Handle comments automatically?" && autoFix.confirm == "Turn on")
+        #expect(autoFix.title == "Address comments automatically?" && autoFix.confirm == "Turn on")
         #expect(
             autoFix.body
                 == "When someone reviews one of your pull requests, the agent fixes or answers "
                 + "each new comment. Bifrost then pushes the fixes to your branch, replies to each "
                 + "comment and resolves its conversation. It never force-pushes, merges or "
-                + "approves. Comments from before now wait until you choose Handle now.")
+                + "approves. Comments from before now wait until you choose Address now.")
         #expect(autoFix.confirmAgain == nil && watch.confirmAgain == nil)
     }
 

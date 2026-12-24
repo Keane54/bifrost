@@ -12,7 +12,7 @@ package enum WorkItemKind: String, Sendable, Codable {
 // The open items of a PR of the user, each in one list. Only a trusted human author gives an
 // item: a thread that is not resolved, the body of a review that requests changes or comments,
 // or a top-level comment. Of Copilot, only the threads count: the threads of the first Copilot
-// review are like the threads of a person, and the threads of a later review wait for Handle
+// review are like the threads of a person, and the threads of a later review wait for Address
 // Copilot comments. Another bot, an outsider and the user never give an item.
 package struct OpenItems: Sendable, Equatable {
     package struct Item: Sendable, Equatable {
@@ -23,10 +23,10 @@ package struct OpenItems: Sendable, Equatable {
     // New work for a request round.
     package var work: [Item] = []
     // Items from before the start of new work, the held items of a failed round, and the known
-    // items with a newer trusted comment from before the start of new work. They wait for Handle
+    // items with a newer trusted comment from before the start of new work. They wait for Address
     // now.
     package var older: [Item] = []
-    // The threads of a later Copilot review. They wait for Handle Copilot comments.
+    // The threads of a later Copilot review. They wait for Address Copilot comments.
     package var laterCopilot: [Item] = []
     // The items with an open question. They wait for the answer of the user.
     package var questions: [Item] = []
@@ -37,7 +37,7 @@ package struct OpenItems: Sendable, Equatable {
     // and since is the start of new work: an item from before it is older. The first Copilot review
     // is the one that the state saved, so a deleted first review never makes a later review the
     // first. With none saved and reviews that lack some (reviewsCut), nobody knows which was the
-    // first, so every Copilot thread waits for Handle Copilot comments. posted holds the comments
+    // first, so every Copilot thread waits for Address Copilot comments. posted holds the comments
     // Bifrost posted, which never count as the user's own answer in a thread (ThreadNeed).
     package init(
         threads: [PRThread], reviews: [PRReview], comments: [PRComment], viewer: String,
@@ -70,9 +70,9 @@ package struct OpenItems: Sendable, Equatable {
         // 5. An open question with a newer trusted comment is older.
         // 6. A handled item stays handled, until a trusted comment after the last reply. Then it
         //    is older.
-        // 7. Each older item of rules 3, 5 and 6 is work after Handle now, or after a trusted
+        // 7. Each older item of rules 3, 5 and 6 is work after Address now, or after a trusted
         //    comment from the start of new work on that is after its mark: the full read of the
-        //    failed round, the question or the last reply. Without Handle now it stays older when
+        //    failed round, the question or the last reply. Without Address now it stays older when
         //    the user has answered that comment on GitHub.
         func known(_ id: NodeID, _ comments: [PRComment], answered: Bool = false) -> Place {
             if posting.contains(id) { return .posting }
@@ -102,7 +102,7 @@ package struct OpenItems: Sendable, Equatable {
             return state.handleOlder || reopened ? .work : .older
         }
         // The place of a new item: older when it was open at the first turn-on, is from before the
-        // start of new work or has the user's own answer on GitHub, unless the user clicked Handle
+        // start of new work or has the user's own answer on GitHub, unless the user clicked Address
         // now.
         func fresh(_ id: NodeID, _ time: Date?, answered: Bool = false) -> Place {
             let before = if let since, let time { time < since } else { false }
@@ -135,7 +135,7 @@ package struct OpenItems: Sendable, Equatable {
                 }
             }
             // The answer doesn't say whether it's resolved, so it counts as open but starts no
-            // round, not even after Handle now.
+            // round, not even after Address now.
             if thread.resolved == nil && place == .work { place = .older }
             add(item, place)
         }
@@ -197,7 +197,7 @@ enum MyPRRules {
         let baseline = Set(state.baseline)
         let since = state.fixFrom ?? state.turnedOnAt
         let posted = Set(state.posted.map(\.id))
-        // With automatic rounds off, or with no consent yet, new work waits for Handle now too.
+        // With automatic rounds off, or with no consent yet, new work waits for Address now too.
         let autoFix = state.allowsAutoFix(config.autoFix)
         // With the CI work off, or with no consent, the CI question is hidden.
         let showsCI = state.allowsCIFix(config.fixCI)
@@ -221,7 +221,7 @@ enum MyPRRules {
             var checks = RowText.checksMark(failed: pr.failedChecks, ci: pr.ci)
             let tip = RowText.joined(checks?.tip, note)
             checks?.tip = tip
-            let row = ReviewRow(
+            var row = ReviewRow(
                 id: pr.key, state: .mine(status, claude), repo: pr.key.repo.name, title: pr.title,
                 dot: nil, tag: checks,
                 review: RowText.status(status, cut: isCut(pr)),
@@ -245,6 +245,10 @@ enum MyPRRules {
                 copyWaits: prState.waiting != nil && prState.lastError == nil,
                 resolvable: Self.isResolvable(pr, prState, queue: state.queue),
                 merge: Self.waitingMerge(pr, prState, queue: state.queue))
+            let said = Self.said(
+                items.older + (autoFix ? [] : items.work), pr, viewer: answer.viewer)
+            (row.waitingFrom, row.waitingAt) = (said.from, said.at)
+            (row.choices, row.replies, row.ticketEdits) = ProposalRules.openKinds(prState)
             return (pr, row, rank(status, claude))
         }
         // A row that needs the user first, then the groups of the status, then the last update
@@ -256,6 +260,30 @@ enum MyPRRules {
             }
             return left.pr.key < right.pr.key
         }.map(\.row)
+    }
+
+    // Who had the last word in each of these, the newest first, and when that was.
+    private static func said(
+        _ items: [OpenItems.Item], _ pr: PullRequest, viewer: String
+    ) -> (from: [String], at: Date?) {
+        let ids = Set(items.map(\.id))
+        let threads = pr.threads.filter { ids.contains($0.id) }.compactMap { thread in
+            thread.comments.last { $0.author.login.lowercased() != viewer.lowercased() }
+        }
+        let words =
+            (threads + pr.comments.filter { ids.contains($0.id) }).map {
+                (login: $0.author.login, at: $0.createdAt)
+            }
+            + pr.reviews.filter { ids.contains($0.id) }.compactMap { review in
+                review.submittedAt.map { (login: review.author.login, at: $0) }
+            }
+        let newest = words.sorted { $0.at > $1.at }
+        var from: [String] = []
+        for word in newest {
+            let name = word.login == Authors.copilotLogin ? "Copilot" : word.login
+            if !from.contains(name) { from.append(name) }
+        }
+        return (from, newest.first?.at)
     }
 
     // The proposals and questions that wait for the user: the unanswered ones on comments

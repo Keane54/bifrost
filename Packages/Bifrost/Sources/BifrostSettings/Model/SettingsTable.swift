@@ -175,7 +175,7 @@ package enum SettingsTable {
             ]
         case .pullRequests:
             [
-                SettingsGroup(reviews(.watch, .pollInterval)),
+                SettingsGroup(reviews(.watch, .button, .pollInterval)),
                 SettingsGroup(
                     automaticTitle, reviews(.autoFix, .resolveConflicts, .pushMerges, .fixCI)),
                 SettingsGroup("Commits Bifrost makes", reviews(.signedCommits, .aiCoAuthor)),
@@ -297,7 +297,7 @@ extension SettingsRow {
             case .ticketEdits: [.watchGitHub, .ticketSource]
             case .autoFix, .resolveConflicts, .fixCI, .signedCommits, .aiCoAuthor, .teamRequests,
                 .maxSessions, .pauseTime, .pollInterval, .requestModel, .reviewModel, .folders,
-                .ignore:
+                .ignore, .button:
                 [.watchGitHub]
             }
         case .explain: [.watchGitHub]

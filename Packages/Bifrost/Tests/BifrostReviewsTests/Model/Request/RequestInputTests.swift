@@ -169,7 +169,7 @@ struct RequestInputTests {
                 try Rows.node("IC_2"): Self.proposal(
                     .choices([
                         Choice(label: "Keep it", suggested: true),
-                        Choice(label: "Drop it", suggested: false),
+                        Choice(label: "Drop it", detail: "It's slower.", suggested: false),
                     ])),
             ],
             diffs: [held.commit: Self.diff])
@@ -202,7 +202,7 @@ struct RequestInputTests {
             choices["choices"]
                 == [
                     ["label": "Keep it", "suggested": true],
-                    ["label": "Drop it", "suggested": false],
+                    ["label": "Drop it", "detail": "It's slower.", "suggested": false],
                 ])
         // A diff Bifrost couldn't read goes in as null.
         let unread = try Self.input(

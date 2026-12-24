@@ -112,13 +112,19 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
     package var target: String?
     // Review rounds: the base at the start of the round, for its result.
     package var base: ReviewedBase?
+    // When the agent of a review asked you something, or nil while it doesn't wait for you. That
+    // time isn't part of the round's, so startedAt moves along once you've answered.
+    package var askedAt: Date?
+    // The run that an update of its findings goes into (ReviewRounds.updateFindings). nil for a
+    // round of its own.
+    package var updates: String?
 
     package init(
         phase: RoundPhase, startedAt: Date, at: Date, headSHA: CommitID? = nil,
         baseSHA: CommitID? = nil, shortID: ShortID? = nil, sessionID: SessionID? = nil,
         stoppedByUser: Bool = false, kind: PRSessionKind, items: [NodeID: Date] = [:],
         fixSHA: CommitID? = nil, token: String? = nil, startSHA: CommitID? = nil,
-        target: String? = nil, base: ReviewedBase? = nil
+        target: String? = nil, base: ReviewedBase? = nil, updates: String? = nil
     ) {
         self.phase = phase
         self.startedAt = startedAt
@@ -135,6 +141,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         self.startSHA = startSHA
         self.target = target
         self.base = base
+        self.updates = updates
     }
 
     // An unknown kind gives no round, so one job never acts on a round of another job.
@@ -162,7 +169,9 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
             token: object.read("token", &dropped, \.string),
             startSHA: object.read("startSha", &dropped, \.commitID),
             target: object.read("target", &dropped, \.string),
-            base: object.read("base", &dropped) { ReviewedBase($0) })
+            base: object.read("base", &dropped) { ReviewedBase($0) },
+            updates: object.read("updates", &dropped, \.string))
+        askedAt = object.read("askedAt", &dropped, \.time)
     }
 
     package var stored: JSONValue {
@@ -179,6 +188,8 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         if let startSHA { fields["startSha"] = .string(startSHA.hex) }
         if let target { fields["target"] = .string(target) }
         if let base { fields["base"] = base.json }
+        if let askedAt { fields["askedAt"] = .time(askedAt) }
+        if let updates { fields["updates"] = .string(updates) }
         return .object(fields)
     }
 }
@@ -292,9 +303,9 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // The sessions of the PR. File: request and review.
     package var requestSession: SessionRef?
     package var reviewSession: SessionRef?
-    // A Handle now click that waits for its round: the items from before fixFrom are work.
+    // A Address now click that waits for its round: the items from before fixFrom are work.
     package var handleOlder = false
-    // A Handle Copilot comments click that waits for its round.
+    // A Address Copilot comments click that waits for its round.
     package var handleCopilot = false
     // An Ask for changes or Redo it click that waits for its round, so the round still takes only
     // the answered items after a restart (RoundTrigger.rework). File: reworkOnly, only when true.
@@ -351,7 +362,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // The open questions of Claude, by item ID.
     package var questions: [NodeID: Question] = [:]
     // The items of a failed or a stopped request round, oldest first, each one time. They wait
-    // for Try again, Handle now or a newer trusted comment.
+    // for Try again, Address now or a newer trusted comment.
     package var held: [NodeID] = []
     // The sentFrom mark (Question.sentFrom) of each item whose question went while a reply of an
     // earlier Apply may still be on GitHub: a held item whose new held change the round couldn't

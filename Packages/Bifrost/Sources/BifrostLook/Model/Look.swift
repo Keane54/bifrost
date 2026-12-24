@@ -62,6 +62,8 @@ package enum Look {
     package static let newSize = 5.0
     // What the agent wrote.
     package static let agent = TokenColour.rgb(0xb5, 0xa3, 0xee)
+    // A pull request that has merged, as on GitHub.
+    package static let merged = TokenColour.rgb(0xa3, 0x71, 0xf7)
     // The size of a change and the sign of a line, and the tint behind the line.
     package static let added = passed
     package static let removed = failed

@@ -9,6 +9,7 @@ import SwiftUI
 @MainActor
 enum OverviewLook {
     static let gap: CGFloat = 44
+    static let top: CGFloat = 20
     static let aside: CGFloat = 236
     // From here the side has a column of its own, and from the next one the description has too.
     static let wide: CGFloat = 780
@@ -29,8 +30,6 @@ enum OverviewLook {
 
 struct OverviewView: View {
     let page: ReviewPage
-    // The conversations that are up here although they have a place in the code.
-    @State private var shown: Set<NodeID> = []
 
     var body: some View {
         if let row = page.row, case .unread(let why)? = page.facts.head,
@@ -46,14 +45,21 @@ struct OverviewView: View {
                             .foregroundStyle(Look.text.color)
                             .frame(maxWidth: .infinity)
                     }
+                    // What you go to stops this far under the top.
+                    .contentMargins(.top, OverviewLook.top, for: .scrollContent)
                     // A line of the panel led here.
                     .onChange(of: page.wanted, initial: true) {
                         guard let goal = page.wanted else { return }
                         page.wanted = nil
                         go(goal, scroll)
                     }
+                    .onChange(of: page.talkFolds.current) {
+                        guard let id = page.talkFolds.current else { return }
+                        scroll.scrollTo(id.text, anchor: .top)
+                    }
                 }
             }
+            .onAppear { page.talkFolds.start(row.id) }
             // Another pull request starts at the top, with nothing opened.
             .id(row.id)
             // The number of files that are left needs the comparison.
@@ -69,10 +75,11 @@ struct OverviewView: View {
     private func content(
         _ row: PRQueueRow, width: CGFloat, go: @escaping (OverviewPoint.Goal) -> Void
     ) -> some View {
-        let points = page.points
+        let (points, agent) = (page.points, page.agentWork)
         if width >= OverviewLook.widest {
             VStack(alignment: .leading, spacing: 22) {
                 OverviewHead(row: row, page: page).frame(maxWidth: 1180, alignment: .leading)
+                AgentSection(work: agent, page: page)
                 HStack(alignment: .top, spacing: OverviewLook.gap) {
                     VStack(alignment: .leading, spacing: 26) {
                         PointsView(points: points, page: page, go: go)
@@ -81,13 +88,13 @@ struct OverviewView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 26) {
                         DescriptionView(page: page, isShort: false)
-                        talks(points)
+                        TalksView(page: page)
                     }
                     .frame(width: OverviewLook.reading(width), alignment: .leading)
                     AsideView(page: page).frame(width: OverviewLook.aside)
                 }
             }
-            .padding(EdgeInsets(top: 28, leading: 40, bottom: 60, trailing: 40))
+            .padding(EdgeInsets(top: 28 - OverviewLook.top, leading: 40, bottom: 60, trailing: 40))
             .frame(maxWidth: 1480)
         } else {
             let isWide = width >= OverviewLook.wide
@@ -98,6 +105,7 @@ struct OverviewView: View {
             layout {
                 VStack(alignment: .leading, spacing: 26) {
                     OverviewHead(row: row, page: page)
+                    AgentSection(work: agent, page: page)
                     // Yours is about what's left to do, and another's about what it's for.
                     if row.isYours {
                         PointsView(points: points, page: page, go: go)
@@ -107,12 +115,12 @@ struct OverviewView: View {
                         PointsView(points: points, page: page, go: go)
                     }
                     work(points)
-                    talks(points)
+                    TalksView(page: page)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 AsideView(page: page).frame(width: isWide ? OverviewLook.aside : nil)
             }
-            .padding(EdgeInsets(top: 26, leading: 32, bottom: 60, trailing: 32))
+            .padding(EdgeInsets(top: 26 - OverviewLook.top, leading: 32, bottom: 60, trailing: 32))
             .frame(maxWidth: 1080)
         }
     }
@@ -131,35 +139,30 @@ struct OverviewView: View {
         FoldersView(page: page)
     }
 
-    private func talks(_ points: [OverviewPoint]) -> some View {
-        // A point that takes you into the code is enough. One without a place there is only here.
-        let elsewhere = points.flatMap { [$0.goal, $0.placeGoal] + $0.lines.map(\.goal) }
-            .compactMap { goal -> NodeID? in
-                switch goal {
-                case .conversation(let id), .answer(let id): id
-                default: nil
-                }
-            }
-            .filter { id in
-                !shown.contains(id) && page.writing.thread(id).flatMap(ReviewPage.place) != nil
-            }
-        return TalksView(page: page, elsewhere: Set(elsewhere))
-    }
-
     private func go(_ goal: OverviewPoint.Goal, _ scroll: ScrollViewProxy) {
         switch goal {
         case .review: page.section = .files
         case .sinceReview:
             page.files.showSinceReview()
             page.section = .files
+        case .commit(let id):
+            if let commit = page.steps.list.first(where: { $0.id == id }) {
+                page.show(commit: commit)
+            }
         case .conversation(let id): show(id, scroll)
         case .answer(let id):
             show(id, scroll)
             page.writing.reply(to: id)
-        case .comment(let id): scroll.scrollTo(id, anchor: .center)
+        case .comment(let id): show(id, scroll)
         case .fix(let id): page.fixes.open(id)
-        case .finding:
-            if !page.showInCode(goal) { scroll.scrollTo("findings", anchor: .top) }
+        case .held(let id):
+            page.reveal(id.place)
+            // A little of what it's about stays above it.
+            Task { scroll.scrollTo(id.box, anchor: UnitPoint(x: 0.5, y: 0.3)) }
+        case .finding(let id):
+            guard !page.showInCode(goal) else { break }
+            let isThere = page.findings.open.contains { $0.id == id }
+            scroll.scrollTo(isThere ? FindingsView.box(id) : "findings", anchor: .top)
         case .draft:
             if !page.showInCode(goal) { scroll.scrollTo("draft", anchor: .top) }
         case .findings: scroll.scrollTo("findings", anchor: .top)
@@ -167,17 +170,23 @@ struct OverviewView: View {
         case .merge: page.merge.openPage()
         case .updateBranch: page.updateBranch()
         case .github: page.pr.map { page.links.openOnGitHub?($0) }
-        case .questions: page.pr.map { page.links.openQuestions?($0) }
-        case .session: page.pr.flatMap { page.links.openSession($0) }?()
+        case .questions:
+            guard let next = page.nextQuestion else { break }
+            page.questions.ask(next)
+            show(next.place, scroll)
+        case .session: page.openSession()
         case .submit: page.submitReview()
         }
     }
 
     private func show(_ id: NodeID, _ scroll: ScrollViewProxy) {
-        guard !page.showInCode(id) else { return }
-        shown.insert(id)
+        if !page.showInCode(id) { show(id.text, scroll) }
+    }
+
+    private func show(_ id: String, _ scroll: ScrollViewProxy) {
+        page.reveal(id)
         // It's only there after the next drawing.
-        Task { scroll.scrollTo(id.text, anchor: .center) }
+        Task { scroll.scrollTo(id, anchor: .top) }
     }
 }
 
@@ -245,11 +254,10 @@ private struct OverviewHead: View {
 
 extension OverviewHead {
     @ViewBuilder private func who(_ head: HeadRead?) -> some View {
+        // The list knows it too, so it's there before the pull request itself is read.
+        PRBadgeView(badge: PRBadge(head?.state ?? row.state, isDraft: page.ready.isDraft))
         Text(row.isYours ? "You" : row.author).font(OverviewLook.font(.name))
             .foregroundStyle(Look.text.color)
-        if let state = head.flatMap({ PRText.state($0.state, isDraft: page.ready.isDraft) }) {
-            Text(state).foregroundStyle(Look.text.color)
-        }
     }
 
     @ViewBuilder private func branch(_ head: HeadRead?) -> some View {
@@ -307,34 +315,29 @@ private struct PointView: View {
     let go: (OverviewPoint.Goal) -> Void
 
     var body: some View {
+        if let fold = point.fold {
+            FoldedPoint(
+                point: point, isFolded: page.talkFolds.isFolded(fold, usually: true),
+                isMain: isMain, page: page, go: go
+            ) {
+                page.fold(fold)
+            }
+        } else {
+            whole
+        }
+    }
+
+    private var whole: some View {
         HStack(alignment: .top, spacing: OverviewLook.iconGap) {
             PointIcon(icon: point.icon, size: OverviewLook.icon).padding(.top, 1)
             VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(point.name).font(OverviewLook.font(.name, .semibold))
-                        .foregroundStyle(Look.strong.color)
-                        .lineLimit(2)
-                    if let at = point.at {
-                        Text(ShortTime.text(at, now: page.now, zone: page.zone))
-                            .foregroundStyle(Look.second.color).fixedSize()
-                    }
-                    if point.isNew {
-                        Text("New").font(OverviewLook.font(.second, .semibold))
-                            .foregroundStyle(Look.new.color).fixedSize()
-                    }
-                }
-                .tracking(Look.Role.name.tracking)
+                PointHead(name: point.name, at: point.at, isNew: point.isNew, page: page)
                 if let text = point.text, !text.isEmpty {
-                    Text(verbatim: text).font(OverviewLook.font(.note))
-                        .lineHeight(.exact(points: Look.Role.note.line))
-                        .foregroundStyle(Look.second.color).lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    PointText(text: text, lines: point.commits == nil ? 2 : nil)
                 }
                 // Under what was said, so a long path leaves the name whole.
                 if let place = point.place, let goal = point.placeGoal {
-                    Button(place) { go(goal) }.buttonStyle(QuietLink())
-                        .tracking(Look.Role.name.tracking).lineLimit(1)
-                        .truncationMode(.middle)
+                    PointPlace(place: place) { go(goal) }
                 }
                 if !point.lines.isEmpty {
                     VStack(alignment: .leading, spacing: 1) {
@@ -352,6 +355,164 @@ private struct PointView: View {
         }
         .padding(.top, 11)
         .padding(.bottom, 12)
+    }
+}
+
+// What it is and when.
+private struct PointHead: View {
+    let name: String
+    let at: Date?
+    let isNew: Bool
+    let page: ReviewPage
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(name).font(OverviewLook.font(.name, .semibold))
+                .foregroundStyle(Look.strong.color)
+                .lineLimit(2)
+            if let at {
+                Text(ShortTime.text(at, now: page.now, zone: page.zone))
+                    .foregroundStyle(Look.second.color).fixedSize()
+            }
+            if isNew {
+                Text("New").font(OverviewLook.font(.second, .semibold))
+                    .foregroundStyle(Look.new.color).fixedSize()
+            }
+        }
+        .tracking(Look.Role.name.tracking)
+    }
+}
+
+private struct PointText: View {
+    let text: String
+    let lines: Int?
+
+    var body: some View {
+        Text(verbatim: text).font(OverviewLook.font(.note))
+            .lineHeight(.exact(points: Look.Role.note.line))
+            .foregroundStyle(Look.second.color)
+            .lineLimit(lines)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct PointPlace: View {
+    let place: String
+    let go: () -> Void
+
+    var body: some View {
+        Button(place, action: go).buttonStyle(QuietLink())
+            .tracking(Look.Role.name.tracking).lineLimit(1)
+            .truncationMode(.middle)
+    }
+}
+
+// A point that's a list: one line with its buttons on it, and a click anywhere else on the line
+// opens it.
+private struct FoldedPoint: View {
+    let point: OverviewPoint
+    let isFolded: Bool
+    let isMain: Bool
+    let page: ReviewPage
+    let go: (OverviewPoint.Goal) -> Void
+    let fold: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: OverviewLook.iconGap) {
+                PointIcon(icon: point.icon, size: OverviewLook.icon).padding(.top, 4)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        head
+                        from.fixedSize()
+                        Spacer(minLength: 8)
+                        buttons
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        head
+                        from
+                        buttons
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 24)
+            }
+            .padding(.top, 8)
+            .padding(.bottom, isFolded ? 9 : 6)
+            .contentShape(.rect)
+            .onTapGesture(perform: fold)
+            if !isFolded {
+                list.padding(.leading, OverviewLook.icon + OverviewLook.iconGap)
+                    .padding(.bottom, 12)
+            }
+        }
+    }
+
+    private var head: some View {
+        HStack(spacing: 7) {
+            FoldArrow(isFolded: isFolded, what: point.name, fold: fold)
+            PointHead(name: point.name, at: point.at, isNew: point.isNew, page: page)
+        }
+    }
+
+    @ViewBuilder private var from: some View {
+        if !point.said.isEmpty, let text = point.text {
+            Text(verbatim: text).font(OverviewLook.font(.note))
+                .foregroundStyle(Look.second.color).lineLimit(1)
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            if let button = point.button, let goal = point.goal {
+                Button(button) { go(goal) }
+                    .buttonStyle(
+                        LookButtonStyle(style: QueueLook.style, main: isMain, small: !isMain))
+            }
+            if let list = point.commits?.list, list.count > 1, let first = list.first {
+                Button("One by one") { go(.commit(first.id)) }
+                    .buttonStyle(LookButtonStyle(style: QueueLook.style, small: !isMain))
+                    .help("Start with the oldest and step through them")
+            }
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder private var list: some View {
+        if let commits = point.commits {
+            VStack(alignment: .leading, spacing: 6) {
+                if let text = point.text { PointText(text: text, lines: nil) }
+                NewCommitsView(commits: commits, page: page, go: go)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(point.said) { said in
+                    HairLine()
+                    SaidPoint(said: said, page: page, go: go)
+                }
+            }
+        }
+    }
+}
+
+private struct SaidPoint: View {
+    let said: OverviewPoint.Said
+    let page: ReviewPage
+    let go: (OverviewPoint.Goal) -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: OverviewLook.iconGap) {
+            VStack(alignment: .leading, spacing: 1) {
+                PointHead(name: said.name, at: said.at, isNew: said.isNew, page: page)
+                PointText(text: said.text, lines: 2)
+                if let place = said.place { PointPlace(place: place) { go(said.goal) } }
+                ForEach(said.lines) { PointLine(line: $0, go: go).padding(.top, 3) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("View") { go(said.goal) }
+                .buttonStyle(LookButtonStyle(style: QueueLook.style, small: true))
+        }
+        .padding(.vertical, 9)
     }
 }
 
@@ -397,6 +558,8 @@ struct PointIcon: View {
             case .talk: symbol("bubble.left", Look.second)
             case .eye: symbol("eye", Look.asked)
             case .fix: symbol("wrench.adjustable", Look.agent)
+            case .reply: symbol("bubble.left", Look.agent)
+            case .edit: symbol("square.and.pencil", Look.agent)
             case .agent: symbol("terminal", Look.agent)
             case .merge: symbol("arrow.triangle.merge", Look.asked)
             case .branch: symbol("arrow.triangle.branch", Look.needsYou)

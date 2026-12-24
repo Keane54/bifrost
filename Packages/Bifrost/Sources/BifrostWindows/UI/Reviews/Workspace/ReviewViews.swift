@@ -1,4 +1,4 @@
-// What several views of the review window use: what's been said, what couldn't be read, and the
+// What several views of the review window use: a title, a comment, what couldn't be read, and the
 // list of keys.
 import AppKit
 import BifrostLook
@@ -42,121 +42,10 @@ struct ReadProblem: View {
     }
 }
 
-// What's been said.
-struct TalksView: View {
-    let page: ReviewPage
-    // The ones that are up already, as a point that takes you there.
-    var elsewhere: Set<NodeID> = []
-
-    var body: some View {
-        switch page.facts.talk {
-        case nil: Text("Loading conversations\u{2026}").foregroundStyle(Look.second.color)
-        case .unread(let why):
-            ReadProblem(page: page, text: "Couldn\u{2019}t load conversations", detail: why)
-        case .whole(let pr, let at): talks(pr, at, isPart: false)
-        case .part(let pr, let at): talks(pr, at, isPart: true)
-        }
-    }
-
-    @ViewBuilder
-    private func talks(_ pr: FullPR, _ at: Date, isPart: Bool) -> some View {
-        let all = PRText.talks(pr).filter { talk in
-            guard let id = talk.conversation, elsewhere.contains(id) else { return true }
-            return isAnswering(talk)
-        }
-        // One you're answering isn't put away, even when somebody resolves it meanwhile.
-        let resolved = all.filter { $0.isResolved && !isAnswering($0) }
-        let open = all.filter { !$0.isResolved || isAnswering($0) }
-        // Not a lazy one, as that could take a box away with the keyboard in it.
-        VStack(alignment: .leading, spacing: 10) {
-            if !all.isEmpty || isPart || page.facts.isTalkOld {
-                PartTitle(elsewhere.isEmpty ? "Conversations" : "Other conversations")
-            }
-            if page.facts.isTalkOld {
-                ReadProblem(page: page, text: "Couldn\u{2019}t refresh", from: at)
-            }
-            if isPart { Text("There are more on GitHub") }
-            ForEach(open) { TalkView(talk: $0, page: page).id($0.id) }
-            if !resolved.isEmpty {
-                DisclosureGroup("\(resolved.count) resolved") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(resolved) { TalkView(talk: $0, page: page) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-                }
-            }
-        }
-    }
-
-    private func isAnswering(_ talk: PRText.Talk) -> Bool {
-        talk.conversation.map(page.writing.isAnswering) ?? false
-    }
-}
-
-// One conversation: how it began, and the rest once you open it or answer it.
-private struct TalkView: View {
-    let talk: PRText.Talk
-    let page: ReviewPage
-    @State private var isOpen = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(talk.shown(isWhole: isWhole)) { one in
-                said(one, place: one.id == talk.said.first?.id ? talk.place : nil)
-                if isWhole || !hasMore, talk.conversation != nil, let comment = NodeID(one.id) {
-                    SentCommentView(id: comment, page: page, section: .overview)
-                }
-            }
-            if isWhole, talk.isPart { Text("There\u{2019}s more on GitHub") }
-            if hasMore, !isAnswering {
-                Button(isOpen ? "Show less" : more) { isOpen.toggle() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Look.second.color)
-            }
-            if let conversation = talk.conversation {
-                AnswerView(conversation: conversation, page: page, section: .overview)
-            } else if let item = NodeID(talk.id) {
-                FixRow(item: item, page: page)
-            }
-        }
-        .padding(.leading, 10)
-        .overlay(alignment: .leading) {
-            Look.controlEdge.color.frame(width: Look.stripe).accessibilityHidden(true)
-        }
-    }
-
-    private static let shortLines = 4
-
-    private var isAnswering: Bool { talk.conversation.map(page.writing.isAnswering) ?? false }
-    private var isWhole: Bool { isOpen || isAnswering }
-
-    private var isLong: Bool {
-        Prose.isLong(
-            talk.said.first?.typed ?? "", lines: Self.shortLines, hidesHints: true)
-    }
-    private var hasMore: Bool { talk.said.count > 1 || isLong || talk.isPart }
-
-    private var more: String {
-        let replies = talk.said.count - 1
-        if talk.isPart { return "\(replies)+ replies" }
-        return replies == 0 ? "Show more" : replies == 1 ? "1 reply" : "\(replies) replies"
-    }
-
-    private func said(_ said: PRText.Talk.Said, place: String? = nil) -> some View {
-        SaidView(
-            said: said, page: page, place: place, path: talk.path,
-            lines: isWhole ? nil : Self.shortLines)
-    }
-}
-
-// One comment: who, when, where and the words.
+// One comment: who, when and the words.
 struct SaidView: View {
     let said: PRText.Talk.Said
     let page: ReviewPage
-    var place: String?
-    var path: String?
-    var lines: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -164,11 +53,8 @@ struct SaidView: View {
                 Text(said.author).fontWeight(.medium)
                 Text(ShortTime.text(said.at, now: page.now, zone: page.zone))
                     .foregroundStyle(Look.second.color)
-                if let place {
-                    Text(place).foregroundStyle(Look.second.color).help(path ?? "")
-                }
             }
-            Prose(said.typed, lines: lines, hidesHints: true)
+            Prose(said.typed, hidesHints: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -200,6 +86,7 @@ struct ShortcutsView: View {
 
     private static let others: [(String, String)] = [
         ("Other Side", "\u{2325}\u{2318}\u{2190}  \u{2325}\u{2318}\u{2192}"),
+        ("Conversation, in Overview", "J  K"),
         ("Add to Draft", "\u{2318}\u{21a9}"),
         ("Code Size", "\u{2318}+  \u{2318}\u{2212}  \u{2318}0"),
         ("One Step Back", "Esc"),

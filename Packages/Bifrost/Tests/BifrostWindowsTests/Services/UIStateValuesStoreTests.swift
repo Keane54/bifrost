@@ -44,27 +44,27 @@ struct UIStateValuesStoreTests {
                 "history": savedHistoryJSON,
             ], file)
         let store = await openStore(file)
-        #expect(store.state.overviewConfig(two) == .standard)
+        expectEqual(store.state.overviewConfig(two), .standard)
         store.change { $0.updateOverview(one) { $0.apply(.rename("Changed")) } }
         await store.saveNow()
 
         let after = await openStore(file).state
         var changed = try parsedConfig(savedOverviewConfig("A"))
         changed.apply(.rename("Changed"))
-        #expect(after.overviewConfig(one) == changed)
-        #expect(after.overviewConfig(three) == (try parsedConfig(savedOverviewConfig("C"))))
-        #expect(after.layouts.map(\.name) == ["Work"])
-        #expect(after.dialogHistory == History.parse(savedHistoryJSON))
-        #expect(after.history == savedHistoryJSON)
+        expectEqual(after.overviewConfig(one), changed)
+        expectEqual(after.overviewConfig(three), (try parsedConfig(savedOverviewConfig("C"))))
+        expectEqual(after.layouts.map(\.name), ["Work"])
+        expectEqual(after.dialogHistory, History.parse(savedHistoryJSON))
+        expectEqual(after.history, savedHistoryJSON)
         let written = try readSaved(file).object?["overviews"]?.object
-        #expect(written?["overview:2"] == unreadableOverviewConfig)
-        #expect(written?["overview:3"] == savedOverviewConfig("C"))
+        expectEqual(written?["overview:2"], unreadableOverviewConfig)
+        expectEqual(written?["overview:3"], savedOverviewConfig("C"))
 
         store.change { $0.updateOverview(two) { $0.apply(.rename("Mine")) } }
         await store.saveNow()
         var mine = OverviewConfig.standard
         mine.apply(.rename("Mine"))
-        #expect(try readSaved(file).object?["overviews"]?.object?["overview:2"] == mine.json)
+        try expectEqual(readSaved(file).object?["overviews"]?.object?["overview:2"], mine.json)
     }
 
     @MainActor
@@ -77,7 +77,7 @@ struct UIStateValuesStoreTests {
         await store.saveNow()
         var expected = OverviewConfig.standard
         expected.apply(.addTab)
-        #expect(await openStore(file).state.overviewConfig(one) == expected)
+        await expectEqual(openStore(file).state.overviewConfig(one), expected)
     }
 
     // The file is compact JSON, which the store never writes. So the same text after the save
@@ -94,7 +94,7 @@ struct UIStateValuesStoreTests {
         store.change { $0.updateOverview(one) { $0.apply(.activate("t1")) } }
         store.change { $0.updateOverview(two) { $0.apply(.activate("t1")) } }
         await store.saveNow()
-        #expect(try String(contentsOf: file, encoding: .utf8) == text)
+        try expectEqual(String(contentsOf: file, encoding: .utf8), text)
     }
 
     // The typed values, with their unknown fields, come back the same after a save and a load.
@@ -120,12 +120,12 @@ struct UIStateValuesStoreTests {
         await store.saveNow()
 
         let after = await openStore(file).state
-        #expect(after == store.state)
-        #expect(after.overviewConfig(two) == store.state.overviewConfig(two))
-        #expect(after.overviewConfig(two).tabs.map(\.id) == ["t1", "t2"])
-        #expect(after.overviewConfig(two).unknown.values == ["future": true])
-        #expect(after.overviewConfig(three).name == "Third")
-        #expect(after.dialogHistory == history)
-        #expect(after.dialogHistory.unknown.values == ["future": 1])
+        expectEqual(after, store.state)
+        expectEqual(after.overviewConfig(two), store.state.overviewConfig(two))
+        expectEqual(after.overviewConfig(two).tabs.map(\.id), ["t1", "t2"])
+        expectEqual(after.overviewConfig(two).unknown.values, ["future": true])
+        expectEqual(after.overviewConfig(three).name, "Third")
+        expectEqual(after.dialogHistory, history)
+        expectEqual(after.dialogHistory.unknown.values, ["future": 1])
     }
 }

@@ -169,6 +169,8 @@ package enum GitCommand: Sendable, Equatable {
     // The patch of the same two, in the same order. With paths it's only theirs, with no renames.
     // renames: some paths, with both of each move, so it shows as one.
     case patch(from: String, to: String, [String], renames: Bool = false)
+    // The lines each file gains and loses between the two.
+    case lineCounts(from: CommitID, to: CommitID)
     // The same patch of two blobs.
     case blobPatch(String, String)
     // The size of a blob in bytes.
@@ -189,8 +191,8 @@ package enum GitCommand: Sendable, Equatable {
     // The commits after the first that lead to the second, each with its parents, for the lookup
     // of the commit that GitHub made for a signed fix.
     case commitsBetween(CommitID, CommitID)
-    // The time and the title of each commit of a PR after the one you reviewed, the newest first.
-    // What came in from the target isn't the PR's own.
+    // The parents, the time, the author and the title of each commit of a PR after the one you
+    // reviewed, the newest first. What came in from the target isn't the PR's own.
     case newCommits(since: CommitID, to: CommitID, target: CommitID)
     // The commits that lead to these and that only this Mac has: no ref that Bifrost fetched holds
     // them, and Bifrost didn't put a worktree of the PR there itself (place). An ID that git no
@@ -352,6 +354,8 @@ package enum GitCommand: Sendable, Equatable {
             Self.reviewDiff + Self.patch
                 + (paths.isEmpty || renames ? Self.renames : ["--no-renames"])
                 + [from, to, "--"] + paths
+        case .lineCounts(let from, let to):
+            Self.reviewDiff + ["--numstat"] + Self.renames + [from.hex, to.hex, "--"]
         case .blobPatch(let old, let new): Self.reviewDiff + Self.patch + [old, new, "--"]
         case .blobSize(let blob): ["cat-file", "-s", "--end-of-options", blob]
         case .find(let texts, let tree, let paths):
@@ -382,8 +386,9 @@ package enum GitCommand: Sendable, Equatable {
             ["rev-list", "--ancestry-path", "--parents", "\(from.hex)..\(to.hex)"]
         case .newCommits(let seen, let head, let target):
             [
-                "rev-list", "--max-count=1000", "--format=%H %ct %s", head.hex, "--not", seen.hex,
-                target.hex, "--",
+                "rev-list", "--max-count=1000", "--date-order",
+                "--format=%H%x00%P%x00%ct%x00%an%x00%s", head.hex, "--not", seen.hex, target.hex,
+                "--",
             ]
         case .onlyHere(let commits, let number):
             ["rev-list", "--ignore-missing"] + commits.map(\.hex) + ["--not"] + Self.fromGitHub

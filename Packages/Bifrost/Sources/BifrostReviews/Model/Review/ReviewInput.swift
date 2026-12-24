@@ -29,14 +29,16 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
         package var rules: URL
 
         // The files in the input folder: full.diff, since.diff, result.json, mode.md and
-        // humanise-rules.md.
-        package init(folder: URL, reReview: Bool) {
+        // humanise-rules.md. An update of the findings has the token of its round in the name of
+        // its result, so the one of the review before it never counts.
+        package init(folder: URL, reReview: Bool, update: String? = nil) {
             func file(_ name: String) -> URL {
                 folder.appending(path: name, directoryHint: .notDirectory)
             }
             fullDiff = file("full.diff")
             sinceDiff = reReview ? file("since.diff") : nil
-            result = file("result.json")
+            result = update.map { RoundFiles(folder: folder, token: $0).result }
+                ?? file("result.json")
             mode = file("mode.md")
             rules = file("humanise-rules.md")
         }

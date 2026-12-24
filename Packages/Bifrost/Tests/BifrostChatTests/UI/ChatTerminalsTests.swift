@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport

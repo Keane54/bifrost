@@ -7,6 +7,8 @@
 //
 // The queue owns one task for each running job: the round of the job (run). A round that ends
 // frees its slot, so a session that waits for the user after its round (Needs you) uses no slot.
+// A review that waits for your answer gives its slot back while it does (setWaits), and goes on
+// once you've answered, also when that's one too many for a while.
 // cancel(_:) and stop() cancel the task of a running job, and the round ends at its next step.
 // waitForEnd() waits for the end of each running job, so the owner of a stop knows when no round
 // runs.
@@ -47,8 +49,8 @@ package struct QueuedJob: Sendable, Equatable {
     // The time of the queue entry: the oldest job starts first.
     package var since: Date
     package var trigger: RoundTrigger?
-    // True for Handle now and Try again since this start, which also send a push again that a quit
-    // or a lost answer cut off. Handle Copilot comments is about other conversations, so it isn't
+    // True for Address now and Try again since this start, which also send a push again that a quit
+    // or a lost answer cut off. Address Copilot comments is about other conversations, so it isn't
     // one. A job from the file never has it, whatever its saved click was, since that click may
     // have made the push already.
     package var isClick: Bool
@@ -91,6 +93,7 @@ package final class ReviewQueue {
         let job: QueuedJob
         let task: Task<Void, Never>
         var halt: RoundHalt?
+        var waits = false
     }
 
     @ObservationIgnored private var tasks: [PRKey: Running] = [:]
@@ -115,6 +118,15 @@ package final class ReviewQueue {
     package func setHalt(_ reason: RoundHalt, of pr: PRKey) {
         tasks[pr]?.halt = reason
     }
+
+    // The round of the PR waits for your answer, or goes on.
+    package func setWaits(_ pr: PRKey, _ waits: Bool) {
+        guard tasks[pr] != nil, tasks[pr]?.waits != waits else { return }
+        tasks[pr]?.waits = waits
+        wake()
+    }
+
+    private var takenSlots: Int { tasks.values.count { !$0.waits } }
 
     // A new limit: more slots start more jobs at once; fewer slots let the running jobs end.
     package func setMax(_ n: Int) {
@@ -196,7 +208,7 @@ package final class ReviewQueue {
     // Start the ready jobs while slots are free, and each round that goes on in any case.
     package func wake() {
         guard !stopped else { return }
-        for job in ordered where job.rank == .goesOn || tasks.count < maxSessions {
+        for job in ordered where job.rank == .goesOn || takenSlots < maxSessions {
             guard tasks[job.pr] == nil, isReady(job) else { continue }
             jobs.removeAll { $0 == job }
             start(job)

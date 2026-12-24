@@ -5,6 +5,7 @@
 // of a real round that leaves a ticket proposal is in RequestRoundTests.swift, next to the round
 // fixture it needs.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -24,7 +25,8 @@ private final class PrepFixture {
 
     init() async throws {
         repos = try RepoFixture()
-        store = try await ReviewsStore.open(layout: repos.layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: repos.layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         let home = URL(filePath: repos.root, directoryHint: .isDirectory)
         let setup = RepoSetup(
             repos: repos.store, store: store, ptys: nil, home: home, notify: { _ in },

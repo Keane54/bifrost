@@ -27,6 +27,7 @@ private let defaultsJSON: JSONValue = [
     "redBoxSound": true,
     "reviewsAICoAuthor": false,
     "reviewsAutoFix": false,
+    "reviewsButtonOpensWindow": true,
     "reviewsFixCI": false,
     "reviewsFolders": [],
     "reviewsIgnore": [],
@@ -142,7 +143,7 @@ struct SettingsDecodeTests {
         settings.keys = ["open:key": "K"]
         settings.dailyUpdate = .defaults
         let fields = try #require(try encoded(settings).fields, "the JSON form is an object")
-        #expect(fields.count == 36)
+        #expect(fields.count == 37)
         let data = try JSONEncoder().encode(settings)
         #expect(try JSONDecoder().decode(Settings.self, from: data).unknown.values.isEmpty)
     }

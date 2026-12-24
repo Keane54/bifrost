@@ -2,6 +2,7 @@
 // a pending review that an older Bifrost left on GitHub is shown, and only a click deletes it, and
 // only as it was shown. No test reaches GitHub.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

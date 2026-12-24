@@ -24,7 +24,7 @@ import BifrostSessions
 import SwiftUI
 
 public struct SideBarView: View {
-    private let model: SideBarModel
+    fileprivate let model: SideBarModel
     private let bodies: any PanelBodies
 
     package init(model: SideBarModel, bodies: any PanelBodies) {
@@ -74,7 +74,7 @@ public struct SideBarView: View {
 
     // The panel buttons below Selected Item, in the order of the side bar of the Electron app.
     // Each button opens its panel, or brings it to the front, and shows the dot of its panel
-    // (SideBarModel.dot).
+    // (SideBarModel.dot). Reviews can open the review window instead (SideBarModel.openReviews).
     var panelButtons: [SideBarButton] {
         let panels: [(PanelID, String)] = [
             (.watchlist, BuiltInNames.watchlist), (.eventLog, BuiltInNames.eventLog),
@@ -86,8 +86,11 @@ public struct SideBarView: View {
             let dot = model.dot(panel)
             return SideBarButton(
                 id: panel.text, icon: panel.kind.icon, label: label, tip: dot?.text ?? label,
-                dot: dot?.text, dotColour: dot?.colour
-            ) { [model] in model.open(panel) }
+                dot: dot?.text, dotColour: dot?.colour,
+                anchor: panel == .reviews ? model.reviewsAnchor : nil
+            ) { [model] in
+                if panel == .reviews { model.openReviews() } else { model.open(panel) }
+            }
         }
     }
 
@@ -237,6 +240,8 @@ struct SideBarButton: Identifiable {
     var disabled = false
     // The size of the icon, in layout units.
     var iconSize = 16.0
+    // Keeps where the button is, for one with a right-click.
+    var anchor: AnchorBox? = nil
     let action: () -> Void
 }
 
@@ -306,10 +311,33 @@ extension SideBarView {
     public static func host(
         model: SideBarModel, bodies: any PanelBodies
     ) -> NSHostingView<SideBarView> {
-        let host = NSHostingView(rootView: SideBarView(model: model, bodies: bodies))
+        let host = SideBarHost(rootView: SideBarView(model: model, bodies: bodies))
         host.identifier = FocusMark.control
         host.sizingOptions = []
         return host
+    }
+}
+
+// The host of the side bar, which shows the menu of the Reviews button at a right-click or a
+// Control-click on it.
+private final class SideBarHost: NSHostingView<SideBarView> {
+    override func rightMouseDown(with event: NSEvent) {
+        if !showMenu(event) { super.rightMouseDown(with: event) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control), showMenu(event) { return }
+        super.mouseDown(with: event)
+    }
+
+    private func showMenu(_ event: NSEvent) -> Bool {
+        let model = rootView.model
+        guard let window, let button = model.reviewsAnchor.view, button.window === window,
+            button.bounds.contains(button.convert(event.locationInWindow, from: nil))
+        else { return false }
+        model.showReviewsMenu(
+            at: window.convertPoint(toScreen: event.locationInWindow), in: window)
+        return true
     }
 }
 
@@ -344,6 +372,7 @@ struct SideButton: View {
         .focused($focused)
         .onHover { hovered = $0 }
         .background(TipAnchor(text: button.tip, side: .right, focused: focused))
+        .background { if let anchor = button.anchor { ButtonAnchor(box: anchor) } }
         .accessibilityLabel(button.label)
         .accessibilityHint(button.dot ?? "")
     }

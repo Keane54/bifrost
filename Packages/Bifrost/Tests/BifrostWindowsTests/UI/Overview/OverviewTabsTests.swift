@@ -156,9 +156,9 @@ struct OverviewTabsTests {
         let all =
             fixed + TabFilter.allStates.map(TabMenuChoice.state)
             + OverviewColumn.allCases.filter { $0 != .kind }.map(TabMenuChoice.column)
-        for choice in all { #expect(TabMenuChoice(id: choice.id) == choice) }
-        #expect(Set(all.map(\.id)).count == all.count)
-        #expect(TabMenuChoice.state(.working).id == "state:0")
+        for choice in all { expectEqual(TabMenuChoice(id: choice.id), choice) }
+        expectEqual(Set(all.map(\.id)).count, all.count)
+        expectEqual(TabMenuChoice.state(.working).id, "state:0")
         for id in ["state:9", "state:", "column:kind", "column:none", "rename ", ""] {
             #expect(TabMenuChoice(id: id) == nil)
         }
@@ -167,78 +167,78 @@ struct OverviewTabsTests {
     @Test func addTabAddsTheNextTabAndActivates() async throws {
         let p = try await OverviewParts(rows: Self.rows)
         let view = tabs(p)
-        #expect(
-            view.tabs.map(\.name) == ["All", "Alerts", "Watched", "Working", "Idle", "Parked"])
-        #expect(view.tabs.filter(\.active).map(\.id) == ["t1"])
-        #expect(view.tabs.map(\.colour) == [0, 1, 5, 2, 3, 4])
+        expectEqual(
+            view.tabs.map(\.name), ["All", "Alerts", "Watched", "Working", "Idle", "Parked"])
+        expectEqual(view.tabs.filter(\.active).map(\.id), ["t1"])
+        expectEqual(view.tabs.map(\.colour), [0, 1, 5, 2, 3, 4])
         let add = view.addButton
         #expect(add.enabled)
-        #expect(add.tip == "Add tab")
+        expectEqual(add.tip, "Add tab")
         add.action()
-        #expect(view.tabs.map(\.id).last == "t6")
-        #expect(view.tabs.last?.name == "Tab 6")
-        #expect(view.tabs.filter(\.active).map(\.id) == ["t6"])
+        expectEqual(view.tabs.map(\.id).last, "t6")
+        expectEqual(view.tabs.last?.name, "Tab 6")
+        expectEqual(view.tabs.filter(\.active).map(\.id), ["t6"])
         // The table shows the rows of the new tab: the filter of All.
         await p.settle()
-        #expect(p.rows.input?.tab == "t6")
-        #expect(p.shownIDs.count == 2)
+        expectEqual(p.rows.input?.tab, "t6")
+        expectEqual(p.shownIDs.count, 2)
         // A click on a tab activates it.
         view.tabs[4].activate()
-        #expect(p.config.active == "t4")
+        expectEqual(p.config.active, "t4")
         await p.settle()
-        #expect(p.rows.input?.tab == "t4")
+        expectEqual(p.rows.input?.tab, "t4")
     }
 
     @Test func theAddButtonIsOffAt12TabsWithItsReason() async throws {
         let p = try await OverviewParts(rows: Self.rows)
         let view = tabs(p)
         for _ in 0..<6 { view.addButton.action() }
-        #expect(view.tabs.count == 12)
+        expectEqual(view.tabs.count, 12)
         let add = view.addButton
         #expect(!add.enabled)
-        #expect(add.tip == "The Overview can have up to 12 tabs.")
+        expectEqual(add.tip, "The Overview can have up to 12 tabs.")
         add.action()
-        #expect(p.config.tabs.count == 12)
+        expectEqual(p.config.tabs.count, 12)
         // A tab fewer turns the button on again.
         p.update(.removeTab("t11"))
         #expect(view.addButton.enabled)
-        #expect(view.addButton.tip == "Add tab")
+        expectEqual(view.addButton.tip, "Add tab")
     }
 
     @Test func removeIsOffForTheLastTabWithItsReason() async throws {
         let p = try await OverviewParts(rows: Self.rows)
         let menu = try tabMenu(p, "t1")
-        #expect(menu.item("Remove tab")?.isEnabled == true)
+        expectEqual(menu.item("Remove tab")?.isEnabled, true)
         #expect(menu.item("Remove tab")?.toolTip == nil)
         menu.choose("Remove tab")
         // The tab to the left of the removed tab becomes active, or the first tab.
-        #expect(p.config.tabs.map(\.id) == ["t2", "t0", "t3", "t4", "t5"])
-        #expect(p.config.active == "t2")
+        expectEqual(p.config.tabs.map(\.id), ["t2", "t0", "t3", "t4", "t5"])
+        expectEqual(p.config.active, "t2")
         for id in ["t0", "t3", "t4", "t5"] { p.update(.removeTab(id)) }
         let last = try tabMenu(p, "t2")
-        #expect(last.item("Remove tab")?.isEnabled == false)
-        #expect(last.item("Remove tab")?.toolTip == "The Overview needs at least one tab.")
+        expectEqual(last.item("Remove tab")?.isEnabled, false)
+        expectEqual(last.item("Remove tab")?.toolTip, "The Overview needs at least one tab.")
         // A right-click on the first tab shows its menu on the Bifrost menu.
         let (bar, driver) = try await barMenu(p, at: NSPoint(x: 6, y: 11))
         defer { driver.menu.close() }
-        #expect(bar.item("Remove tab")?.isEnabled == false)
-        #expect(bar.item("Remove tab")?.toolTip == "The Overview needs at least one tab.")
-        #expect(p.config.tabs.map(\.id) == ["t2"])
+        expectEqual(bar.item("Remove tab")?.isEnabled, false)
+        expectEqual(bar.item("Remove tab")?.toolTip, "The Overview needs at least one tab.")
+        expectEqual(p.config.tabs.map(\.id), ["t2"])
     }
 
     @Test func aDoubleClickRenamesAndEnterSaves() async throws {
         let p = try await OverviewParts(rows: Self.rows)
         let view = tabs(p)
         view.tabs[1].rename()
-        #expect(view.rename.tab == "t2")
-        #expect(view.rename.draft == "Alerts")
+        expectEqual(view.rename.tab, "t2")
+        expectEqual(view.rename.draft, "Alerts")
         await waitUntil { editing(p) }
         // The field selects its text, so the typed text replaces the name.
         type(p, ["m", "i", "n", "e", "Enter"])
         await waitUntil { p.config.tabs[1].name == "mine" }
         #expect(view.rename.tab == nil)
         #expect(!view.rename.watching)
-        #expect(view.tabs[1].name == "mine")
+        expectEqual(view.tabs[1].name, "mine")
         // The rows get the focus back, so the Bifrost keys act on the Overview.
         await waitUntil { p.window.firstResponder === p.rows }
         // An empty name changes nothing.
@@ -246,7 +246,7 @@ struct OverviewTabsTests {
         await waitUntil { editing(p) }
         type(p, [" ", "Enter"])
         await waitUntil { view.rename.tab == nil }
-        #expect(p.config.tabs[1].name == "mine")
+        expectEqual(p.config.tabs[1].name, "mine")
     }
 
     // Rename... of the menu of a right-click starts the rename of its tab after the menu closed.
@@ -254,10 +254,10 @@ struct OverviewTabsTests {
         let p = try await OverviewParts(rows: Self.rows)
         let view = tabs(p)
         let (menu, driver) = try await barMenu(p, at: NSPoint(x: 6, y: 11))
-        #expect(menu.items.first?.title == "Rename...")
+        expectEqual(menu.items.first?.title, "Rename...")
         menu.choose("Rename...")
         #expect(!driver.menu.isOpen)
-        #expect(view.rename.tab == "t1")
+        expectEqual(view.rename.tab, "t1")
         // The name field takes the focus, so typing goes in.
         await waitUntil { editing(p) }
         view.rename.cancel()
@@ -268,12 +268,12 @@ struct OverviewTabsTests {
         let view = tabs(p)
         // Rename... of the tab menu opens the same field.
         try tabMenu(p, "t1").choose("Rename...")
-        #expect(view.rename.tab == "t1")
+        expectEqual(view.rename.tab, "t1")
         await waitUntil { editing(p) }
         type(p, ["x", "Escape"])
         await waitUntil { view.rename.tab == nil }
         await waitUntil { p.window.firstResponder === p.rows }
-        #expect(p.config.tabs[0].name == "All")
+        expectEqual(p.config.tabs[0].name, "All")
         // The Esc of the field does not open Settings.
         #expect(p.layout.layout.frame(of: .settings) == nil)
     }
@@ -286,15 +286,15 @@ struct OverviewTabsTests {
         await waitUntil { editing(p) }
         type(p, ["o", "n", "e"])
         view.tabs[1].rename()
-        #expect(p.config.tabs[0].name == "one")
-        #expect(view.rename.tab == "t2")
-        #expect(view.rename.draft == "Alerts")
+        expectEqual(p.config.tabs[0].name, "one")
+        expectEqual(view.rename.tab, "t2")
+        expectEqual(view.rename.draft, "Alerts")
         // Rename... of the tab menu of another tab does the same.
         await waitUntil { editing(p) }
         type(p, ["t", "w", "o"])
         try tabMenu(p, "t0").choose("Rename...")
-        #expect(p.config.tabs[1].name == "two")
-        #expect(view.rename.tab == "t0")
+        expectEqual(p.config.tabs[1].name, "two")
+        expectEqual(view.rename.tab, "t0")
     }
 
     // A click on another tab, on Add tab or on an item of the tab menu saves a rename first.
@@ -305,20 +305,20 @@ struct OverviewTabsTests {
         await waitUntil { editing(p) }
         type(p, ["y"])
         view.tabs[2].activate()
-        #expect(p.config.tabs[0].name == "y")
-        #expect(p.config.active == "t0")
+        expectEqual(p.config.tabs[0].name, "y")
+        expectEqual(p.config.active, "t0")
         #expect(view.rename.tab == nil)
         view.tabs[1].rename()
         await waitUntil { editing(p) }
         type(p, ["z"])
         view.addButton.action()
-        #expect(p.config.tabs[1].name == "z")
-        #expect(p.config.tabs.last?.id == "t6")
+        expectEqual(p.config.tabs[1].name, "z")
+        expectEqual(p.config.tabs.last?.id, "t6")
         view.tabs[3].rename()
         await waitUntil { editing(p) }
         type(p, ["w"])
         try tabMenu(p, "t4").choose("Move right")
-        #expect(p.config.tabs.first { $0.id == "t3" }?.name == "w")
+        expectEqual(p.config.tabs.first { $0.id == "t3" }?.name, "w")
         #expect(view.rename.tab == nil)
         #expect(!view.rename.watching)
     }
@@ -346,10 +346,10 @@ struct OverviewTabsTests {
         }
         view.rename.pointerDown(
             try press(NSPoint(x: field.bounds.midX, y: field.bounds.midY), in: field))
-        #expect(view.rename.tab == "t1")
+        expectEqual(view.rename.tab, "t1")
         // A press on the rows.
         view.rename.pointerDown(try press(p.cellPoint(row: 0), in: p.table))
-        #expect(p.config.tabs[0].name == "q")
+        expectEqual(p.config.tabs[0].name, "q")
         #expect(view.rename.tab == nil)
         #expect(!view.rename.watching)
         // A switch to another app.
@@ -365,22 +365,23 @@ struct OverviewTabsTests {
         var boxed = overviewRow(4, name: "delta", state: .needsYou)
         boxed.alert = .yellow(since: 1)
         let p = try await OverviewParts(rows: Self.rows + [boxed])
-        #expect(Set(p.shownIDs) == Set([Self.rows[0], Self.rows[1], boxed].map(\.sessionId)))
+        expectEqual(Set(p.shownIDs), Set([Self.rows[0], Self.rows[1], boxed].map(\.sessionId)))
         let menu = try tabMenu(p, "t1")
         let filter = try #require(menu.item("Filter")?.submenu)
-        #expect(
-            filter.titles == [
+        expectEqual(
+            filter.titles,
+            [
                 "Working", "Alert", "Error", "Idle", "Parked", "-", "Only rows with a box",
                 "Only watched sessions",
             ])
-        #expect(filter.items.map(\.state) == [.on, .on, .on, .on, .off, .off, .off, .off])
+        expectEqual(filter.items.map(\.state), [.on, .on, .on, .on, .off, .off, .off, .off])
         filter.choose("Parked")
-        #expect(p.tab.filter.states == [.working, .needsYou, .error, .idle, .parked])
+        expectEqual(p.tab.filter.states, [.working, .needsYou, .error, .idle, .parked])
         await p.settle()
-        #expect(p.shownIDs.count == 4)
+        expectEqual(p.shownIDs.count, 4)
         try tabMenu(p, "t1").item("Filter")?.submenu?.choose("Only rows with a box")
         await p.settle()
-        #expect(p.shownIDs == [boxed.sessionId])
+        expectEqual(p.shownIDs, [boxed.sessionId])
         try tabMenu(p, "t1").item("Filter")?.submenu?.choose("Only rows with a box")
         try tabMenu(p, "t1").item("Filter")?.submenu?.choose("Only watched sessions")
         await p.settle()
@@ -388,55 +389,57 @@ struct OverviewTabsTests {
         #expect(p.tab.filter.watchedOnly)
         #expect(!p.tab.filter.boxOnly)
         // The other tabs keep their filters.
-        #expect(p.config.tabs[1].filter == OverviewConfig.standard.tabs[1].filter)
+        expectEqual(p.config.tabs[1].filter, OverviewConfig.standard.tabs[1].filter)
     }
 
     @Test func theColumnsSubmenuTogglesAColumn() async throws {
         let p = try await OverviewParts(rows: Self.rows)
         let menu = try tabMenu(p, "t1")
         let columns = try #require(menu.item("Columns")?.submenu)
-        #expect(
-            columns.titles == [
+        expectEqual(
+            columns.titles,
+            [
                 "Name", "Priority", "State", "Project", "Branch", "Model", "Context %", "Cost",
                 "Activity",
             ])
-        #expect(columns.items.map(\.state) == [.on, .off, .on, .on, .off, .off, .off, .off, .on])
+        expectEqual(columns.items.map(\.state), [.on, .off, .on, .on, .off, .off, .off, .off, .on])
         // Reset is off for a tab with the default columns and filter.
-        #expect(menu.item("Reset")?.isEnabled == false)
-        #expect(
-            menu.item("Reset")?.toolTip == "This tab already has the default columns and filter.")
+        expectEqual(menu.item("Reset")?.isEnabled, false)
+        expectEqual(
+            menu.item("Reset")?.toolTip, "This tab already has the default columns and filter.")
         columns.choose("Branch")
-        #expect(p.tab.columns == [.kind, .name, .state, .project, .branch, .activity])
+        expectEqual(p.tab.columns, [.kind, .name, .state, .project, .branch, .activity])
         await p.settle()
-        #expect(p.rows.input?.columns == [.kind, .name, .state, .project, .branch, .activity])
+        expectEqual(p.rows.input?.columns, [.kind, .name, .state, .project, .branch, .activity])
         try tabMenu(p, "t1").item("Columns")?.submenu?.choose("Name")
-        #expect(p.tab.columns == [.kind, .state, .project, .branch, .activity])
+        expectEqual(p.tab.columns, [.kind, .state, .project, .branch, .activity])
         let changed = try tabMenu(p, "t1")
-        #expect(changed.item("Reset")?.isEnabled == true)
+        expectEqual(changed.item("Reset")?.isEnabled, true)
         #expect(changed.item("Reset")?.toolTip == nil)
         changed.choose("Reset")
-        #expect(p.tab.columns == OverviewColumn.defaultVisible)
+        expectEqual(p.tab.columns, OverviewColumn.defaultVisible)
     }
 
     @Test func moveLeftAndRightChangeTheOrder() async throws {
         let p = try await OverviewParts(rows: Self.rows)
         let view = tabs(p)
         let menu = try tabMenu(p, "t1")
-        #expect(
-            menu.titles == [
+        expectEqual(
+            menu.titles,
+            [
                 "Rename...", "Filter", "Columns", "Reset", "Move left", "Move right", "-",
                 "Remove tab",
             ])
         menu.choose("Move right")
-        #expect(view.tabs.map(\.id) == ["t2", "t1", "t0", "t3", "t4", "t5"])
+        expectEqual(view.tabs.map(\.id), ["t2", "t1", "t0", "t3", "t4", "t5"])
         try tabMenu(p, "t0").choose("Move left")
-        #expect(view.tabs.map(\.id) == ["t2", "t0", "t1", "t3", "t4", "t5"])
+        expectEqual(view.tabs.map(\.id), ["t2", "t0", "t1", "t3", "t4", "t5"])
         // A move off either end changes nothing.
         try tabMenu(p, "t2").choose("Move left")
         try tabMenu(p, "t5").choose("Move right")
-        #expect(view.tabs.map(\.id) == ["t2", "t0", "t1", "t3", "t4", "t5"])
+        expectEqual(view.tabs.map(\.id), ["t2", "t0", "t1", "t3", "t4", "t5"])
         // The active tab stays active.
-        #expect(p.config.active == "t1")
+        expectEqual(p.config.active, "t1")
     }
 
     // The host and each view in it refuse the first responder, so no tab is in the Tab loop of
@@ -478,7 +481,7 @@ struct OverviewTabsTests {
         #expect(driver.menu.isOpen)
         #expect(!p.tab.filter.states.contains(.working))
         let working = try driver.row(0, level: 1).row
-        #expect(working == .check(MenuItemSpec(id: "state:0", label: "Working"), checked: false))
+        expectEqual(working, .check(MenuItemSpec(id: "state:0", label: "Working"), checked: false))
         try driver.key("Escape")
         try driver.key("Escape")
         #expect(!driver.menu.isOpen)
@@ -490,7 +493,7 @@ struct OverviewTabsTests {
         let driver = try await click(p, at: NSPoint(x: 6, y: 11), control: true)
         defer { driver.menu.close() }
         #expect(driver.menu.isOpen)
-        #expect(try driver.root.list.state.rows.first?.id == "rename")
+        try expectEqual(driver.root.list.state.rows.first?.id, "rename")
     }
 
     // A right-click on a tab still opens its menu after the Overview was out of the window, as it

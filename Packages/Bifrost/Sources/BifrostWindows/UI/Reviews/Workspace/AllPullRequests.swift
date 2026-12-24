@@ -41,6 +41,7 @@ final class AllPullRequests: NSViewController {
             page.open(here)
         }
         list.onPointer = { [weak self] in self?.page.pointer(isOverList: $0) }
+        list.onPointed = { [weak self] in self?.page.pointer(isOn: $0) }
         let repos = NSHostingView(rootView: RepoChips(page: page))
         repos.sizingOptions = []
         let view = FilledView(Look.page)

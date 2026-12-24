@@ -57,10 +57,10 @@ struct ConfirmDialogTests {
         let p = Parts()
         defer { p.close() }
         let model = try await p.ask()
-        #expect(model.confirmLabel == "Delete session")
+        expectEqual(model.confirmLabel, "Delete session")
         model.pressConfirm()
-        #expect(model.step == .again)
-        #expect(model.confirmLabel == "Delete anyway")
+        expectEqual(model.step, .again)
+        expectEqual(model.confirmLabel, "Delete anyway")
         // A click that comes too soon changes nothing, and the wait does not start again.
         p.clock.advance(by: .milliseconds(499))
         model.pressConfirm()
@@ -71,13 +71,13 @@ struct ConfirmDialogTests {
         model.pressConfirm(isRepeat: true)
         #expect(p.host.isOpen)
         model.pressConfirm()
-        #expect(await p.answer() == true)
+        await expectEqual(p.answer(), true)
         #expect(!p.host.isOpen)
         #expect(p.host.view.isHidden)
         // A dialog with no confirmAgain confirms at the first click.
         let stop = try await p.ask(ConfirmText(title: "Stop session", body: "b", confirm: "Stop"))
         stop.pressConfirm()
-        #expect(await p.answer() == true)
+        await expectEqual(p.answer(), true)
     }
 
     @Test func escCancels() async throws {
@@ -96,7 +96,7 @@ struct ConfirmDialogTests {
                 windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
                 charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
         window.sendEvent(esc)
-        #expect(await p.answer() == false)
+        await expectEqual(p.answer(), false)
         #expect(!p.host.isOpen)
         // The focus goes back to the first responder from before the dialog.
         #expect(window.firstResponder === body)
@@ -105,17 +105,17 @@ struct ConfirmDialogTests {
         p.host.backdropClick()
         #expect(p.host.isOpen)
         model.cancel()
-        #expect(await p.answer() == false)
+        await expectEqual(p.answer(), false)
     }
 
     // While the dialog shows, the focus is in the dialog zone, so no Bifrost key acts.
     @Test func theDialogHasTheDialogMark() async throws {
         let p = Parts()
         defer { p.close() }
-        #expect(p.host.view.identifier == FocusMark.modal)
+        expectEqual(p.host.view.identifier, FocusMark.modal)
         let model = try await p.ask()
         let window = p.fixture.window
-        #expect(KeyFocus(window.firstResponder, in: window).zone == .modal)
+        expectEqual(KeyFocus(window.firstResponder, in: window).zone, .modal)
         model.cancel()
         _ = await p.answer()
         #expect(KeyFocus(window.firstResponder, in: window).zone != .modal)
@@ -130,7 +130,7 @@ struct ConfirmDialogTests {
         _ = p.fixture.open("settings", at: rect(100, 100, 400, 300))
         #expect(p.host.view.arrowRect == nil)
         let model = try await p.ask()
-        #expect(p.host.view.arrowRect == p.host.view.bounds)
+        expectEqual(p.host.view.arrowRect, p.host.view.bounds)
         let point = NSPoint(x: 200, y: 200)
         let hit = canvas.hitTest(canvas.convert(point, to: canvas.superview))
         #expect(hit === p.host.view || hit?.isDescendant(of: p.host.view) == true)
@@ -159,11 +159,11 @@ struct ConfirmDialogTests {
         #expect(p.host.view.window === p.fixture.window)
         #expect(p.host.view.superview === canvas)
         #expect(canvas.subviews.last === p.host.view)
-        #expect(p.host.view.frame == canvas.bounds)
+        expectEqual(p.host.view.frame, canvas.bounds)
         // A second request while the dialog shows gives false at once, with the busy call.
         var busy = 0
-        #expect(await p.host.confirm(deleteText, openFolder: nil) { busy += 1 } == false)
-        #expect(busy == 1)
+        await expectEqual(p.host.confirm(deleteText, openFolder: nil) { busy += 1 }, false)
+        expectEqual(busy, 1)
         // A new frame goes below the overlay.
         _ = p.fixture.open("watchlist", at: rect(200, 200, 300, 200))
         #expect(canvas.subviews.last === p.host.view)

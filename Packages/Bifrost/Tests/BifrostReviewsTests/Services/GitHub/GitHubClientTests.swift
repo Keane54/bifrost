@@ -1,3 +1,4 @@
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

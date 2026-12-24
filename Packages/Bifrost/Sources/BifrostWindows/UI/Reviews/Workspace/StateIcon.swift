@@ -1,6 +1,7 @@
 // How something stands, as a mark you can tell apart without its colour: met is a filled tick,
-// broken a filled cross, waiting an empty ring, running a ring with a piece of it, and unknown a
-// dashed ring with a question mark.
+// broken a filled cross, worth a look a filled exclamation mark, waiting for an approval a person,
+// running a ring with a piece of it, skipped a ring with a dash, and unknown a dashed ring with a
+// question mark.
 import BifrostLook
 import SwiftUI
 
@@ -13,7 +14,14 @@ struct StateIcon: View {
             switch state {
             case .failed: symbol("xmark.circle.fill", Look.failed)
             case .passed: symbol("checkmark.circle.fill", Look.passed)
-            case .open: Circle().strokeBorder(Look.second.color, lineWidth: 1.5)
+            case .warning: symbol("exclamationmark.circle.fill", Look.needsYou)
+            case .approval:
+                Image(systemName: "person").resizable().scaledToFit().fontWeight(.semibold)
+                    .foregroundStyle(Look.asked.color)
+                    .padding(size / 14)
+            case .skipped:
+                Image(systemName: "minus.circle").resizable().fontWeight(.medium)
+                    .foregroundStyle(Look.second.color)
             case .running:
                 ZStack {
                     Circle().strokeBorder(Look.needsYou.opacity(0.3).color, lineWidth: 1.5)
@@ -42,10 +50,12 @@ struct StateIcon: View {
     static func word(_ state: MergeNeed.State) -> String {
         switch state {
         case .failed: "Failed"
-        case .open: "Not met"
+        case .warning: "Warning"
+        case .approval: "Waiting"
         case .running: "Running"
         case .unknown: "Unknown"
         case .passed: "Met"
+        case .skipped: "Skipped"
         }
     }
 }

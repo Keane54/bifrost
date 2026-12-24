@@ -11,16 +11,21 @@ package enum TicketField: String, CaseIterable, Sendable {
     case criteria, description, title
 }
 
-// One option of a choices card, a short label in the user's voice. Exactly one option of a card is
-// suggested. File: {label, suggested}, with suggested only when true.
+// One option of a choices card, a short label in the user's voice, and a line on what it means when
+// the label doesn't say it all. Exactly one option of a card is suggested. File: {label, detail,
+// suggested}, with detail only when there is one and suggested only when true. 2.0 and older skip
+// the detail.
 package struct Choice: Sendable, Equatable {
     package static let maxLabel = 100
+    package static let maxDetail = 160
 
     package var label: String
+    package var detail: String?
     package var suggested: Bool
 
-    package init(label: String, suggested: Bool) {
+    package init(label: String, detail: String? = nil, suggested: Bool) {
         self.label = label
+        self.detail = detail
         self.suggested = suggested
     }
 
@@ -28,11 +33,14 @@ package struct Choice: Sendable, Equatable {
         guard let fields = value.object, let label = text(fields["label"], Self.maxLabel),
             let suggested = flag(fields["suggested"])
         else { return nil }
-        self.init(label: label, suggested: suggested)
+        // It's only there to read, so a damaged one costs nothing but itself.
+        self.init(
+            label: label, detail: text(fields["detail"], Self.maxDetail), suggested: suggested)
     }
 
     var stored: JSONValue {
         var fields: [String: JSONValue] = ["label": .string(label)]
+        if let detail { fields["detail"] = .string(detail) }
         if suggested { fields["suggested"] = true }
         return .object(fields)
     }
@@ -238,6 +246,14 @@ package enum Ask: Sendable, Equatable {
     // panel's footer that nothing goes out until you apply it only shows when every card is one.
     package var isProposal: Bool {
         if case .question = self { false } else { true }
+    }
+
+    // True for one that only waits for an answer, and has nothing to apply yet.
+    package var onlyAsks: Bool {
+        switch self {
+        case .question, .choices: true
+        case .change, .ticket, .reply: false
+        }
     }
 
     // True for a proposal that's ready to apply as it is: a held change, a ticket edit or a held

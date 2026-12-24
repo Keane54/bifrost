@@ -127,7 +127,7 @@ struct IdEdgeTests {
             (.overview, 760, 360), (.overviewSettings, 360, 420), (.performance, 520, 460),
             (.reviews, 480, 420), (.selectedItem, 360, 300),
             (.serviceStatus, 420, 240), (.settings, 720, 540), (.showInfo, 460, 560),
-            (.trust, 640, 380), (.usageHud, 360, 243), (.watchlist, 320, 280),
+            (.trust, 640, 380), (.usageHud, 360, 286), (.watchlist, 320, 280),
         ])
     func defaultSize(kind: PanelKind, w: Double, h: Double) {
         #expect(kind.defaultSize == LayoutSize(w: w, h: h))

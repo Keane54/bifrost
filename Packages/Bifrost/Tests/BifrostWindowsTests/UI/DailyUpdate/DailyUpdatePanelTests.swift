@@ -170,11 +170,11 @@ struct DailyUpdatePanelTests {
     @Test func oneTabPerAreaThatIsOn() async throws {
         let off = WorkArea(id: "a3", on: false, name: "Gamma")
         try await withHome(areas: [alpha, off, beta]) { home in
-            #expect(home.model.shown == .tabs)
-            #expect(home.model.snapshot?.tabs.map(\.id) == ["a1", "a2"])
-            #expect(home.model.snapshot?.tabs.map(\.name) == ["Alpha", "Beta"])
+            expectEqual(home.model.shown, .tabs)
+            expectEqual(home.model.snapshot?.tabs.map(\.id), ["a1", "a2"])
+            expectEqual(home.model.snapshot?.tabs.map(\.name), ["Alpha", "Beta"])
             // The first tab that is not sent shows first.
-            #expect(home.model.shownTab?.id == "a1")
+            expectEqual(home.model.shownTab?.id, "a1")
         }
     }
 
@@ -208,27 +208,27 @@ struct DailyUpdatePanelTests {
                 model.caret(at: offset + 1, in: plain, of: "a1")
             }
             #expect(model.place(in: tab) == nil)
-            #expect(model.shownPieces(tab).map(\.what) == ["Renew a loan"])
-            #expect(model.otherPieces(tab).map(\.what) == ["A tidy-up"])
+            expectEqual(model.shownPieces(tab).map(\.what), ["Renew a loan"])
+            expectEqual(model.otherPieces(tab).map(\.what), ["A tidy-up"])
             try caret("Nothing")
             #expect(model.shownPieces(tab).isEmpty)
             try caret("Renewals")
-            #expect(model.shownPieces(tab).map(\.what) == ["Renew a loan"])
-            #expect(model.fact(merged.facts.merged) == "Yes (PR #91)")
-            #expect(model.fact(merged.facts.released) == "Not known")
+            expectEqual(model.shownPieces(tab).map(\.what), ["Renew a loan"])
+            expectEqual(model.fact(merged.facts.merged), "Yes (PR #91)")
+            expectEqual(model.fact(merged.facts.released), "Not known")
             let begun = Fact(.unknown, "your commits", at: november(18, 7, 0))
-            #expect(model.fact(begun) == "Not known (your commits)")
+            expectEqual(model.fact(begun), "Not known (your commits)")
             // Only what something is known about is listed.
-            #expect(DailyEvidence.known(of: merged) == [.merged])
+            expectEqual(DailyEvidence.known(of: merged), [.merged])
             #expect(DailyEvidence.known(of: other).isEmpty)
             var started = other
             started.facts.implemented = begun
-            #expect(DailyEvidence.known(of: started) == [.implemented])
+            expectEqual(DailyEvidence.known(of: started), [.implemented])
             model.leaveOut(merged.id, of: "a1")
-            #expect(model.shownTab?.draft.contains("Renewals") == false)
-            #expect(model.otherPieces(try #require(model.shownTab)).count == 2)
+            expectEqual(model.shownTab?.draft.contains("Renewals"), false)
+            expectEqual(model.otherPieces(try #require(model.shownTab)).count, 2)
             model.undoChange("a1")
-            #expect(model.shownTab?.draft == tab.draft)
+            expectEqual(model.shownTab?.draft, tab.draft)
             // A sent draft is only looked at.
             model.markSent("a1")
             #expect(!model.canChange(try #require(model.shownTab)))
@@ -258,12 +258,12 @@ struct DailyUpdatePanelTests {
                 let model = home.model
                 let tab = try #require(model.shownTab)
                 let note = try #require(model.notes(tab).first)
-                #expect(note.text == "The PR is still open.")
+                expectEqual(note.text, "The PR is still open.")
                 model.inspect(note, of: "a1")
-                #expect(model.shownPieces(tab).map(\.id) == [open.id])
+                expectEqual(model.shownPieces(tab).map(\.id), [open.id])
                 model.copy("a1")
-                #expect(home.clipboard.texts == [draft])
-                #expect(home.clipboard.htmls == [DailyMarkup.html(draft)])
+                expectEqual(home.clipboard.texts, [draft])
+                expectEqual(home.clipboard.htmls, [DailyMarkup.html(draft)])
                 if closes { model.closeNote(note, of: "a1") } else { model.markSent("a1") }
                 let after = try #require(model.shownTab)
                 #expect(model.notes(after).isEmpty && after.draft == draft)
@@ -275,14 +275,14 @@ struct DailyUpdatePanelTests {
         let state = stateFile(["a1": view("One"), "a2": view("Two")], sent: ["a2"])
         try await withHome(state: state) { home in
             let tabs = try #require(home.model.snapshot?.tabs)
-            #expect(tabs.map { home.model.marker($0) } == [true, false])
-            #expect(home.model.shownTab?.id == "a1")
+            expectEqual(tabs.map { home.model.marker($0) }, [true, false])
+            expectEqual(home.model.shownTab?.id, "a1")
             home.model.markSent("a1")
             let after = try #require(home.model.snapshot?.tabs)
-            #expect(after.map { home.model.marker($0) } == [false, false])
-            #expect(home.model.sentText(after[0]) == "Sent at 08:00")
+            expectEqual(after.map { home.model.marker($0) }, [false, false])
+            expectEqual(home.model.sentText(after[0]), "Sent at 08:00")
             // The tab stays after its mark.
-            #expect(home.model.shownTab?.id == "a1")
+            expectEqual(home.model.shownTab?.id, "a1")
         }
         // A day that is not due has no marker.
         try await withHome(at: november(21, 8, 0)) { home in
@@ -298,19 +298,19 @@ struct DailyUpdatePanelTests {
         try await withHome(state: state) { home in
             home.service.start()
             await home.model.redo("a1")
-            #expect(home.asked == [DailyUpdatePanelModel.redoText])
+            expectEqual(home.asked, [DailyUpdatePanelModel.redoText])
             #expect(home.service.manual == nil)
-            #expect(home.model.snapshot?.tabs.first?.draft == "Mine")
+            expectEqual(home.model.snapshot?.tabs.first?.draft, "Mine")
             // A draft that the user did not change runs with no question.
             await home.model.redo("a2")
-            #expect(home.asked.count == 1)
+            expectEqual(home.asked.count, 1)
             let run = try #require(home.service.manual)
             await run.value
-            #expect(home.model.snapshot?.failure?.text == FailureCode.nothingToRead.text())
+            expectEqual(home.model.snapshot?.failure?.text, FailureCode.nothingToRead.text())
             // A yes runs the Redo.
             home.answer = true
             await home.model.redo("a1")
-            #expect(home.asked.count == 2)
+            expectEqual(home.asked.count, 2)
             #expect(home.service.manual != nil)
             await home.service.manual?.value
         }
@@ -321,15 +321,15 @@ struct DailyUpdatePanelTests {
         try await withHome(state: state) { home in
             home.model.copy("a1")
             // A bold part with white space at its edge is standard Markdown again.
-            #expect(home.clipboard.texts == ["**Daily update**\n **Done** "])
-            #expect(home.model.copied == "a1")
+            expectEqual(home.clipboard.texts, ["**Daily update**\n **Done** "])
+            expectEqual(home.model.copied, "a1")
             await home.clock.waitForSleepers(1)
             home.clock.advance(by: DailyUpdatePanelModel.copiedTime)
             await home.model.copiedTask?.value
             #expect(home.model.copied == nil)
             // A tab with no draft copies nothing.
             home.model.copy("a2")
-            #expect(home.clipboard.texts.count == 1)
+            expectEqual(home.clipboard.texts.count, 1)
         }
     }
 
@@ -344,7 +344,7 @@ struct DailyUpdatePanelTests {
         let draft = headings.draft(
             items + [DraftSentence(id: "n", heading: 1, text: "Nothing", work: [])])
         let list = "**What's moved**\n- Refunds are out.\n- Fines are in review.\n"
-        #expect(draft == list + "**What's next**\nNothing")
+        expectEqual(draft, list + "**What's next**\nNothing")
 
         let editor = DraftEditor.makeTextView()
         let font = NSFont.systemFont(ofSize: 12)
@@ -352,7 +352,7 @@ struct DailyUpdatePanelTests {
         editor.insertText(
             " yet", replacementRange: NSRange(location: editor.string.utf16.count, length: 0))
         let edited = DraftEditor.markdown(of: editor.attributedString())
-        #expect(edited == draft + " yet")
+        expectEqual(edited, draft + " yet")
 
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -361,18 +361,18 @@ struct DailyUpdatePanelTests {
             let html = try #require(home.clipboard.htmls.first)
             WorkspaceClipboard(board).write(home.clipboard.texts[0], html: html)
         }
-        #expect(board.string(forType: .string) == edited)
-        #expect(
+        expectEqual(board.string(forType: .string), edited)
+        expectEqual(
             board.string(forType: .html)?.contains(
-                "<ul><li>Refunds are out.</li><li>Fines are in review.</li></ul>") == true)
-        #expect(board.pasteboardItems?.map(\.types) == [[.string, .html]])
+                "<ul><li>Refunds are out.</li><li>Fines are in review.</li></ul>"), true)
+        expectEqual(board.pasteboardItems?.map(\.types), [[.string, .html]])
     }
 
     @Test func sendIsOffWithItsTip() async throws {
         try await withHome { home in
             let tabs = try #require(home.model.snapshot?.tabs)
             let buttons = tabs.map(home.model.buttons)
-            #expect(buttons.map(\.sendLabel) == ["Send to #team", "Send"])
+            expectEqual(buttons.map(\.sendLabel), ["Send to #team", "Send"])
             #expect(buttons.allSatisfy { !$0.send })
             #expect(
                 buttons.allSatisfy {
@@ -388,14 +388,14 @@ struct DailyUpdatePanelTests {
             home.service.start()
             let tabs = try #require(home.model.snapshot?.tabs)
             #expect(home.model.canRefresh)
-            #expect(tabs.map { home.model.buttons($0).redo } == [true, true])
-            #expect(tabs.map { home.model.buttons($0).copy } == [true, false])
-            #expect(tabs.map { home.model.buttons($0).markSent } == [true, true])
+            expectEqual(tabs.map { home.model.buttons($0).redo }, [true, true])
+            expectEqual(tabs.map { home.model.buttons($0).copy }, [true, false])
+            expectEqual(tabs.map { home.model.buttons($0).markSent }, [true, true])
             // The run waits in gh. The stop at the end of the test cancels it.
             home.gh.hold()
             home.model.refresh()
             await home.gh.held.wait(for: "the held gh of the run")
-            #expect(home.model.snapshot?.isRunning == true)
+            expectEqual(home.model.snapshot?.isRunning, true)
             #expect(!home.model.canRefresh)
             let running = home.model.buttons(tabs[0])
             #expect(!running.redo)
@@ -433,19 +433,19 @@ struct DailyUpdatePanelTests {
             #expect(model.missedText("a2").isEmpty)
             model.panelClosed()
             model.choose("a1")
-            #expect(model.missedText("a1") == words)
+            expectEqual(model.missedText("a1"), words)
 
             home.gh.release()
             let ends = Observations { model.snapshot?.isRunning }
             for await isRunning in ends where isRunning == false { break }
-            #expect(model.missedText("a1") == words)
+            expectEqual(model.missedText("a1"), words)
             model.copy("a1")
-            #expect(home.clipboard.texts.last?.contains(words) == false)
+            expectEqual(home.clipboard.texts.last?.contains(words), false)
 
             let tab = try #require(model.shownTab)
             try #require(model.canAddMissed(tab))
             model.addMissed(to: tab)
-            #expect(model.shownTab?.draft.contains(words) == true)
+            expectEqual(model.shownTab?.draft.contains(words), true)
             #expect(model.missedText("a1").isEmpty)
         }
     }
@@ -453,18 +453,18 @@ struct DailyUpdatePanelTests {
     @Test func noAreaShowsTheSettingsButton() async throws {
         let off = WorkArea(id: "a3", on: false, name: "Gamma")
         try await withHome(areas: [off]) { home in
-            #expect(home.model.shown == .noArea)
+            expectEqual(home.model.shown, .noArea)
             home.model.openSettings()
-            #expect(home.settingsOpened == 1)
+            expectEqual(home.settingsOpened, 1)
         }
         // With no service, the panel says why, or shows nothing while the service starts.
         let reason = Reason()
         let model = DailyUpdatePanelModel(
             service: { nil }, unavailable: { reason.text }, links: DailyPanelLinks(),
             clock: ManualClock(), now: Date.init, zone: .gmt)
-        #expect(model.shown == .starting)
+        expectEqual(model.shown, .starting)
         reason.text = DailyUpdateService.noClaudeText
-        #expect(model.shown == .unavailable(DailyUpdateService.noClaudeText))
+        expectEqual(model.shown, .unavailable(DailyUpdateService.noClaudeText))
     }
 
     @Test func aFailedRunKeepsMarkAsSentOn() async throws {
@@ -473,10 +473,10 @@ struct DailyUpdatePanelTests {
             ["a1": view("One")], lastRun: #"{"at":\#(at),"ok":false,"failure":"no-user"}"#)
         try await withHome(state: state) { home in
             let snapshot = try #require(home.model.snapshot)
-            #expect(snapshot.failure?.text == FailureCode.noUser.text())
-            #expect(home.model.statusText == "Bifrost couldn't write your drafts.")
+            expectEqual(snapshot.failure?.text, FailureCode.noUser.text())
+            expectEqual(home.model.statusText, "Bifrost couldn't write your drafts.")
             #expect(home.model.refreshText == nil)
-            #expect(home.model.skipAction == .skip)
+            expectEqual(home.model.skipAction, .skip)
             // The buttons of the day stay on after the failure.
             let buttons = home.model.buttons(try #require(snapshot.tabs.first))
             #expect(buttons.markSent)
@@ -484,13 +484,13 @@ struct DailyUpdatePanelTests {
             #expect(buttons.redo)
             #expect(home.model.canRefresh)
             home.model.markSent("a1")
-            #expect(home.model.snapshot?.tabs.first?.sentAt == november(18, 8, 0))
+            expectEqual(home.model.snapshot?.tabs.first?.sentAt, november(18, 8, 0))
             home.model.undoSent("a1")
             home.model.skipToday()
-            #expect(home.model.skipAction == .undo)
-            #expect(home.model.snapshot?.tabs.allSatisfy { !home.model.marker($0) } == true)
+            expectEqual(home.model.skipAction, .undo)
+            expectEqual(home.model.snapshot?.tabs.allSatisfy { !home.model.marker($0) }, true)
             home.model.undoSkip()
-            #expect(home.model.skipAction == .skip)
+            expectEqual(home.model.skipAction, .skip)
         }
     }
 
@@ -505,10 +505,10 @@ struct DailyUpdatePanelTests {
         try await withHome(state: state) { home in
             let list = try #require(home.model.snapshot?.tabs.first?.items)
             let opens = list.map { DailyUpdatePanelModel.link(of: $0) != nil }
-            #expect(opens == [true, false, false, false])
+            expectEqual(opens, [true, false, false, false])
             for item in list.dropFirst() { #expect(home.model.open(item) == nil) }
             await home.model.open(list[0])?.value
-            #expect(home.opener.calls == [.browse("https://board.example.com/T-1")])
+            expectEqual(home.opener.calls, [.browse("https://board.example.com/T-1")])
         }
     }
 
@@ -518,15 +518,15 @@ struct DailyUpdatePanelTests {
         let state = stateFile(
             ["a1": view("One")], lastRun: #"{"at":\#(at),"ok":true}"#, unplaced: unplaced)
         try await withHome(state: state) { home in
-            #expect(home.model.dueText == "Due 10:00")
-            #expect(home.model.refreshText == "Refreshed 07:30")
-            #expect(home.model.unplacedText == "1 ticket fits no area")
+            expectEqual(home.model.dueText, "Due 10:00")
+            expectEqual(home.model.refreshText, "Refreshed 07:30")
+            expectEqual(home.model.unplacedText, "1 ticket fits no area")
             #expect(!home.model.showsUnplaced)
             home.model.toggleUnplaced()
             #expect(home.model.showsUnplaced)
             // A click on a reminder asks for a tab.
             home.model.show(area: "a2")
-            #expect(home.model.shownTab?.id == "a2")
+            expectEqual(home.model.shownTab?.id, "a2")
         }
     }
 
@@ -565,7 +565,7 @@ struct DailyUpdatePanelTests {
             let opening = try #require(panels.opening)
             await opening.value
             await home.service.manual?.value
-            #expect(home.service.snapshot.failure?.text == FailureCode.nothingToRead.text())
+            expectEqual(home.service.snapshot.failure?.text, FailureCode.nothingToRead.text())
         }
     }
 
@@ -592,17 +592,17 @@ struct DailyUpdatePanelTests {
         window.contentView?.addSubview(view)
         #expect(window.makeFirstResponder(view))
         view.insertText(" now", replacementRange: view.selectedRange())
-        #expect(edits.texts.last == "**Done** today now")
-        #expect(view.undoManager?.canUndo == true)
+        expectEqual(edits.texts.last, "**Done** today now")
+        expectEqual(view.undoManager?.canUndo, true)
         DraftEditor.update(view, draft: "**Done** today now", font: font, boldFont: bold)
-        #expect(view.string == "Done today now")
-        #expect(view.undoManager?.canUndo == true)
+        expectEqual(view.string, "Done today now")
+        expectEqual(view.undoManager?.canUndo, true)
         DraftEditor.update(view, draft: "New", font: font, boldFont: bold)
-        #expect(view.string == "New")
-        #expect(view.undoManager?.canUndo == false)
+        expectEqual(view.string, "New")
+        expectEqual(view.undoManager?.canUndo, false)
         view.insertText("!", replacementRange: view.selectedRange())
         view.undoManager?.undo()
-        #expect(view.string == "New")
+        expectEqual(view.string, "New")
     }
 
     // A refresh ends while the user types. The next words go where they were typing and not to the
@@ -631,14 +631,14 @@ struct DailyUpdatePanelTests {
         try typeAfter("I did the fines", ", and")
         show("Moved\nReminders are merged now. I did the fines, and\n\nNext\nSend the texts")
         view.insertText(" more", replacementRange: view.selectedRange())
-        #expect(
-            view.string
-                == "Moved\nReminders are merged now. I did the fines, and more\n\nNext\n"
+        expectEqual(
+            view.string,
+            "Moved\nReminders are merged now. I did the fines, and more\n\nNext\n"
                 + "Send the texts")
         // What stood before the caret is gone, so what came after it says where.
         let caret = DraftTextView.caret
         let rest = "The rest of it is still here."
-        #expect(caret(5, "Old. " + rest, rest) == 0)
+        expectEqual(caret(5, "Old. " + rest, rest), 0)
         #expect(caret(3, "One", "Two") == 3 && caret(0, "One", "Two") == 0)
     }
 
@@ -664,28 +664,28 @@ struct DailyUpdatePanelTests {
                 .paragraphStyle, at: place, effectiveRange: nil)
             return try #require(style as? NSParagraphStyle)
         }
-        #expect(try style("Daily update").paragraphSpacingBefore == 0)
-        #expect(try style("What's moved").paragraphSpacingBefore == 10)
-        #expect(try style("Next").paragraphSpacingBefore == 0)
+        try expectEqual(style("Daily update").paragraphSpacingBefore, 0)
+        try expectEqual(style("What's moved").paragraphSpacingBefore, 10)
+        try expectEqual(style("Next").paragraphSpacingBefore, 0)
         #expect(try style("Fines").headIndent > 0 && style("Nothing").headIndent == 0)
-        #expect(DraftEditor.markdown(of: view.attributedString()) == draft)
+        expectEqual(DraftEditor.markdown(of: view.attributedString()), draft)
 
         // A new item in the list, and back again.
         let end = NSMaxRange((view.string as NSString).range(of: "Fines are out."))
         view.setSelectedRange(NSRange(location: end, length: 0))
         view.insertText("\n", replacementRange: view.selectedRange())
         view.insertText("Search", replacementRange: view.selectedRange())
-        #expect(try style("Search").headIndent == 0)
+        try expectEqual(style("Search").headIndent, 0)
         view.setSelectedRange(NSRange(location: end + 1, length: 0))
         view.insertText("- ", replacementRange: view.selectedRange())
         #expect(try style("Search").headIndent > 0)
-        #expect(view.selectedRange() == NSRange(location: end + 3, length: 0))
-        #expect(
-            DraftEditor.markdown(of: view.attributedString())
-                == draft.replacing("are out.", with: "are out.\n- Search"))
+        expectEqual(view.selectedRange(), NSRange(location: end + 3, length: 0))
+        expectEqual(
+            DraftEditor.markdown(of: view.attributedString()),
+            draft.replacing("are out.", with: "are out.\n- Search"))
         while view.undoManager?.canUndo == true { view.undoManager?.undo() }
-        #expect(DraftEditor.markdown(of: view.attributedString()) == draft)
-        #expect(try style("What's moved").paragraphSpacingBefore == 10)
+        expectEqual(DraftEditor.markdown(of: view.attributedString()), draft)
+        try expectEqual(style("What's moved").paragraphSpacingBefore, 10)
     }
 
     // The editor shows a bold part bold with no stars, and gives Markdown back.
@@ -693,14 +693,14 @@ struct DailyUpdatePanelTests {
         let font = NSFont.systemFont(ofSize: 12)
         let bold = NSFont.boldSystemFont(ofSize: 12)
         let text = DraftEditor.attributed("**Done** today\nNext", font: font, boldFont: bold)
-        #expect(text.string == "Done today\nNext")
-        #expect(text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == bold)
-        #expect(text.attribute(.font, at: 5, effectiveRange: nil) as? NSFont == font)
-        #expect(DraftEditor.markdown(of: text) == "**Done** today\nNext")
+        expectEqual(text.string, "Done today\nNext")
+        expectEqual(text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, bold)
+        expectEqual(text.attribute(.font, at: 5, effectiveRange: nil) as? NSFont, font)
+        expectEqual(DraftEditor.markdown(of: text), "**Done** today\nNext")
         // Text typed after the bold part keeps its attribute, so it is bold too.
         let typed = NSMutableAttributedString(attributedString: text)
         let attributes = typed.attributes(at: 3, effectiveRange: nil)
         typed.insert(NSAttributedString(string: " all", attributes: attributes), at: 4)
-        #expect(DraftEditor.markdown(of: typed) == "**Done all** today\nNext")
+        expectEqual(DraftEditor.markdown(of: typed), "**Done all** today\nNext")
     }
 }

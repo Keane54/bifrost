@@ -1,0 +1,15 @@
+[
+  { "file": "claude-version.txt", "from": "claude --version", "version": "2.1.357", "how": "shape", "reads": "2.1.357" },
+  { "file": "claude-agents.json", "from": "claude agents --json", "version": "2.1.319", "how": "recorded", "reads": "docs has no box" },
+  { "file": "claude-sealed-run.jsonl", "from": "claude -p with SealedRun.arguments(.events), the text on stdin", "version": "2.1.357", "how": "recorded", "reads": "sealed, It adds." },
+  { "file": "claude-plugin-list.json", "from": "claude plugin list --json", "version": "", "how": "stand-in", "reads": "on, from /work/live-mod" },
+  { "file": "claude-marketplace-list.json", "from": "claude plugin marketplace list --json", "version": "", "how": "stand-in", "reads": "bifrost-local at /work/live-mod" },
+  { "file": "claude-plugin-install.jsonl", "from": "claude plugin install bifrost-live@bifrost-local --scope user --json", "version": "", "how": "stand-in", "reads": "ok" },
+  { "file": "gh-pr-view.json", "from": "gh pr view --json number,title,url,state", "version": "", "how": "stand-in", "reads": "12 OPEN Add the cache" },
+  { "file": "gh-pr-view-none.txt", "from": "gh pr view --json number,title,url,state, on a branch without one", "version": "", "how": "stand-in", "reads": "no PR" },
+  { "file": "gh-logged-out.txt", "from": "gh api graphql with nobody logged in", "version": "", "how": "stand-in", "reads": "not logged in" },
+  { "file": "slack-callback.txt", "from": "the browser, after Allow on Slack's page", "version": "", "how": "shape", "reads": "code" },
+  { "file": "slack-oauth-access.json", "from": "oauth.v2.access", "version": "", "how": "shape", "reads": "example-team, as asked" },
+  { "file": "slack-refresh.json", "from": "oauth.v2.access with a refresh token", "version": "", "how": "shape", "reads": "43200 s" },
+  { "file": "slack-history.json", "from": "conversations.history", "version": "", "how": "shape", "reads": "1 message, more to come" }
+]

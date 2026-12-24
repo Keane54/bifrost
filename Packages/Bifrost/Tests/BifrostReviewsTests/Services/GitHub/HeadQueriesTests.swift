@@ -1,5 +1,6 @@
 // The fresh read of the head of a PR (docs/behaviour/reviews.md, "The GitHub data"), with the
 // GitHub of the tests: no gh and no network.
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

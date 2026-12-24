@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import BifrostWindows
 import Testing
 
@@ -11,10 +12,10 @@ struct ColumnDragTests {
     // A drop on a header to the right puts the column after that header. A drop on a header to
     // the left puts it before that header.
     @Test func aDropGoesAfterAHeaderOnTheRightAndBeforeAHeaderOnTheLeft() {
-        #expect(ColumnDrag.dropBefore(columns, from: .name, to: .state) == .some(.cost))
-        #expect(ColumnDrag.dropBefore(columns, from: .name, to: .cost) == .some(nil))
-        #expect(ColumnDrag.dropBefore(columns, from: .cost, to: .name) == .some(.name))
-        #expect(ColumnDrag.dropBefore(columns, from: .cost, to: .kind) == .some(.kind))
+        expectEqual(ColumnDrag.dropBefore(columns, from: .name, to: .state), .some(.cost))
+        expectEqual(ColumnDrag.dropBefore(columns, from: .name, to: .cost), .some(nil))
+        expectEqual(ColumnDrag.dropBefore(columns, from: .cost, to: .name), .some(.name))
+        expectEqual(ColumnDrag.dropBefore(columns, from: .cost, to: .kind), .some(.kind))
     }
 
     @Test func theKindColumnTheSameColumnAndAHiddenColumnDoNotMove() {
@@ -31,6 +32,6 @@ struct ColumnDragTests {
         let before = try #require(
             ColumnDrag.dropBefore(tab.columns, from: .project, to: .kind))
         config.apply(.moveColumn(tab.id, .project, before: before))
-        #expect(config.tabs[0].columns == [.kind, .project, .name, .state, .activity])
+        expectEqual(config.tabs[0].columns, [.kind, .project, .name, .state, .activity])
     }
 }

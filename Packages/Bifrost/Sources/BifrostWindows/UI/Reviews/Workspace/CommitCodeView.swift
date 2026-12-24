@@ -1,4 +1,5 @@
-// The code on the page of a fix or of a resolved merge, with a header for each file (CommitCode).
+// The code on the page of a fix, of a resolved merge or of one commit, with a header for each
+// file (CommitCode).
 import BifrostLook
 import BifrostReviews
 import SwiftUI
@@ -13,7 +14,7 @@ struct CommitCodeView: View {
                 layout: page.files.choices.layout, comparison: code.comparisonID,
                 files: code.shown, header: { AnyView(CommitFileHeader(path: $0, code: code)) },
                 card: { _ in AnyView(EmptyView()) }, takesComments: false),
-            jump: nil, tell: { code.heard($0) }
+            jump: code.jump, tell: { code.heard($0) }
         )
         .environment(\.codeSize, page.codeSize)
     }

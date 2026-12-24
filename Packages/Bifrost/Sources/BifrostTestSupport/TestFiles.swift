@@ -31,6 +31,13 @@ package func isFolder(_ url: URL) -> Bool {
         && folder.boolValue
 }
 
+extension WriteSteps {
+    // The steps of a safe write with nothing flushed to the drive, for a test that uses a store
+    // but doesn't test how it saves. A flush takes around 10 ms and a round saves dozens of times.
+    package static let unflushed = WriteSteps(
+        sync: { _ in }, rename: system.rename, syncFolder: { _ in })
+}
+
 // The steps of a safe write that count the writes that end with the rename. A save can write
 // from any thread.
 package final class WriteCounter: Sendable {

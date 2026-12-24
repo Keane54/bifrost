@@ -161,34 +161,28 @@ package enum ExtraUsageRules {
     }
 }
 
-// The extra usage lines of the Usage HUD.
+// The extra usage of the Usage HUD: the notice, and the block at the bottom with a value and a
+// detail under it.
 package struct ExtraUsageView: Sendable, Equatable {
-    // The spend of the billing period: the amounts, with a short line under them.
-    package struct Spend: Sendable, Equatable {
-        package var amount: String
-        package var detail: String
-
-        package init(amount: String, detail: String) {
-            self.amount = amount
-            self.detail = detail
-        }
-    }
-
     // The amber notice, while a rise is recent.
     package var notice: String?
-    package var spend: Spend?
-    // Whether extra usage is on. There's always a line, also when Bifrost doesn't know.
-    package var status: String
+    // What was spent, or whether extra usage is on when there's no amount to show. There's always
+    // a value, also when Bifrost doesn't know.
+    package var value: String
+    package var detail: String
 
     package static let noticeDetail = "On your account, from any device."
-    package static let spendLabel = "Extra credits"
-    package static let on = "Extra usage enabled"
+    package static let label = "Extra usage"
+    package static let on = "On"
+    package static let off = "Off"
+    package static let notKnown = "-"
+    package static let spent = "Spent this billing period"
+    package static let nothingSpent = "Nothing spent this billing period"
+    // Without this, extra usage that's on with no notice reads as if nothing was spent.
+    package static let spendUnknown = "Spend unknown"
     // The answer says off both when it's turned off and when the credits can't pay for more.
-    package static let off = "Extra usage disabled or used up"
-    package static let unknown = "Extra usage unavailable"
-    // Without these two, extra usage that's on with no notice reads as if nothing was spent.
-    package static let noSpend = ", spend unknown"
-    package static let noNewerSpend = ". Newer spend unknown."
+    package static let disabled = "Disabled or used up"
+    package static let unavailable = "Unavailable"
     package static let manage = "Manage usage"
     package static let managePage: URL = {
         guard let url = URL(string: "https://claude.ai/settings/usage") else {
@@ -197,35 +191,47 @@ package struct ExtraUsageView: Sendable, Equatable {
         return url
     }()
 
-    package init(notice: String? = nil, spend: Spend? = nil, status: String = unknown) {
+    package init(
+        notice: String? = nil, value: String = notKnown, detail: String = unavailable
+    ) {
         self.notice = notice
-        self.spend = spend
-        self.status = status
+        self.value = value
+        self.detail = detail
     }
 
     // The link to the provider's page shows once Bifrost knows about the extra usage of an account.
-    package var hasLink: Bool { status != Self.unknown }
+    package var hasLink: Bool { value != Self.notKnown }
 
-    // The lines of the last known status and of the account values. Values that are too old say
-    // nothing about the spend. A status with no fresh values beside it shows its time, as after an
-    // expired login it can be another account's. While extra usage is on, the status also says when
-    // the spend isn't known, because the values are old or the answer has no amount.
+    // The texts for the last known status and the account values. Values that are too old say
+    // nothing about the spend, so then only the status is left, with its time, as after an expired
+    // login it can be another account's. Only an answer that gives a spend of zero reads as nothing
+    // spent. A spend that `money` has no text for is unknown to the reader too.
     package static func of(
         _ account: AccountUsage?, status: ExtraUsageStatus?, now: Int,
         amounts: Bool = ExtraUsageRules.showsAmounts, zone: TimeZone = .current,
         locale: Locale = .autoupdatingCurrent
     ) -> ExtraUsageView {
         var view = ExtraUsageView()
-        if let status { view.status = status.on ? on : off }
+        if let status { view.value = status.on ? on : off }
         guard case .account(let account) = UsageSource.pick(nil, now: now, account) else {
             if let status {
-                view.status += ", as of \(TimeText.clockOrDay(status.at, now: now, zone: zone))"
-                if status.on { view.status += noNewerSpend }
+                let at = TimeText.clockOrDay(status.at, now: now, zone: zone)
+                view.detail =
+                    status.on ? "As of \(at), newer spend unknown" : "\(disabled), as of \(at)"
             }
             return view
         }
-        if status?.on == true, account.credits?.used == nil { view.status += noSpend }
-        if amounts { view.spend = account.credits.flatMap { spend($0, locale: locale) } }
+        let spend = amounts ? account.credits.flatMap { spend($0, locale: locale) } : nil
+        if let spend { view.value = spend.amount }
+        switch status?.on {
+        case true?:
+            let none = account.credits?.used == 0
+            view.detail = spend.map { $0.left ?? spent } ?? (none ? nothingSpent : spendUnknown)
+        case false?: view.detail = disabled
+        // What's left of the limit only means something while extra usage is on.
+        case nil where spend != nil: view.detail = spent
+        case nil: break
+        }
         if let rise = account.rise, ExtraUsageRules.isRecent(rise, now: now) {
             let since = TimeText.clockOrDay(rise.from, now: now, zone: zone)
             view.notice = "Extra credits used since \(since)"
@@ -233,15 +239,18 @@ package struct ExtraUsageView: Sendable, Equatable {
         return view
     }
 
-    private static func spend(_ credits: ExtraUsageCredits, locale: Locale) -> Spend? {
+    // The amount spent, and what's left when the answer gives a limit. A missing limit doesn't mean
+    // that there's none, so nothing says "unlimited". nil with nothing spent or no text for it.
+    private static func spend(
+        _ credits: ExtraUsageCredits, locale: Locale
+    ) -> (amount: String, left: String?)? {
         func money(_ amount: Double) -> String? {
             ExtraUsageRules.money(amount, credits.currency, locale: locale)
         }
         guard let used = credits.used, used > 0, let usedText = money(used) else { return nil }
         guard let limit = credits.limit, let limitText = money(limit),
             let left = money(max(0, limit - used))
-        else { return Spend(amount: usedText, detail: "Spent this billing period") }
-        return Spend(
-            amount: "\(usedText) of \(limitText)", detail: "\(left) left this billing period")
+        else { return (usedText, nil) }
+        return ("\(usedText) of \(limitText)", "\(left) left this billing period")
     }
 }

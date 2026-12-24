@@ -112,12 +112,12 @@ struct WindowKeyFilterTests {
         p.send("Backspace", isRepeat: true)
         p.send("Backspace", isRepeat: true)
         p.send("Backspace", down: false)
-        #expect(field.keys.count == 3)
+        expectEqual(field.keys.count, 3)
         p.send("Enter")
         p.window.openDialog = nil
         p.send("Enter", isRepeat: true)
         p.send("Enter", down: false)
-        #expect(field.keys.count == 4)
+        expectEqual(field.keys.count, 4)
     }
 
     // While a dialog shows, each key is in the dialog zone, also when the first responder is
@@ -129,11 +129,11 @@ struct WindowKeyFilterTests {
         let host = DialogHost(look: PanelLook(), clock: ManualClock())
         p.window.openDialog = p.add(host.view)
         p.send("]", [.meta])
-        #expect(p.model.layout.topFrame?.active == panel("chat:\(Self.s1)"))
-        #expect(view.keys == ["]"])
+        expectEqual(p.model.layout.topFrame?.active, panel("chat:\(Self.s1)"))
+        expectEqual(view.keys, ["]"])
         p.window.openDialog = nil
         p.send("]", [.meta])
-        #expect(p.model.layout.topFrame?.active == panel("selected-item"))
+        expectEqual(p.model.layout.topFrame?.active, panel("selected-item"))
     }
 
     // A key of the key layer runs its command in the app: Cmd+] activates the next tab of the
@@ -144,11 +144,11 @@ struct WindowKeyFilterTests {
         let view = p.add(KeyRecordingView(frame: NSRect(x: 0, y: 0, width: 50, height: 50)))
         #expect(p.window.makeFirstResponder(view))
         p.send("]", [.meta])
-        #expect(p.model.layout.topFrame?.active == panel("selected-item"))
+        expectEqual(p.model.layout.topFrame?.active, panel("selected-item"))
         #expect(view.keys.isEmpty)
         // A key that is not a Bifrost key goes to the view.
         p.send("q")
-        #expect(view.keys == ["q"])
+        expectEqual(view.keys, ["q"])
     }
 
     // While a Bifrost menu shows over the window, the window stays the key window and gives each
@@ -163,12 +163,12 @@ struct WindowKeyFilterTests {
         p.send("]", [.meta])
         p.send("q")
         p.send("ArrowDown")
-        #expect(p.model.layout.topFrame?.active == panel("chat:\(Self.s1)"))
+        expectEqual(p.model.layout.topFrame?.active, panel("chat:\(Self.s1)"))
         #expect(view.keys.isEmpty)
-        #expect(driver.menu.panels.first?.list.state.highlighted == 0)
+        expectEqual(driver.menu.panels.first?.list.state.highlighted, 0)
         driver.menu.close()
         p.send("]", [.meta])
-        #expect(p.model.layout.topFrame?.active == panel("selected-item"))
+        expectEqual(p.model.layout.topFrame?.active, panel("selected-item"))
     }
 
     // The user holds the dictation key in a chat, and a menu opens over the window (a click on
@@ -192,7 +192,7 @@ struct WindowKeyFilterTests {
         // The chat keeps the focus, and the window stays the key window.
         #expect(p.window.firstResponder === host.view)
         p.send("Space", down: false)
-        #expect(state.log.last == "dict:stop")
+        expectEqual(state.log.last, "dict:stop")
         #expect(state.pty.isEmpty)
         #expect(driver.menu.isOpen)
         #expect(driver.chosen.isEmpty)
@@ -217,15 +217,15 @@ struct WindowKeyFilterTests {
         let driver = MenuDriver()
         driver.show([.item(MenuItemSpec(id: "alpha", label: "Alpha"))], in: p.window)
         p.send("q", down: false)
-        #expect(keys.map(\.down) == [true, false])
+        expectEqual(keys.map(\.down), [true, false])
         keys = []
         p.send("ArrowDown")
         p.send("ArrowDown", down: false)
-        #expect(driver.menu.panels.first?.list.state.highlighted == 0)
+        expectEqual(driver.menu.panels.first?.list.state.highlighted, 0)
         // Return chooses the row and closes the menu. Its repeats and its release stay out of
         // the chat, so no carriage return reaches the session.
         p.send("Enter")
-        #expect(driver.chosen == ["alpha"])
+        expectEqual(driver.chosen, ["alpha"])
         #expect(!driver.menu.isOpen)
         p.send("Enter", isRepeat: true)
         p.send("Enter", isRepeat: true)
@@ -233,7 +233,7 @@ struct WindowKeyFilterTests {
         #expect(keys.isEmpty)
         // The next press of a key goes to the chat again.
         p.send("Enter")
-        #expect(keys.map(\.down) == [true])
+        expectEqual(keys.map(\.down), [true])
     }
 
     // A primary mouse down on a row with O held claims the key, and the click then opens the
@@ -244,11 +244,11 @@ struct WindowKeyFilterTests {
         p.filter.rowPress(Self.s1)
         #expect(p.filter.rowClick(Self.s1))
         p.send("o", down: false)
-        #expect(p.opened == [Self.s1])
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(p.opened, [Self.s1])
+        expectEqual(p.selection.selectedId, Self.s2)
         p.filter.rowPress(Self.s1)
         #expect(!p.filter.rowClick(Self.s1))
-        #expect(p.opened == [Self.s1])
+        expectEqual(p.opened, [Self.s1])
     }
 
     // At a blur of the window no key up comes. So the key layer forgets the held hold keys: the
@@ -264,7 +264,7 @@ struct WindowKeyFilterTests {
         // With no blur, the key up of O opens the chat of the selected row (open:key).
         p.send("o")
         p.send("o", down: false)
-        #expect(p.opened == [Self.s2])
+        expectEqual(p.opened, [Self.s2])
     }
 
     // The dictation key is Off. Space in a chat goes to the terminal as a normal key, and only
@@ -277,14 +277,14 @@ struct WindowKeyFilterTests {
         host.view.sessionId = Self.s1
         _ = p.add(host.view)
         #expect(p.window.makeFirstResponder(host.view))
-        #expect(state.log == [])
+        expectEqual(state.log, [])
         // A focus in the chat selected its session.
-        #expect(p.selection.selectedId == Self.s1)
+        expectEqual(p.selection.selectedId, Self.s1)
         p.send("Space")
         p.send("Space", down: false)
-        #expect(state.pty == Array(" ".utf8))
+        expectEqual(state.pty, Array(" ".utf8))
         #expect(host.input.holdTimer == nil)
-        #expect(state.log == ["dict:interrupt"])
+        expectEqual(state.log, ["dict:interrupt"])
     }
 
     // An Esc that is not a Bifrost key gets to AppKit: in a full screen, cancelOperation: ends
@@ -293,13 +293,13 @@ struct WindowKeyFilterTests {
         let off = try await Parts(custom: [keySlot("escape:key"): .off])
         #expect(off.window.makeFirstResponder(nil))
         off.send("Escape")
-        #expect(off.window.cancelOperations == 1)
+        expectEqual(off.window.cancelOperations, 1)
         let p = try await Parts()
         let dialog = p.add(PassingView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)))
         dialog.identifier = FocusMark.modal
         #expect(p.window.makeFirstResponder(dialog))
         p.send("Escape")
-        #expect(p.window.cancelOperations == 1)
+        expectEqual(p.window.cancelOperations, 1)
     }
 
     // An Esc of the key layer that acts (it opens or closes Settings) stays with Bifrost, also
@@ -308,16 +308,16 @@ struct WindowKeyFilterTests {
         let p = try await Parts()
         #expect(p.window.makeFirstResponder(nil))
         p.send("Escape")
-        #expect(p.window.cancelOperations == 0)
+        expectEqual(p.window.cancelOperations, 0)
         let button = p.add(FocusableButton(frame: NSRect(x: 0, y: 0, width: 80, height: 30)))
         #expect(p.window.makeFirstResponder(button))
         p.send("Escape")
-        #expect(p.window.cancelOperations == 0)
+        expectEqual(p.window.cancelOperations, 0)
         let repeated = try #require(
             USKeyboard.keyEvent(
                 down: true, id: "Escape", mods: [], isRepeat: true, window: p.window))
         UITestApp.send(repeated, to: p.window)
-        #expect(p.window.cancelOperations == 1)
+        expectEqual(p.window.cancelOperations, 1)
     }
 
     // A Tab that the key layer does not use moves the focus in the key-view loop. A control
@@ -358,7 +358,7 @@ struct WindowKeyFilterTests {
         let stack = try FocusTargetTests.stackedCanvas(in: p)
         let model = stack.canvas.model
         let tab = try #require(stack.tabs.first)
-        #expect(model.layout.topFrame?.active == panel("settings"))
+        expectEqual(model.layout.topFrame?.active, panel("settings"))
         let next = p.add(FocusableButton(frame: NSRect(x: 0, y: 0, width: 80, height: 30)))
         tab.nextKeyView = next
         func send(_ id: String, _ mods: Set<USKeyboard.Mod> = []) {
@@ -378,7 +378,7 @@ struct WindowKeyFilterTests {
         #expect(p.window.firstResponder === next)
         #expect(p.window.makeFirstResponder(tab))
         send("Enter")
-        #expect(model.layout.topFrame?.active == panel("watchlist"))
+        expectEqual(model.layout.topFrame?.active, panel("watchlist"))
         #expect(commands.isEmpty)
         withExtendedLifetime(filter) {}
     }
@@ -395,7 +395,7 @@ struct WindowKeyFilterTests {
         window.filter = filter
         window.becomeKey()
         window.resignKey()
-        #expect(filter.keyStates == [true, false])
+        expectEqual(filter.keyStates, [true, false])
     }
 
     // MARK: - The key recorder
@@ -440,12 +440,12 @@ struct WindowKeyFilterTests {
         appSend(p, "w", [.meta], menu: menu)
         appSend(p, "f", [.ctrl, .meta], menu: menu)
         appSend(p, "q", [.meta], menu: menu)
-        #expect(keys() == ["Mod+W", "Mod+Control+F", "Mod+Q"])
+        expectEqual(keys(), ["Mod+W", "Mod+Control+F", "Mod+Q"])
         #expect(target.actions.isEmpty)
-        #expect(p.model.layout == before)
+        expectEqual(p.model.layout, before)
         let close = menu.item(withTitle: "Window")?.submenu?.item(withTitle: "Close Panel")
-        #expect(close?.keyEquivalent == "w")
-        #expect(close?.keyEquivalentModifierMask == .command)
+        expectEqual(close?.keyEquivalent, "w")
+        expectEqual(close?.keyEquivalentModifierMask, .command)
     }
 
     // The menu keeps its keys until a key records, and gets them again after the recording.
@@ -454,15 +454,15 @@ struct WindowKeyFilterTests {
         let (menu, target) = menu(p)
         let (recorder, keys) = recorder(in: p)
         appSend(p, "w", [.meta], menu: menu)
-        #expect(target.actions == [.closePanel])
+        expectEqual(target.actions, [.closePanel])
         recorder.begin()
         appSend(p, "w", [.meta], menu: menu)
-        #expect(keys() == ["Mod+W"])
-        #expect(target.actions == [.closePanel])
+        expectEqual(keys(), ["Mod+W"])
+        expectEqual(target.actions, [.closePanel])
         recorder.cancel()
         appSend(p, "w", [.meta], menu: menu)
-        #expect(target.actions == [.closePanel, .closePanel])
-        #expect(keys() == ["Mod+W"])
+        expectEqual(target.actions, [.closePanel, .closePanel])
+        expectEqual(keys(), ["Mod+W"])
     }
 
     // During the recording no Bifrost key acts: Cmd keys, single keys, a hold key and Tab are
@@ -483,18 +483,18 @@ struct WindowKeyFilterTests {
         appSend(p, "Tab", menu: menu)
         // A key down that the window sends to the filter goes to the recorder too.
         p.send("ArrowUp")
-        #expect(keys() == ["Mod+]", "Mod+1", "ArrowDown", "O", "Tab", "ArrowUp"])
-        #expect(p.model.layout == before)
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(keys(), ["Mod+]", "Mod+1", "ArrowDown", "O", "Tab", "ArrowUp"])
+        expectEqual(p.model.layout, before)
+        expectEqual(p.selection.selectedId, Self.s2)
         #expect(p.opened.isEmpty)
         #expect(p.window.firstResponder === recorder)
         appSend(p, "Escape", menu: menu)
         #expect(!recorder.isRecording)
-        #expect(p.window.cancelOperations == 0)
-        #expect(keys().count == 6)
+        expectEqual(p.window.cancelOperations, 0)
+        expectEqual(keys().count, 6)
         // After the recording, the keys act again.
         appSend(p, "]", [.meta], menu: menu)
-        #expect(p.model.layout.topFrame?.active == panel("selected-item"))
+        expectEqual(p.model.layout.topFrame?.active, panel("selected-item"))
     }
 
     // The recorder ends after a good key, as the Keys section ends it. The key up of that key
@@ -511,11 +511,11 @@ struct WindowKeyFilterTests {
         }
         recorder.begin()
         appSend(p, "o", menu: menu)
-        #expect(keys.items == ["O"])
+        expectEqual(keys.items, ["O"])
         #expect(!recorder.isRecording)
         p.send("o", down: false)
         #expect(p.opened.isEmpty)
-        #expect(p.selection.selectedId == Self.s2)
+        expectEqual(p.selection.selectedId, Self.s2)
         p.filter.rowPress(Self.s1)
         #expect(!p.filter.rowClick(Self.s1))
     }
@@ -531,12 +531,12 @@ struct WindowKeyFilterTests {
         let shift = try #require(
             USKeyboard.modifierEvent(id: "Shift", mods: [.shift], window: p.window))
         p.window.sendEvent(shift)
-        #expect(holder.flags == 0)
+        expectEqual(holder.flags, 0)
         #expect(recorder.isRecording)
         recorder.cancel()
         #expect(p.window.makeFirstResponder(holder))
         p.window.sendEvent(shift)
-        #expect(holder.flags == 1)
+        expectEqual(holder.flags, 1)
     }
 
     // A Bifrost menu that opens during a recording ends the recording, for example a right-click
@@ -555,7 +555,7 @@ struct WindowKeyFilterTests {
         driver.show([.item(MenuItemSpec(id: "alpha", label: "Alpha"))], in: p.window)
         defer { driver.menu.close() }
         #expect(!recorder.isRecording)
-        #expect(ends == 1)
+        expectEqual(ends, 1)
         #expect(p.window.firstResponder !== recorder)
         let cmdW = try #require(
             USKeyboard.keyEvent(
@@ -571,7 +571,7 @@ struct WindowKeyFilterTests {
         #expect(p.window.firstResponder !== recorder)
         #expect(!p.window.performKeyEquivalent(with: cmdW))
         #expect(keys().isEmpty)
-        #expect(ends == 1)
+        expectEqual(ends, 1)
     }
 
     // The window gives a key equivalent to the recorder before any other view: a button with
@@ -590,12 +590,12 @@ struct WindowKeyFilterTests {
             USKeyboard.keyEvent(
                 down: true, id: "w", mods: [.meta], isRepeat: false, window: p.window))
         #expect(p.window.performKeyEquivalent(with: event))
-        #expect(keys() == ["Mod+W"])
+        expectEqual(keys(), ["Mod+W"])
         #expect(presses.items.isEmpty)
         // Without a recording the button gets the key.
         recorder.cancel()
         #expect(p.window.performKeyEquivalent(with: event))
-        #expect(presses.items == ["Close"])
+        expectEqual(presses.items, ["Close"])
         withExtendedLifetime(action) {}
     }
 }

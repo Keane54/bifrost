@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "app_id": "A0EXAMPLE1",
+  "enterprise": null,
+  "is_enterprise_install": false,
+  "team": { "id": "T0EXAMPLE1", "name": "example-team" },
+  "authed_user": {
+    "id": "U0EXAMPLE1",
+    "scope": "channels:history,channels:read,users:read",
+    "access_token": "ACCESS-TOKEN",
+    "token_type": "user",
+    "refresh_token": "REFRESH-TOKEN",
+    "expires_in": 43199
+  }
+}

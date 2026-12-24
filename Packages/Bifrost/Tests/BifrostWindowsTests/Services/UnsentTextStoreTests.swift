@@ -36,18 +36,18 @@ struct UnsentTextStoreTests {
         first.setMessage("b", "three")
         await first.saveNow()
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions]
-        #expect(mode as? Int == 0o600)
+        expectEqual(mode as? Int, 0o600)
         let second = await open()
-        #expect(second.message("a") == "one\ntwo")
-        #expect(second.message("b") == "three")
+        expectEqual(second.message("a"), "one\ntwo")
+        expectEqual(second.message("b"), "three")
         second.removeMessage("a")
         await second.saveNow()
         let third = await open()
-        #expect(third.message("a") == "")
-        #expect(third.message("b") == "three")
+        expectEqual(third.message("a"), "")
+        expectEqual(third.message("b"), "three")
         #expect(third.problem == nil)
         #expect(!text().contains("one"))
-        #expect(try names(folder.url) == ["unsent-text.json"])
+        try expectEqual(names(folder.url), ["unsent-text.json"])
         #expect(log.values.isEmpty)
     }
 
@@ -64,7 +64,7 @@ struct UnsentTextStoreTests {
         await waitUntil { text().contains("hello") }
         store.removeMessage("a")
         await waitUntil { !text().contains("hello") }
-        #expect(clock.sleeperCount == 0)
+        expectEqual(clock.sleeperCount, 0)
     }
 
     // A file that isn't JSON is kept beside the new one, and the store says where.
@@ -79,9 +79,9 @@ struct UnsentTextStoreTests {
         await store.saveNow()
         #expect(try String(contentsOf: copy, encoding: .utf8).hasSuffix("half"))
         let mode = try FileManager.default.attributesOfItem(atPath: copy.path)[.posixPermissions]
-        #expect(mode as? Int == 0o600)
+        expectEqual(mode as? Int, 0o600)
         let next = await open()
-        #expect(next.message("b") == "new")
+        expectEqual(next.message("b"), "new")
         #expect(next.problem == nil)
     }
 
@@ -95,13 +95,13 @@ struct UnsentTextStoreTests {
         defer { folder.remove() }
         try Data(old.utf8).write(to: file)
         let store = await open()
-        #expect(store.message("a") == "one")
-        #expect(store.promptToShow() == "go")
+        expectEqual(store.message("a"), "one")
+        expectEqual(store.promptToShow(), "go")
         #expect(store.problem != nil)
         await store.saveNow()
-        #expect(try String(contentsOf: copy, encoding: .utf8) == old)
-        #expect(
-            try readSaved(file) == ["messages": ["a": "one"], "newSession": "go", "later": 1])
+        try expectEqual(String(contentsOf: copy, encoding: .utf8), old)
+        try expectEqual(
+            readSaved(file), ["messages": ["a": "one"], "newSession": "go", "later": 1])
     }
 
     // JSON that isn't an object at all is kept too.
@@ -111,7 +111,7 @@ struct UnsentTextStoreTests {
         let store = await open()
         #expect(store.problem != nil)
         await store.saveNow()
-        #expect(try String(contentsOf: copy, encoding: .utf8) == #"["one"]"#)
+        try expectEqual(String(contentsOf: copy, encoding: .utf8), #"["one"]"#)
     }
 
     // A file that can't be read stays as it is, and the texts of this run stay in memory.
@@ -125,8 +125,8 @@ struct UnsentTextStoreTests {
         store.setMessage("a", "one")
         await store.saveNow()
         #expect(isFolder(file))
-        #expect(store.message("a") == "one")
-        #expect(try names(folder.url) == ["unsent-text.json"])
+        expectEqual(store.message("a"), "one")
+        try expectEqual(names(folder.url), ["unsent-text.json"])
     }
 
     // A write that fails, as on a full disk, is tried again without another change.
@@ -137,7 +137,7 @@ struct UnsentTextStoreTests {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         store.setMessage("a", "one")
         await store.saveNow()
-        #expect(log.values.count == 1)
+        expectEqual(log.values.count, 1)
         try FileManager.default.removeItem(at: file)
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(5))
@@ -165,7 +165,8 @@ struct UnsentTextStoreTests {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         store.setMessage("a", "one")
         await store.saveNow()
-        #expect(store.saveProblem?.hasPrefix("Bifrost couldn't save the text you haven't") == true)
+        expectEqual(
+            store.saveProblem?.hasPrefix("Bifrost couldn't save the text you haven't"), true)
         store.hideSaveProblem()
         await store.saveNow()
         #expect(store.saveProblem == nil)
@@ -196,10 +197,10 @@ struct UnsentTextStoreTests {
         #expect(store.saveProblem != nil)
         store.setMessage("b", "new")
         await store.saveNow()
-        #expect(text() == old)
+        expectEqual(text(), old)
         try FileManager.default.removeItem(at: copy)
         await store.saveNow()
-        #expect(try String(contentsOf: copy, encoding: .utf8) == old)
+        try expectEqual(String(contentsOf: copy, encoding: .utf8), old)
         #expect(text().contains("new"))
         #expect(store.saveProblem == nil)
     }
@@ -234,20 +235,20 @@ struct UnsentTextStoreTests {
         let store = await open()
         store.setPrompt("fix it")
         store.startAccepted("fix it")
-        #expect(store.promptToShow() == "")
+        expectEqual(store.promptToShow(), "")
         await store.saveNow()
         // A quit during the start.
         let second = await open()
-        #expect(second.promptToShow() == "fix it")
+        expectEqual(second.promptToShow(), "fix it")
         second.startAccepted("fix it")
         second.setPrompt("and this")
         second.startEnded(worked: false)
-        #expect(second.promptToShow() == "fix it\n\nand this")
+        expectEqual(second.promptToShow(), "fix it\n\nand this")
         second.startAccepted("fix it\n\nand this")
         second.startEnded(worked: true)
-        #expect(second.promptToShow() == "")
+        expectEqual(second.promptToShow(), "")
         await second.saveNow()
-        #expect(try readSaved(file) == ["messages": [:]])
+        try expectEqual(readSaved(file), ["messages": [:]])
     }
 
     // A start that fails while the next dialog is open doesn't lose its prompt to the start of
@@ -256,11 +257,11 @@ struct UnsentTextStoreTests {
         defer { folder.remove() }
         let store = await open()
         store.startAccepted("first")
-        #expect(store.promptToShow() == "")
+        expectEqual(store.promptToShow(), "")
         store.setPrompt("second")
         store.startEnded(worked: false)
         store.startAccepted("second")
         store.startEnded(worked: true)
-        #expect(store.promptToShow() == "first")
+        expectEqual(store.promptToShow(), "first")
     }
 }

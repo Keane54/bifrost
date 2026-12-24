@@ -379,6 +379,7 @@ show_review() {
 phase repository "Validate repository"
 run_step forbidden-selftest scripts/test-check-forbidden.sh
 run_step rules-selftest scripts/test-check-rules.sh
+run_step expect-equal-selftest scripts/test-expect-equal.sh
 run_step debug-names-selftest scripts/test-debug-only-names.sh
 run_step rules python3 -I scripts/check_rules.py .
 run_step forbidden python3 -I scripts/check_forbidden.py Packages App

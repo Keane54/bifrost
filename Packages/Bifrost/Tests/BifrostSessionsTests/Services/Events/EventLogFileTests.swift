@@ -21,6 +21,15 @@ struct EventLogFileTests {
         return model
     }
 
+    // What the file has now, read by a log of its own. A log that opens a file with entries saves
+    // it again right after, so this waits for that save. Left to itself it can land on top of what
+    // the test does to the file next, and put the old entries back.
+    private func saved(_ folder: TemporaryFolder) async -> [LogEntry] {
+        let reader = await model(folder)
+        await reader.saveNow()
+        return reader.entries
+    }
+
     private func file(_ folder: TemporaryFolder) -> String {
         folder.path + "/" + EventLogModel.file
     }
@@ -115,7 +124,7 @@ struct EventLogFileTests {
             {"at": \(at), "line": "Two.", "source": "github"}, 7]}
             """
         try text.write(toFile: file(folder), atomically: true, encoding: .utf8)
-        #expect(await model(folder).entries.map(LogView.text) == ["Two."])
+        #expect(await saved(folder).map(LogView.text) == ["Two."])
         try "{".write(toFile: file(folder), atomically: true, encoding: .utf8)
         let broken = await model(folder)
         #expect(broken.entries.isEmpty)
@@ -135,7 +144,7 @@ struct EventLogFileTests {
         model.record(failure)
         await waitUntil { FileManager.default.fileExists(atPath: file(folder)) }
         for _ in 0..<49 { model.record(failure) }
-        #expect(await self.model(folder).entries.map { $0.run?.count } == [1])
+        #expect(await saved(folder).map { $0.run?.count } == [1])
         // The gap of the panel and the gap of the save.
         await clock.waitForSleepers(2)
         clock.advance(by: EventLogModel.saveGap)

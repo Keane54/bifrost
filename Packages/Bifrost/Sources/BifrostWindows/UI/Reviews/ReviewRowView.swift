@@ -30,8 +30,8 @@
 // - A new request flashes while the Row flash setting is on: a red layer behind the row whose
 //   opacity goes from 1 to 0.25 and back in 1 s, as the brackets of the red box of the Overview.
 //   The red box of a My PRs row flashes the same way. With Reduce Motion on, both stay still.
-// - A plain click on the row goes to the model. The host gives Cmd+click and the menu, and a
-//   Cmd+click on the x still only clears. No part of the row takes the focus.
+// - A plain click and a double-click on the row go to the model. The host gives Cmd+click and the
+//   menu, and a Cmd+click on the x still only clears. No part of the row takes the focus.
 import BifrostFoundation
 import BifrostLook
 import BifrostReviews
@@ -71,7 +71,12 @@ struct ReviewRowView: View {
             if !first { EdgeLineView(metrics: style.metrics) }
         }
         .contentShape(Rectangle())
-        .onTapGesture { model.click(row.id, command: false) }
+        // A click waits to see that it isn't a double-click. What it opens can cover the row, and
+        // the second click would then land on that.
+        .gesture(
+            TapGesture(count: 2).onEnded { model.doubleClick(row.id) }
+                .exclusively(before: TapGesture().onEnded { model.click(row.id, command: false) })
+        )
         .onHover { hovered = $0 }
         .accessibilityElement(children: .contain)
     }

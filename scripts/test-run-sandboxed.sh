@@ -205,30 +205,85 @@ code=$?
 [ "$code" -eq 3 ] || fail "expected exit 3, got $code: $out"
 finish
 
-start theSweepRemovesOnlyTheRenamedFoldersOfTheTests
-# The command makes the folders, so the names are of this run. The sweep removes a renamed
-# folder of /tmp and of the temp folder of the user. A folder with another name, and a link with
-# the name of a renamed folder, stay. The target of the link stays too.
-mark=$(printf '%08x' "$$" | cut -c1-8)
-uuid=00000000-0000-4000-8000-$(printf '%012x' "$$")
-temp_dir=$(getconf DARWIN_USER_TEMP_DIR) || temp_dir=""
-gone_short="/tmp/bk-$mark.gone-$uuid"
-gone_long="${temp_dir%/}/bifrost-test-$uuid.gone-$uuid"
-kept="/tmp/bk-$mark.kept-$uuid"
-link="/tmp/bk-$mark.gone-link-$uuid"
-target="$tmp/link-target"
-out=$("$run" /bin/sh -c "mkdir -p '$gone_short/sub' '$gone_long' '$kept' '$target' &&
-    ln -s '$target' '$link'" 2>&1)
-code=$?
-[ "$code" -eq 0 ] || fail "the command gave exit $code: $out"
-[ ! -e "$gone_short" ] || fail "$gone_short is still there"
-if [ -n "$temp_dir" ] && [ -e "$gone_long" ]; then
-    fail "$gone_long is still there"
-fi
-[ -d "$kept" ] || fail "$kept is gone"
+start aRunRemovesItsOwnFolderAndNoOther
+# The second run starts and ends while the first is still going, as two worktrees' runs do. What the
+# first wrote in its folder has to be there after that, and each folder goes when its own run ends.
+# Folders with the names an older script swept, .gone- ones among them, aren't this run's either.
+runs="$tmp/runs"
+beside="$runs/bifrost-test-1.gone-1"
+mkdir -p "$beside" "$tmp/link-target" || exit 1
+TMPDIR="$runs" "$run" /bin/sh -c 'echo x >"$BIFROST_RUN_FOLDER/script" &&
+    ln -s "$1/link-target" "$BIFROST_RUN_FOLDER/link" &&
+    echo "$BIFROST_RUN_FOLDER" >"$1/started.new" && mv "$1/started.new" "$1/started" &&
+    while [ ! -e "$1/finish" ]; do sleep 0.1; done &&
+    cat "$BIFROST_RUN_FOLDER/script" >"$1/first"' sh "$tmp" &
+first_run=$!
+i=0
+while [ ! -e "$tmp/started" ] && [ "$i" -lt 600 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+first=$(cat "$tmp/started" 2>&1)
+second=$(TMPDIR="$runs" "$run" /bin/sh -c 'mkdir "$BIFROST_RUN_FOLDER/sub" &&
+    echo "$BIFROST_RUN_FOLDER"' 2>&1)
+case "$first" in
+    "$runs"/bifrost-run-*) ;;
+    *) fail "the run's folder isn't in TMPDIR: $first" ;;
+esac
+[ "$first" != "$second" ] || fail "both runs have the folder $first"
+[ -f "$first/script" ] || fail "the end of the second run removed what the first one wrote"
+[ ! -e "$second" ] || fail "$second is still there after its run"
+: >"$tmp/finish"
+wait "$first_run" || fail "the first run failed"
+[ "$(cat "$tmp/first" 2>&1)" = x ] || fail "the first run lost its file"
+[ ! -e "$first" ] || fail "$first is still there after its run"
+[ -d "$beside" ] || fail "$beside is gone, and no run made it"
+[ -d "$tmp/link-target" ] || fail "the target of a link in the run's folder is gone"
+finish
+
+start aRunWithNoUsableTMPDIRUsesTheUsersTempFolder
+temp_dir=$(getconf DARWIN_USER_TEMP_DIR) || exit 1
+for given in "" relative "$tmp/missing"; do
+    out=$(TMPDIR="$given" "$run" /bin/sh -c 'echo "$BIFROST_RUN_FOLDER"' 2>&1)
+    case "$out" in
+        "${temp_dir%/}"/bifrost-run-*) ;;
+        *) fail "with TMPDIR '$given' the run's folder is $out" ;;
+    esac
+done
+finish
+
+start aKilledRunsFolderGoesOnlyOnceItIsCertainlyOver
+# A run is over for certain when its script is gone and its folder is a day old. The pid of a child
+# that has ended and been waited for stands in for a script that's gone.
+/usr/bin/true &
+gone_pid=$!
+wait "$gone_pid"
+left="$tmp/left"
+over="$left/bifrost-run-$gone_pid-aaaaaa"
+recent="$left/bifrost-run-$gone_pid-bbbbbb"
+running="$left/bifrost-run-$$-cccccc"
+other="$left/bifrost-run-notes-dddddd"
+link="$left/bifrost-run-$gone_pid-eeeeee"
+mkdir -p "$over/sub" "$recent" "$running" "$other" || exit 1
+ln -s "$tmp/link-target" "$link" || exit 1
+touch -t 202001010000 "$over" "$running" "$other" || exit 1
+touch -h -t 202001010000 "$link" || exit 1
+out=$(TMPDIR="$left" "$run" /usr/bin/true 2>&1) || fail "the run failed: $out"
+[ ! -e "$over" ] || fail "$over is still there"
+[ -d "$recent" ] || fail "$recent is gone, and it was new"
+[ -d "$running" ] || fail "$running is gone, and its process is still running"
+[ -d "$other" ] || fail "$other is gone, and no run made it"
 [ -L "$link" ] || fail "the link $link is gone"
-[ -d "$target" ] || fail "the target of the link is gone"
-rm -rf "$kept" "$link"
+[ -d "$tmp/link-target" ] || fail "the target of the link is gone"
+finish
+
+start aRunLimitsHowManyTestsRunAtOnce
+# Without a number Swift Testing has no limit. One that's set by hand stays.
+width=SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH
+out=$(env -u "$width" "$run" /usr/bin/printenv "$width" 2>&1)
+[ "$out" = 12 ] || fail "expected the limit 12, got: $out"
+out=$(env "$width=3" "$run" /usr/bin/printenv "$width" 2>&1)
+[ "$out" = 3 ] || fail "expected the limit 3 that was set, got: $out"
 finish
 
 start theProfileRefusesAnOutboundIPConnection

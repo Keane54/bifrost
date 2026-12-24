@@ -12,6 +12,11 @@ package struct ReviewChoices: Codable, Sendable, Equatable {
     // true: you don't want to hear any more that an agent could try to fix failing CI. Optional, as
     // the choices of an older Bifrost don't have it.
     package var hidesCITip: Bool?
+    // Where the session sits, and the size you've given it in each of the two places. Optional for
+    // the same reason.
+    package var sessionIsBeside: Bool?
+    package var sessionWidth: Double?
+    package var sessionHeight: Double?
 
     package init() {}
 

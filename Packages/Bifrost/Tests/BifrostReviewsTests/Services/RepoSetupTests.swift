@@ -3,6 +3,7 @@
 // Reviews store in a temporary folder. The trust check reads .claude.json of the temporary folder.
 // No test reaches GitHub or reads the real ~/.claude.json.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -56,7 +57,8 @@ private struct SetupFixture {
         let counter = CloneCounter()
         self.counter = counter
         repos = try RepoFixture(runner: counter)
-        store = try await ReviewsStore.open(layout: repos.layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: repos.layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         let notices = notices
         setup = RepoSetup(
             repos: repos.store, store: store, ptys: nil,

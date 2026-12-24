@@ -1,6 +1,7 @@
 // The review window (docs/behaviour/review-window.md): an ordinary Mac window beside Bifrost's main
 // one, with its own bar, panels and keys. The main window's key filter never sees one of its
-// events, so nothing typed here can reach a session.
+// events. What you type only reaches a session while the one in here has the focus, and then all
+// of it does (ReviewNSWindow).
 import AppKit
 import BifrostFoundation
 import BifrostKeyboard
@@ -84,6 +85,9 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         showSheet = { [split] in split.presentAsSheet($0) }
         closeSheet = { [split] in split.dismiss($0) }
         page.updateBranch = { [weak self] in self?.run(.updateBranch) }
+        page.showSession = { [weak self] in self?.refresh() }
+        page.focusSession = { [split] in split.session.pane.focus() }
+        window.dictationKey = { [page] in page.links.seat?.dictationKey() }
         refresh()
         // The title and the picked view follow the page. The list follows it by itself.
         let changes = Observations { [page] in Seen(page) }
@@ -96,6 +100,7 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
 
     private struct Seen: Sendable, Equatable {
         var pr: PRKey?
+        var session: SessionID?
         var title: String?
         var section: ReviewSection
         var showsPage: Bool
@@ -104,10 +109,12 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         // Something can be opened, now that the list is there.
         var hasRows: Bool
         var lastPoll: Date?
+        var account: String?
 
         @MainActor
         init(_ page: ReviewPage) {
             pr = page.pr
+            session = page.session?.id
             title = page.row?.title
             section = page.section
             showsPage = page.isPageOpen
@@ -116,6 +123,7 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
             let list = page.list
             hasRows = !list.queue.rows.isEmpty
             lastPoll = list.lastPoll
+            account = list.account
         }
     }
 
@@ -164,8 +172,9 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
             page.fixes.renew()
         }
         let seen = Seen(page)
-        window.title = seen.pr.map { "\($0.repo.name) #\($0.number)" } ?? "Pull requests"
-        window.subtitle = seen.title ?? ""
+        // It isn't drawn, but it's what the Window menu and the Dock list it by.
+        window.title = ReviewWindowText.title(
+            seen.title, number: seen.pr.map { "\($0.repo.name) #\($0.number)" })
         split.content.show(seen.section, isPage: seen.showsPage)
         split.main.show(table: seen.showsTable)
         split.arrange()
@@ -225,6 +234,13 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         let files = page.files
         if page.pr == nil || !page.showsFiles || files.changes != .shown {
             off.formUnion(ReviewCommand.allCases.filter(\.isOfFiles))
+            if page.steps.isOpen, !page.showsTable {
+                off.subtract([.previousFile, .nextFile, .previousCommit, .nextCommit, .sideBySide])
+                if files.choices.sideBySide { on.insert(.sideBySide) }
+                for command in ReviewCommand.allCases where command.isOfWhole {
+                    why[command] = CommitText.isOpen
+                }
+            }
         } else {
             if files.choices.sideBySide { on.insert(.sideBySide) }
             if files.hidesViewed { on.insert(.hideViewed) }
@@ -235,13 +251,20 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
             if row == nil { off.formUnion([.viewed, .toggleViewed]) }
             if files.find == nil { off.formUnion([.nextMatch, .previousMatch]) }
         }
+        let stepsTalks = page.stepsTalks
+        if stepsTalks { off.subtract([.previousFile, .nextFile]) }
+        if page.steps.neighbour(-1) == nil { off.insert(.previousCommit) }
+        if page.steps.neighbour(1) == nil { off.insert(.nextCommit) }
         if page.list.phase != .on || page.list.isRefreshing { off.insert(.refresh) }
         return ReviewMenuState(
             on: on, off: off, why: why, isFullScreen: window.styleMask.contains(.fullScreen),
-            hasSheet: hasSheet)
+            hasSheet: hasSheet, stepsTalks: stepsTalks)
     }
 
     package func run(_ command: ReviewCommand) {
+        if page.steps.isOpen, !page.showsTable, !hasSheet, command.isOfWhole {
+            return page.steps.refuse()
+        }
         guard menuState.can(command) else { return }
         switch command {
         case .overview: go(to: .overview)
@@ -256,8 +279,10 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         case .nextPullRequest: step(1)
         case .search: split.focusSearch()
         case .refresh: page.links.run(.refresh)
-        case .previousFile: page.files.nextFile(-1)
-        case .nextFile: page.files.nextFile(1)
+        case .previousFile: nextFile(-1)
+        case .nextFile: nextFile(1)
+        case .previousCommit: nextCommit(-1)
+        case .nextCommit: nextCommit(1)
         case .previousChange: page.files.nextChange(-1)
         case .nextChange: page.files.nextChange(1)
         case .viewed: page.files.markAndGoOn()
@@ -284,6 +309,15 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
 
     private func step(_ step: Int) {
         if let pr = page.neighbour(step) { page.open(pr) }
+    }
+
+    private func nextFile(_ step: Int) {
+        if page.stepsTalks { return page.stepTalk(step) }
+        if page.steps.isOpen { page.steps.code.nextFile(step) } else { page.files.nextFile(step) }
+    }
+
+    private func nextCommit(_ step: Int) {
+        if let next = page.steps.neighbour(step) { page.show(commit: next) }
     }
 
     private func go(to section: ReviewSection) {
@@ -380,6 +414,12 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
             }
             return true
         }
+        // From nowhere in particular Tab goes to what the agent asks.
+        if key.key == .named(.tab), key.modifiers.isEmpty, window.firstResponder === window,
+            let first = window.contentView.map(KeyTargetView.all)?.first
+        {
+            return window.makeFirstResponder(first)
+        }
         if key.key == .named(.escape), page.showsTable, page.pr != nil {
             page.wantsTable = false
             refresh()
@@ -387,6 +427,12 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         }
         if key.key == .named(.escape), page.isPageOpen {
             page.closePage()
+            return true
+        }
+        if key.key == .named(.escape), page.showsFiles,
+            let code = split.content.files.code?.enclosingScrollView as? CodeView,
+            code.closeMenu()
+        {
             return true
         }
         if key.key == .named(.escape), page.writing.refused != nil {
@@ -415,7 +461,7 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
 
     // Cmd+Return. In a box it's the box's.
     private func sendsExplain() -> Bool {
-        guard hasKeys(), !hasSheet, !isTyping,
+        guard hasKeys(), !hasSheet, !isTyping, window.chat == nil,
             page.writing.focus == nil
         else { return false }
         return page.sendExplain(
@@ -469,10 +515,15 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
 }
 
 // The window itself. It takes its own keys before a view does, as a table or the code would
-// otherwise swallow a letter.
+// otherwise swallow a letter. While the session has the focus the keys are the session's, and only
+// the menu bar still has its own.
 package final class ReviewNSWindow: NSWindow {
     var onKey: (NSEvent) -> Bool = { _ in false }
     var onSend: () -> Bool = { false }
+    var dictationKey: () -> KeyCode? = { nil }
+
+    // The session, while the focus is in there.
+    var chat: (any ChatKeyTarget)? { KeyFocus(firstResponder, in: self).chat }
 
     // Where macOS asks for a key with Cmd first.
     override package func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -484,7 +535,39 @@ package final class ReviewNSWindow: NSWindow {
     }
 
     override package func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, onKey(event) { return }
+        if [.keyDown, .keyUp, .flagsChanged].contains(event.type), let chat {
+            // A key alone, such as Shift, goes on to the terminal as well.
+            if let key = KeyEvent(event, isComposing: chat.isComposing),
+                chat.chatKey(key, dictationKey: dictationKey()), event.type != .flagsChanged
+            {
+                return
+            }
+        } else if event.type == .keyDown, onKey(event) {
+            return
+        }
         super.sendEvent(event)
+    }
+
+    // A chat stops listening when it loses the keys, so it hears of each change.
+    @discardableResult
+    override package func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let before = chat
+        let done = super.makeFirstResponder(responder)
+        let now = chat
+        if before !== now {
+            before?.chatFocus(false, dictationKey: dictationKey())
+            now?.chatFocus(true, dictationKey: dictationKey())
+        }
+        return done
+    }
+
+    override package func becomeKey() {
+        super.becomeKey()
+        chat?.chatFocus(true, dictationKey: dictationKey())
+    }
+
+    override package func resignKey() {
+        super.resignKey()
+        chat?.chatFocus(false, dictationKey: dictationKey())
     }
 }

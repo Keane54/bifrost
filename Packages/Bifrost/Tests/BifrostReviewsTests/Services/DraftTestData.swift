@@ -3,6 +3,7 @@
 // the review writes on a manual clock, and the polls, the ends of a progress and the Event log
 // lines that the flows ask for. No test reaches GitHub.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -95,7 +96,7 @@ final class FlowFixture {
         layout = ReviewsLayout(
             folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
         store = try await ReviewsStore.open(
-            layout: layout, log: Recorder<StoreEvent>(), clock: typingClock)
+            layout: layout, log: Recorder<StoreEvent>(), steps: .unflushed, clock: typingClock)
         client = GitHubClient(access: github)
         pr = try ReviewData.pr()
         head = try ReviewData.commit()

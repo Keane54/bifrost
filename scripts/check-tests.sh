@@ -59,9 +59,9 @@ mac_module_tests() {
 # tests open no window in front and never activate the test process.
 #
 # Each bundle is a group of its own, one after another. Some of the tests that open no window run
-# timers on the real clock (the tag timing), and others load the main actor. Every test of a group
-# starts at once and its time limit runs while it waits for the main actor, so in one group with
-# the window tests Heimdall's tests spent most of theirs in that queue.
+# timers on the real clock (the tag timing), and others load the main actor. A test's time limit
+# runs while it waits for the main actor, so in one group with the window tests Heimdall's tests
+# spent most of theirs in that queue. run-sandboxed.sh limits how many run at once.
 #
 # With --keep-going every group runs, as one test that fails in the first says nothing about the
 # others, and the step still fails at the end. The share's bundles are built first, so when one

@@ -15,7 +15,9 @@ import SwiftUI
 /// debug test port in a Debug build with a test home, and then starts the services
 /// (docs/behaviour/shell.md, "The start order").
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainMenuTarget {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainMenuTarget,
+    DockMenuTarget
+{
     private var updates: Updates?
     private var services: AppServices?
     private var shell: Shell?
@@ -280,6 +282,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if WindowShow.reopensMain(hasVisibleWindows: flag, mainOpen: mainOpen) { shell?.show() }
         return true
     }
+
+    /// The Dock icon's own items, below the windows macOS lists. There are none before there's a
+    /// window to open.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard shell != nil else { return nil }
+        return MainMenu.dock(
+            appName: appName, hasMain: services?.readsOnly != true, target: self)
+    }
+
+    func openReviewWindow() { shell?.openReviewWindow() }
+    func openMainWindow() { shell?.openMainWindow() }
 
     /// The app became active: the services read the state of the login item again. The user can
     /// allow a login item that waits for the approval in System Settings while Bifrost runs, and

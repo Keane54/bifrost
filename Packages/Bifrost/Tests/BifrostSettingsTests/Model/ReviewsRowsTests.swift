@@ -15,7 +15,8 @@ struct ReviewsRowsTests {
     @Test func eachReviewsRowHasItsExactLabel() {
         #expect(
             ReviewsSettingsRow.allCases.map(\.rawValue) == [
-                "Watch GitHub", "Handle comments on my PRs automatically",
+                "Watch GitHub", "Open Reviews in PR Workspace",
+                "Address comments on my PRs automatically",
                 "Resolve merge conflicts automatically",
                 "Push resolved merges automatically", "Fix failing CI automatically",
                 "Sign commits through GitHub", "Add an AI co-author line to commits",

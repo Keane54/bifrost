@@ -32,6 +32,13 @@ package enum ReplyText {
         quote.isEmpty ? reply : quote + "\n\n" + reply
     }
 
+    // What GitHub gets for a reply the agent wrote: without its AI credit, and with each mention
+    // broken. request: the comment it quotes, or nil in a conversation (OutboxRules.body).
+    package static func posted(_ reply: String, quoting request: String?) -> String {
+        comment(
+            quote: request.map(quoted) ?? "", reply: breakMentions(Attribution.strip(reply)))
+    }
+
     // Put a zero-width space after each @ that can start a mention. An HTML entity that makes an
     // @ becomes an @ with the space. These stay as they are: an @ before white space or at the
     // end, an @ right after a word (an email address), and an @ inside a link that GitHub makes

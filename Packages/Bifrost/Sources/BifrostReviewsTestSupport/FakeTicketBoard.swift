@@ -1,4 +1,5 @@
 import BifrostReviews
+import BifrostTestSupport
 import Testing
 
 // The ticket board of the tests: it records each call and answers with what the test set, and no

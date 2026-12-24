@@ -1,4 +1,5 @@
 import BifrostLayout
+import BifrostTestSupport
 import BifrostWindows
 import Testing
 
@@ -11,12 +12,12 @@ struct WindowShowTests {
     // flag: a reopen from the Dock makes the app active by itself.
     @Test("a normal start shows the window as before")
     func aNormalStart() {
-        #expect(WindowShow.show(testHome: false, headless: false) == .normal)
+        expectEqual(WindowShow.show(testHome: false, headless: false), .normal)
     }
 
     @Test("a test home never focuses the window")
     func aTestHome() {
-        #expect(WindowShow.show(testHome: true, headless: false) == .inactive)
+        expectEqual(WindowShow.show(testHome: true, headless: false), .inactive)
     }
 
     @Test
@@ -26,7 +27,7 @@ struct WindowShowTests {
 
     @Test
     func aNormalStartIgnoresHeadless() {
-        #expect(WindowShow.show(testHome: false, headless: true) == .normal)
+        expectEqual(WindowShow.show(testHome: false, headless: true), .normal)
     }
 
     @Test
@@ -75,7 +76,7 @@ struct WindowShowTests {
     // no test home gives false.
     @Test func theHeadlessFlagNeedsATestHomeAndTheValue1() {
         let on = [WindowShow.headlessKey: "1"]
-        #expect(WindowShow.headlessKey == "BIFROST_TEST_HEADLESS")
+        expectEqual(WindowShow.headlessKey, "BIFROST_TEST_HEADLESS")
         #expect(WindowShow.headless(testHome: true, environment: on))
         #expect(!WindowShow.headless(testHome: false, environment: on))
         #expect(!WindowShow.headless(testHome: true, environment: [WindowShow.headlessKey: "true"]))

@@ -1,4 +1,5 @@
 import BifrostLook
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -29,8 +30,8 @@ struct MenuNavigationTests {
         var menu = Self.menu()
         #expect(menu.highlighted == nil)
         menu.key(.down, now: Self.t0)
-        #expect(menu.highlighted == [0])
-        #expect(menu.takeEffects() == [.highlight([0])])
+        expectEqual(menu.highlighted, [0])
+        expectEqual(menu.takeEffects(), [.highlight([0])])
         // The effects go after a take.
         #expect(menu.takeEffects().isEmpty)
     }
@@ -38,25 +39,25 @@ struct MenuNavigationTests {
     @Test func upFromNothingHighlightsTheLastRow() {
         var menu = Self.menu()
         menu.key(.up, now: Self.t0)
-        #expect(menu.highlighted == [4])
+        expectEqual(menu.highlighted, [4])
     }
 
     @Test func theKeysWrapAtTheEnds() {
         var menu = Self.menu()
         menu.key(.up, now: Self.t0)
         menu.key(.down, now: Self.t0)
-        #expect(menu.highlighted == [0])
+        expectEqual(menu.highlighted, [0])
         menu.key(.up, now: Self.t0)
-        #expect(menu.highlighted == [4])
+        expectEqual(menu.highlighted, [4])
     }
 
     // Home and End skip a separator at the ends, and a disabled row at the ends takes them.
     @Test func homeAndEndGoToTheFirstAndLastRow() {
         var menu = Self.menu([Self.item("x", enabled: false)] + Self.rows + [.separator])
         menu.key(.end, now: Self.t0)
-        #expect(menu.highlighted == [5])
+        expectEqual(menu.highlighted, [5])
         menu.key(.home, now: Self.t0)
-        #expect(menu.highlighted == [0])
+        expectEqual(menu.highlighted, [0])
     }
 
     // The keys land on a disabled row, so its reason shows. Return and Space on it do nothing. A
@@ -65,21 +66,21 @@ struct MenuNavigationTests {
         var menu = Self.menu()
         menu.key(.down, now: Self.t0)
         menu.key(.down, now: Self.t0)
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         _ = menu.takeEffects()
         menu.key(.enter, now: Self.t0)
         menu.key(.space, now: Self.t0)
         #expect(menu.takeEffects().isEmpty)
         menu.key(.down, now: Self.t0)
-        #expect(menu.highlighted == [3])
+        expectEqual(menu.highlighted, [3])
         menu.key(.up, now: Self.t0)
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         // A menu of a disabled row and a separator highlights the disabled row.
         var off = Self.menu([Self.item("x", enabled: false), .separator])
         off.key(.down, now: Self.t0)
-        #expect(off.highlighted == [0])
+        expectEqual(off.highlighted, [0])
         off.key(.down, now: Self.t0)
-        #expect(off.highlighted == [0])
+        expectEqual(off.highlighted, [0])
     }
 
     @Test func rightOpensASubmenuAndHighlightsItsFirstRow() {
@@ -87,12 +88,12 @@ struct MenuNavigationTests {
         menu.key(.end, now: Self.t0)
         _ = menu.takeEffects()
         menu.key(.right, now: Self.t0)
-        #expect(menu.open == [[4]])
-        #expect(menu.highlighted == [4, 0])
-        #expect(menu.takeEffects() == [.openSubmenu([4]), .highlight([4, 0])])
+        expectEqual(menu.open, [[4]])
+        expectEqual(menu.highlighted, [4, 0])
+        expectEqual(menu.takeEffects(), [.openSubmenu([4]), .highlight([4, 0])])
         // Up and Down move inside the submenu and wrap there.
         menu.key(.up, now: Self.t0)
-        #expect(menu.highlighted == [4, 1])
+        expectEqual(menu.highlighted, [4, 1])
         // Right on a row with no submenu does nothing.
         _ = menu.takeEffects()
         menu.key(.right, now: Self.t0)
@@ -106,8 +107,8 @@ struct MenuNavigationTests {
         _ = menu.takeEffects()
         menu.key(.left, now: Self.t0)
         #expect(menu.open.isEmpty)
-        #expect(menu.highlighted == [4])
-        #expect(menu.takeEffects() == [.closeSubmenu([4]), .highlight([4])])
+        expectEqual(menu.highlighted, [4])
+        expectEqual(menu.takeEffects(), [.closeSubmenu([4]), .highlight([4])])
         // Left in the root menu does nothing.
         menu.key(.left, now: Self.t0)
         #expect(menu.takeEffects().isEmpty)
@@ -119,7 +120,7 @@ struct MenuNavigationTests {
         _ = menu.takeEffects()
         menu.hover([0], now: Self.t0)
         #expect(menu.open.isEmpty)
-        #expect(menu.takeEffects() == [.highlight([0]), .closeSubmenu([4])])
+        expectEqual(menu.takeEffects(), [.highlight([0]), .closeSubmenu([4])])
     }
 
     @Test func aDisabledSubmenuDoesNotOpen() {
@@ -129,7 +130,7 @@ struct MenuNavigationTests {
         // The keys and the pointer highlight it, but no key, hover or click opens it.
         menu.key(.down, now: Self.t0)
         menu.key(.down, now: Self.t0)
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         menu.hover([1], now: Self.t0)
         #expect(menu.openDue == nil)
         menu.key(.right, now: Self.t0)
@@ -137,7 +138,7 @@ struct MenuNavigationTests {
         menu.click([1])
         menu.timerFired(now: .seconds(1))
         #expect(menu.open.isEmpty)
-        #expect(menu.takeEffects() == [.highlight([0]), .highlight([1])])
+        expectEqual(menu.takeEffects(), [.highlight([0]), .highlight([1])])
     }
 
     @Test func returnAndSpaceChooseTheHighlightedRow() {
@@ -145,14 +146,14 @@ struct MenuNavigationTests {
         menu.key(.down, now: Self.t0)
         _ = menu.takeEffects()
         menu.key(.enter, now: Self.t0)
-        #expect(menu.takeEffects() == [.choose([0]), .dismiss])
+        expectEqual(menu.takeEffects(), [.choose([0]), .dismiss])
         menu.key(.space, now: Self.t0)
-        #expect(menu.takeEffects() == [.choose([0]), .dismiss])
+        expectEqual(menu.takeEffects(), [.choose([0]), .dismiss])
         // Return on a submenu row opens it.
         menu.key(.end, now: Self.t0)
         _ = menu.takeEffects()
         menu.key(.enter, now: Self.t0)
-        #expect(menu.takeEffects() == [.openSubmenu([4]), .highlight([4, 0])])
+        expectEqual(menu.takeEffects(), [.openSubmenu([4]), .highlight([4, 0])])
         // With no highlight, Return does nothing.
         var none = Self.menu()
         none.key(.enter, now: Self.t0)
@@ -161,10 +162,10 @@ struct MenuNavigationTests {
         // nothing.
         var clicked = Self.menu()
         clicked.click([3])
-        #expect(clicked.takeEffects() == [.highlight([3]), .choose([3]), .dismiss])
+        expectEqual(clicked.takeEffects(), [.highlight([3]), .choose([3]), .dismiss])
         clicked.click([1])
         clicked.click([2])
-        #expect(clicked.takeEffects() == [.highlight([1])])
+        expectEqual(clicked.takeEffects(), [.highlight([1])])
     }
 
     @Test func aCheckboxRowKeepsTheMenuOpen() {
@@ -175,12 +176,12 @@ struct MenuNavigationTests {
         menu.key(.enter, now: Self.t0)
         menu.key(.space, now: Self.t0)
         menu.click([0])
-        #expect(menu.takeEffects() == [.choose([0]), .choose([0]), .choose([0])])
+        expectEqual(menu.takeEffects(), [.choose([0]), .choose([0]), .choose([0])])
         // A new row list with the same shape keeps the highlight.
         menu.setRows([
             .checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: true), Self.item("other"),
         ])
-        #expect(menu.highlighted == [0])
+        expectEqual(menu.highlighted, [0])
         #expect(menu.takeEffects().isEmpty)
     }
 
@@ -192,7 +193,7 @@ struct MenuNavigationTests {
         _ = menu.takeEffects()
         menu.key(.enter, now: Self.t0)
         menu.click([0])
-        #expect(menu.takeEffects() == [.choose([0]), .choose([0])])
+        expectEqual(menu.takeEffects(), [.choose([0]), .choose([0])])
     }
 
     @Test func aRadioRowClosesTheMenu() {
@@ -205,7 +206,7 @@ struct MenuNavigationTests {
         menu.key(.up, now: Self.t0)
         _ = menu.takeEffects()
         menu.key(.enter, now: Self.t0)
-        #expect(menu.takeEffects() == [.choose([1]), .dismiss])
+        expectEqual(menu.takeEffects(), [.choose([1]), .dismiss])
     }
 
     @Test func escClosesTheSubmenuThenTheMenu() {
@@ -215,10 +216,10 @@ struct MenuNavigationTests {
         _ = menu.takeEffects()
         menu.key(.escape, now: Self.t0)
         #expect(menu.open.isEmpty)
-        #expect(menu.highlighted == [4])
-        #expect(menu.takeEffects() == [.closeSubmenu([4]), .highlight([4])])
+        expectEqual(menu.highlighted, [4])
+        expectEqual(menu.takeEffects(), [.closeSubmenu([4]), .highlight([4])])
         menu.key(.escape, now: Self.t0)
-        #expect(menu.takeEffects() == [.dismiss])
+        expectEqual(menu.takeEffects(), [.dismiss])
     }
 
     @Test func typingHighlightsTheNextRowThatStartsWithTheText() {
@@ -229,26 +230,26 @@ struct MenuNavigationTests {
         var menu = Self.menu(rows)
         // The case does not matter, and a disabled row takes the highlight too.
         menu.key(.text("s"), now: .milliseconds(0))
-        #expect(menu.highlighted == [0])
+        expectEqual(menu.highlighted, [0])
         // The same letter again goes to the next row with that letter, also within the reset time:
         // a repeat of one letter cycles through its rows.
         menu.key(.text("s"), now: .seconds(1))
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         menu.key(.text("S"), now: .seconds(1) + .milliseconds(100))
-        #expect(menu.highlighted == [2])
+        expectEqual(menu.highlighted, [2])
         menu.key(.text("s"), now: .seconds(1) + .milliseconds(200))
-        #expect(menu.highlighted == [0])
+        expectEqual(menu.highlighted, [0])
         menu.key(.text("s"), now: .seconds(2))
         menu.key(.text("s"), now: .seconds(2) + .milliseconds(100))
-        #expect(menu.highlighted == [2])
+        expectEqual(menu.highlighted, [2])
         // A longer text matches from the row of the highlight.
         menu.key(.text("r"), now: .seconds(3))
         menu.key(.text("e"), now: .seconds(3) + .milliseconds(100))
         menu.key(.text("s"), now: .seconds(3) + .milliseconds(200))
-        #expect(menu.highlighted == [4])
+        expectEqual(menu.highlighted, [4])
         // A text that no row starts with keeps the highlight.
         menu.key(.text("q"), now: .seconds(5))
-        #expect(menu.highlighted == [4])
+        expectEqual(menu.highlighted, [4])
     }
 
     // Space during a type-ahead adds to the typed text, and Space after the reset time chooses.
@@ -263,13 +264,13 @@ struct MenuNavigationTests {
             menu.key(.text(character), now: now)
             now += .milliseconds(100)
         }
-        #expect(menu.highlighted == [0])
+        expectEqual(menu.highlighted, [0])
         menu.key(.space, now: now)
         menu.key(.text("p"), now: now + .milliseconds(100))
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         _ = menu.takeEffects()
         menu.key(.space, now: now + .seconds(2))
-        #expect(menu.takeEffects() == [.choose([1]), .dismiss])
+        expectEqual(menu.takeEffects(), [.choose([1]), .dismiss])
     }
 
     @Test func theTypedTextResetsAfter750ms() {
@@ -278,34 +279,34 @@ struct MenuNavigationTests {
         menu.key(.text("b"), now: .zero)
         menu.key(.text("e"), now: .milliseconds(749))
         // "be" goes to Beta.
-        #expect(menu.highlighted == [2])
+        expectEqual(menu.highlighted, [2])
         // 750 ms after the last key, the text starts again: "e" goes to Echo.
         menu.key(.text("e"), now: .milliseconds(749 + 750))
-        #expect(menu.highlighted == [1])
-        #expect(MenuNavigation.typeaheadReset == .milliseconds(750))
+        expectEqual(menu.highlighted, [1])
+        expectEqual(MenuNavigation.typeaheadReset, .milliseconds(750))
     }
 
     @Test func aHoverOnASubmenuRowOpensItAfter100ms() {
         var menu = Self.menu()
         menu.hover([4], now: .seconds(1))
-        #expect(menu.highlighted == [4])
-        #expect(menu.openDue == .seconds(1) + .milliseconds(100))
+        expectEqual(menu.highlighted, [4])
+        expectEqual(menu.openDue, .seconds(1) + .milliseconds(100))
         // A move on the same row does not start the delay again.
         menu.hover([4], now: .seconds(1) + .milliseconds(50))
-        #expect(menu.openDue == .seconds(1) + .milliseconds(100))
+        expectEqual(menu.openDue, .seconds(1) + .milliseconds(100))
         menu.timerFired(now: .seconds(1) + .milliseconds(99))
         #expect(menu.open.isEmpty)
         menu.timerFired(now: .seconds(1) + .milliseconds(100))
-        #expect(menu.open == [[4]])
+        expectEqual(menu.open, [[4]])
         #expect(menu.openDue == nil)
         // The highlight stays on the row: the pointer is on it.
-        #expect(menu.takeEffects() == [.highlight([4]), .openSubmenu([4])])
+        expectEqual(menu.takeEffects(), [.highlight([4]), .openSubmenu([4])])
         // The pointer goes into the submenu: its row gets the highlight, and the submenu stays.
         menu.hover(nil, now: .seconds(2))
         menu.hover([4, 1], now: .seconds(2))
-        #expect(menu.open == [[4]])
-        #expect(menu.takeEffects() == [.highlight([]), .highlight([4, 1])])
-        #expect(MenuNavigation.submenuDelay == .milliseconds(100))
+        expectEqual(menu.open, [[4]])
+        expectEqual(menu.takeEffects(), [.highlight([]), .highlight([4, 1])])
+        expectEqual(MenuNavigation.submenuDelay, .milliseconds(100))
     }
 
     @Test func aHoverOnAnotherRowClosesTheSubmenu() {
@@ -315,7 +316,7 @@ struct MenuNavigationTests {
         _ = menu.takeEffects()
         menu.hover([3], now: .seconds(1))
         #expect(menu.open.isEmpty)
-        #expect(menu.takeEffects() == [.highlight([3]), .closeSubmenu([4])])
+        expectEqual(menu.takeEffects(), [.highlight([3]), .closeSubmenu([4])])
         // A pointer that leaves the submenu row before the delay cancels the open.
         menu.hover([4], now: .seconds(2))
         menu.hover([0], now: .seconds(2) + .milliseconds(50))
@@ -324,9 +325,9 @@ struct MenuNavigationTests {
         #expect(menu.open.isEmpty)
         // A pointer over a disabled row highlights it, and one over a separator changes nothing.
         menu.hover([1], now: .seconds(4))
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         menu.hover([2], now: .seconds(4))
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
     }
 
     @Test func aFieldRowTakesTheTypedTextAndEnterSaves() {
@@ -339,28 +340,28 @@ struct MenuNavigationTests {
         menu.hover([1], now: .zero)
         #expect(menu.highlighted == nil)
         menu.key(.up, now: .zero)
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         _ = menu.takeEffects()
         // The field takes the text and the keys that edit it: no row of the menu changes.
         for key: MenuKey in [.text("l"), .left, .right, .home, .end, .space] {
             menu.key(key, now: .zero)
         }
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         #expect(menu.takeEffects().isEmpty)
         // The pointer does not take the highlight from the field.
         menu.hover([0], now: .zero)
         menu.hover(nil, now: .zero)
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         // Enter saves and keeps the menu open.
         menu.key(.enter, now: .zero)
-        #expect(menu.takeEffects() == [.choose([1])])
+        expectEqual(menu.takeEffects(), [.choose([1])])
         // Up leaves the field, and Esc still closes the menu.
         menu.key(.up, now: .zero)
-        #expect(menu.highlighted == [0])
+        expectEqual(menu.highlighted, [0])
         menu.focusField([1])
-        #expect(menu.highlighted == [1])
+        expectEqual(menu.highlighted, [1])
         _ = menu.takeEffects()
         menu.key(.escape, now: .zero)
-        #expect(menu.takeEffects() == [.dismiss])
+        expectEqual(menu.takeEffects(), [.dismiss])
     }
 }

@@ -12,8 +12,8 @@ import Foundation
 // the links start at once. A link's own path is the script's $0, which is how it finds the test's
 // folder.
 //
-// Its folder is named like one TemporaryFolder.remove() has renamed, so scripts/run-sandboxed.sh
-// removes it once the run ends.
+// It stays in the run's folder until scripts/run-sandboxed.sh removes that when the run ends, as no
+// test knows it's the last to need it.
 package final class SharedScript: Sendable {
     package struct Failure: Error {
         package var step: String
@@ -26,13 +26,7 @@ package final class SharedScript: Sendable {
     // Writes the script under the name and starts it once with warm, which it must take as "do
     // nothing and exit 0", and waits for it, so this blocks for as long as the scanner takes.
     package init(_ name: String, text: String, warm: [String]) throws {
-        try TestSandbox.require()
-        let parent = TemporaryFolder.parent
-        let base = parent.hasSuffix("/") ? String(parent.dropLast()) : parent
-        let gone = "\(TemporaryFolder.goneMark)\(UUID().uuidString)"
-        let folder = "\(base)/bifrost-test-\(UUID().uuidString)\(gone)"
-        guard mkdir(folder, 0o700) == 0 else { throw Failure(step: "mkdir", code: errno) }
-        path = "\(folder)/\(name)"
+        path = try TemporaryFolder().appending(name)
         try text.write(toFile: path, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
         try Self.start(path, warm)

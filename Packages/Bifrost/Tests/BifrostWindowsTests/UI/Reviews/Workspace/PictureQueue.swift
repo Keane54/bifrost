@@ -142,7 +142,11 @@ struct PictureQueue {
                 "Rename PAYMENTS_PROVIDER_WEBHOOK_SIGNING_SECRET to PAYMENTS_WEBHOOK_SECRET",
                 by: "platform-maintainer", asked: 1010, opened: 60, size: (2, 2),
                 failed: ["config-check"]),
+            try pull(
+                "web-shop", 407, "Patch the tools that make the small images", by: "deps-owner",
+                asked: 1440, size: (2, 2)),
         ]
+        toReview[7].isDraft = true
         for at in toReview.indices {
             if toReview[at].key.repo.name == "platform-config" {
                 toReview[at].isDirectRequest = false
@@ -210,15 +214,32 @@ struct PictureQueue {
             "Tell screen readers the new total when a quantity in the basket changes",
             by: you, asked: 12, opened: 5, size: (3, 1))
         total.requestedUsers = ["delivery-web-dev"]
-        let export = try pull(
+        var export = try pull(
             "platform-config", 74, "Keep the exports of the last ninety days", by: you, asked: 120,
             opened: 5, size: (9, 4), isRunning: true)
+        export.checks.checks = (0..<9).map {
+            HeadCheck(name: "check-\($0)", outcome: $0 < 6 ? .running : .passed, source: .status)
+        }
         var queues = try pull(
             "warehouse-sync", 345,
             "Try one queue for each warehouse instead of one for all of them",
             by: you, asked: 900, opened: 5, size: (7, 1))
         queues.isDraft = true
-        mine = [points, name, history, brand, memory, total, export, queues]
+        var limits = try pull(
+            "checkout-api", 1290, "Keep the limits of a card with the customer it belongs to",
+            by: you, asked: 300, opened: 5, size: (52, 9))
+        (limits.requestedUsers, limits.mergeStatus) = (["payments-dev", "tax-rules-dev"], .blocked)
+        var stock = try pull(
+            "warehouse-sync", 349, "Reserve stock when an order is paid", by: you, asked: 300,
+            opened: 5, size: (140, 22))
+        stock.mergeStatus = .blocked
+        var steps = try pull(
+            "storefront", 921, "Write down how a release is made", by: you, asked: 1, opened: 0,
+            size: (80, 0))
+        steps.mergeStatus = .unknown
+        mine = [
+            points, name, history, brand, memory, total, export, queues, limits, stock, steps,
+        ]
     }
 
     // MARK: - The ones you've reviewed
@@ -238,6 +259,9 @@ struct PictureQueue {
                 "Send the receipt from a queue, so that a slow mail server never holds up the "
                     + "payment",
                 by: "payments-dev", .requestChanges, 1500),
+            try Self.key("web-shop", 398): mark(
+                "Move the release tools to their next major version", by: "deps-owner",
+                .requestChanges, 1440, since: .count(2)),
             try Self.key("warehouse-sync", 331): mark(
                 "Stop the sync when more than a tenth of the stock would change at once",
                 by: "stock-team-lead", .approve, 1020),

@@ -2,6 +2,7 @@ import BifrostDictation
 import BifrostFoundation
 import BifrostLayout
 import BifrostReviews
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostSettings
 import BifrostTestSupport
@@ -238,7 +239,7 @@ private final class Harness {
         parts = ReviewsParts(
             settings: settings, layout: layout, access: github, notifier: notifier,
             health: health, storeLog: Recorder<StoreEvent>(), log: log, clock: clock,
-            now: { wall.date }, focused: { false }, refused: {}, openPanel: {}, steps: steps,
+            now: { wall.date }, focused: { false }, refused: {}, clicked: { _ in }, steps: steps,
             repos: repos, trustHome: holding == nil && !sessions ? nil : folder.url,
             sessions: sessionParts, closed: { [closes] in closes.record(()) }, board: board)
         parts.start()
@@ -265,7 +266,7 @@ private final class Harness {
         return ReviewsSection(model: model)
     }()
 
-    // Turn on "Handle comments on my PRs automatically" as Settings does: the confirm, the save,
+    // Turn on "Address comments on my PRs automatically" as Settings does: the confirm, the save,
     // then the consent. Wait for the edit of the part.
     func confirmAutoFix() async {
         await confirm(.autoFix)
@@ -596,7 +597,7 @@ struct ShellReviewsTests {
         await h.end()
     }
 
-    // The take-over of an Electron state with "Handle comments on my PRs automatically" on turns
+    // The take-over of an Electron state with "Address comments on my PRs automatically" on turns
     // the setting off with one edit, so no automatic round can start. Only the turn-on that
     // Settings makes after its confirm gives the consent and moves the start of new work.
     @Test func anImportedAutoFixWaitsForTheConfirm() async throws {
@@ -645,7 +646,7 @@ struct ShellReviewsTests {
             settings: h.settings, layout: h.layout, access: h.github, notifier: h.notifier,
             health: h.health, storeLog: Recorder<StoreEvent>(), log: h.log, clock: h.clock,
             now: { Date(timeIntervalSince1970: 1_794_312_000) }, focused: { false },
-            refused: {}, openPanel: {})
+            refused: {}, clicked: { _ in })
         next.start()
         #expect(await waitUntil { next.store != nil })
         await next.settled()
@@ -1025,11 +1026,32 @@ struct ShellReviewsTests {
         #expect(store.state.prs[pr]?.ci?.question?.answer == "Try the other job.")
         #expect(store.state.queue.filter { $0.pr == pr && $0.kind == .ci }.count == 1)
         #expect(flow.card(.ci)?.phase == .working)
-        // A second flow with the question answered has no CI card.
+        // The panel and the PR Workspace have a flow each, and both say it's on its way.
+        #expect(h.parts.proposalsFlow(for: pr)?.card(.ci)?.phase == .working)
+        // With the round called off nothing works on it, so no card says so.
+        await rounds.cancelRequest(pr)
+        #expect(store.state.queue.isEmpty && flow.card(.ci) == nil)
         #expect(h.parts.proposalsFlow(for: pr)?.card(.ci) == nil)
+        // A round that can't start gives the card back with Try again, which takes the answer
+        // along.
+        await store.update { $0.prs[pr]?.ci?.question?.answer = nil }
+        flow.setDraft(.ci, "Try the other job.")
+        rounds.queue.isReady = { _ in true }
+        await flow.send(.ci)
+        #expect(
+            await waitUntil {
+                store.state.prs[pr]?.round == nil && store.state.queue.isEmpty
+            })
+        #expect(flow.card(.ci)?.phase == .ready && flow.card(.ci)?.step == .again)
+        #expect(
+            store.state.prs[pr]?.ci?.question?.answered?.answer == "Try the other job.")
+        rounds.queue.isReady = { _ in false }
+        let commit = try #require(CommitID(head))
         await store.update { state in
             state.queue = []
-            state.prs[pr]?.ci?.question?.answer = nil
+            state.prs[pr]?.ci?.question = CIQuestion(
+                text: "CI still fails. What next?", head: commit, jobs: ["test"],
+                at: Date(timeIntervalSince1970: 1_794_300_000), byClaude: true)
         }
         let again = try #require(h.parts.proposalsFlow(for: pr))
         await again.handleMyself(.ci)
@@ -1852,6 +1874,8 @@ struct TrialBuildTests {
         #expect(links.list().queue.rows.map(\.id.number).sorted() == (isTrial ? [101] : [101, 102]))
         #expect((links.updater?() != nil) == isTrial && (links.ownChanges?() != nil) == isTrial)
         #expect(!links.sendsFixes && !links.asksAboutPushes())
+        // The agent's button is there, and off.
+        #expect(links.readsOnly && links.agent(pr)?.row?.id == pr)
         let commit = try #require(CommitID(String(repeating: "a", count: 40)))
         let facts = SubmitFacts(
             now: PRNow(key: pr, head: commit, target: "main", tip: commit), mergeBases: [commit],

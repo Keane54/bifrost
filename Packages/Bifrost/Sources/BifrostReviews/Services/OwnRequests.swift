@@ -28,7 +28,7 @@
 //   and the push in the outbox, marked (Outbox.stopped), and the row says Needs you. So does a file
 //   that Bifrost can't tell the user asked for: one that a turn of a round left, or one that was
 //   there already when Bifrost opened. Only Try again pushes it, and Don't send the rest puts the
-//   change back in the worktree. Handle now, or a round that starts by itself, leaves it.
+//   change back in the worktree. Address now, or a round that starts by itself, leaves it.
 // - An own outbox that a quit cut off (with no reason on the row) sends the rest at the next run.
 //   An outbox that waits for Try again, or the outbox of a round, stays as it is. Try again
 //   sends a kept own outbox through resend, from the first step of a round.

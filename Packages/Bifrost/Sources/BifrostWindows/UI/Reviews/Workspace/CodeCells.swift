@@ -22,13 +22,18 @@ final class CodeCell: NSView {
         var isCurrent = false
         // You're writing about it.
         var isPicked = false
+        // The agent found something in it.
+        var isAgents = false
+        // The line that goes on into the box of what it found, also beside a line in between.
+        var hasAgentStripe = false
 
         static func == (one: Side, other: Side) -> Bool {
             one.side == other.side && one.range == other.range && one.text === other.text
                 && one.changed == other.changed && one.found == other.found
                 && one.foundNow == other.foundNow && one.selected == other.selected
                 && one.goesOn == other.goesOn && one.isCurrent == other.isCurrent
-                && one.isPicked == other.isPicked
+                && one.isPicked == other.isPicked && one.isAgents == other.isAgents
+                && one.hasAgentStripe == other.hasAgentStripe
         }
     }
 
@@ -105,19 +110,30 @@ final class CodeCell: NSView {
         let (row, look, left) = (shows.row, shows.look, side.range.lowerBound)
         let whole = NSRect(
             x: left, y: 0, width: side.range.upperBound - left, height: bounds.height)
+        defer {
+            if side.hasAgentStripe {
+                fill(
+                    NSRect(
+                        x: left + look.column, y: 0, width: Look.stripe, height: bounds.height),
+                    CodeLook.agentStripe)
+            }
+        }
         // Unified shows an old line in the column of both.
         let own: DiffSide = shows.sides.count == 1 && row.new == 0 ? .left : side.side
         guard row.line(own) != nil else {
             hatch(whole, context)
             return
         }
-        if row.isChanged {
-            fill(whole, own == .left ? CodeLook.removed : CodeLook.added)
-            // The lines you're writing about are one block of colour.
-            if !side.isPicked {
-                fill(
-                    whole.divided(atDistance: look.column, from: .minXEdge).slice,
-                    own == .left ? CodeLook.removedNumber : CodeLook.addedNumber)
+        if row.isChanged { fill(whole, own == .left ? CodeLook.removed : CodeLook.added) }
+        // The lines you're writing about are one block of colour.
+        if !side.isPicked {
+            let numbers = whole.divided(atDistance: look.column, from: .minXEdge).slice
+            if side.isAgents {
+                // In place of the green or the red, and not over it.
+                fill(numbers, CodeLook.background)
+                fill(numbers, CodeLook.agentNumber)
+            } else if row.isChanged {
+                fill(numbers, own == .left ? CodeLook.removedNumber : CodeLook.addedNumber)
             }
         }
         if side.isPicked {
@@ -138,7 +154,8 @@ final class CodeCell: NSView {
                 let width = Double(text.count) * look.character * (look.size - 1) / look.size
                 write(
                     text, at: left + right - width, look, look.numberFont,
-                    row.isChanged || side.isPicked ? CodeLook.changedNumber : CodeLook.number)
+                    row.isChanged || side.isPicked || side.isAgents
+                        ? CodeLook.changedNumber : CodeLook.number)
             }
             if row.isChanged {
                 let isOld = own == .left
@@ -378,6 +395,8 @@ struct DiffNote: View {
 // below it, so there's one above only where the code or another card is.
 struct CardSpot: Equatable {
     var column = 0.0
+    // Where the line beside its lines comes down, when that's on the new side of side by side.
+    var stripe: Double?
     var hasTop = true
     var hasBottom = true
 }

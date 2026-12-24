@@ -623,19 +623,29 @@ package struct VoicePair: Sendable, Equatable, StoredValue {
 
 // The first sight of a review request. baseline is true for a request that was open at the
 // first turn-on, which never flashes. noticeWaitsForCI is true while the notification of a new
-// request waits until its CI does not fail (ReviewsState.recordNotices). File: an entry of
-// requests. noticeWaitsForCI is a field of Bifrost only: the Electron app did not write it. The
-// file has it only while it is true, so a mark with no wait has the form of the Electron app.
+// request waits until no failed check stops a review, or until a draft is ready for review
+// (ReviewsState.recordNotices). knowsOptional is false for a wait from 2.0.0 or before, which could
+// be for an optional check. File: an entry of requests. Both are fields of Bifrost only: the
+// Electron app did not write them. The file has them only while the notice waits, so a mark with no
+// wait has the form of the Electron app.
 package struct RequestMark: Sendable, Equatable, StoredValue {
     package var firstSeen: Date
     package var baseline: Bool
-    package var noticeWaitsForCI: Bool
+    package private(set) var noticeWaitsForCI: Bool
+    package private(set) var knowsOptional: Bool
 
-    package init(firstSeen: Date, baseline: Bool, noticeWaitsForCI: Bool = false) {
+    package init(
+        firstSeen: Date, baseline: Bool, noticeWaitsForCI: Bool = false,
+        knowsOptional: Bool = false
+    ) {
         self.firstSeen = firstSeen
         self.baseline = baseline
         self.noticeWaitsForCI = noticeWaitsForCI
+        self.knowsOptional = noticeWaitsForCI && knowsOptional
     }
+
+    package mutating func wait() { (noticeWaitsForCI, knowsOptional) = (true, true) }
+    package mutating func endWait() { (noticeWaitsForCI, knowsOptional) = (false, false) }
 
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let object = StoredObject(value, place: "requests"),
@@ -643,7 +653,8 @@ package struct RequestMark: Sendable, Equatable, StoredValue {
         else { return nil }
         self.init(
             firstSeen: firstSeen, baseline: object.flag("baseline", &dropped),
-            noticeWaitsForCI: object.flag("noticeWaitsForCI", &dropped))
+            noticeWaitsForCI: object.flag("noticeWaitsForCI", &dropped),
+            knowsOptional: object.flag("knowsOptional", &dropped))
     }
 
     package var stored: JSONValue {
@@ -651,6 +662,7 @@ package struct RequestMark: Sendable, Equatable, StoredValue {
             "firstSeen": .time(firstSeen), "baseline": .bool(baseline),
         ]
         if noticeWaitsForCI { fields["noticeWaitsForCI"] = true }
+        if knowsOptional { fields["knowsOptional"] = true }
         return .object(fields)
     }
 }

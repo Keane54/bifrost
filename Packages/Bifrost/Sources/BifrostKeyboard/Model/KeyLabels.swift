@@ -1,6 +1,7 @@
 // The texts of the key editor (docs/behaviour/keys.md, "Slots and bindings"): the label of each key
 // slot, the title of each slot group and the shown form of a key. A label of an action has no
 // three full stops, as a menu item has.
+import BifrostFoundation
 
 extension KeySlot {
     // The label of the slot in the key editor.
@@ -36,6 +37,7 @@ extension KeySlot {
         case .saveLayout: "Save the layout"
         case .eventLog: "Event log"
         case .usageHud: "Usage HUD"
+        case .openReviewWindow: ReviewWindowText.open
         case .settings: "Settings"
         case .toggleFullscreen: "Toggle Fullscreen"
         case .escape: "Open or close Settings, or leave the send box"

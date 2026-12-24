@@ -70,18 +70,18 @@ struct NewSessionDialogTests {
         let h = try await ActionsHarness()
         h.runner.runGlobal(.newSession)
         let model = try h.newSessionDialog()
-        #expect(model.title == "New session")
+        expectEqual(model.title, "New session")
         // The first value that fails gives the reason: the folder, then the name.
         model.apply(.name("-x"))
         await model.submit()
-        #expect(model.reason == ActionRefusal.noFolder.message)
+        expectEqual(model.reason, ActionRefusal.noFolder.message)
         model.apply(.cwd("/p"))
         #expect(model.reason == nil)
         await model.submit()
-        #expect(model.reason == ActionRefusal.nameFlag.message)
+        expectEqual(model.reason, ActionRefusal.nameFlag.message)
         // The same folder text keeps the reason, and a new prompt clears it.
         model.apply(.cwd("/p"))
-        #expect(model.reason == ActionRefusal.nameFlag.message)
+        expectEqual(model.reason, ActionRefusal.nameFlag.message)
         model.apply(.prompt("x"))
         #expect(model.reason == nil)
         #expect(h.dialogs.isOpen)
@@ -93,20 +93,20 @@ struct NewSessionDialogTests {
         h.calls.setNoGit("/p")
         h.runner.runGlobal(.newSession)
         let model = try h.newSessionDialog()
-        #expect(model.worktree == .off(ActionRefusal.noFolder.message))
+        expectEqual(model.worktree, .off(ActionRefusal.noFolder.message))
         model.apply(.cwd("/p"))
-        #expect(model.worktree == .off(NewSessionRules.reasonChecking))
+        expectEqual(model.worktree, .off(NewSessionRules.reasonChecking))
         // The check runs 300 ms after the last change of the folder.
         let check = try #require(model.checkTask)
         h.clock.advance(by: NewSessionDialogModel.checkDelay)
         await h.finish(check)
-        #expect(model.worktree == .off(ActionRefusal.noGit.message))
+        expectEqual(model.worktree, .off(ActionRefusal.noGit.message))
         // A folder in a repository turns the box on.
         model.apply(.cwd("/q"))
         let next = try #require(model.checkTask)
         h.clock.advance(by: NewSessionDialogModel.checkDelay)
         await h.finish(next)
-        #expect(model.worktree == .on)
+        expectEqual(model.worktree, .on)
     }
 
     // The dialog closes when claude --bg starts, and the Overview shows the start after its rows
@@ -131,18 +131,18 @@ struct NewSessionDialogTests {
         #expect(!h.dialogs.isOpen)
         // claude --bg runs, and the start shows after the row of the tab.
         await gate.waitUntilHolding()
-        #expect(h.runner.starting == [StartingSession(id: 1, name: "bifrost-test-n", cwd: "/p")])
+        expectEqual(h.runner.starting, [StartingSession(id: 1, name: "bifrost-test-n", cwd: "/p")])
         await overview.waitFor(rows: 2, starting: 1)
-        #expect(overview.text(row: 1, .name) == "bifrost-test-n")
-        #expect(overview.text(row: 1, .state) == CellContent.startingText)
-        #expect(overview.text(row: 1, .project) == OverviewFormat.projectLabel("/p"))
+        expectEqual(overview.text(row: 1, .name), "bifrost-test-n")
+        expectEqual(overview.text(row: 1, .state), CellContent.startingText)
+        expectEqual(overview.text(row: 1, .project), OverviewFormat.projectLabel("/p"))
         // Claude Code lists the new job with no PID when claude --bg ends.
         h.deps.lists.active = [Entry.running(s1), Entry.running(newId, pid: nil)]
         gate.openAll()
         await waitUntil { h.row(newId) != nil }
-        #expect(h.runner.starting.map(\.shortId) == ["4cb23c30"])
+        expectEqual(h.runner.starting.map(\.shortId), ["4cb23c30"])
         await overview.waitFor(rows: 2, starting: 0)
-        #expect(Set(overview.body.rows.input?.rows.map(\.sessionId) ?? []) == [s1, newId])
+        expectEqual(Set(overview.body.rows.input?.rows.map(\.sessionId) ?? []), [s1, newId])
         #expect(h.selection.selectedId == nil)
         #expect(!h.chatOpen(newId))
         // A later poll gives the PID, and the start ends.
@@ -150,13 +150,13 @@ struct NewSessionDialogTests {
         await h.deps.poll()
         await h.settle()
         #expect(h.runner.starting.isEmpty)
-        #expect(h.selection.selectedId == newId)
+        expectEqual(h.selection.selectedId, newId)
         #expect(h.chatOpen(newId))
         #expect(h.runner.error == nil)
         let history = h.runner.history
-        #expect(history.recentDirs == ["/p"])
-        #expect(history.model == .haiku)
-        #expect(history.permissionMode == .plan)
+        expectEqual(history.recentDirs, ["/p"])
+        expectEqual(history.model, .haiku)
+        expectEqual(history.permissionMode, .plan)
     }
 
     // A start that fails after the close removes its Starting row, and the error line gives the
@@ -182,7 +182,7 @@ struct NewSessionDialogTests {
         #expect(h.runner.starting.isEmpty)
         await overview.waitFor(rows: 0, starting: 0)
         let reason = ActionRefusal.claudeReported("boom").message
-        #expect(h.runner.error == "bifrost-test-n didn't start. \(reason)")
+        expectEqual(h.runner.error, "bifrost-test-n didn't start. \(reason)")
         #expect(!h.dialogs.isOpen)
         #expect(h.selection.selectedId == nil)
     }
@@ -211,15 +211,15 @@ struct NewSessionDialogTests {
         again.apply(.cwd("/p"))
         again.apply(.name("bifrost-test-m"))
         await again.submit()
-        #expect(again.reason == ActionRefusal.creating.message)
+        expectEqual(again.reason, ActionRefusal.creating.message)
         #expect(!again.busy)
         #expect(h.dialogs.isOpen)
         again.cancel()
         h.deps.lists.active = [Entry.running(newId, pid: 5151)]
         gate.openAll()
         await h.finish(start)
-        #expect(h.selection.selectedId == newId)
-        #expect(h.calls.claudeRuns.count == 1)
+        expectEqual(h.selection.selectedId, newId)
+        expectEqual(h.calls.claudeRuns.count, 1)
         #expect(h.runner.starting.isEmpty)
     }
 
@@ -232,7 +232,7 @@ struct NewSessionDialogTests {
         h.dialogs.backdropClick()
         #expect(!h.dialogs.isOpen)
         h.runner.runGlobal(.newSession)
-        #expect(try h.newSessionDialog().form.prompt == "a long prompt")
+        try expectEqual(h.newSessionDialog().form.prompt, "a long prompt")
         h.dialogs.escape()
         #expect(!h.dialogs.isOpen)
         await h.unsent.saveNow()
@@ -240,10 +240,10 @@ struct NewSessionDialogTests {
         let second = try await ActionsHarness(unsentFile: file)
         second.runner.runGlobal(.newSession)
         let again = try second.newSessionDialog()
-        #expect(again.form.prompt == "a long prompt")
+        expectEqual(again.form.prompt, "a long prompt")
         again.cancel()
         second.runner.runGlobal(.newSession)
-        #expect(try second.newSessionDialog().form.prompt == "")
+        try expectEqual(second.newSessionDialog().form.prompt, "")
         await second.unsent.saveNow()
     }
 
@@ -261,16 +261,16 @@ struct NewSessionDialogTests {
         #expect(h.runner.error != nil)
         h.runner.runGlobal(.newSession)
         let again = try h.newSessionDialog()
-        #expect(again.form.prompt == "a long prompt")
+        expectEqual(again.form.prompt, "a long prompt")
         again.apply(.cwd("/p"))
         h.calls.answerClaude { _ in startedOutput }
         h.deps.lists.active = [Entry.running(newId, pid: 5151)]
         await again.submit()
         await h.settle()
-        #expect(h.selection.selectedId == newId)
+        expectEqual(h.selection.selectedId, newId)
         h.runner.runGlobal(.newSession)
-        #expect(try h.newSessionDialog().form.prompt == "")
-        #expect(h.unsent.promptToShow() == "")
+        try expectEqual(h.newSessionDialog().form.prompt, "")
+        expectEqual(h.unsent.promptToShow(), "")
     }
 
     // Once claude --bg has given the session's short ID, the session has the prompt. So the prompt
@@ -289,14 +289,14 @@ struct NewSessionDialogTests {
         let next = await UnsentTextStore.open(
             file: h.folder.url.appending(path: "unsent-text.json"), clock: ManualClock(),
             log: Recorder<StoreEvent>())
-        #expect(next.promptToShow() == "")
+        expectEqual(next.promptToShow(), "")
         // The wait for the row runs out.
         await waitUntil {
             if h.runner.error == nil { h.clock.advance(by: SessionActions.startTimeout) }
             return h.runner.error != nil
         }
         h.runner.runGlobal(.newSession)
-        #expect(try h.newSessionDialog().form.prompt == "")
+        try expectEqual(h.newSessionDialog().form.prompt, "")
     }
 
     // A failed check of the start keeps the dialog open with the reason, and the fields are on
@@ -310,7 +310,7 @@ struct NewSessionDialogTests {
         await model.submit()
         #expect(h.dialogs.isOpen)
         #expect(!model.busy)
-        #expect(model.reason == ActionRefusal.claudeNotFound.message)
+        expectEqual(model.reason, ActionRefusal.claudeNotFound.message)
         #expect(h.runner.starting.isEmpty)
         model.cancel()
         #expect(!h.dialogs.isOpen)
@@ -342,7 +342,7 @@ struct NewSessionDialogTests {
         await h.finish(start)
         #expect(!h.dialogs.isOpen)
         await h.settle()
-        #expect(h.calls.claudeRuns.count == 1)
+        expectEqual(h.calls.claudeRuns.count, 1)
     }
 
     // Only a plain Return with no marked text starts the session (the rules of the send key).
@@ -355,18 +355,18 @@ struct NewSessionDialogTests {
                 shift: shift, option: option, control: control, command: command,
                 composing: composing, multiline: multiline)
         }
-        #expect(action() == .start)
-        #expect(action(multiline: true) == .start)
-        #expect(action(shift: true, multiline: true) == .newLine)
-        #expect(action(shift: true) == .nothing)
-        #expect(action(option: true) == .nothing)
-        #expect(action(control: true, multiline: true) == .nothing)
-        #expect(action(command: true) == .nothing)
+        expectEqual(action(), .start)
+        expectEqual(action(multiline: true), .start)
+        expectEqual(action(shift: true, multiline: true), .newLine)
+        expectEqual(action(shift: true), .nothing)
+        expectEqual(action(option: true), .nothing)
+        expectEqual(action(control: true, multiline: true), .nothing)
+        expectEqual(action(command: true), .nothing)
         // A Return during a composition of the input method ends the composition only.
-        #expect(action(composing: true) == .field)
-        #expect(action(shift: true, composing: true, multiline: true) == .field)
+        expectEqual(action(composing: true), .field)
+        expectEqual(action(shift: true, composing: true, multiline: true), .field)
         // Enter of the numeric keypad is a Return too.
-        #expect(NewSessionDialogModel.startKeys == [.return, KeyEquivalent("\u{3}")])
+        expectEqual(NewSessionDialogModel.startKeys, [.return, KeyEquivalent("\u{3}")])
     }
 
     // Choose... opens at the folder of the form with no white space at its ends.
@@ -381,8 +381,8 @@ struct NewSessionDialogTests {
         let model = try h.newSessionDialog()
         model.apply(.cwd("  /p  "))
         await model.browse()
-        #expect(starts.values == ["/p"])
-        #expect(model.form.cwd == "/q")
+        expectEqual(starts.values, ["/p"])
+        expectEqual(model.form.cwd, "/q")
     }
 }
 

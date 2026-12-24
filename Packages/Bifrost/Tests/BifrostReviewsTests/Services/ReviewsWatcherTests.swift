@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -24,7 +25,9 @@ private let approvedKey = "owner-a/repo-b#102"
 // A poll answer where the viewer asked for a review of #101 again, after the first sight. ci is
 // the state of the checks of its head commit, and pending is the ID of a pending review of the
 // viewer on it.
-private func againAnswer(ci: String = "SUCCESS", pending: String? = nil) throws -> Data {
+private func againAnswer(
+    ci: String = "SUCCESS", pending: String? = nil, draft: Bool = false
+) throws -> Data {
     try FixtureFiles.edited("poll-basic") { root in
         editPR(&root, list: "toReview", number: 101) { pr in
             var events = (pr["timelineItems"] as? [String: Any]) ?? [:]
@@ -35,6 +38,7 @@ private func againAnswer(ci: String = "SUCCESS", pending: String? = nil) throws 
             ])
             events["nodes"] = nodes
             pr["timelineItems"] = events
+            pr["isDraft"] = draft
             var commits = pr["commits"] as? [String: Any] ?? [:]
             var items = commits["nodes"] as? [[String: Any]] ?? []
             var commit = items.first?["commit"] as? [String: Any] ?? [:]
@@ -114,7 +118,7 @@ private struct Harness {
     let log = Recorder<ReviewsLogEvent>()
     let events: AsyncStream<HealthEvent>
     let watcher: ReviewsWatcher
-    let panelOpened = Recorder<Void>()
+    let clicked = Recorder<ReviewsNotice>()
 
     init(
         poll: Result<Data, GitHubError>? = nil, holdRead: Bool = false, holdWrite: Bool = false
@@ -143,11 +147,11 @@ private struct Harness {
         let (reporter, stream) = HealthReporter.make()
         events = stream
         let wall = wall
-        let panelOpened = panelOpened
+        let clicked = clicked
         watcher = ReviewsWatcher(
             github: GitHubClient(access: held), store: .success(opened), notifier: notifier,
             health: reporter, log: log, clock: clock, now: { wall.date },
-            openPanel: { panelOpened.record(()) })
+            clicked: { clicked.record($0) })
     }
 
     // Close the store and remove the folder.
@@ -577,7 +581,10 @@ struct ReviewsWatcherTests {
         await harness.settle()
         #expect(harness.notifier.shown.count == 1)
         harness.notifier.click(0)
-        #expect(harness.panelOpened.values.count == 1)
+        guard case .newRequest? = harness.clicked.values.first else {
+            Issue.record("The click doesn't say which pull request it's about.")
+            return await harness.end()
+        }
         let refused = Recorder<Void>()
         harness.watcher.refused = { refused.record(()) }
         harness.notifier.refuse(0)
@@ -611,6 +618,86 @@ struct ReviewsWatcherTests {
             await harness.poll(try againAnswer(ci: ci))
         }
         #expect(harness.notifier.shown.count == 1)
+        await harness.end()
+    }
+
+    // GitHub is asked once whether the checks that failed have to pass, and again for a new
+    // failure or when you refresh. The row still says that they failed.
+    @Test func onlyAFailedRequiredCheckStopsAReview() async throws {
+        let harness = try await Harness()
+        await harness.start()
+        let key = try #require(PRKey(text: viewerKey))
+        let name = FailedChecksQuery.name
+        func row() -> ReviewRow? { harness.watcher.toReview.first { $0.id == key } }
+        func asked() -> Int { harness.github.calls.count { $0 == .read(name) } }
+        func said(_ isRequired: Bool, failed: String = "lint") -> Data {
+            ReviewData.json([
+                "data": [
+                    "pr0": [
+                        "pullRequest": [
+                            "headRefOid": "aaaa111",
+                            "commits": [
+                                "nodes": [
+                                    [
+                                        "commit": [
+                                            "oid": "aaaa111",
+                                            "statusCheckRollup": [
+                                                "state": "FAILURE",
+                                                "contexts": [
+                                                    "nodes": [
+                                                        [
+                                                            "__typename": "StatusContext",
+                                                            "context": .string(failed),
+                                                            "state": "FAILURE",
+                                                            "isRequired": .bool(isRequired),
+                                                        ]
+                                                    ],
+                                                    "pageInfo": ["hasNextPage": false],
+                                                ],
+                                            ],
+                                        ]
+                                    ]
+                                ]
+                            ],
+                        ]
+                    ]
+                ]
+            ])
+        }
+        #expect(asked() == 0)
+        // No answer: it's asked for again at the next poll.
+        await harness.poll(try againAnswer(ci: "FAILURE"))
+        #expect(row()?.reviewable == false && row()?.isStoppedByChecks == true && asked() == 1)
+        #expect(harness.notifier.shown.isEmpty && !harness.watcher.attention)
+        harness.github.answers[name] = .success(said(false))
+        await harness.tick(.seconds(120))
+        #expect(row()?.reviewable == true && row()?.isStoppedByChecks == false && asked() == 2)
+        #expect(row()?.status.text == "Checks failed" && row()?.approve == nil)
+        // Somebody can review it now, so it notifies, and nothing later does that again.
+        #expect(harness.notifier.shown.count == 1 && harness.watcher.attention)
+        await harness.tick(.seconds(120))
+        #expect(row()?.reviewable == true && asked() == 2)
+        harness.github.answers[name] = .success(said(true))
+        await harness.poll(try againAnswer(ci: "FAILURE"))
+        #expect(row()?.reviewable == false && asked() == 3)
+        await harness.poll(try againAnswer())
+        #expect(row()?.reviewable == true && asked() == 3)
+        #expect(harness.notifier.shown.count == 1)
+        await harness.end()
+    }
+
+    // Somebody else's draft waits for its author, also with something of yours on it.
+    @Test func aDraftIsQuietUntilItIsReady() async throws {
+        let harness = try await Harness()
+        await harness.start()
+        await harness.poll(try againAnswer(draft: true))
+        #expect(!harness.watcher.attention && harness.notifier.shown.isEmpty)
+        await harness.poll(try againAnswer(pending: "PRR_pending1", draft: true))
+        #expect(harness.watcher.toReview.contains { $0.toReviewState == .draftReady })
+        #expect(!harness.watcher.attention)
+        await harness.poll(try againAnswer(draft: true))
+        await harness.poll(try againAnswer())
+        #expect(harness.watcher.attention && harness.notifier.shown.count == 1)
         await harness.end()
     }
 
@@ -1083,7 +1170,7 @@ struct ReviewsWatcherTests {
         let notifier = FakeNotifier()
         let watcher = ReviewsWatcher(
             github: GitHubClient(access: github), store: .failure(.otherCopy), notifier: notifier,
-            health: .none, log: log, clock: ManualClock(), now: { .now }, openPanel: {})
+            health: .none, log: log, clock: ManualClock(), now: { .now }, clicked: { _ in })
         watcher.apply(ReviewsConfig(watch: true))
         watcher.refresh()
         #expect(github.calls.isEmpty && watcher.pollTask == nil)

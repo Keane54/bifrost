@@ -10,10 +10,14 @@ import BifrostLayout
 package struct ChatView: Sendable, Equatable {
     package var visible: Bool
     package var focused: Bool
+    // The keys go to it as soon as it's focused. The PR Workspace shows one at the size of the one
+    // in front, and gives it the keys itself.
+    package var takesKeys: Bool
 
-    package init(visible: Bool, focused: Bool) {
+    package init(visible: Bool, focused: Bool, takesKeys: Bool = true) {
         self.visible = visible
         self.focused = focused
+        self.takesKeys = takesKeys
     }
 
     // The view of a chat that no panel shows.

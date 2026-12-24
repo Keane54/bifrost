@@ -31,7 +31,7 @@ package final class CISuggestion {
     // fix there already, an agent has been at it.
     var failure: Failure? {
         guard files.choices.hidesCITip != true, let pr = files.pr, links.offersCIFix(pr),
-            !facts.isHeadOld, let head = facts.head?.value?.read, fixes.fix(for: CIHold.item) == nil
+            facts.isHeadNew, let head = facts.head?.value?.read, fixes.fix(for: CIHold.item) == nil
         else { return nil }
         let jobs = CITip.jobs(head, account: links.list().account)
         return jobs.isEmpty ? nil : Failure(pr: pr, head: head.head, jobs: jobs)

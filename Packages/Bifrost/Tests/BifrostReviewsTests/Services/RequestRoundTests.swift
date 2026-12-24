@@ -6,6 +6,7 @@
 // the PR types its prompt into the same session through a fake text input. No test reaches
 // GitHub, runs claude or reads the real ~/.claude or ~/.claude.json.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -20,17 +21,25 @@ private final class WallTime {
     var date = Rows.now
 }
 
-// A runner of the real git that holds each command that the test chooses at a gate.
+// A runner of the real git that holds each command that the test chooses at a gate. atTheEnd: git
+// has done its work by then, and Bifrost hasn't heard yet that it ended.
 private final class GateRunner: CommandRunner {
     let gate = TestGate()
+    private let atTheEnd: Bool
     private let holds: @Sendable ([String]) -> Bool
     private let inner = ProcessRunner()
 
-    init(holds: @escaping @Sendable ([String]) -> Bool) { self.holds = holds }
+    init(atTheEnd: Bool = false, holds: @escaping @Sendable ([String]) -> Bool) {
+        self.atTheEnd = atTheEnd
+        self.holds = holds
+    }
 
     func run(_ command: Command) async -> ExecResult {
-        if holds(command.arguments) { await gate.pass() }
-        return await inner.run(command)
+        guard holds(command.arguments) else { return await inner.run(command) }
+        if !atTheEnd { await gate.pass() }
+        let result = await inner.run(command)
+        if atTheEnd { await gate.pass() }
+        return result
     }
 }
 
@@ -81,7 +90,8 @@ private final class RequestFixture {
         let repo = try #require(RepoName("Owner-A/Repo-A"))
         pr = try #require(PRKey(repo: repo, number: 7))
         head = try await repos.shared("request") { try await Self.source($0, repo) }
-        store = try await ReviewsStore.open(layout: repos.layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: repos.layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         // Claude Code trusts the clone (the .claude.json of the temporary home).
         let clone = String(repos.clone(repo).dropLast())
         try "{\"projects\": {\"\(clone)\": {\"hasTrustDialogAccepted\": true}}}".write(
@@ -213,7 +223,8 @@ private final class RequestFixture {
         rounds.stop()
         await rounds.waitForEnd()
         await ended(store.close())
-        store = try await ReviewsStore.open(layout: repos.layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: repos.layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         let notices = notices
         setup = RepoSetup(
             repos: repos.store, store: store, ptys: nil, home: home,
@@ -233,7 +244,7 @@ private final class RequestFixture {
             github: GitHubClient(access: github), store: .success(store),
             notifier: FakeNotifier(), health: HealthReporter.make().0,
             log: Recorder<ReviewsLogEvent>(), clock: ManualClock(), now: { Rows.now },
-            openPanel: {})
+            clicked: { _ in })
         let rounds = rounds
         rounds.answer = { [weak watcher] in watcher?.answer }
         watcher.answered = { [weak rounds] in rounds?.afterPoll($0) }
@@ -626,10 +637,11 @@ private final class RequestFixture {
         return store
     }
 
-    func restartedWrites() -> RoundWrites {
-        let fresh = restartedRepoStore()
-        return RoundWrites(
-            store: store, github: GitHubClient(access: github), repos: fresh, clock: GapClock(),
+    func restartedWrites() -> RoundWrites { writes(on: restartedRepoStore()) }
+
+    func writes(on repos: RepoStore) -> RoundWrites {
+        RoundWrites(
+            store: store, github: GitHubClient(access: github), repos: repos, clock: GapClock(),
             now: { Rows.now }, viewer: { Rows.viewer }, eventLine: { _ in })
     }
 
@@ -1263,8 +1275,8 @@ extension RequestRoundTests.Rounds {
         await g.end()
     }
 
-    // With "Handle comments on my PRs automatically" off, a poll with new work starts no round;
-    // Handle now still starts one, and its start spends the click.
+    // With "Address comments on my PRs automatically" off, a poll with new work starts no round;
+    // Address now still starts one, and its start spends the click.
     @Test func theSettingOffStartsNoRoundButHandleNowDoes() async throws {
         var config = ReviewsConfig()
         config.autoFix = false
@@ -1286,7 +1298,7 @@ extension RequestRoundTests.Rounds {
     // The take-over of an Electron state with the setting on: the consent waits for the confirm
     // in this app, so a trusted comment after the Electron start of new work starts no round.
     // After the confirm, a trusted reply from before it starts no round on the item that the
-    // take-over held (PRRT_1) or on the item that the Electron app handled (PRRT_2). Handle now
+    // take-over held (PRRT_1) or on the item that the Electron app handled (PRRT_2). Address now
     // still starts one.
     @Test func theTakeOverStartsNoAutomaticRound() async throws {
         let (pr, held, handled) = (
@@ -1326,7 +1338,7 @@ extension RequestRoundTests.Rounds {
         f.rounds.afterPoll(replied)
         #expect(f.store.state.queue.isEmpty)
         #expect(f.start == nil)
-        // Handle now takes the held item. The full read shows no newer comment on PRRT_2, so it
+        // Address now takes the held item. The full read shows no newer comment on PRRT_2, so it
         // stays handled.
         await f.rounds.handle(f.pr, copilot: false)
         let round = try #require(f.rounds.queue.task(of: f.pr))
@@ -1340,7 +1352,7 @@ extension RequestRoundTests.Rounds {
     }
 
     // The take-over of a PR with no round and no queue entry, where the Electron app kept a
-    // Handle now and a Handle Copilot comments click (after a failed read), a held item (PRRT_1),
+    // Address now and a Address Copilot comments click (after a failed read), a held item (PRRT_1),
     // an answered question (PRRT_2) and an old item (PRRT_3). The clicks go and the answered
     // question is held, so after the confirm a poll starts no round. A click after the confirm
     // still takes them all, with the answer.
@@ -1906,7 +1918,7 @@ extension RequestRoundTests.Session {
     // person stays, and the round folder gets no file of the round. When the row is idle with
     // no box, the safety net finds the changes that no round made (here with no own request
     // file): they stay, the round types nothing and holds its item, and the row needs the user
-    // with the reason. Once the person undoes the changes, Handle now starts the round, and
+    // with the reason. Once the person undoes the changes, Address now starts the round, and
     // the round resets the worktree, writes its files and types its prompt.
     @Test(arguments: ["working", "box"])
     func theSafetyNetKeepsTheWorkOfThePersonAndStartsNoRound(_ use: String) async throws {
@@ -1944,7 +1956,7 @@ extension RequestRoundTests.Session {
         // The reason keeps the files, so the row offers Discard these changes for them.
         #expect(state.waiting?.files == ["notes.txt", "src/a.swift"])
         #expect(Rows.mine(answer, f.store.state).first?.unsavedFiles == 2)
-        // The person undoes the changes. Handle now starts the round again.
+        // The person undoes the changes. Address now starts the round again.
         try RequestFixture.lineEleven("line eleven").write(
             toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         try FileManager.default.removeItem(atPath: f.worktree + "/notes.txt")
@@ -2261,7 +2273,7 @@ extension RequestRoundTests.OwnRequests {
     // with its own request file: no poll acts on it while the round holds the session. At the end
     // of the turn nothing counts as a change of the round, so no reset removes the change. Bifrost
     // can't tell whether a person asked for it, so right after the round it commits the change and
-    // waits. Handle now leaves it there, and Try again pushes it.
+    // waits. Address now leaves it there, and Try again pushes it.
     @Test func anOwnRequestFromTheTurnOfARoundWaitsForTheUser() async throws {
         let f = try await RequestFixture()
         let round = try await f.poll()
@@ -2454,7 +2466,7 @@ extension RequestRoundTests.Discards {
     }
 
     // Discard these changes on a row that the safety net stopped: the files of the change go,
-    // the reason clears, the Event log says so, and Handle now starts the round. Before the
+    // the reason clears, the Event log says so, and Address now starts the round. Before the
     // reason shows, and while a round runs, the discard does nothing.
     @Test func discardTheseChangesResetsTheCopyAndClearsTheReason() async throws {
         let f = try await RequestFixture()
@@ -2619,7 +2631,7 @@ extension RequestRoundTests.OwnPushes {
 
     // Bifrost quit during a push of a round, of Try again's own round while it still prepared, or
     // of an own request, and the change isn't on the branch. A round that's still to come sends an
-    // earlier outbox first, but nobody clicked since the start, so it pushes nothing. Handle
+    // earlier outbox first, but nobody clicked since the start, so it pushes nothing. Address
     // Copilot comments is about other conversations, so it doesn't either. Try again does.
     @Test(arguments: ["posting", "preparing", "own"])
     func aQueuedRoundDoesntRepeatACutOffPush(_ how: String) async throws {
@@ -2755,7 +2767,7 @@ extension RequestRoundTests.OwnPushes {
         await f.end()
     }
 
-    // Handle now waits in the queue while an Apply stops in its push. That click came before the
+    // Address now waits in the queue while an Apply stops in its push. That click came before the
     // push, so it doesn't send it again: the round puts the change back on its card and goes on.
     @Test func aClickBeforeAnApplyStoppedDoesntRepeatItsPush() async throws {
         let f = try await RequestFixture()
@@ -3258,6 +3270,27 @@ extension RequestRoundTests.Drops {
         #expect(f.store.state.prs[f.pr]?.round != nil)
         #expect(f.store.state.prs[f.pr]?.leftOutSince != nil)
         runner.gate.openAll()
+        await f.end()
+    }
+
+    // The PR merges while git makes the copy for a round. The clean-up waits for git and for the
+    // end of the round, so it never takes a copy that's half made: the copy is still there while
+    // git works, and afterwards it goes with nothing saved.
+    @Test func aMergeWaitsForTheCopyThatGitIsMaking() async throws {
+        let runner = GateRunner(atTheEnd: true) { $0.contains("worktree") && $0.contains("add") }
+        let f = try await RequestFixture(runner: runner)
+        let round = try await f.poll()
+        await runner.gate.waitUntilHolding()
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
+        await leaveOut(f)
+        #expect(f.rounds.queue.halt(of: f.pr) == .requestGone)
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/src/a.swift"))
+        #expect(!FileManager.default.fileExists(atPath: f.repos.layout.savedRoot.plainPath))
+        runner.gate.openAll()
+        await ended(round)
+        await leaveOut(f)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        #expect(await f.saved().isEmpty && f.events.values.isEmpty)
         await f.end()
     }
 
@@ -4113,6 +4146,62 @@ extension RequestRoundTests.Edits {
         await f.end()
     }
 
+    // A fix with no stamps (a CI round's, or one of that old version), and somebody edited its file
+    // after the agent's turn. Nothing is committed, so the edit never goes to GitHub in the fix.
+    @Test func anEditAfterTheTurnStopsAFixWithNoStamps() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.firstRound()
+        let repos = f.repos.store
+        try f.write("src/a.swift", "fixed\n")
+        await repos.markTurn(f.pr, listed: ["src/a.swift"])
+        try f.write("src/a.swift", "person\n")
+        let result = try await f.writes(on: repos).commit(
+            ["src/a.swift"], message: "fix: the file", head: f.head, pr: f.pr, own: false,
+            stamps: nil)
+        guard case .edited(["src/a.swift"]) = result else {
+            Issue.record("The edit is in a commit: \(result)")
+            return await f.end()
+        }
+        #expect(await f.worktreeHead() == f.head && f.fileA == "person\n")
+        await f.end()
+    }
+
+    // Bifrost quit right after git made the fix's commit, somebody edited the file since, and git
+    // can't take the commit back. Nothing goes to GitHub, the commit and the edit both stay, and
+    // the row says the commit failed, not that the fix is back in the copy as changes.
+    @Test func aCommitThatCantBeTakenBackAfterAQuitStays() async throws {
+        let runner = EditBeforeAddRunner()
+        let f = try await RequestFixture(runner: runner)
+        _ = try await f.firstRound()
+        let (pr, head, item, sent) = (f.pr, f.head, try f.node("PRRT_1"), f.writes)
+        try f.write("src/a.swift", "fixed\n")
+        let stamps = await f.repos.store.pathStamps(pr, ["src/a.swift"])
+        try await f.repos.setup(["commit", "-q", "-am", "fix: the file"], in: f.worktree)
+        let made = try #require(await f.worktreeHead())
+        try f.write("src/a.swift", "person\n")
+        var commit = Posts.commit(["src/a.swift"])
+        commit.state = .sending
+        let posts = [
+            commit, Posts.push(), try Posts.reply("PRRT_1", nil), try Posts.resolve("PRRT_1"),
+        ]
+        await f.store.update { state in
+            state.prs[pr]?.round = ActiveRound(
+                phase: .posting, startedAt: Rows.at(-20), at: Rows.at(-30), headSHA: head,
+                baseSHA: head, kind: .request, items: [item: RequestFixture.threadTime])
+            state.prs[pr]?.outbox = Outbox(
+                headSHA: head, mergeBase: head, startedAt: Rows.at(-10),
+                seen: [item: RequestFixture.threadTime], posts: posts, stamps: stamps)
+        }
+        runner.failMixedReset(fromNow: true)
+        await f.restartedWrites().resume(pr)
+        #expect(try await f.branch() == head && f.writes == sent)
+        #expect(await f.worktreeHead() == made && f.fileA == "person\n")
+        let state = try #require(f.store.state.prs[pr])
+        #expect(state.outbox == nil && state.held.contains(item) && state.waiting == nil)
+        #expect(state.lastError == RoundFailure.commitFailed.message(for: .request))
+        await f.end()
+    }
+
     // Bifrost restarts in the turn of a round in which the user typed a request: the new start
     // has no record of the worktree, and Claude lists the file that the request edited. The
     // fix never takes that edit: no fix commit goes, the item waits in held, and the own request
@@ -4375,7 +4464,7 @@ extension RequestRoundTests.Edits {
         await f.end()
     }
 
-    // The user had the last word before they chose Handle now, so the round's reply goes. Only a
+    // The user had the last word before they chose Address now, so the round's reply goes. Only a
     // reply they add while the round runs stops it, and then the conversation waits for them.
     @Test(arguments: [false, true])
     func handleNowRepliesWhereTheUserHadTheLastWord(answersMeanwhile: Bool) async throws {

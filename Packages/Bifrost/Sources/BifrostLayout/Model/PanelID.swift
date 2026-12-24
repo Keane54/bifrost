@@ -30,8 +30,8 @@ public enum PanelKind: String, Sendable, CaseIterable {
         case .settings: LayoutSize(w: 720, h: 540)
         case .showInfo: LayoutSize(w: 460, h: 560)
         case .trust: LayoutSize(w: 640, h: 380)
-        // High enough for the notice of extra credits, both limits and the two lines at the foot.
-        case .usageHud: LayoutSize(w: 360, h: 243)
+        // High enough for the source, the notice of extra credits, both limits and extra usage.
+        case .usageHud: LayoutSize(w: 360, h: 286)
         case .watchlist: LayoutSize(w: 320, h: 280)
         }
     }

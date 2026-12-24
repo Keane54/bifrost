@@ -8,6 +8,7 @@ import BifrostFoundation
 import BifrostLayout
 import BifrostLook
 import BifrostReviews
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -185,13 +186,13 @@ struct ReviewsPanelTests {
         #expect(p.panels.trust.body(for: .trust) != nil)
         await p.panels.trust.opening?.value
         let terminal = try #require(p.panels.trust.terminal)
-        #expect(terminal.state == .running)
+        expectEqual(terminal.state, .running)
         p.panels.trust.reviewsStopped()
-        #expect(spawner.fakes.map(\.signals) == [[.hangup]])
-        #expect(terminal.state == .closed)
+        expectEqual(spawner.fakes.map(\.signals), [[.hangup]])
+        expectEqual(terminal.state, .closed)
         #expect(p.panels.trust.terminal == nil)
         #expect(p.panels.trust.repo == nil)
-        #expect(closed.values == [.trust])
+        expectEqual(closed.values, [.trust])
     }
 
     // A close of the trust panel reads the trust one last time: a trust that the user gave just
@@ -211,8 +212,8 @@ struct ReviewsPanelTests {
         await p.panels.trust.opening?.value
         p.panels.trust.releaseBody(for: .trust)
         await p.panels.trust.lastRead?.value
-        #expect(reads.values == [repo])
-        #expect(trusted.values == [repo])
+        expectEqual(reads.values, [repo])
+        expectEqual(trusted.values, [repo])
     }
 
     // A close of the trust panel with no trust that the read sees still ends the trust step:
@@ -231,7 +232,7 @@ struct ReviewsPanelTests {
         p.panels.trust.releaseBody(for: .trust)
         await p.panels.trust.lastRead?.value
         #expect(trusted.values.isEmpty)
-        #expect(ended.values == [repo])
+        expectEqual(ended.values, [repo])
     }
 
     @Test func theTrustStripOpensTheTrustPanelOfItsRepository() async throws {
@@ -240,10 +241,10 @@ struct ReviewsPanelTests {
         let b = try #require(RepoName("owner-a/repo-a"))
         p.feed.snapshot.needsTrust = [a: 1, b: 3]
         let model = try p.model()
-        #expect(model.trustRows.map(\.repo) == [b, a])
-        #expect(model.trustRows.map(\.waiting) == [3, 1])
-        #expect(ReviewsPanelModel.waitingText(1) == "1 pull request waiting")
-        #expect(ReviewsPanelModel.waitingText(3) == "3 pull requests waiting")
+        expectEqual(model.trustRows.map(\.repo), [b, a])
+        expectEqual(model.trustRows.map(\.waiting), [3, 1])
+        expectEqual(ReviewsPanelModel.waitingText(1), "1 pull request waiting")
+        expectEqual(ReviewsPanelModel.waitingText(3), "3 pull requests waiting")
         let opened = Recorder<PanelID>()
         let asked = Recorder<RepoName>()
         p.panels.links.openPanel = { opened.record($0) }
@@ -252,11 +253,11 @@ struct ReviewsPanelTests {
             return nil
         }
         model.trust(b)
-        #expect(opened.values == [.trust])
-        #expect(p.panels.trust.repo == b)
+        expectEqual(opened.values, [.trust])
+        expectEqual(p.panels.trust.repo, b)
         await p.panels.trust.opening?.value
-        #expect(asked.values == [b])
-        #expect(p.panels.trust.problem == TrustPanels.openFailedText(b))
+        expectEqual(asked.values, [b])
+        expectEqual(p.panels.trust.problem, TrustPanels.openFailedText(b))
         #expect(p.panels.trust.body(for: .trust) != nil)
         #expect(p.panels.trust.body(for: .reviews) == nil)
         // The panel closes: the repository goes.
@@ -280,13 +281,13 @@ struct ReviewsPanelTests {
         #expect(model.showsTabs)
         #expect(model.count(.toReview) == 3 && model.count(.mine) == 2)
         #expect(model.tab == .toReview && model.body == .rows)
-        #expect(model.rows(.toReview).map(\.id.number) == [1, 2, 3])
+        expectEqual(model.rows(.toReview).map(\.id.number), [1, 2, 3])
         model.tab = .mine
-        #expect(model.rows(model.tab).map(\.id.number) == [4, 5])
+        expectEqual(model.rows(model.tab).map(\.id.number), [4, 5])
         // A tab with no row says so.
         p.feed.snapshot.mine = []
         #expect(model.count(.mine) == 0 && model.body == .empty)
-        #expect(ReviewsPanelModel.emptyText(for: .mine) == "Nothing needs you here.")
+        expectEqual(ReviewsPanelModel.emptyText(for: .mine), "Nothing needs you here.")
     }
 
     // The bar has the four tabs in their order, each with the count of its rows.
@@ -307,8 +308,8 @@ struct ReviewsPanelTests {
             try kept("owner-a/repo-d#313", .requestChanges, closure: .merged),
         ]
         let model = try p.model()
-        #expect(ReviewsPanelModel.tabs == [.toReview, .mine, .reviewed, .closed])
-        #expect(ReviewsPanelModel.tabs.map { model.count($0) } == [2, 3, 7, 3])
+        expectEqual(ReviewsPanelModel.tabs, [.toReview, .mine, .reviewed, .closed])
+        expectEqual(ReviewsPanelModel.tabs.map { model.count($0) }, [2, 3, 7, 3])
         model.tab = .closed
         #expect(model.body == .rows && listedRows(model) == [311, 312, 313])
         #expect(listedHeaders(model).isEmpty)
@@ -326,7 +327,7 @@ struct ReviewsPanelTests {
             try kept("owner-a/repo-d#312", .requestChanges, closure: .closed),
         ]
         let model = try p.model()
-        #expect(ReviewsPanelModel.tabs.map { model.isHot($0) } == [true, true, false, false])
+        expectEqual(ReviewsPanelModel.tabs.map { model.isHot($0) }, [true, true, false, false])
         let quiet = p.feed.snapshot.reviewed + p.feed.snapshot.closed
         #expect(quiet.allSatisfy { !model.flashes($0) })
     }
@@ -345,14 +346,14 @@ struct ReviewsPanelTests {
         // A header comes before the rows of its group.
         let first = try key("owner-a/repo-d#301")
         let firstTwo = Array(model.listItems.map(\.id).prefix(2))
-        #expect(firstTwo == [.header(.requestChanges), .row(first)])
-        #expect(listedHeaders(model) == [changes, comments, approved])
-        #expect(listedRows(model) == Array(301...307))
+        expectEqual(firstTwo, [.header(.requestChanges), .row(first)])
+        expectEqual(listedHeaders(model), [changes, comments, approved])
+        expectEqual(listedRows(model), Array(301...307))
         model.toggleGroup(.approve)
         #expect(model.isFolded(.approve) && !model.isFolded(.comment))
-        #expect(listedHeaders(model) == [changes, comments, "\(approved), folded"])
-        #expect(listedRows(model) == [301, 302, 303, 304])
-        #expect(model.count(.reviewed) == 7)
+        expectEqual(listedHeaders(model), [changes, comments, "\(approved), folded"])
+        expectEqual(listedRows(model), [301, 302, 303, 304])
+        expectEqual(model.count(.reviewed), 7)
         model.toggleGroup(.requestChanges)
         model.toggleGroup(.comment)
         #expect(listedRows(model).isEmpty && listedHeaders(model).count == 3)
@@ -376,12 +377,12 @@ struct ReviewsPanelTests {
         let model = try p.model()
         #expect(model.groups.allSatisfy { !model.isFolded($0.verdict) })
         model.toggleGroup(.approve)
-        #expect(saved.values == [[.approve]])
+        expectEqual(saved.values, [[.approve]])
         p.panels.releaseBody(for: .reviews)
         let next = try p.model()
         #expect(next !== model && next.isFolded(.approve) && !next.isFolded(.comment))
         next.toggleGroup(.approve)
-        #expect(saved.values == [[.approve], []])
+        expectEqual(saved.values, [[.approve], []])
         p.panels.releaseBody(for: .reviews)
         await p.clock.waitUntilNoSleepers()
     }
@@ -407,8 +408,8 @@ struct ReviewsPanelTests {
         #expect(model.clearing == nil && asked.values.isEmpty)
         model.tab = .reviewed
         #expect(model.showsClearStrip)
-        #expect(ReviewsPanelModel.clearHint == "Kept until you clear them.")
-        #expect(ReviewsPanelModel.clearAllText == "Clear all")
+        expectEqual(ReviewsPanelModel.clearHint, "Kept until you clear them.")
+        expectEqual(ReviewsPanelModel.clearAllText, "Clear all")
         model.clearAll()
         #expect(await gate.waitUntilHolding(1))
         p.feed.snapshot.reviewed.append(try kept("owner-a/repo-d#399"))
@@ -417,8 +418,8 @@ struct ReviewsPanelTests {
         let text = ConfirmText(
             title: "Clear 7 pull requests?",
             body: "They'll only come back if you review them again.", confirm: "Clear all")
-        #expect(asked.values == [text])
-        #expect(p.feed.commands == [.clear(rows.map(\.id))])
+        expectEqual(asked.values, [text])
+        expectEqual(p.feed.commands, [.clear(rows.map(\.id))])
     }
 
     // Cancel clears nothing. Closed has its own confirm, here for one row.
@@ -451,24 +452,25 @@ struct ReviewsPanelTests {
         p.feed.snapshot.reviewed = [reviewed]
         p.feed.snapshot.closed = [merged]
         let model = try p.model()
-        #expect(model.menuItems(reviewed.id) == [.openOnGitHub, .clear])
-        #expect(model.menuItems(merged.id) == [.openOnGitHub, .clear])
-        #expect(ReviewsMenuItem.clear.label == "Clear")
+        expectEqual(model.menuItems(reviewed.id), [.openInBifrost, .openOnGitHub, .clear])
+        expectEqual(model.menuItems(merged.id), [.openInBifrost, .openOnGitHub, .clear])
+        expectEqual(ReviewsMenuItem.clear.label, "Clear")
         #expect(ReviewsMenu.buttons(reviewed).isEmpty && ReviewsMenu.buttons(merged).isEmpty)
-        #expect(model.tip(.clear, reviewed) == "Clear from Bifrost.")
+        expectEqual(model.tip(.clear, reviewed), "Clear from Bifrost.")
         let session = SessionRow.test(sessionId: "bifrost-test-pr-301", state: .working)
         p.feed.sessions[reviewed.id] = session
-        #expect(model.menuItems(reviewed.id) == [.openOnGitHub, .openSession, .clear])
+        expectEqual(
+            model.menuItems(reviewed.id), [.openInBifrost, .openOnGitHub, .openSession, .clear])
         model.choose(.clear, for: reviewed.id)
         model.choose(.clear, for: merged.id)
-        #expect(p.feed.commands == [.clear([reviewed.id]), .clear([merged.id])])
+        expectEqual(p.feed.commands, [.clear([reviewed.id]), .clear([merged.id])])
         #expect(model.opening == nil && p.opener.calls.isEmpty && p.feed.chats.isEmpty)
         model.click(reviewed.id, command: false)
-        #expect(p.feed.chats == ["bifrost-test-pr-301"])
+        expectEqual(p.feed.chats, ["bifrost-test-pr-301"])
         model.click(merged.id, command: true)
         await model.opening?.value
-        #expect(p.opener.calls == [.browse("https://github.com/owner-a/repo-d/pull/307")])
-        #expect(p.feed.commands.count == 2)
+        expectEqual(p.opener.calls, [.browse("https://github.com/owner-a/repo-d/pull/307")])
+        expectEqual(p.feed.commands.count, 2)
     }
 
     // Each new tab has its own text in place of its rows, and no Clear all strip.
@@ -483,7 +485,7 @@ struct ReviewsPanelTests {
         for (tab, text) in texts {
             model.tab = tab
             #expect(model.body == .empty && !model.showsClearStrip)
-            #expect(ReviewsPanelModel.emptyText(for: tab) == text)
+            expectEqual(ReviewsPanelModel.emptyText(for: tab), text)
         }
     }
 
@@ -493,11 +495,11 @@ struct ReviewsPanelTests {
         let p = Parts()
         let model = try p.model()
         #expect(model.lastChecked == "Last checked 12:00" && model.lastCheckedTime == "12:00")
-        #expect(model.refreshTip(hidesLastChecked: false) == "Refresh")
-        #expect(model.refreshTip(hidesLastChecked: true) == "Refresh. Last checked 12:00.")
+        expectEqual(model.refreshTip(hidesLastChecked: false), "Refresh")
+        expectEqual(model.refreshTip(hidesLastChecked: true), "Refresh. Last checked 12:00.")
         p.feed.snapshot.lastPoll = nil
         #expect(model.lastChecked == nil && model.lastCheckedTime == nil)
-        #expect(model.refreshTip(hidesLastChecked: true) == "Refresh")
+        expectEqual(model.refreshTip(hidesLastChecked: true), "Refresh")
     }
 
     // The size of a row in a panel of the width.
@@ -527,10 +529,10 @@ struct ReviewsPanelTests {
         asked.notes = ["Copilot: 2 more"]
         for row in [draft, asked, changed, closed] {
             let wide = size(row, model, width: 700)
-            #expect(wide.width == 700)
+            expectEqual(wide.width, 700)
             for width in [298, 198] as [CGFloat] {
                 let narrow = size(row, model, width: width)
-                #expect(narrow.width == width, "\(row.id) at \(width)")
+                expectEqual(narrow.width, width, "\(row.id) at \(width)")
                 #expect(narrow.height > wide.height, "\(row.id) at \(width)")
             }
         }
@@ -556,12 +558,12 @@ struct ReviewsPanelTests {
         for rows in [working, ages, reviewed] {
             for width in stride(from: 200.0, through: 480, by: 5) {
                 let sizes = Set(rows.map { size($0, model, width: width).height })
-                #expect(sizes.count == 1, "\(rows[0].id) at \(width)")
+                expectEqual(sizes.count, 1, "\(rows[0].id) at \(width)")
                 heights.formUnion(sizes)
             }
         }
         // Both forms were in it.
-        #expect(heights.count == 2)
+        expectEqual(heights.count, 2)
     }
 
     // The count of For review is red while a row flashes, and the count of My PRs while Claude
@@ -596,27 +598,34 @@ struct ReviewsPanelTests {
         #expect(model.count(.reviewed) == 1 && model.count(.closed) == 1)
         #expect(model.isHot(.toReview) && !model.isHot(.reviewed) && !model.isHot(.closed))
         #expect(model.row(reviewed.id) == reviewed && model.row(merged.id) == merged)
-        #expect(model.menuItems(reviewed.id) == [.openOnGitHub, .clear])
-        #expect(model.menuItems(merged.id) == [.openOnGitHub, .clear])
+        expectEqual(model.menuItems(reviewed.id), [.openInBifrost, .openOnGitHub, .clear])
+        expectEqual(model.menuItems(merged.id), [.openInBifrost, .openOnGitHub, .clear])
         model.tab = .reviewed
-        #expect(model.body == .rows)
+        expectEqual(model.body, .rows)
         p.feed.snapshot.reviewed = []
         #expect(model.body == .empty && model.row(reviewed.id) == nil)
     }
 
-    // A new request whose CI fails does not flash and does not make the count red: the user
-    // cannot review it yet. When CI passes, it does both.
+    // A new request that a failed check stops does not flash and does not make the count red: the
+    // user cannot review it yet. When CI passes, it does both.
     @Test func aNewRequestWithFailingCIDoesNotFlashOrMakeTheCountRed() async throws {
         let p = Parts()
         var failing = try toReview("owner-a/repo-a#1", .newRequest)
         failing.ci = .failing
+        failing.isStoppedByChecks = true
         p.feed.snapshot.toReview = [failing]
         let model = try p.model()
         #expect(!model.flashes(failing) && !model.isHot(.toReview))
         var passed = failing
         passed.ci = .passed
+        passed.isStoppedByChecks = false
         p.feed.snapshot.toReview = [passed]
         #expect(model.flashes(passed) && model.isHot(.toReview))
+        // Nor does a failure that stops nothing keep it quiet.
+        var optional = passed
+        optional.ci = .failing
+        p.feed.snapshot.toReview = [optional]
+        #expect(model.flashes(optional) && model.isHot(.toReview))
     }
 
     // Only a new request flashes, and only while the Row flash setting is on. The setting stops
@@ -687,10 +696,10 @@ struct ReviewsPanelTests {
         model.click(pr, command: false)
         p.feed.sessions[pr] = SessionRow.test(sessionId: "bifrost-test-pr-1", state: .needsYou)
         model.click(pr, command: false)
-        #expect(p.feed.chats == ["bifrost-test-pr-1", "bifrost-test-pr-1"])
+        expectEqual(p.feed.chats, ["bifrost-test-pr-1", "bifrost-test-pr-1"])
         // A PR with no row does nothing.
         model.click(try key("owner-a/repo-a#9"), command: false)
-        #expect(p.feed.chats.count == 2)
+        expectEqual(p.feed.chats.count, 2)
     }
 
     // The round items: Review while a round can start (Try again on a failed row, as its
@@ -715,27 +724,31 @@ struct ReviewsPanelTests {
         p.feed.sessions[reviewing] = SessionRow.test(
             sessionId: "bifrost-test-pr-4", state: .working)
         let model = try p.model()
-        #expect(model.menuItems(new) == [.openOnGitHub, .review, .pause])
-        #expect(ReviewsMenu.buttons(newRow) == [.review, .pause])
-        // A new request whose CI fails can't flash, so it has nothing to pause.
+        expectEqual(model.menuItems(new), [.openInBifrost, .openOnGitHub, .review, .pause])
+        expectEqual(ReviewsMenu.buttons(newRow), [.review, .pause])
+        // A new request that a failed check stops can't flash, so it has nothing to pause.
         var failingRow = newRow
         failingRow.ci = .failing
+        failingRow.isStoppedByChecks = true
         failingRow.reviewable = false
         #expect(ReviewsMenu.buttons(failingRow).isEmpty)
         #expect(!ReviewsMenu.items(failingRow, hasSession: false).contains(.pause))
-        #expect(model.menuItems(failed) == [.openOnGitHub, .tryAgain])
-        #expect(ReviewsMenu.buttons(failedRow) == [.tryAgain])
-        #expect(model.menuItems(queued) == [.openOnGitHub, .cancelReview])
-        #expect(
-            model.menuItems(reviewing) == [.openOnGitHub, .openSession, .stopSession])
-        #expect(model.menuItems(blocked) == [.openOnGitHub])
+        expectEqual(model.menuItems(failed), [.openInBifrost, .openOnGitHub, .tryAgain])
+        expectEqual(ReviewsMenu.buttons(failedRow), [.tryAgain])
+        expectEqual(model.menuItems(queued), [.openInBifrost, .openOnGitHub, .cancelReview])
+        expectEqual(
+            model.menuItems(reviewing),
+            [
+                .openInBifrost, .openOnGitHub, .openSession, .stopSession,
+            ])
+        expectEqual(model.menuItems(blocked), [.openInBifrost, .openOnGitHub])
         #expect(ReviewsMenu.buttons(try toReview(blocked.text, .waitingForYou)).isEmpty)
         // A row that others approved has Remove on the left and the same Review on the right, and
         // only while a round can start.
         var approvedRow = try toReview(blocked.text, .approvedByOthers)
-        #expect(ReviewsMenu.buttons(approvedRow) == [.remove])
+        expectEqual(ReviewsMenu.buttons(approvedRow), [.remove])
         approvedRow.reviewable = true
-        #expect(ReviewsMenu.buttons(approvedRow) == [.remove, .review])
+        expectEqual(ReviewsMenu.buttons(approvedRow), [.remove, .review])
         model.choose(.review, for: new)
         model.choose(.tryAgain, for: failed)
         model.choose(.cancelReview, for: queued)
@@ -745,11 +758,12 @@ struct ReviewsPanelTests {
         model.choose(.review, for: blocked)
         model.choose(.review, for: failed)
         model.choose(.stopSession, for: new)
-        #expect(
-            p.feed.commands == [
+        expectEqual(
+            p.feed.commands,
+            [
                 .review(new), .review(failed), .cancelReview(queued), .stopSession(reviewing),
             ])
-        #expect(p.feed.chats == ["bifrost-test-pr-4"])
+        expectEqual(p.feed.chats, ["bifrost-test-pr-4"])
     }
 
     // Try again shows only where the same again can work. Elsewhere the ordinary way to start stays
@@ -766,18 +780,18 @@ struct ReviewsPanelTests {
             ReviewsMenu.mineItems(own, hasSession: false)
         )
         let again = step.offersTryAgain
-        #expect(items == [.openOnGitHub, again ? .tryAgain : .review])
-        #expect(mineItems == [.openOnGitHub, again ? .tryAgain : .handleNow])
-        #expect(
-            ReviewsMenu.buttons(review)
-                == (again ? [.tryAgain] : step == .afterChange ? [.review] : []))
+        expectEqual(items, [.openInBifrost, .openOnGitHub, again ? .tryAgain : .review])
+        expectEqual(mineItems, [.openInBifrost, .openOnGitHub, again ? .tryAgain : .handleNow])
+        expectEqual(
+            ReviewsMenu.buttons(review),
+            (again ? [.tryAgain] : step == .afterChange ? [.review] : []))
         // Writes that wait look on GitHub first, so Try again stays the way to send them.
         own.unsentUpdates = true
         #expect(ReviewsMenu.mineItems(own, hasSession: false).contains(.tryAgain))
     }
 
     // The items of a My PRs row, in the order of the Electron menu: Review while proposals or
-    // questions wait; Handle now and Handle Copilot comments while their items wait and Claude
+    // questions wait; Address now and Address Copilot comments while their items wait and Claude
     // waits, needs the user or failed; Try again on a failed row; Don't send the rest while the
     // writes of a stopped round wait; Cancel for a queued round; Stop session while a round runs.
     // A fork row has Open on GitHub only. Each item goes to the request rounds, Don't send the
@@ -808,12 +822,15 @@ struct ReviewsPanelTests {
         let answers = Recorder<PRKey>()
         p.panels.links.openProposals = { answers.record($0) }
         let model = try p.model()
-        #expect(model.menuItems(waiting) == [.openOnGitHub, .handleNow, .handleCopilot])
-        #expect(model.menuItems(asks) == [.openOnGitHub, .answerClaude])
-        #expect(model.menuItems(failed) == [.openOnGitHub, .tryAgain, .dropUpdates])
-        #expect(model.menuItems(queued) == [.openOnGitHub, .cancel])
-        #expect(model.menuItems(fixing) == [.openOnGitHub, .openSession, .stopSession])
-        #expect(model.menuItems(fork) == [.openOnGitHub])
+        expectEqual(
+            model.menuItems(waiting), [.openInBifrost, .openOnGitHub, .handleNow, .handleCopilot])
+        expectEqual(model.menuItems(asks), [.openInBifrost, .openOnGitHub, .answerClaude])
+        expectEqual(
+            model.menuItems(failed), [.openInBifrost, .openOnGitHub, .tryAgain, .dropUpdates])
+        expectEqual(model.menuItems(queued), [.openInBifrost, .openOnGitHub, .cancel])
+        expectEqual(
+            model.menuItems(fixing), [.openInBifrost, .openOnGitHub, .openSession, .stopSession])
+        expectEqual(model.menuItems(fork), [.openInBifrost, .openOnGitHub])
         model.choose(.handleNow, for: waiting)
         model.choose(.handleCopilot, for: waiting)
         model.choose(.answerClaude, for: asks)
@@ -825,16 +842,17 @@ struct ReviewsPanelTests {
         model.choose(.handleNow, for: fork)
         model.choose(.cancel, for: fixing)
         model.choose(.dropUpdates, for: queued)
-        #expect(
-            p.feed.commands == [
+        expectEqual(
+            p.feed.commands,
+            [
                 .handleNow(waiting), .handleCopilot(waiting), .tryAgain(failed),
                 .dropUpdates(failed, click: UserClick()), .cancelRequest(queued),
                 .stopSession(fixing),
             ])
-        #expect(answers.values == [asks])
+        expectEqual(answers.values, [asks])
     }
 
-    // Resolve now shows on a row whose PR has conflicts that a round can resolve, after Handle
+    // Resolve now shows on a row whose PR has conflicts that a round can resolve, after Address
     // Copilot comments, and its choice runs the command.
     @Test func resolveNowShowsOnAConflictingRowAndRunsTheCommand() async throws {
         let p = Parts()
@@ -846,16 +864,17 @@ struct ReviewsPanelTests {
         conflictsRow.resolvable = true
         p.feed.snapshot.mine = [conflictsRow, try mine(plain.text, .waiting)]
         let model = try p.model()
-        #expect(
-            model.menuItems(conflicts) == [
-                .openOnGitHub, .handleNow, .handleCopilot, .resolveNow,
+        expectEqual(
+            model.menuItems(conflicts),
+            [
+                .openInBifrost, .openOnGitHub, .handleNow, .handleCopilot, .resolveNow,
             ])
-        #expect(model.menuItems(plain) == [.openOnGitHub])
-        #expect(ReviewsMenuItem.resolveNow.label == "Resolve now")
+        expectEqual(model.menuItems(plain), [.openInBifrost, .openOnGitHub])
+        expectEqual(ReviewsMenuItem.resolveNow.label, "Resolve now")
         model.choose(.resolveNow, for: conflicts)
         // The item does not apply to a row that is not resolvable.
         model.choose(.resolveNow, for: plain)
-        #expect(p.feed.commands == [.resolveNow(conflicts)])
+        expectEqual(p.feed.commands, [.resolveNow(conflicts)])
     }
 
     // A resolved merge has its button on the row, and Push merge and Discard merge in the menu.
@@ -879,14 +898,16 @@ struct ReviewsPanelTests {
         #expect(!model.asksAboutPushes)
         p.feed.snapshot.mine.append(row)
         #expect(model.asksAboutPushes)
-        #expect(model.menuItems(ready) == [.openOnGitHub, .pushMerge, .discardMerge])
-        #expect(ReviewsMenu.buttons(row) == [.pushMerge])
+        expectEqual(
+            model.menuItems(ready), [.openInBifrost, .openOnGitHub, .pushMerge, .discardMerge])
+        expectEqual(ReviewsMenu.buttons(row), [.pushMerge])
         model.choose(.pushMerge, for: ready)
         model.choose(.discardMerge, for: ready)
         model.choose(.pushMerge, for: plain)
         model.answerPushes(true)
-        #expect(
-            p.feed.commands == [
+        expectEqual(
+            p.feed.commands,
+            [
                 .pushMerge(ready, one, click: UserClick()), .discardMerge(ready, one),
                 .answerPushes(true),
             ])
@@ -905,9 +926,9 @@ struct ReviewsPanelTests {
         let waitingRow = try mine(waiting.text, .queued)
         p.feed.snapshot.mine = [forkRow, runningRow, waitingRow]
         let model = try p.model()
-        #expect(model.menuItems(fork) == [.openOnGitHub])
-        #expect(model.menuItems(running) == [.openOnGitHub])
-        #expect(model.menuItems(waiting) == [.openOnGitHub, .cancel])
+        expectEqual(model.menuItems(fork), [.openInBifrost, .openOnGitHub])
+        expectEqual(model.menuItems(running), [.openInBifrost, .openOnGitHub])
+        expectEqual(model.menuItems(waiting), [.openInBifrost, .openOnGitHub, .cancel])
         model.choose(.resolveNow, for: fork)
         model.choose(.resolveNow, for: running)
         model.choose(.resolveNow, for: waiting)
@@ -915,8 +936,8 @@ struct ReviewsPanelTests {
     }
 
     // A conflict round and a CI round that run offer Stop session, as a request round does, but
-    // only while the PR has a session, and no Handle now. A PR with conflicts and a re-run that
-    // waits for its result act as a waiting row: Handle now and Handle Copilot comments show for
+    // only while the PR has a session, and no Address now. A PR with conflicts and a re-run that
+    // waits for its result act as a waiting row: Address now and Address Copilot comments show for
     // their items.
     @Test func theRunningKindsOfferStopSession() async throws {
         let p = Parts()
@@ -942,11 +963,20 @@ struct ReviewsPanelTests {
             sessionId: "bifrost-test-pr-1", state: .working)
         p.feed.sessions[fixing] = SessionRow.test(sessionId: "bifrost-test-pr-2", state: .working)
         let model = try p.model()
-        #expect(model.menuItems(resolving) == [.openOnGitHub, .openSession, .stopSession])
-        #expect(model.menuItems(fixing) == [.openOnGitHub, .openSession, .stopSession])
-        #expect(model.menuItems(noSession) == [.openOnGitHub])
-        #expect(model.menuItems(conflicts) == [.openOnGitHub, .handleNow, .handleCopilot])
-        #expect(model.menuItems(retrying) == [.openOnGitHub, .handleNow])
+        expectEqual(
+            model.menuItems(resolving),
+            [
+                .openInBifrost, .openOnGitHub, .openSession, .stopSession,
+            ])
+        expectEqual(
+            model.menuItems(fixing), [.openInBifrost, .openOnGitHub, .openSession, .stopSession])
+        expectEqual(model.menuItems(noSession), [.openInBifrost, .openOnGitHub])
+        expectEqual(
+            model.menuItems(conflicts),
+            [
+                .openInBifrost, .openOnGitHub, .handleNow, .handleCopilot,
+            ])
+        expectEqual(model.menuItems(retrying), [.openInBifrost, .openOnGitHub, .handleNow])
         model.choose(.stopSession, for: resolving)
         model.choose(.stopSession, for: fixing)
         model.choose(.handleNow, for: conflicts)
@@ -956,15 +986,16 @@ struct ReviewsPanelTests {
         model.choose(.stopSession, for: noSession)
         model.choose(.handleNow, for: resolving)
         model.choose(.handleCopilot, for: fixing)
-        #expect(
-            p.feed.commands == [
+        expectEqual(
+            p.feed.commands,
+            [
                 .stopSession(resolving), .stopSession(fixing), .handleNow(conflicts),
                 .handleCopilot(conflicts), .handleNow(retrying),
             ])
     }
 
     // A row whose work waits for the user (an own request that did not go, or changes that no
-    // round made) has Handle now also with no item that waits, so a click clears the reason, and
+    // round made) has Address now also with no item that waits, so a click clears the reason, and
     // Try again only while the writes of its own request wait. Don't send the rest drops those
     // writes. Discard these changes shows only for files that Bifrost found in its copy, on a row
     // with a question too, and not on a row that waits with no files.
@@ -986,14 +1017,23 @@ struct ReviewsPanelTests {
         asksRow.unsavedFiles = 1
         p.feed.snapshot.mine = [heldRow, writesRow, noFilesRow, asksRow]
         let model = try p.model()
-        #expect(model.menuItems(held) == [.openOnGitHub, .handleNow, .discardChanges])
-        #expect(model.menuItems(writes) == [.openOnGitHub, .handleNow, .tryAgain, .dropUpdates])
-        #expect(model.menuItems(noFiles) == [.openOnGitHub, .handleNow])
-        #expect(model.menuItems(asks) == [.openOnGitHub, .answerClaude, .discardChanges])
+        expectEqual(
+            model.menuItems(held), [.openInBifrost, .openOnGitHub, .handleNow, .discardChanges])
+        expectEqual(
+            model.menuItems(writes),
+            [
+                .openInBifrost, .openOnGitHub, .handleNow, .tryAgain, .dropUpdates,
+            ])
+        expectEqual(model.menuItems(noFiles), [.openInBifrost, .openOnGitHub, .handleNow])
+        expectEqual(
+            model.menuItems(asks),
+            [
+                .openInBifrost, .openOnGitHub, .answerClaude, .discardChanges,
+            ])
         model.choose(.handleNow, for: held)
         model.choose(.tryAgain, for: writes)
         model.choose(.tryAgain, for: held)
-        #expect(p.feed.commands == [.handleNow(held), .tryAgain(writes)])
+        expectEqual(p.feed.commands, [.handleNow(held), .tryAgain(writes)])
     }
 
     // The short conflict texts have buttons on the row: Unpushed changes has Open session and
@@ -1004,14 +1044,14 @@ struct ReviewsPanelTests {
         unpushed.unsavedFiles = 2
         var asks = try mine(pr.text, .askAgain)
         asks.unsavedFiles = 1
-        #expect(ReviewsMenu.buttons(unpushed) == [.openSession, .discardChanges])
-        #expect(ReviewsMenu.buttons(asks) == [.discardChanges])
+        expectEqual(ReviewsMenu.buttons(unpushed), [.openSession, .discardChanges])
+        expectEqual(ReviewsMenu.buttons(asks), [.discardChanges])
         var comments = try mine(pr.text, .unpushedComments)
         comments.unsavedFiles = 2
-        #expect(ReviewsMenu.buttons(comments) == [.openSession, .discardChanges])
-        #expect(ReviewsMenu.buttonLabel(.discardChanges, comments) == "Discard changes")
-        #expect(ReviewsMenu.buttonLabel(.discardChanges, unpushed) == "Discard changes")
-        #expect(ReviewsMenu.buttonLabel(.discardChanges, asks) == "Discard edits")
+        expectEqual(ReviewsMenu.buttons(comments), [.openSession, .discardChanges])
+        expectEqual(ReviewsMenu.buttonLabel(.discardChanges, comments), "Discard changes")
+        expectEqual(ReviewsMenu.buttonLabel(.discardChanges, unpushed), "Discard changes")
+        expectEqual(ReviewsMenu.buttonLabel(.discardChanges, asks), "Discard edits")
         #expect(ReviewsMenu.items(asks, hasSession: false).contains(.discardChanges))
         asks.unsavedFiles = 0
         #expect(ReviewsMenu.buttons(asks).isEmpty)
@@ -1036,7 +1076,7 @@ struct ReviewsPanelTests {
         let model = try p.model()
         model.click(pr, command: false)
         model.choose(.answerClaude, for: pr)
-        #expect(opened.values == [pr, pr])
+        expectEqual(opened.values, [pr, pr])
     }
 
     // A row where proposals or questions wait has one Review button, which opens their panel as a
@@ -1057,23 +1097,24 @@ struct ReviewsPanelTests {
         let answers = Recorder<PRKey>()
         p.panels.links.openProposals = { answers.record($0) }
         let model = try p.model()
-        #expect(ReviewsMenu.buttons(asks) == [.answerClaude])
-        #expect(ReviewsMenu.buttonLabel(.answerClaude, asks) == "Review")
-        #expect(ReviewsMenuItem.answerClaude.rawValue == "answer-claude")
-        #expect(model.menuItems(pr) == [.openOnGitHub, .answerClaude, .discardChanges])
-        #expect(
-            ReviewsMenu.rows([.answerClaude])
-                == [.item(MenuItemSpec(id: "answer-claude", label: "Review"))])
+        expectEqual(ReviewsMenu.buttons(asks), [.answerClaude])
+        expectEqual(ReviewsMenu.buttonLabel(.answerClaude, asks), "Review")
+        expectEqual(ReviewsMenuItem.answerClaude.rawValue, "answer-claude")
+        expectEqual(
+            model.menuItems(pr), [.openInBifrost, .openOnGitHub, .answerClaude, .discardChanges])
+        expectEqual(
+            ReviewsMenu.rows([.answerClaude]),
+            [.item(MenuItemSpec(id: "answer-claude", label: "Review"))])
         #expect(model.isEnabled(.answerClaude, asks))
         model.choose(.answerClaude, for: pr)
         #expect(answers.values == [pr] && p.feed.commands.isEmpty)
-        #expect(ReviewsMenu.buttons(approved) == [.remove, .review])
+        expectEqual(ReviewsMenu.buttons(approved), [.remove, .review])
         model.choose(.review, for: other)
         #expect(p.feed.commands == [.review(other)] && answers.values == [pr])
         // A question on its own gets the same button, and a row with nothing waiting gets none.
-        #expect(
-            ReviewsMenu.buttons(try mine(pr.text, .proposals(proposals: 0, questions: 1)))
-                == [.answerClaude])
+        expectEqual(
+            ReviewsMenu.buttons(try mine(pr.text, .proposals(proposals: 0, questions: 1))),
+            [.answerClaude])
         #expect(ReviewsMenu.buttons(try mine(pr.text, .waiting)).isEmpty)
         // Proposals whose tip gives a reason (a stopped Apply, or a change Bifrost couldn't keep)
         // offer Try again too, as that reason says.
@@ -1097,13 +1138,13 @@ struct ReviewsPanelTests {
         var row = try mine(
             pr.text, .proposals(proposals: 1, questions: 0, reason: "The files are still there."))
         (row.questions, row.unsavedFiles, row.copyWaits) = (1, 1, true)
-        #expect(
-            ReviewsMenu.mineItems(row, hasSession: true)
-                == [.openOnGitHub, .openSession, .answerClaude, .discardChanges])
+        expectEqual(
+            ReviewsMenu.mineItems(row, hasSession: true),
+            [.openInBifrost, .openOnGitHub, .openSession, .answerClaude, .discardChanges])
         row.copyWaits = false
-        #expect(
-            ReviewsMenu.mineItems(row, hasSession: false)
-                == [.openOnGitHub, .answerClaude, .tryAgain, .discardChanges])
+        expectEqual(
+            ReviewsMenu.mineItems(row, hasSession: false),
+            [.openInBifrost, .openOnGitHub, .answerClaude, .tryAgain, .discardChanges])
         (row.copyWaits, row.unsentUpdates) = (true, true)
         let unsent = ReviewsMenu.mineItems(row, hasSession: false)
         #expect(unsent.contains(.tryAgain) && !unsent.contains(.discardChanges))
@@ -1117,16 +1158,16 @@ struct ReviewsPanelTests {
         ci.unsavedFiles = 2
         var unpushed = try mine(pr.text, .unpushedChanges)
         unpushed.unsavedFiles = 2
-        #expect(ReviewsMenu.buttons(ci) == [.openSession, .discardChanges])
-        #expect(ReviewsMenu.buttonLabel(.discardChanges, ci) == "Discard changes")
+        expectEqual(ReviewsMenu.buttons(ci), [.openSession, .discardChanges])
+        expectEqual(ReviewsMenu.buttonLabel(.discardChanges, ci), "Discard changes")
         let items = ReviewsMenu.items(ci, hasSession: true)
-        #expect(items == ReviewsMenu.items(unpushed, hasSession: true))
+        expectEqual(items, ReviewsMenu.items(unpushed, hasSession: true))
         #expect(items.contains(.discardChanges) && items.contains(.openSession))
         ci.unsentUpdates = true
         unpushed.unsentUpdates = true
-        #expect(
-            ReviewsMenu.items(ci, hasSession: true)
-                == ReviewsMenu.items(unpushed, hasSession: true))
+        expectEqual(
+            ReviewsMenu.items(ci, hasSession: true),
+            ReviewsMenu.items(unpushed, hasSession: true))
     }
 
     // The Merge button asks first in Bifrost's own dialog, which names the method, the PR and its
@@ -1168,25 +1209,25 @@ struct ReviewsPanelTests {
         model.merge(pr, click: UserClick())
         #expect(model.merging == [pr] && !model.canMerge(pr))
         await model.mergeTask?.value
-        #expect(
-            asked.values
-                == [MergeTexts.confirm(.squash, pr: pr, base: "main", note: "1 of 2 checks.")])
+        expectEqual(
+            asked.values,
+            [MergeTexts.confirm(.squash, pr: pr, base: "main", note: "1 of 2 checks.")])
         p.feed.snapshot.mine[0].checksNote = nil
-        #expect(asked.values.first?.title == "Squash and merge owner-a/repo-a#1 into main?")
+        expectEqual(asked.values.first?.title, "Squash and merge owner-a/repo-a#1 into main?")
         #expect(github.calls.isEmpty && model.merging.isEmpty)
         answers.record(true)
         model.merge(pr, method: .merge, click: UserClick())
         await model.mergeTask?.value
-        #expect(asked.values.last?.title == "Merge commit owner-a/repo-a#1 into main?")
+        expectEqual(asked.values.last?.title, "Merge commit owner-a/repo-a#1 into main?")
         let write = GitHubWrite.mergePR(
             pr: try #require(NodeID("PR_1")), head: offer.head, method: .merge,
             click: UserClick())
-        #expect(github.calls == [.read(MergeQueries.freshName), .write(write)])
+        expectEqual(github.calls, [.read(MergeQueries.freshName), .write(write)])
         #expect(model.error == nil && model.merging.isEmpty)
         // Until a poll that started after the merge answers, the button is off and asks nothing.
         #expect(!model.canMerge(pr))
         model.merge(pr, click: UserClick())
-        #expect(asked.values.count == 2)
+        expectEqual(asked.values.count, 2)
         polls.record(PollCount(started: 1, answered: 1))
         #expect(model.canMerge(pr))
         // A method the repository doesn't allow asks nothing.
@@ -1197,8 +1238,8 @@ struct ReviewsPanelTests {
         github.answers["mergePullRequest"] = .failure(.refused(moved))
         model.merge(pr, click: UserClick())
         await model.mergeTask?.value
-        #expect(model.error == "GitHub refused the request: \(moved)")
-        #expect(github.calls.count == 4)
+        expectEqual(model.error, "GitHub refused the request: \(moved)")
+        expectEqual(github.calls.count, 4)
         // A poll during the dialog that shows a new head, or the PR retargeted to another base,
         // stops the merge before anything is read or sent.
         var newer = offer
@@ -1215,12 +1256,13 @@ struct ReviewsPanelTests {
             model.closeError()
             model.merge(pr, click: UserClick())
             await model.mergeTask?.value
-            #expect(model.error == MergeRefusal.notReady.message)
+            expectEqual(model.error, MergeRefusal.notReady.message)
         }
-        #expect(github.calls.count == 4)
+        expectEqual(github.calls.count, 4)
         // The arrow's menu: each allowed method, in GitHub's order.
-        #expect(
-            ReviewsPanelModel.mergeMenuRows(offer) == [
+        expectEqual(
+            ReviewsPanelModel.mergeMenuRows(offer),
+            [
                 .item(MenuItemSpec(id: "MERGE", label: "Create a merge commit")),
                 .item(MenuItemSpec(id: "SQUASH", label: "Squash and merge")),
             ])
@@ -1254,7 +1296,7 @@ struct ReviewsPanelTests {
             return results.values.last ?? .discarded
         }
         let model = try p.model()
-        #expect(model.menuItems(pr)?.contains(.discardChanges) == true)
+        expectEqual(model.menuItems(pr)?.contains(.discardChanges), true)
         answers.record(false)
         model.choose(.discardChanges, for: pr)
         await model.discarding?.value
@@ -1263,7 +1305,7 @@ struct ReviewsPanelTests {
             body: "They aren't on GitHub, and you can't get them back: notes.txt, src/a.swift and "
                 + "src/b.swift. Files that git ignores stay.",
             confirm: "Discard")
-        #expect(asked.values == [text])
+        expectEqual(asked.values, [text])
         #expect(discarded.values.isEmpty && model.error == nil)
         answers.record(true)
         model.choose(.discardChanges, for: pr)
@@ -1272,28 +1314,28 @@ struct ReviewsPanelTests {
         results.record(.failed)
         model.choose(.discardChanges, for: pr)
         await model.discarding?.value
-        #expect(model.error == DiscardOutcome.failed.message)
+        expectEqual(model.error, DiscardOutcome.failed.message)
         // The changes went before the click, or the discard can't run now: no dialog, and the
         // error line says why.
         for outcome in [DiscardOutcome.nothing, .notNow] {
             checks.record(outcome)
             model.choose(.discardChanges, for: pr)
             await model.discarding?.value
-            #expect(model.error == outcome.message)
+            expectEqual(model.error, outcome.message)
         }
         #expect(asked.values.count == 3 && discarded.values.count == 2)
         // One file, and more files than the dialog names.
-        #expect(
-            ReviewsPanelModel.discardConfirm(["a.txt"])
-                == ConfirmText(
-                    title: "Discard the changes in 1 file?",
-                    body: "They aren't on GitHub, and you can't get them back: a.txt. Files that "
-                        + "git ignores stay.",
-                    confirm: "Discard"))
+        expectEqual(
+            ReviewsPanelModel.discardConfirm(["a.txt"]),
+            ConfirmText(
+                title: "Discard the changes in 1 file?",
+                body: "They aren't on GitHub, and you can't get them back: a.txt. Files that "
+                    + "git ignores stay.",
+                confirm: "Discard"))
         let seven = (1...7).map { "f\($0).txt" }
-        #expect(
-            ReviewsPanelModel.discardConfirm(seven).body
-                == "They aren't on GitHub, and you can't get them back: f1.txt, f2.txt, f3.txt, "
+        expectEqual(
+            ReviewsPanelModel.discardConfirm(seven).body,
+            "They aren't on GitHub, and you can't get them back: f1.txt, f2.txt, f3.txt, "
                 + "f4.txt, f5.txt and 2 more. Files that git ignores stay.")
     }
 
@@ -1320,48 +1362,50 @@ struct ReviewsPanelTests {
         p.feed.snapshot.toReview = [readyRow, waitsRow, draftRow, plainRow]
         let findings = Recorder<PRKey>()
         p.panels.links.openReview = {
-            #expect($1 == .findings)
+            expectEqual($1, .findings)
             findings.record($0)
         }
         let model = try p.model()
-        #expect(ReviewsMenu.buttons(readyRow) == [.approve])
-        #expect(model.menuItems(ready) == [.openOnGitHub, .approve, .review])
+        expectEqual(ReviewsMenu.buttons(readyRow), [.approve])
+        expectEqual(model.menuItems(ready), [.openInBifrost, .openOnGitHub, .approve, .review])
         #expect(model.isEnabled(.approve, readyRow))
-        #expect(model.tip(.approve, readyRow) == "Approve this pull request on GitHub.")
-        #expect(ReviewsMenu.buttons(waitsRow) == [.approve])
-        #expect(model.menuItems(waits) == [.openOnGitHub])
+        expectEqual(model.tip(.approve, readyRow), "Approve this pull request on GitHub.")
+        expectEqual(ReviewsMenu.buttons(waitsRow), [.approve])
+        expectEqual(model.menuItems(waits), [.openInBifrost, .openOnGitHub])
         #expect(!model.isEnabled(.approve, waitsRow))
-        #expect(model.tip(.approve, waitsRow) == "The checks are still running. Approve when "
-            + "they've passed.")
+        expectEqual(
+            model.tip(.approve, waitsRow),
+            "The checks are still running. Approve when "
+                + "they've passed.")
         // With no CI result, or one Bifrost can't read, the button is off too and says why.
         for (offer, refusal) in [
             (ApproveOffer.noChecks, ApproveRefusal.noChecks), (.checksUnread, .checksUnread),
         ] {
             waitsRow.approve = offer
             #expect(!model.isEnabled(.approve, waitsRow))
-            #expect(model.tip(.approve, waitsRow) == refusal.message)
+            expectEqual(model.tip(.approve, waitsRow), refusal.message)
         }
-        #expect(ReviewsMenu.buttons(draftRow) == [.requestChanges])
-        #expect(model.menuItems(draft) == [.openOnGitHub, .requestChanges])
-        #expect(
-            model.tip(.requestChanges, draftRow) == "Check your pending review on GitHub.")
-        #expect(ReviewsMenu.buttons(plainRow) == [.review])
+        expectEqual(ReviewsMenu.buttons(draftRow), [.requestChanges])
+        expectEqual(model.menuItems(draft), [.openInBifrost, .openOnGitHub, .requestChanges])
+        expectEqual(
+            model.tip(.requestChanges, draftRow), "Check your pending review on GitHub.")
+        expectEqual(ReviewsMenu.buttons(plainRow), [.review])
         var newCommitsRow = try toReview(plain.text, .newCommits)
         newCommitsRow.reviewable = true
-        #expect(ReviewsMenu.buttons(newCommitsRow) == [.review])
+        expectEqual(ReviewsMenu.buttons(newCommitsRow), [.review])
         model.choose(.requestChanges, for: draft)
         model.choose(.comment, for: draft)
         model.choose(.approve, for: ready)
         await model.opening?.value
-        #expect(p.opener.calls == [.browse(draft.webURL.absoluteString)])
+        expectEqual(p.opener.calls, [.browse(draft.webURL.absoluteString)])
         #expect(findings.values.isEmpty)
         draftRow.findingsPanel = true
         p.feed.snapshot.toReview = [readyRow, waitsRow, draftRow, plainRow]
-        #expect(ReviewsMenu.buttons(draftRow) == [.requestChanges])
-        #expect(model.menuItems(draft) == [.openOnGitHub, .requestChanges])
-        #expect(
-            model.tip(.requestChanges, draftRow)
-                == "Check the review, change it if you like, and send it.")
+        expectEqual(ReviewsMenu.buttons(draftRow), [.requestChanges])
+        expectEqual(model.menuItems(draft), [.openInBifrost, .openOnGitHub, .requestChanges])
+        expectEqual(
+            model.tip(.requestChanges, draftRow),
+            "Check the review, change it if you like, and send it.")
         model.choose(.requestChanges, for: draft)
         #expect(findings.values == [draft] && p.opener.calls.count == 1)
         #expect(model.approval == nil && p.feed.commands.isEmpty)
@@ -1378,7 +1422,7 @@ struct ReviewsPanelTests {
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         #expect(model.isEnabled(.approve, f.row))
         model.approve(f.pr, click: UserClick())
-        #expect(f.reviews.values == [.init(pr: f.pr, place: .findings)])
+        expectEqual(f.reviews.values, [.init(pr: f.pr, place: .findings)])
         #expect(model.approval == nil && model.error == nil && f.opener.calls.isEmpty)
         #expect(f.github.calls.isEmpty && model.progress(f.pr) == nil)
         f.panels.releaseBody(for: .reviews)
@@ -1477,11 +1521,17 @@ struct ReviewsPanelTests {
         both.draft = .comment
         both.findingsPanel = true
         both.reviewable = true
-        #expect(
-            ReviewsMenu.items(both, hasSession: false) == [.openOnGitHub, .comment, .review])
+        expectEqual(
+            ReviewsMenu.items(both, hasSession: false),
+            [
+                .openInBifrost, .openOnGitHub, .comment, .review,
+            ])
         both.draft = nil
-        #expect(
-            ReviewsMenu.items(both, hasSession: false) == [.openOnGitHub, .seeReview, .review])
+        expectEqual(
+            ReviewsMenu.items(both, hasSession: false),
+            [
+                .openInBifrost, .openOnGitHub, .seeReview, .review,
+            ])
         let f = try await ReviewRowFixture(.approve, draft: false)
         await f.setMark(.approve, draft: false, findings: [finding(.nit)])
         f.answerFresh(pending: false)
@@ -1489,12 +1539,13 @@ struct ReviewsPanelTests {
         f.row.nits = 1
         f.row.reviewable = true
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
-        #expect(model.menuItems(f.pr) == [.openOnGitHub, .approve, .seeReview, .review])
-        #expect(ReviewsMenu.buttons(f.row) == [.approve])
-        #expect(ReviewsMenuItem.seeReview.label == "View the agent's review")
-        #expect(ReviewsMenuItem.seeReview.rawValue == "see-review")
+        expectEqual(
+            model.menuItems(f.pr), [.openInBifrost, .openOnGitHub, .approve, .seeReview, .review])
+        expectEqual(ReviewsMenu.buttons(f.row), [.approve])
+        expectEqual(ReviewsMenuItem.seeReview.label, "View the agent's review")
+        expectEqual(ReviewsMenuItem.seeReview.rawValue, "see-review")
         model.choose(.seeReview, for: f.pr)
-        #expect(f.reviews.values == [.init(pr: f.pr, place: .findings)])
+        expectEqual(f.reviews.values, [.init(pr: f.pr, place: .findings)])
         #expect(f.github.calls.isEmpty)
         // While the approval runs, the item leaves the menu, and a choice does nothing.
         let approve = GitHubWrite.approveCommit(
@@ -1505,13 +1556,13 @@ struct ReviewsPanelTests {
         f.github.onWrite = { _ in await gate.pass() }
         model.approve(f.pr, click: UserClick())
         #expect(await gate.waitUntilHolding(1))
-        #expect(model.menuItems(f.pr) == [.openOnGitHub, .review])
+        expectEqual(model.menuItems(f.pr), [.openInBifrost, .openOnGitHub, .review])
         model.choose(.seeReview, for: f.pr)
-        #expect(f.reviews.values.count == 1)
+        expectEqual(f.reviews.values.count, 1)
         gate.open()
         await model.approval?.value
         await f.endHold()
-        #expect(model.menuItems(f.pr)?.contains(.seeReview) == true)
+        expectEqual(model.menuItems(f.pr)?.contains(.seeReview), true)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
@@ -1524,11 +1575,11 @@ struct ReviewsPanelTests {
         await f.setFindingsMark()
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         f.row.approve = nil
-        #expect(model.menuItems(f.pr) == [.openOnGitHub])
+        expectEqual(model.menuItems(f.pr), [.openInBifrost, .openOnGitHub])
         f.store.files.type(f.pr) { $0.draft.summary = "Two points." }
         let offered = f.row
         f.row.findingsPanel = true
-        #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeReview])
+        expectEqual(model.menuItems(f.pr), [.openInBifrost, .openOnGitHub, .seeReview])
         f.row = offered
         let states: [RowState] = [
             .toReview(.newCommits), .reviewed(.comment), .closed(.merged, .comment),
@@ -1538,15 +1589,15 @@ struct ReviewsPanelTests {
             #expect(ReviewsMenu.items(f.row, hasSession: false, hasText: true).contains(.seeText))
         }
         f.row = offered
-        #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeText])
-        #expect(ReviewsMenuItem.seeText.label == "View your text")
+        expectEqual(model.menuItems(f.pr), [.openInBifrost, .openOnGitHub, .seeText])
+        expectEqual(ReviewsMenuItem.seeText.label, "View your text")
         model.choose(.seeText, for: f.pr)
-        #expect(f.reviews.values == [.init(pr: f.pr, place: .text)])
+        expectEqual(f.reviews.values, [.init(pr: f.pr, place: .text)])
         #expect(f.opened.values.isEmpty && f.github.calls.isEmpty)
         f.store.files.type(f.pr) { $0.deleteOwnTexts() }
-        #expect(model.menuItems(f.pr) == [.openOnGitHub])
+        expectEqual(model.menuItems(f.pr), [.openInBifrost, .openOnGitHub])
         f.store.files.type(f.pr) { $0.notes = [PrivateNote(anchor: nil, text: "Ask first.")] }
-        #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeText])
+        expectEqual(model.menuItems(f.pr), [.openInBifrost, .openOnGitHub, .seeText])
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
@@ -1572,21 +1623,21 @@ struct ReviewsPanelTests {
                 phase: .on, toReview: [row], mine: [mine],
                 lastPoll: Date(timeIntervalSince1970: 0))
         }
-        #expect(model.keptPRs == [gone])
-        #expect(model.keptText(gone) == "Unsent review of Owner-A/Repo-A#8, no longer listed")
+        expectEqual(model.keptPRs, [gone])
+        expectEqual(model.keptText(gone), "Unsent review of Owner-A/Repo-A#8, no longer listed")
         model.tab = .reviewed
         #expect(model.keptPRs.isEmpty)
         model.tab = .toReview
         model.openKept(gone)
-        #expect(f.reviews.values == [.init(pr: gone, place: .text)])
+        expectEqual(f.reviews.values, [.init(pr: gone, place: .text)])
         #expect(f.opened.values.isEmpty && f.github.calls.isEmpty)
         f.store.files.type(gone) { $0.deleteOwnTexts() }
         #expect(model.keptPRs.isEmpty)
         f.store.files.type(gone) { $0.notes = [PrivateNote(anchor: nil, text: "Ask first.")] }
-        #expect(model.keptPRs == [gone])
-        #expect(model.keptText(gone) == "Your notes on Owner-A/Repo-A#8, no longer listed")
+        expectEqual(model.keptPRs, [gone])
+        expectEqual(model.keptText(gone), "Your notes on Owner-A/Repo-A#8, no longer listed")
         f.store.files.type(gone) { $0.draft.summary = "Unsent." }
-        #expect(model.keptText(gone) == "Unsent review of Owner-A/Repo-A#8, no longer listed")
+        expectEqual(model.keptText(gone), "Unsent review of Owner-A/Repo-A#8, no longer listed")
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
@@ -1599,7 +1650,7 @@ struct ReviewsPanelTests {
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         model.approve(f.pr, click: UserClick())
         await model.opening?.value
-        #expect(f.opener.calls == [.browse(f.pr.webURL.absoluteString)])
+        expectEqual(f.opener.calls, [.browse(f.pr.webURL.absoluteString)])
         #expect(f.reviews.values.isEmpty)
         #expect(model.approval == nil && model.error == nil && f.github.calls.isEmpty)
         f.panels.releaseBody(for: .reviews)
@@ -1638,24 +1689,24 @@ struct ReviewsPanelTests {
             return row
         }
         let model = try p.model()
-        #expect(
-            model.tip(.approve, try row(.findings, nits: 1))
-                == "Check the agent's findings before you approve.")
-        #expect(
-            model.tip(.approve, try row(.draft))
-                == "Check your pending review on GitHub.")
-        #expect(
-            model.tip(.approve, try row(nil, nits: 2))
-                == "Approve this pull request on GitHub without posting nits.")
-        #expect(model.tip(.approve, try row(nil)) == "Approve this pull request on GitHub.")
-        #expect(
-            model.tip(.approve, try row(.findings, ci: true))
-                == "The checks are still running. Approve when they've passed.")
+        expectEqual(
+            model.tip(.approve, try row(.findings, nits: 1)),
+            "Check the agent's findings before you approve.")
+        expectEqual(
+            model.tip(.approve, try row(.draft)),
+            "Check your pending review on GitHub.")
+        expectEqual(
+            model.tip(.approve, try row(nil, nits: 2)),
+            "Approve this pull request on GitHub without posting nits.")
+        expectEqual(model.tip(.approve, try row(nil)), "Approve this pull request on GitHub.")
+        expectEqual(
+            model.tip(.approve, try row(.findings, ci: true)),
+            "The checks are still running. Approve when they've passed.")
         // The note about the checks of an older target follows what a click does.
         var noted = try row(nil)
         noted.checksNote = "1 of 2 checks."
-        #expect(
-            model.tip(.approve, noted) == "Approve this pull request on GitHub. 1 of 2 checks.")
+        expectEqual(
+            model.tip(.approve, noted), "Approve this pull request on GitHub. 1 of 2 checks.")
     }
 
     // While a review write of the PR may have gone and no read has settled it, the row's Approve
@@ -1672,19 +1723,19 @@ struct ReviewsPanelTests {
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         try await f.unsureReview()
         #expect(!model.isEnabled(.approve, f.row))
-        #expect(
-            model.tip(.approve, f.row)
-                == "Bifrost can't tell whether GitHub saved your review, so click Refresh to "
+        expectEqual(
+            model.tip(.approve, f.row),
+            "Bifrost can't tell whether GitHub saved your review, so click Refresh to "
                 + "check.")
         #expect(!model.isEnabled(.comment, draftRow) && !model.isEnabled(.requestChanges, draftRow))
         #expect(model.isEnabled(.seeReview, f.row))
-        #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeReview])
+        expectEqual(model.menuItems(f.pr), [.openInBifrost, .openOnGitHub, .seeReview])
         model.approve(f.pr, click: UserClick())
         #expect(model.approval == nil && f.github.calls.isEmpty)
         await f.notFound()
         #expect(model.isEnabled(.approve, f.row) && model.isEnabled(.comment, draftRow))
-        #expect(model.menuItems(f.pr) == [.openOnGitHub, .approve, .seeReview])
-        #expect(model.tip(.approve, f.row) == "Approve this pull request on GitHub.")
+        expectEqual(model.menuItems(f.pr), [.openInBifrost, .openOnGitHub, .approve, .seeReview])
+        expectEqual(model.tip(.approve, f.row), "Approve this pull request on GitHub.")
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
@@ -1701,7 +1752,7 @@ struct ReviewsPanelTests {
         f.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([other]))
         await f.pollAnswered()
         #expect(model.isEnabled(.approve, f.row))
-        #expect(model.tip(.approve, f.row) == ApproveRefusal.unclear.message)
+        expectEqual(model.tip(.approve, f.row), ApproveRefusal.unclear.message)
         model.approve(f.pr, click: UserClick())
         await model.approval?.value
         #expect(model.error == ApproveRefusal.unclear.message && model.errorPR == f.pr)
@@ -1722,19 +1773,39 @@ struct ReviewsPanelTests {
         model.click(pr, command: true)
         await model.opening?.value
         let address = "https://github.com/Owner-A/Repo.B/pull/101"
-        #expect(p.opener.calls == [.browse(address)])
+        expectEqual(p.opener.calls, [.browse(address)])
         #expect(p.feed.chats.isEmpty)
         model.choose(.openOnGitHub, for: pr)
         await model.opening?.value
-        #expect(p.opener.calls == [.browse(address), .browse(address)])
+        expectEqual(p.opener.calls, [.browse(address), .browse(address)])
         // A failed open shows its reason in the error line until the user closes it.
         p.opener.failure = .openFailed("The browser did not open.")
         model.click(pr, command: true)
         await model.opening?.value
-        #expect(model.error == ActionRefusal.openFailed("The browser did not open.").message)
+        expectEqual(model.error, ActionRefusal.openFailed("The browser did not open.").message)
         model.closeError()
         #expect(model.error == nil)
         #expect(p.feed.commands.isEmpty)
+    }
+
+    // A double-click and Open in Bifrost open the review window on the PR of the row, and the
+    // button in the header opens it as the menu bar does. A single click opens no window.
+    @Test func theReviewWindowOpensFromThePanel() throws {
+        let p = Parts()
+        let pr = try key("owner-a/repo-a#1")
+        p.feed.snapshot.toReview = [try toReview(pr.text, .newRequest)]
+        let model = try p.model()
+        var opened: [PRKey?] = []
+        model.links.openWindow = { opened.append($0) }
+        model.click(pr, command: false)
+        #expect(opened.isEmpty)
+        model.doubleClick(pr)
+        model.choose(.openInBifrost, for: pr)
+        model.openWindow()
+        expectEqual(opened, [pr, pr, nil])
+        expectEqual(model.windowTip, "Open PR Workspace")
+        model.links.windowKey = { "\u{2318}P" }
+        expectEqual(model.windowTip, "Open PR Workspace (\u{2318}P)")
     }
 
     // The row menu has only the items that apply to the row, in the order of the Electron menu,
@@ -1755,19 +1826,21 @@ struct ReviewsPanelTests {
         ]
         p.feed.snapshot.mine = [try mine(own.text, .fork)]
         let model = try p.model()
-        #expect(model.menuItems(new) == [.openOnGitHub, .pause])
-        #expect(model.menuItems(paused) == [.openOnGitHub, .endPause])
-        #expect(model.menuItems(approved) == [.openOnGitHub, .remove])
-        #expect(model.menuItems(waiting) == [.openOnGitHub])
-        #expect(model.menuItems(own) == [.openOnGitHub])
+        expectEqual(model.menuItems(new), [.openInBifrost, .openOnGitHub, .pause])
+        expectEqual(model.menuItems(paused), [.openInBifrost, .openOnGitHub, .endPause])
+        expectEqual(model.menuItems(approved), [.openInBifrost, .openOnGitHub, .remove])
+        expectEqual(model.menuItems(waiting), [.openInBifrost, .openOnGitHub])
+        expectEqual(model.menuItems(own), [.openInBifrost, .openOnGitHub])
         #expect(model.menuItems(try key("owner-a/repo-a#9")) == nil)
-        #expect(
-            ReviewsMenuItem.allCases.map(\.label) == [
-                "Open on GitHub", "Show in the Event log", "Open session", "Approve", "Comment",
+        expectEqual(
+            ReviewsMenuItem.allCases.map(\.label),
+            [
+                "Open in Bifrost", "Open on GitHub", "Show in Event log", "Open session",
+                "Approve", "Comment",
                 "Request changes", "View the agent's review", "View your text", "Review",
                 "Try again", "Remove",
                 "Cancel review", "Stop session", "Snooze", "Unsnooze", "Review",
-                "Handle now", "Handle Copilot comments",
+                "Address now", "Address Copilot comments",
                 "Resolve now", "Push merge", "Discard merge", "Cancel", "Don't send the rest",
                 "Discard these changes", "Clear",
             ])
@@ -1775,9 +1848,9 @@ struct ReviewsPanelTests {
         var shown: [PRKey] = []
         model.links.hasProblem = { $0 == new }
         model.links.showInLog = { shown.append($0) }
-        #expect(model.menuItems(new) == [.openOnGitHub, .showInLog, .pause])
+        expectEqual(model.menuItems(new), [.openInBifrost, .openOnGitHub, .showInLog, .pause])
         for pr in [new, waiting] { model.choose(.showInLog, for: pr) }
-        #expect(shown == [new])
+        expectEqual(shown, [new])
         model.links.hasProblem = { _ in false }
         model.choose(.pause, for: new)
         model.choose(.endPause, for: paused)
@@ -1786,7 +1859,7 @@ struct ReviewsPanelTests {
         model.choose(.remove, for: new)
         model.choose(.pause, for: waiting)
         model.choose(.endPause, for: own)
-        #expect(p.feed.commands == [.pause(new), .endPause(paused), .remove(approved)])
+        expectEqual(p.feed.commands, [.pause(new), .endPause(paused), .remove(approved)])
         // The Bifrost menu shows the items of the row, and follows the row of now.
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 480, height: 420), styleMask: [.titled],
@@ -1796,7 +1869,7 @@ struct ReviewsPanelTests {
         model.showMenu(new, at: NSPoint(x: 20, y: 300), in: window)
         #expect(p.menu.isOpen)
         let labels = p.menu.panels.first?.list.state.rows.map(\.spec?.label)
-        #expect(labels == ["Open on GitHub", "Snooze"])
+        expectEqual(labels, ["Open in Bifrost", "Open on GitHub", "Snooze"])
         p.feed.snapshot.toReview.removeAll { $0.id == new }
         #expect(await waitUntil { !p.menu.isOpen })
     }
@@ -1839,7 +1912,7 @@ struct ReviewsPanelTests {
         p.menu.close()
         host.mouseDown(with: try #require(event(.leftMouseDown, .command, y: rect.midY)))
         await host.rootView.model.opening?.value
-        #expect(p.opener.calls == [.browse("https://github.com/owner-a/repo-a/pull/1")])
+        expectEqual(p.opener.calls, [.browse("https://github.com/owner-a/repo-a/pull/1")])
         // Under the last row there is no row.
         let below = rect.maxY + 40
         #expect(!host.showMenu(try #require(event(.rightMouseDown, [], y: below))))
@@ -1882,8 +1955,8 @@ struct ReviewsPanelTests {
         #expect(p.feed.commands == [.clear([pr])] && p.opener.calls.isEmpty)
         host.mouseDown(with: try #require(cmdClick(at: CGPoint(x: row.minX + 4, y: row.midY))))
         await host.rootView.model.opening?.value
-        #expect(p.opener.calls == [.browse("https://github.com/owner-a/repo-d/pull/311")])
-        #expect(p.feed.commands == [.clear([pr])])
+        expectEqual(p.opener.calls, [.browse("https://github.com/owner-a/repo-d/pull/311")])
+        expectEqual(p.feed.commands, [.clear([pr])])
     }
 
     // A row that the list no longer draws can't take a right-click. With the list scrolled down,
@@ -1947,7 +2020,7 @@ struct ReviewsPanelTests {
         #expect(found != old || frames.isPlaced(old))
         #expect(found.map { frames.isPlaced($0) } ?? true)
         host.rightMouseDown(with: event)
-        #expect(p.menu.isOpen == (found != nil))
+        expectEqual(p.menu.isOpen, (found != nil))
         p.menu.close()
     }
 
@@ -1979,11 +2052,11 @@ struct ReviewsPanelTests {
         if !host.isFlipped { local.y = host.bounds.height - local.y }
         let point = f.canvas.convert(local, from: host)
         #expect(f.view(chat).frame.contains(point))
-        #expect(f.mouse.hitView(at: point, in: f.canvas)?.isDescendant(of: host) == true)
+        expectEqual(f.mouse.hitView(at: point, in: f.canvas)?.isDescendant(of: host), true)
         #expect(f.view(chat).hitTest(point) == nil)
         #expect(f.view(chat).hitTest(CGPoint(x: 150, y: 300)) === terminal)
         let updated = f.mouse.send(.cursorUpdate, at: point, in: f.canvas)
-        #expect(updated?.isDescendant(of: host) == true)
+        expectEqual(updated?.isDescendant(of: host), true)
         let inFrame = f.view(reviews).convert(point, from: f.canvas)
         let cursors = f.view(reviews).cursorAreas.filter { $0.rect.contains(inFrame) }
         #expect(cursors.count == 1 && cursors.first?.cursor === NSCursor.arrow)
@@ -2014,15 +2087,15 @@ struct ReviewsPanelTests {
         let p = Parts()
         p.feed.snapshot = ReviewsSnapshot(phase: .refused(.otherCopy))
         let model = try p.model()
-        #expect(model.body == .notice("Reviews is running in another copy of Bifrost."))
+        expectEqual(model.body, .notice("Reviews is running in another copy of Bifrost."))
         #expect(!model.showsTabs && model.lastChecked == nil && model.ghLine == nil)
         for failure in [ReviewsStoreError.laterVersion, .unknownVersion] {
             p.feed.snapshot = ReviewsSnapshot(phase: .refused(failure))
-            #expect(model.body == .notice(failure.message))
+            expectEqual(model.body, .notice(failure.message))
         }
-        #expect(
-            ReviewsStoreError.laterVersion.message
-                == "Reviews is off because a newer version of Bifrost saved its data. Update "
+        expectEqual(
+            ReviewsStoreError.laterVersion.message,
+            "Reviews is off because a newer version of Bifrost saved its data. Update "
                 + "this copy of Bifrost to use Reviews here.")
     }
 
@@ -2034,19 +2107,19 @@ struct ReviewsPanelTests {
         p.feed.snapshot = ReviewsSnapshot(phase: .off)
         let model = try p.model()
         #expect(model.body == .off && !model.showsTabs)
-        #expect(
-            ReviewsPanelModel.offText
-                == "Watch GitHub is off. Turn it on in Settings to see your pull requests.")
+        expectEqual(
+            ReviewsPanelModel.offText,
+            "Watch GitHub is off. Turn it on in Settings to see your pull requests.")
         model.openSettings()
-        #expect(p.feed.settingsOpens == 1)
+        expectEqual(p.feed.settingsOpens, 1)
         p.feed.snapshot = ReviewsSnapshot(phase: .starting)
         #expect(model.body == .starting && !model.showsTabs)
         // With no claude, Reviews does not start in this run, and the panel says why.
         p.feed.snapshot = ReviewsSnapshot(phase: .noClaude)
         #expect(model.body == .notice(ReviewsPanelModel.noClaudeText) && !model.showsTabs)
-        #expect(
-            ReviewsPanelModel.noClaudeText
-                == "Reviews needs Claude Code, and Bifrost can't find it. Install it, then open "
+        expectEqual(
+            ReviewsPanelModel.noClaudeText,
+            "Reviews needs Claude Code, and Bifrost can't find it. Install it, then open "
                 + "Bifrost again.")
         #expect(model.lastChecked == nil && model.ghLine == nil)
         p.feed.snapshot = ReviewsSnapshot(phase: .on)
@@ -2062,7 +2135,7 @@ struct ReviewsPanelTests {
         p.feed.snapshot.problem = .notLoggedIn
         #expect(model.body == .rows && model.ghLine == GitHubError.notLoggedIn.message)
         model.refresh()
-        #expect(p.feed.commands == [.refresh])
+        expectEqual(p.feed.commands, [.refresh])
     }
 
     // GitHub answers with an error and leaves out a PR. The line stays until a whole answer, and a
@@ -2076,7 +2149,7 @@ struct ReviewsPanelTests {
         p.feed.snapshot.gaps = PollAnswer(viewer: "user-v", errors: ["Something went wrong"]).gaps
         for tab in ReviewsPanelModel.tabs {
             model.tab = tab
-            #expect(model.gapLine == "Some pull requests couldn't be read.")
+            expectEqual(model.gapLine, "Some pull requests couldn't be read.")
         }
         p.feed.snapshot.problem = .timedOut
         #expect(model.gapLine == nil && model.ghLine == GitHubError.timedOut.message)
@@ -2092,11 +2165,11 @@ struct ReviewsPanelTests {
         p.feed.snapshot.gaps = PollAnswer.Gaps(mine: 50)
         #expect(model.gapLine == nil)
         model.tab = .mine
-        #expect(model.gapLine == "Showing only 50 of your pull requests.")
+        expectEqual(model.gapLine, "Showing only 50 of your pull requests.")
         p.feed.snapshot.gaps = PollAnswer.Gaps(toReview: 50)
         #expect(model.gapLine == nil)
         model.tab = .toReview
-        #expect(model.gapLine == "Showing only 50 of the review requests.")
+        expectEqual(model.gapLine, "Showing only 50 of the review requests.")
     }
 
     // A failed poll keeps the cross of the last good one, dimmed, and its tip says from when and
@@ -2111,9 +2184,9 @@ struct ReviewsPanelTests {
         #expect(!model.marksAreOld && model.markTip(row) == "2 checks failed")
         p.feed.snapshot.problem = .timedOut
         #expect(model.marksAreOld)
-        #expect(
-            model.markTip(row)
-                == "2 checks failed. That was at 12:00 for commit 4f2a91c, and Bifrost couldn't "
+        expectEqual(
+            model.markTip(row),
+            "2 checks failed. That was at 12:00 for commit 4f2a91c, and Bifrost couldn't "
                 + "refresh since.")
         p.feed.snapshot.problem = nil
         #expect(!model.marksAreOld && model.markTip(row) == "2 checks failed")
@@ -2128,9 +2201,9 @@ struct ReviewsPanelTests {
         #expect(!model.showsHint)
         model.tab = .mine
         #expect(model.body == .empty && model.showsHint)
-        #expect(
-            ReviewsPanelModel.autoFixHint
-                == "Want the agent to fix and answer new review comments for you? Turn on Handle "
+        expectEqual(
+            ReviewsPanelModel.autoFixHint,
+            "Want the agent to fix and answer new review comments for you? Turn on Address "
                 + "comments on my PRs automatically in Settings.")
         p.feed.snapshot.needsConsent = false
         #expect(!model.showsHint)
@@ -2155,7 +2228,7 @@ struct ReviewsPanelTests {
         #expect(TurningIcon.turns(true, reduceMotion: false))
         #expect(!TurningIcon.turns(true, reduceMotion: true))
         #expect(!TurningIcon.turns(false, reduceMotion: false))
-        #expect(TurningIcon.turn == WriteProgressLabel.turn)
+        expectEqual(TurningIcon.turn, WriteProgressLabel.turn)
         // The loader mark of a My PRs row is the one the row view turns with that same rule.
         #expect(RowText.ciRunningMark.loader && RowText.ciRunningMark.text.isEmpty)
     }
@@ -2165,15 +2238,15 @@ struct ReviewsPanelTests {
     @Test func theDisplayClockRefreshesTheTimeTexts() async throws {
         let p = Parts()
         let model = try p.model()
-        #expect(p.feed.timeRefreshes == 1)
-        #expect(model.lastChecked == "Last checked 12:00")
+        expectEqual(p.feed.timeRefreshes, 1)
+        expectEqual(model.lastChecked, "Last checked 12:00")
         await p.clock.waitForSleepers(1)
         p.wall.date = Feed.polled.addingTimeInterval(86_400)
         let tick = model.tickTask
         p.clock.advance(by: ReviewsPanelModel.tick)
         await tick?.value
-        #expect(p.feed.timeRefreshes == 2)
-        #expect(model.lastChecked == "Last checked Tue 12:00")
+        expectEqual(p.feed.timeRefreshes, 2)
+        expectEqual(model.lastChecked, "Last checked Tue 12:00")
         #expect(p.feed.commands.isEmpty)
         p.panels.releaseBody(for: .reviews)
         await p.clock.waitUntilNoSleepers()

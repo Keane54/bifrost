@@ -106,13 +106,13 @@ private func fetch(_ answer: StubAnswer) async -> Data? {
 struct ReleasesFetcherTests {
     @Test func aGoodAnswerComesBack() async {
         let body = Data("[]".utf8)
-        #expect(await fetch(.answer(status: 200, headers: [:], body: body)) == body)
+        await expectEqual(fetch(.answer(status: 200, headers: [:], body: body)), body)
     }
 
     @Test func aRedirectIsRefused() async {
         #expect(await fetch(.redirect(to: otherURL)) == nil)
         // The fetcher never asks the second URL.
-        #expect(StubProtocol.seen.map(\.url) == [apiURL.absoluteString])
+        expectEqual(StubProtocol.seen.map(\.url), [apiURL.absoluteString])
     }
 
     @Test(arguments: [403, 404, 429, 500])
@@ -128,7 +128,7 @@ struct ReleasesFetcherTests {
         let cap = ReleaseNotesSource.maxBytes
         // The cap itself is an answer. One byte over is not.
         let atCap = Data(repeating: UInt8(ascii: "a"), count: cap)
-        #expect(await fetch(.answer(status: 200, headers: [:], body: atCap))?.count == cap)
+        await expectEqual(fetch(.answer(status: 200, headers: [:], body: atCap))?.count, cap)
         let over = Data(repeating: UInt8(ascii: "a"), count: cap + 1)
         #expect(await fetch(.answer(status: 200, headers: [:], body: over)) == nil)
         // A length over the cap in the header stops the read before it starts.
@@ -141,16 +141,16 @@ struct ReleasesFetcherTests {
         StubProtocol.reset(.answer(status: 200, headers: [:], body: Data("[]".utf8)))
         _ = await SessionReleasesFetcher(api: apiURL) { configuration }.fetch()
         let seen = try #require(StubProtocol.seen.first)
-        #expect(seen.timeout == 10)
-        #expect(configuration.timeoutIntervalForRequest == 10)
-        #expect(configuration.timeoutIntervalForResource == 10)
-        #expect(seen.method == "GET")
-        #expect(seen.headers["Accept"] == "application/vnd.github+json")
+        expectEqual(seen.timeout, 10)
+        expectEqual(configuration.timeoutIntervalForRequest, 10)
+        expectEqual(configuration.timeoutIntervalForResource, 10)
+        expectEqual(seen.method, "GET")
+        expectEqual(seen.headers["Accept"], "application/vnd.github+json")
         #expect(seen.headers["Authorization"] == nil)
         #expect(seen.headers["Cookie"] == nil)
         #expect(!seen.handlesCookies)
         #expect(configuration.httpCookieStorage == nil)
-        #expect(configuration.httpCookieAcceptPolicy == .never)
+        expectEqual(configuration.httpCookieAcceptPolicy, .never)
         #expect(configuration.urlCache == nil)
         #expect(configuration.urlCredentialStorage == nil)
     }
@@ -178,6 +178,6 @@ struct FileReleasesFetcherTests {
         #expect(await FileReleasesFetcher(file: file).fetch() == nil)
         let data = releasesAnswer(releaseJSON(tag: "v1.0.0"))
         try data.write(to: file)
-        #expect(await FileReleasesFetcher(file: file).fetch() == data)
+        await expectEqual(FileReleasesFetcher(file: file).fetch(), data)
     }
 }

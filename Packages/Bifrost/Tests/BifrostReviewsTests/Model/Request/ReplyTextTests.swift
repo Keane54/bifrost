@@ -22,6 +22,12 @@ struct ReplyTextTests {
         #expect(ReplyText.fixedBy(commit) == "Fixed by abcdef1")
     }
 
+    @Test func aReplyShowsAsItIsPosted() {
+        let reply = "@user-b, it stays."
+        #expect(ReplyText.posted(reply, quoting: nil) == "@\u{200B}user-b, it stays.")
+        #expect(ReplyText.posted("No.", quoting: "one\ntwo") == "> one\n> two\n\nNo.")
+    }
+
     // Each @ that can start a mention gets a zero-width space after it, also in the quote and
     // after an entity that makes an @. An email address, an @ in a link that GitHub makes, an @
     // before a space and an @ at the end are not mentions. A second pass changes nothing.

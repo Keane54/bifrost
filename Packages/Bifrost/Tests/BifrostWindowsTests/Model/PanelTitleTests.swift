@@ -30,27 +30,27 @@ struct PanelTitleTests {
             ("heimdall", "Heimdall"), ("module:abc:main", "Module"),
         ]
         for (raw, title) in titles {
-            #expect(PanelTitle.of(try panelID(raw), rows: []) == title, "\(raw)")
+            expectEqual(PanelTitle.of(try panelID(raw), rows: []), title, "\(raw)")
         }
     }
 
     // overview:1 is the Overview. Another number names the Overview.
     @Test func anOverviewTitleHasItsNumberAfterTheFirst() throws {
-        #expect(PanelTitle.of(try panelID("overview:1"), rows: []) == "Overview")
-        #expect(PanelTitle.of(try panelID("overview:12"), rows: []) == "Overview 12")
-        #expect(
-            PanelTitle.of(try panelID("overview-settings:1"), rows: []) == "Overview Settings")
-        #expect(
-            PanelTitle.of(try panelID("overview-settings:3"), rows: []) == "Overview 3 Settings")
+        expectEqual(PanelTitle.of(try panelID("overview:1"), rows: []), "Overview")
+        expectEqual(PanelTitle.of(try panelID("overview:12"), rows: []), "Overview 12")
+        expectEqual(
+            PanelTitle.of(try panelID("overview-settings:1"), rows: []), "Overview Settings")
+        expectEqual(
+            PanelTitle.of(try panelID("overview-settings:3"), rows: []), "Overview 3 Settings")
     }
 
     // A chat title is the name of its row, else "Chat". The first row of the session wins.
     @Test func aChatTitleIsTheNameOfItsRow() throws {
         let chat = try panelID("chat:\(session)")
-        #expect(PanelTitle.of(chat, rows: []) == "Chat")
-        #expect(PanelTitle.of(chat, rows: [row("alpha"), row("beta")]) == "alpha")
+        expectEqual(PanelTitle.of(chat, rows: []), "Chat")
+        expectEqual(PanelTitle.of(chat, rows: [row("alpha"), row("beta")]), "alpha")
         let info = try panelID("show-info:\(session)")
-        #expect(PanelTitle.of(info, rows: []) == "Show Info")
-        #expect(PanelTitle.of(info, rows: [row("alpha")]) == "Show Info: alpha")
+        expectEqual(PanelTitle.of(info, rows: []), "Show Info")
+        expectEqual(PanelTitle.of(info, rows: [row("alpha")]), "Show Info: alpha")
     }
 }

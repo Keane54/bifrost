@@ -186,7 +186,8 @@ for folder in Sources/BifrostSample Sources/BifrostSample/Modle Sources/BifrostS
 done
 rm -rf "$tmp/layer"
 for folder in Sources/BifrostSample/Model Sources/BifrostSample/Services/Sub \
-    Sources/BifrostSample/UI Sources/BifrostTestSupport Tests/BifrostSampleTests/UI/Support; do
+    Sources/BifrostSample/UI Sources/BifrostTestSupport Sources/BifrostReviewsTestSupport \
+    Sources/BifrostChatTestSupport Tests/BifrostSampleTests/UI/Support; do
     mkdir -p "$pkg/$folder"
     cp "$fix/layer/Loose.swift" "$pkg/$folder/"
 done
@@ -279,8 +280,10 @@ for form in pty-spawn:PTYManager:PTYProcess pty-spawn-process:PTYProcess:PTYMana
     owner=${owner%%:*}
     rm -rf "$tmp/spawn"
     mkdir -p "$spawn/$sessions" "$spawn/Bifrost/Sources/BifrostTestSupport/Sub" \
+        "$spawn/Bifrost/Sources/BifrostChatTestSupport" \
         "$spawn/Bifrost/Tests/BifrostSessionsTests/Services" "$tmp/spawn/App"
     for file in "$sessions/$owner.swift" Bifrost/Sources/BifrostTestSupport/Sub/Fake.swift \
+        Bifrost/Sources/BifrostChatTestSupport/Fake.swift \
         Bifrost/Tests/BifrostSessionsTests/Services/T.swift; do
         cp "$fix/bad/$fixture.swift" "$spawn/$file"
     done
@@ -525,7 +528,8 @@ for file in Bifrost/Tests/BifrostAppTests/UI/ShellHeimdallTests.swift \
     expect_lines bad/app-parts.swift "$file" app-parts 4
 done
 for file in Bifrost/Tests/BifrostAppTests/UI/ShellTests.swift \
-    $src/BifrostTestSupport/FakeShell.swift; do
+    $src/BifrostTestSupport/FakeShell.swift $src/BifrostReviewsTestSupport/FakeShell.swift \
+    $src/BifrostChatTestSupport/FakeShell.swift; do
     expect_lines bad/app-parts-init.swift "$file" app-parts 3
     expect_pass good/app-parts.swift "$file"
 done

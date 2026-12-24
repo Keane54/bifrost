@@ -49,22 +49,22 @@ struct ReleaseNotesDialogTests {
 
     @Test func theTitleFollowsTheView() {
         let range = WhatsNewRange(since: nil, version: version("1.0.0"))
-        #expect(make(.whatsNew(range), nil).model.title == "What's new")
-        #expect(make(.all, nil).model.title == "Release notes")
+        expectEqual(make(.whatsNew(range), nil).model.title, "What's new")
+        expectEqual(make(.all, nil).model.title, "Release notes")
     }
 
     @Test func theDialogLoadsWhileItWaits() async {
         let (model, fetcher) = make(.all, manyReleases)
         defer { fetcher.gate.openAll() }
-        #expect(model.load == .loading)
+        expectEqual(model.load, .loading)
         model.start()
         await fetcher.gate.waitUntilHolding()
-        #expect(model.load == .loading)
+        expectEqual(model.load, .loading)
         #expect(model.shown.isEmpty)
         #expect(!model.isEmpty)
         fetcher.gate.open()
         await model.loading?.value
-        #expect(model.shown.count == 4)
+        expectEqual(model.shown.count, 4)
     }
 
     @Test func aFailedLoadShowsTheFailedState() async {
@@ -72,10 +72,10 @@ struct ReleaseNotesDialogTests {
         fetcher.gate.openAll()
         model.start()
         await model.loading?.value
-        #expect(model.load == .failed)
+        expectEqual(model.load, .failed)
         #expect(model.shown.isEmpty)
         #expect(!model.isEmpty)
-        #expect(ReleaseNotesText.failed == "Couldn't load the release notes.")
+        expectEqual(ReleaseNotesText.failed, "Couldn't load the release notes.")
     }
 
     @Test func aListWithNoReleaseToShowIsEmpty() async {
@@ -85,7 +85,7 @@ struct ReleaseNotesDialogTests {
         model.start()
         await model.loading?.value
         #expect(model.isEmpty)
-        #expect(ReleaseNotesText.empty == "There are no release notes to show yet.")
+        expectEqual(ReleaseNotesText.empty, "There are no release notes to show yet.")
         let none = make(.all, Data("[]".utf8))
         none.fetcher.gate.openAll()
         none.model.start()
@@ -98,10 +98,10 @@ struct ReleaseNotesDialogTests {
         fetcher.gate.openAll()
         model.start()
         await model.loading?.value
-        #expect(model.shown.map(\.version.description) == ["1.3.0", "1.2.0", "1.1.0", "1.0.0"])
+        expectEqual(model.shown.map(\.version.description), ["1.3.0", "1.2.0", "1.1.0", "1.0.0"])
         // A release with no summary and no shown section has the small internal text.
         #expect(model.shown[2].isInternalOnly)
-        #expect(ReleaseNotesText.internal == "Small internal changes.")
+        expectEqual(ReleaseNotesText.internal, "Small internal changes.")
     }
 
     @Test func whatsNewShowsTheReleasesSinceTheLastSeenVersion() async {
@@ -110,7 +110,7 @@ struct ReleaseNotesDialogTests {
         fetcher.gate.openAll()
         model.start()
         await model.loading?.value
-        #expect(model.shown.map(\.version.description) == ["1.2.0", "1.1.0"])
+        expectEqual(model.shown.map(\.version.description), ["1.2.0", "1.1.0"])
     }
 
     @Test func theButtonsOpenOnlyAKnownPage() async {
@@ -120,15 +120,17 @@ struct ReleaseNotesDialogTests {
         model.openPage(of: version("1.2.0"))
         #expect(opened.pages.isEmpty)
         model.openPage(of: nil)
-        #expect(opened.pages == [releasesPage])
+        expectEqual(opened.pages, [releasesPage])
         fetcher.gate.openAll()
         model.start()
         await model.loading?.value
         model.openPage(of: version("1.2.0"))
         model.openPage(of: version("7.7.7"))
-        #expect(opened.pages.map(\.absoluteString) == [
-            releasesPage.absoluteString, releasePage("v1.2.0"),
-        ])
+        expectEqual(
+            opened.pages.map(\.absoluteString),
+            [
+                releasesPage.absoluteString, releasePage("v1.2.0"),
+            ])
     }
 
     @Test func theCloseCallsTheHostOnce() async {
@@ -187,7 +189,7 @@ struct ReleaseNotesDialogTests {
         #expect(!host.releaseNotes(.all, source: source))
         await shown.loading?.value
         shown.openPage(of: nil)
-        #expect(opened.pages == [releasesPage])
+        expectEqual(opened.pages, [releasesPage])
         host.escape()
         #expect(host.dialog == nil)
         #expect(host.releaseNotes(.all, source: source))

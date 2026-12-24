@@ -106,6 +106,12 @@ package struct SavedReview: Sendable, Equatable {
         if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
     }
 
+    // The findings of the run as the agent has them now, once you've talked about them.
+    package mutating func update(_ id: String, with new: ReviewRun) {
+        guard let index = runs.firstIndex(where: { $0.id == id }) else { return }
+        runs[index] = runs[index].updated(with: new)
+    }
+
     // What you did to a finding, of whichever run.
     package mutating func mark(_ finding: String, _ state: SavedFinding.State) {
         for run in runs.indices {
@@ -116,8 +122,20 @@ package struct SavedReview: Sendable, Equatable {
         }
     }
 
+    // Change one of the runs.
+    package mutating func change(run id: String, _ body: (inout ReviewRun) -> Void) {
+        guard let at = runs.firstIndex(where: { $0.id == id }) else { return }
+        body(&runs[at])
+    }
+
+    // The draft's summary went, so what it had of the runs doesn't come back.
+    mutating func summaryWent() {
+        for at in runs.indices { runs[at].markInSummary(.submitted) }
+    }
+
     // Change the draft, with the findings that comments in it were made of. One about the whole
-    // pull request is in the summary, and it's a finding again when that's emptied.
+    // pull request is in the summary. It's a finding again when that's emptied, and in the draft
+    // again when Cmd+Z brings the summary back. The agent's own summary goes the same way.
     package mutating func changeDraft(_ change: (inout ReviewDraft) -> Void) {
         let before = Set(draft.comments.compactMap(\.finding))
         let summary = draft.summary
@@ -125,10 +143,10 @@ package struct SavedReview: Sendable, Equatable {
         let after = Set(draft.comments.compactMap(\.finding))
         for finding in after.subtracting(before) { mark(finding, .drafted) }
         for finding in before.subtracting(after) { mark(finding, .open) }
-        guard draft.summary.trimmed().isEmpty, !summary.trimmed().isEmpty else { return }
-        for finding in runs.flatMap(\.findings)
-        where finding.finding.place == nil && finding.state == .drafted {
-            if let text = finding.summaryText, summary.contains(text) { mark(finding.id, .open) }
+        let isEmpty = draft.summary.trimmed().isEmpty
+        guard isEmpty != summary.trimmed().isEmpty else { return }
+        for at in runs.indices {
+            if isEmpty { runs[at].markInSummary(.open) } else { runs[at].draft(in: draft.summary) }
         }
     }
 

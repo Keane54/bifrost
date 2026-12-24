@@ -31,11 +31,12 @@ struct RowTableTests {
         }
     }
 
-    private func row(_ id: String, _ height: CGFloat, isHeading: Bool = false)
-        -> BifrostWindows.TableRow
-    {
+    private func row(
+        _ id: String, _ height: CGFloat, isHeading: Bool = false, isSelectable: Bool = true
+    ) -> BifrostWindows.TableRow {
         BifrostWindows.TableRow(
-            id: id, height: height, isHeading: isHeading, shows: id, view: { AnyView(Text(id)) })
+            id: id, height: height, isSelectable: isSelectable, isHeading: isHeading, shows: id,
+            view: { AnyView(Text(id)) })
     }
 
     private var top: CGFloat { list.contentView.bounds.minY }
@@ -54,17 +55,39 @@ struct RowTableTests {
     @Test func aHeadingNeverCoversTheRowYouGoTo() {
         list.scroll(to: "a9", atTop: true)
         // Right below its heading, which is 30 high and stays.
-        #expect(top == 360)
+        expectEqual(top, 360)
         list.scroll(to: "a2", atTop: false)
-        #expect(top == 80)
+        expectEqual(top, 80)
         // The heading itself goes right to the top.
         list.scroll(to: "b", atTop: true)
-        #expect(top == 430)
+        expectEqual(top, 430)
+    }
+
+    // It says which row the pointer is on, once for each.
+    @Test func theRowUnderThePointer() throws {
+        var rows: [String?] = []
+        list.onPointed = { rows.append($0) }
+        func move(toRow index: Int, _ past: CGFloat = 5) throws {
+            let y = list.table.rect(ofRow: index).minY + past
+            let place = list.table.convert(NSPoint(x: 20, y: y), to: nil)
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: .mouseMoved, location: place, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 0, pressure: 0))
+            list.table.mouseMoved(with: event)
+        }
+        _ = list.table.rowView(atRow: 1, makeIfNecessary: true)
+        _ = list.table.rowView(atRow: 2, makeIfNecessary: true)
+        try move(toRow: 1)
+        try move(toRow: 1, 20)
+        try move(toRow: 2)
+        expectEqual(rows, ["a0", "a1"])
     }
 
     @Test func whatStartsFurtherDown() {
-        #expect(list.below().first?.id == "a5")
-        #expect(list.below(slack: 40).first?.id == "a4")
+        expectEqual(list.below().first?.id, "a5")
+        expectEqual(list.below(slack: 40).first?.id, "a4")
         list.scroll(to: "b9", atTop: false)
         #expect(list.below().isEmpty)
     }
@@ -77,6 +100,19 @@ struct RowTableTests {
         let cell = try #require(row.subviews.first { $0 is RowCell })
         list.show(new)
         #expect(cell.superview === row && list.rows[0].shows == AnyHashable("other"))
+    }
+
+    // What you were reading stays where it was, also when the row at the top went somewhere else.
+    @Test func aRowThatMovesTakesNothingWithIt() {
+        list.select(["a3"])
+        list.scroll(to: "a4", atTop: true)
+        let before = list.table.rect(ofRow: 6).minY - top
+        var new = rows()
+        // a3 is the one under the heading then.
+        new.append(new.remove(at: 4))
+        list.show(new)
+        #expect(list.selection == ["a3"] && list.table.selectedRow == new.count - 1)
+        #expect(list.rows[5].id == "a5" && list.table.rect(ofRow: 5).minY - top == before)
     }
 
     // An arrow key passes over a heading, and says so when there's no row to go to.
@@ -102,5 +138,14 @@ struct RowTableTests {
         list.select(["a0"])
         try press(.upArrow, 126)
         #expect(list.selection == ["a0"] && stuck == [1, -1])
+        // Over a small heading too, which isn't one that stays.
+        var new = rows()
+        new.insert(row("small", 20, isSelectable: false), at: 3)
+        list.show(new)
+        list.select(["a1"])
+        try press(.downArrow, 125)
+        expectEqual(list.selection, ["a2"])
+        try press(.upArrow, 126)
+        #expect(list.selection == ["a1"] && stuck == [1, -1])
     }
 }

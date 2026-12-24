@@ -49,10 +49,10 @@ final class CISuggestionTests {
     }
 
     @Test func itShowsAfterThreeCommitsInARow() async throws {
-        #expect(try await look() == 3)
-        #expect(
-            CISuggestion.text(3)
-                == "CI has failed on 3 commits in a row. An agent can try to fix failing CI "
+        try await expectEqual(look(), 3)
+        expectEqual(
+            CISuggestion.text(3),
+            "CI has failed on 3 commits in a row. An agent can try to fix failing CI "
                 + "automatically. It uses your plan.")
         // The next looks at GitHub find the same failure, so nothing's asked again.
         await workspace.poll()
@@ -63,7 +63,7 @@ final class CISuggestionTests {
     @Test func itDoesNotShowAfterTwo() async throws {
         failures = 2
         #expect(try await look() == nil)
-        #expect(reads == 1)
+        expectEqual(reads, 1)
     }
 
     @Test func itAsksNothingWhereItWouldNotShow() async throws {
@@ -75,7 +75,7 @@ final class CISuggestionTests {
         workspace.source.list.account = "user-a"
         workspace.head.read.checks.rollup = .running
         #expect(try await look() == nil)
-        #expect(reads == 0)
+        expectEqual(reads, 0)
     }
 
     @Test func withNoAnswerNothingShows() async throws {
@@ -85,18 +85,18 @@ final class CISuggestionTests {
 
     // It goes the moment the setting's on, or the checks pass.
     @Test func itGoesWhenThereIsNothingToSuggest() async throws {
-        #expect(try await look() == 3)
+        try await expectEqual(look(), 3)
         isOffered = false
         #expect(suggestion.commits == nil)
         isOffered = true
-        #expect(suggestion.commits == 3)
+        expectEqual(suggestion.commits, 3)
         workspace.head.read.checks = HeadChecks(rollup: .passed, onHead: true)
         await workspace.poll()
         #expect(suggestion.commits == nil)
     }
 
     @Test func doNotShowAgainIsForGood() async throws {
-        #expect(try await look() == 3)
+        try await expectEqual(look(), 3)
         suggestion.hide()
         #expect(suggestion.commits == nil)
         // Another pull request, and the window after a restart with what was saved.

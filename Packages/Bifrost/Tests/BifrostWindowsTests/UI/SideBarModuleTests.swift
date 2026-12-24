@@ -166,20 +166,21 @@ struct SideBarModuleTests {
         defer { shown.close() }
         let parts = shown.parts
         #expect(parts.view.moduleButtons.isEmpty)
-        #expect(shown.tips.map(\.text) == Self.before + Self.after)
+        expectEqual(shown.tips.map(\.text), Self.before + Self.after)
         #expect(abs(try shown.gap("Performance", "New session") - Self.separated) <= 0.5)
 
         parts.list.panels = notes + ideas
         let buttons = parts.view.moduleButtons
-        #expect(
-            buttons.map(\.id) == [
+        expectEqual(
+            buttons.map(\.id),
+            [
                 "module:notes:main", "module:notes:inbox", "module:notes:archive",
                 "module:ideas:main",
             ])
-        #expect(buttons.map(\.icon) == [.list, .eye, .activity, .puzzle])
+        expectEqual(buttons.map(\.icon), [.list, .eye, .activity, .puzzle])
         let tips = ["Notes", "Notes: Inbox", "Notes: Archive", "Ideas"]
-        #expect(buttons.map(\.tip) == tips)
-        #expect(buttons.map(\.label) == tips)
+        expectEqual(buttons.map(\.tip), tips)
+        expectEqual(buttons.map(\.label), tips)
         #expect(buttons.allSatisfy { $0.dot == nil && !$0.disabled && $0.iconSize == 16 })
         #expect(await waitUntil { shown.tips.map(\.text) == Self.before + tips + Self.after })
         #expect(shown.tips.allSatisfy { $0.side == .right })
@@ -206,9 +207,9 @@ struct SideBarModuleTests {
             [view.overviewButton, view.newOverviewButton, view.selectedItemButton]
             + view.panelButtons + view.globalButtons
             + [view.layoutsButton, view.settingsButton]
-        #expect(tips.count == 14)
-        #expect(tips == buttons.map(\.label))
-        #expect(BuiltInNames.sideBar == tips)
+        expectEqual(tips.count, 14)
+        expectEqual(tips, buttons.map(\.label))
+        expectEqual(BuiltInNames.sideBar, tips)
     }
 
     // The small gap sits only between an installed module's buttons and a dev module's, as the
@@ -226,7 +227,7 @@ struct SideBarModuleTests {
         #expect(abs(try shown.gap("Ideas", "Notes") - 4) <= 0.5)
 
         parts.list.panels = notes + ideas
-        #expect(parts.view.moduleGapBefore == ideasMain.text)
+        expectEqual(parts.view.moduleGapBefore, ideasMain.text)
         #expect(await waitUntil { shown.tips.count == Self.before.count + 4 + Self.after.count })
         #expect(abs(try shown.gap("Notes: Archive", "Ideas") - Self.devGap) <= 0.5)
         #expect(abs(try shown.gap("Performance", "Notes") - Self.separated) <= 0.5)
@@ -246,7 +247,7 @@ struct SideBarModuleTests {
         #expect(await waitUntil { shown.tips.count == Self.before.count + 4 + Self.after.count })
 
         parts.list.panels = ideas
-        #expect(parts.view.moduleButtons.map(\.tip) == ["Ideas"])
+        expectEqual(parts.view.moduleButtons.map(\.tip), ["Ideas"])
         #expect(await waitUntil { shown.tips.map(\.text) == Self.before + ["Ideas"] + Self.after })
 
         parts.list.panels = []
@@ -262,31 +263,31 @@ struct SideBarModuleTests {
         parts.list.panels = notes + ideas
         let buttons = parts.view.moduleButtons
         buttons[1].action()
-        #expect(parts.model.layout.topFrame?.active == notesInbox)
+        expectEqual(parts.model.layout.topFrame?.active, notesInbox)
         buttons[3].action()
-        #expect(parts.model.layout.topFrame?.active == ideasMain)
+        expectEqual(parts.model.layout.topFrame?.active, ideasMain)
         buttons[1].action()
-        #expect(parts.model.layout.topFrame?.active == notesInbox)
-        #expect(parts.model.layout.frames.count == 2)
+        expectEqual(parts.model.layout.topFrame?.active, notesInbox)
+        expectEqual(parts.model.layout.frames.count, 2)
         let inbox = try #require(parts.model.layout.frame(of: notesInbox))
         parts.model.apply(.minimise(inbox.id))
         buttons[1].action()
-        #expect(parts.model.layout.topFrame?.id == inbox.id)
-        #expect(parts.model.layout.topFrame?.minimised == false)
-        #expect(parts.model.layout.frames.count == 2)
+        expectEqual(parts.model.layout.topFrame?.id, inbox.id)
+        expectEqual(parts.model.layout.topFrame?.minimised, false)
+        expectEqual(parts.model.layout.frames.count, 2)
     }
 
     // The tip is the panel's title when it's the module's name too, and the module's name and the
     // title otherwise, so two modules' panels with one title can be told apart. Any difference
     // counts, even one of case.
     @Test func theTipNamesTheModuleWhenTheTitleDiffers() async throws {
-        #expect(SideBarModulePanel.tip(title: "Notes", module: "Notes") == "Notes")
-        #expect(SideBarModulePanel.tip(title: "Inbox", module: "Notes") == "Notes: Inbox")
-        #expect(SideBarModulePanel.tip(title: "notes", module: "Notes") == "Notes: notes")
+        expectEqual(SideBarModulePanel.tip(title: "Notes", module: "Notes"), "Notes")
+        expectEqual(SideBarModulePanel.tip(title: "Inbox", module: "Notes"), "Notes: Inbox")
+        expectEqual(SideBarModulePanel.tip(title: "notes", module: "Notes"), "Notes: notes")
         let parts = try await Parts()
         parts.list.panels = notes
         let tips = parts.view.moduleButtons.map(\.tip)
-        #expect(tips == ["Notes", "Notes: Inbox", "Notes: Archive"])
+        expectEqual(tips, ["Notes", "Notes: Inbox", "Notes: Archive"])
     }
 
     // A module panel's button has the icon its manifest names, and so does its minimised frame's
@@ -294,14 +295,14 @@ struct SideBarModuleTests {
     @Test func aModulePanelHasItsManifestIcon() async throws {
         let parts = try await Parts()
         parts.list.panels = notes
-        #expect(parts.view.moduleButtons[1].icon == .eye)
+        expectEqual(parts.view.moduleButtons[1].icon, .eye)
         parts.part.icons = [notesInbox: "eye"]
-        #expect(parts.bodies.icon(for: notesInbox) == "eye")
+        expectEqual(parts.bodies.icon(for: notesInbox), "eye")
         try parts.minimise(notesInbox)
         let minimised = try #require(parts.view.minimisedButtons.first)
-        #expect(minimised.icon == .eye)
-        #expect(minimised.tip == "Inbox")
-        #expect(parts.view.icon(of: notesInbox) == .eye)
+        expectEqual(minimised.icon, .eye)
+        expectEqual(minimised.tip, "Inbox")
+        expectEqual(parts.view.icon(of: notesInbox), .eye)
     }
 
     // A panel whose part gives no icon, or a name that isn't one of Bifrost's icons, shows the
@@ -313,10 +314,10 @@ struct SideBarModuleTests {
         try parts.minimise(.settings)
         parts.part.icons = [ideasMain: "rocket"]
         try parts.minimise(ideasMain)
-        #expect(parts.view.minimisedButtons.map(\.icon) == [.puzzle, .settings, .puzzle])
+        expectEqual(parts.view.minimisedButtons.map(\.icon), [.puzzle, .settings, .puzzle])
         parts.list.panels = [
             SideBarModulePanel(panel: ideasMain, tip: "Ideas", icon: "rocket")
         ]
-        #expect(parts.view.moduleButtons.map(\.icon) == [.puzzle])
+        expectEqual(parts.view.moduleButtons.map(\.icon), [.puzzle])
     }
 }

@@ -221,6 +221,16 @@ struct FilesPictureTests {
         let finding = Finding(
             kind: .minor, place: FindingPlace(path: Self.main, line: 23, side: .right),
             body: body, onDiff: true)
+        // From the line that settles it to the last one that has changed.
+        let new = Text(Self.service).new
+        let start = try #require(new.firstIndex { $0.contains("return await this.settle") }) + 1
+        let end = try #require(new.firstIndex { $0.contains("error.code !== 408") }) + 1
+        let settled = Finding(
+            kind: .bug,
+            place: FindingPlace(path: Self.main, line: end, side: .right, startLine: start),
+            body: "A refund that settles twice\n\nWhen `settle()` itself times out, the attempt is "
+                + "marked as unknown although the money has gone back.",
+            onDiff: true)
         var run = ReviewRun(
             ReviewOutcome(
                 recommendation: .requestChanges, reason: "one thing is open", note: "",
@@ -230,10 +240,11 @@ struct FilesPictureTests {
                 branch: "main",
                 mergeBases: [try #require(CommitID(String(repeating: "b", count: 40)))]))
         run.findings = [
-            SavedFinding(id: "F1", finding, lines: Text(Self.service).new[22])
+            SavedFinding(id: "F1", finding, lines: Text(Self.service).new[22]),
+            SavedFinding(id: "F2", settled, lines: nil),
         ]
         workspace.review.keep(run)
-        workspace.source.agent = .idle
+        workspace.source.agent = AgentFacts()
     }
 
     private enum Shot: String, CaseIterable {
@@ -242,6 +253,12 @@ struct FilesPictureTests {
         case alone = "files-no-queue"
         case splitAlone = "files-split-no-queue"
         case writing, finding, end
+        // A finding over added and removed lines.
+        case lines = "finding-lines"
+        case splitLines = "finding-lines-split"
+        // The panel at its narrowest.
+        case tabs = "panel-tabs"
+        case menu = "selection-menu"
     }
 
     @Test(
@@ -258,7 +275,7 @@ struct FilesPictureTests {
         page.section = .files
         await review.settle { review.code?.hasLines == true }
         await review.settle { files.left != nil && !page.findings.cards.isEmpty }
-        if shot == .split || shot == .splitAlone { files.choices.sideBySide = true }
+        if [.split, .splitAlone, .splitLines].contains(shot) { files.choices.sideBySide = true }
         files.go(to: Self.main)
         await review.settle { files.file(Self.main)?.diff != nil }
         switch shot {
@@ -272,6 +289,22 @@ struct FilesPictureTests {
         case .finding:
             page.findings.unfold("F1")
             files.go(to: FindingPlace(path: Self.main, line: 23, side: .right), takesFocus: false)
+        case .lines, .splitLines:
+            page.findings.unfold("F2")
+            _ = page.showInCode(.finding("F2"))
+        case .tabs:
+            files.go(to: Self.main)
+            review.split.toggle(review.split.notesItem)
+            review.window.layoutIfNeeded()
+            let panels = review.split.main.panels.splitView
+            panels.setPosition(panels.bounds.width - PanelTabs.least, ofDividerAt: 0)
+        case .menu:
+            let code = try #require(review.code)
+            let place = FindingPlace(path: Self.main, line: 27, side: .right, startLine: 24)
+            files.go(to: place, takesFocus: true)
+            await review.settle { files.reading.currentLine?.line == 27 }
+            code.menuFor = code.selection.mark
+            code.placeMenu()
         case .end:
             files.go(to: "docs/refunds.md")
             files.markViewed(Self.files.map(\.path))

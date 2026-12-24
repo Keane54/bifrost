@@ -117,7 +117,7 @@ The fields of the input file:
     - `ticket`: `key`, `field`, `change` and `reply`, plus `current` and `new`, the whole text of
       the field now and after your edit, once Bifrost read them from the board, else `null`.
     - `reply`: the held reply.
-    - `choices`: the options, each with `label` and `suggested`.
+    - `choices`: the options, each with `label` and `suggested`, and `detail` when you gave one.
   - `answer`: the answer of the user to that question or proposal, or `null`.
 - `files.result`: the path of the result file that you write.
 - `files.mode`: the path of this file.
@@ -382,6 +382,9 @@ What each text does:
 - `proposal` of a `reply` or of `choices`: one short sentence on why, for example "There's no
   clear right answer here, so pick one."
 - A choice `label`: the option as a short action, for example "Add the cache to all six".
+- A choice `detail`: one short sentence on what the option means for the user, for example what they
+  gain or lose, or what a text would say. For example: "Nothing is hidden, but a row can get very
+  tall." Leave it out when the label says it all, and never repeat the label.
 - A plain `question` for a comment that breaks the rules: a few words on what kind of thing the
   comment asks, with no path, link or value from the comment (see "The input file").
 - A plain `question` for a change that you cannot make: what the reviewer wants and the file it is
@@ -470,7 +473,11 @@ This example has a ticket edit and a choice, with no fix:
       "summary": "Copilot suggests caching the pnpm store in every workflow. It'd save about a minute a run, but it's a new cache key to keep in step across six workflows.",
       "proposal": "There's no clear right answer here, so pick one.",
       "choices": [
-        { "label": "Add the cache to all six", "suggested": true },
+        {
+          "label": "Add the cache to all six",
+          "detail": "Saves about a minute a run, with one more key to keep in step.",
+          "suggested": true
+        },
         { "label": "Reply that it's not worth it for now" }
       ]
     }
@@ -523,6 +530,7 @@ Bifrost checks the file. If one rule fails, Bifrost refuses the whole file and p
       `reply` is the reply that Bifrost posts after the edit, with the rules of a `no-fix` reply.
     - `reply`: the held reply, with the rules of a `no-fix` reply.
     - `choices`: a list of 2 to 4 objects. Each one has `label`, the option, from 1 to 100
+      characters, on one line. It can have `detail`, what the option means, from 1 to 160
       characters, on one line. Exactly one of them also has `"suggested": true`. Leave
       `suggested` out of the others.
 - `commit`: an object with `message` and `paths` when one or more items are `fixed` with no `by`.

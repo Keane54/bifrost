@@ -705,12 +705,20 @@ private struct ChoicesView: View {
                 Button {
                     panels.pick(card.id, index: index)
                 } label: {
-                    HStack(spacing: style.points(6)) {
-                        Text(verbatim: choices[index].label)
-                        if choices[index].suggested {
-                            Text(ProposalTexts.suggested)
-                                .font(style.font(11))
-                                .foregroundStyle(RowTone.green.colour)
+                    VStack(alignment: .leading, spacing: style.points(2)) {
+                        HStack(spacing: style.points(6)) {
+                            Text(verbatim: choices[index].label)
+                            if choices[index].suggested {
+                                Text(ProposalTexts.suggested)
+                                    .font(style.font(11))
+                                    .foregroundStyle(RowTone.green.colour)
+                            }
+                        }
+                        if let detail = choices[index].detail {
+                            Text(verbatim: detail).font(style.font(11))
+                                .foregroundStyle(style.dim)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

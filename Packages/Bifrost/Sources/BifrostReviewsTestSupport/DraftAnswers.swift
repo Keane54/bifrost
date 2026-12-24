@@ -1,5 +1,6 @@
 import BifrostFoundation
 import BifrostReviews
+import BifrostTestSupport
 import Foundation
 
 // The answers of GitHub for the tests of the Approve button, the Review panel and the Answer

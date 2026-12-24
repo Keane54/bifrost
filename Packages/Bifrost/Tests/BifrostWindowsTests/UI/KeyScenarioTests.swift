@@ -13,8 +13,8 @@ import Testing
 @MainActor
 struct KeyScenarioTests {
     @Test func theFileHas318UniqueScenarios() {
-        #expect(KeyScenarios.all.count == 318)
-        #expect(Set(KeyScenarios.all.map(\.id)).count == 318)
+        expectEqual(KeyScenarios.all.count, 318)
+        expectEqual(Set(KeyScenarios.all.map(\.id)).count, 318)
     }
 
     // Two scenarios have a result that differs from the old app. The user accepted both changes
@@ -23,10 +23,10 @@ struct KeyScenarioTests {
     // gate at each key up, so a stale hold key does not turn a row click into a hold command.
     @Test func theTwoAcceptedChangesStayInTheData() throws {
         let composing = try #require(KeyScenarios.all.first { $0.id == "shift-enter/composing" })
-        #expect(composing.expect.log == ["dict:interrupt"])
+        expectEqual(composing.expect.log, ["dict:interrupt"])
         #expect(composing.expect.pty.isEmpty)
         let rollover = try #require(KeyScenarios.all.first { $0.id == "hold-gate/rollover-stale" })
-        #expect(rollover.expect.log == ["cmd:open-project:key", "click:S2"])
+        expectEqual(rollover.expect.log, ["cmd:open-project:key", "click:S2"])
         #expect(rollover.expect.pty.isEmpty)
     }
 
@@ -42,8 +42,8 @@ struct KeyScenarioTests {
             Scenario.Term(key: "ArrowUp", mods: [], isRepeat: false),
         ]
         let text = run.calibrate(keys)
-        #expect(text[Scenario.Term(key: "a", mods: [], isRepeat: false)] == Array("a".utf8))
-        #expect(text[Scenario.Term(key: "Enter", mods: [], isRepeat: false)] == [0x0D])
+        expectEqual(text[Scenario.Term(key: "a", mods: [], isRepeat: false)], Array("a".utf8))
+        expectEqual(text[Scenario.Term(key: "Enter", mods: [], isRepeat: false)], [0x0D])
         let up = text[Scenario.Term(key: "ArrowUp", mods: [], isRepeat: false)] ?? []
         #expect(up == Array("\u{1b}[A".utf8) || up == Array("\u{1b}OA".utf8))
     }
@@ -60,9 +60,9 @@ struct KeyScenarioTests {
     // Bifrost leaves alone: the text boxes, the dialogs and the menu slots.
     @Test func theBypassControlFails241Scenarios() async {
         let results = await runScenarios(KeyScenarios.all, options: ScenarioOptions(bypass: true))
-        #expect(results.count == 318)
+        expectEqual(results.count, 318)
         let failed = results.filter { !$0.pass }
-        #expect(failed.count == 241, "passed: \(results.filter(\.pass).map(\.id))")
+        expectEqual(failed.count, 241, "passed: \(results.filter(\.pass).map(\.id))")
     }
 
     // A hold time of 100 ms in place of 250 ms: the taps of 100 to 150 ms become holds. Four of
@@ -72,10 +72,11 @@ struct KeyScenarioTests {
     @Test func aHoldOf100msFails5Scenarios() async {
         let results = await runScenarios(
             KeyScenarios.all, options: ScenarioOptions(holdTime: .milliseconds(100)))
-        #expect(results.count == 318)
+        expectEqual(results.count, 318)
         let failed = results.filter { !$0.pass }.map(\.id)
-        #expect(
-            failed == [
+        expectEqual(
+            failed,
+            [
                 "slot/dictation:hold/chat-tap", "dictation/tap-249", "dictation/rollover",
                 "dictation/blur-in-wait", "dictation/close-in-wait",
             ])

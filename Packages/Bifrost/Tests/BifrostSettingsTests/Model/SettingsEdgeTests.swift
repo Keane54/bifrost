@@ -158,8 +158,8 @@ struct ChoiceEdgeTests {
         "a stored flag keeps true and false and refuses other values",
         arguments: [
             "accountUsage", "animatedBackground", "autoUpdate", "developerMode", "notifications",
-            "redBoxSound", "reviewsAICoAuthor", "reviewsAutoFix", "reviewsFixCI",
-            "reviewsPushMerges",
+            "redBoxSound", "reviewsAICoAuthor", "reviewsAutoFix",
+            "reviewsButtonOpensWindow", "reviewsFixCI", "reviewsPushMerges",
             "reviewsResolveConflicts", "reviewsSignedCommits", "reviewsTeamRequests",
             "reviewsWatch", "rowFlash", "setupDone", "startAtLogin",
         ])
@@ -183,6 +183,7 @@ struct ChoiceEdgeTests {
             ("notifications", \.notifications),
             ("redBoxSound", \.redBoxSound), ("reviewsAICoAuthor", \.reviewsAICoAuthor),
             ("reviewsAutoFix", \.reviewsAutoFix),
+            ("reviewsButtonOpensWindow", \.reviewsButtonOpensWindow),
             ("reviewsFixCI", \.reviewsFixCI), ("reviewsPushMerges", \.reviewsPushMerges),
             ("reviewsResolveConflicts", \.reviewsResolveConflicts),
             ("reviewsSignedCommits", \.reviewsSignedCommits),

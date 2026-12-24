@@ -83,23 +83,23 @@ struct DisplayModeControllerTests {
         }
         watch()
         p.modes.request(.borderless)
-        #expect(seen.withLock { $0 } == 1)
+        expectEqual(seen.withLock { $0 }, 1)
         watch()
         p.modes.toggleFullScreen()
         p.entered()
-        #expect(seen.withLock { $0 } == 2)
-        #expect(p.modes.mode == .fullscreen)
+        expectEqual(seen.withLock { $0 }, 2)
+        expectEqual(p.modes.mode, .fullscreen)
     }
 
     @Test func windowAndBorderlessChangeAtOnce() {
         let p = Parts()
         p.modes.request(.borderless)
-        #expect(p.window.calls == [.borderless(true)])
-        #expect(p.modes.mode == .borderless)
+        expectEqual(p.window.calls, [.borderless(true)])
+        expectEqual(p.modes.mode, .borderless)
         #expect(!p.modes.isChanging)
         p.modes.request(.window)
-        #expect(p.window.calls == [.borderless(true), .borderless(false)])
-        #expect(p.changes == [.borderless, .window])
+        expectEqual(p.window.calls, [.borderless(true), .borderless(false)])
+        expectEqual(p.changes, [.borderless, .window])
     }
 
     @Test func aRequestForTheModeOfNowChangesNothing() {
@@ -107,8 +107,8 @@ struct DisplayModeControllerTests {
         p.modes.request(.window)
         p.modes.request(.borderless)
         p.modes.request(.borderless)
-        #expect(p.window.calls == [.borderless(true)])
-        #expect(p.changes == [.borderless])
+        expectEqual(p.window.calls, [.borderless(true)])
+        expectEqual(p.changes, [.borderless])
     }
 
     // The mode stays until AppKit ends the change. The will callback of a requested change
@@ -116,15 +116,15 @@ struct DisplayModeControllerTests {
     @Test func theFullScreenComesWhenAppKitEndsTheChange() {
         let p = Parts()
         p.modes.request(.fullscreen)
-        #expect(p.window.calls == [.enter])
+        expectEqual(p.window.calls, [.enter])
         #expect(p.modes.isChanging)
         p.modes.willEnterFullScreen()
-        #expect(p.modes.mode == .window)
+        expectEqual(p.modes.mode, .window)
         #expect(p.changes.isEmpty)
         p.modes.didEnterFullScreen()
-        #expect(p.modes.mode == .fullscreen)
+        expectEqual(p.modes.mode, .fullscreen)
         #expect(!p.modes.isChanging)
-        #expect(p.changes == [.fullscreen])
+        expectEqual(p.changes, [.fullscreen])
     }
 
     // AppKit can give the callbacks before toggleFullScreen(_:) returns.
@@ -136,10 +136,10 @@ struct DisplayModeControllerTests {
         p.modes.didEnterFullScreen()
         p.window.inside = { [unowned p] in p.exited() }
         p.modes.request(.borderless)
-        #expect(p.window.calls == [.enter, .exit, .borderless(true)])
-        #expect(p.modes.mode == .borderless)
+        expectEqual(p.window.calls, [.enter, .exit, .borderless(true)])
+        expectEqual(p.modes.mode, .borderless)
         #expect(!p.modes.isChanging)
-        #expect(p.changes == [.fullscreen, .borderless])
+        expectEqual(p.changes, [.fullscreen, .borderless])
     }
 
     // The window is borderless again after the toggle. Its mode is never Window between the
@@ -148,29 +148,30 @@ struct DisplayModeControllerTests {
         let p = Parts()
         p.modes.request(.borderless)
         p.modes.toggleFullScreen()
-        #expect(p.window.calls == [.borderless(true), .borderless(false), .enter])
-        #expect(p.modes.mode == .borderless)
+        expectEqual(p.window.calls, [.borderless(true), .borderless(false), .enter])
+        expectEqual(p.modes.mode, .borderless)
         p.entered()
         p.modes.toggleFullScreen()
-        #expect(p.modes.mode == .fullscreen)
+        expectEqual(p.modes.mode, .fullscreen)
         p.exited()
-        #expect(
-            p.window.calls == [
+        expectEqual(
+            p.window.calls,
+            [
                 .borderless(true), .borderless(false), .enter, .exit, .borderless(true),
             ])
-        #expect(p.modes.mode == .borderless)
-        #expect(p.changes == [.borderless, .fullscreen, .borderless])
+        expectEqual(p.modes.mode, .borderless)
+        expectEqual(p.changes, [.borderless, .fullscreen, .borderless])
     }
 
     // The green button and the Esc key change the mode with no request.
     @Test func theGreenButtonAndEscChangeTheMode() {
         let p = Parts()
         p.entered()
-        #expect(p.modes.mode == .fullscreen)
+        expectEqual(p.modes.mode, .fullscreen)
         p.exited()
-        #expect(p.modes.mode == .window)
+        expectEqual(p.modes.mode, .window)
         #expect(p.window.calls.isEmpty)
-        #expect(p.changes == [.fullscreen, .window])
+        expectEqual(p.changes, [.fullscreen, .window])
     }
 
     @Test func theToggleLeavesAFullScreenOfTheGreenButtonToTheWindow() {
@@ -178,8 +179,8 @@ struct DisplayModeControllerTests {
         p.entered()
         p.modes.toggleFullScreen()
         p.exited()
-        #expect(p.window.calls == [.exit])
-        #expect(p.modes.mode == .window)
+        expectEqual(p.window.calls, [.exit])
+        expectEqual(p.modes.mode, .window)
     }
 
     // A change from the full screen to borderless saves one mode, not Window first.
@@ -190,20 +191,20 @@ struct DisplayModeControllerTests {
         p.modes.request(.borderless)
         #expect(p.modes.isChanging)
         p.exited()
-        #expect(p.window.calls == [.enter, .exit, .borderless(true)])
-        #expect(p.changes == [.fullscreen, .borderless])
+        expectEqual(p.window.calls, [.enter, .exit, .borderless(true)])
+        expectEqual(p.changes, [.fullscreen, .borderless])
     }
 
     @Test func aRequestDuringAChangeWaitsForItsEnd() {
         let p = Parts()
         p.modes.request(.fullscreen)
         p.modes.request(.borderless)
-        #expect(p.window.calls == [.enter])
+        expectEqual(p.window.calls, [.enter])
         p.entered()
-        #expect(p.window.calls == [.enter, .exit])
+        expectEqual(p.window.calls, [.enter, .exit])
         p.exited()
-        #expect(p.window.calls == [.enter, .exit, .borderless(true)])
-        #expect(p.modes.mode == .borderless)
+        expectEqual(p.window.calls, [.enter, .exit, .borderless(true)])
+        expectEqual(p.modes.mode, .borderless)
     }
 
     @Test func aNewerRequestReplacesTheWaitingRequest() {
@@ -213,9 +214,9 @@ struct DisplayModeControllerTests {
         p.modes.request(.window)
         p.entered()
         p.exited()
-        #expect(p.window.calls == [.enter, .exit])
-        #expect(p.modes.mode == .window)
-        #expect(p.changes == [.fullscreen, .window])
+        expectEqual(p.window.calls, [.enter, .exit])
+        expectEqual(p.modes.mode, .window)
+        expectEqual(p.changes, [.fullscreen, .window])
     }
 
     // A waiting toggle reads the mode when it starts: the full screen came, so it leaves it.
@@ -224,9 +225,9 @@ struct DisplayModeControllerTests {
         p.modes.request(.fullscreen)
         p.modes.toggleFullScreen()
         p.entered()
-        #expect(p.window.calls == [.enter, .exit])
+        expectEqual(p.window.calls, [.enter, .exit])
         p.exited()
-        #expect(p.modes.mode == .window)
+        expectEqual(p.modes.mode, .window)
     }
 
     // Two toggles give the mode before them, so a second toggle cancels a waiting toggle.
@@ -236,8 +237,8 @@ struct DisplayModeControllerTests {
         p.modes.toggleFullScreen()
         p.modes.toggleFullScreen()
         p.entered()
-        #expect(p.window.calls == [.enter])
-        #expect(p.modes.mode == .fullscreen)
+        expectEqual(p.window.calls, [.enter])
+        expectEqual(p.modes.mode, .fullscreen)
         #expect(!p.modes.isChanging)
     }
 
@@ -249,9 +250,9 @@ struct DisplayModeControllerTests {
         p.modes.request(.borderless)
         p.modes.willEnterFullScreen()
         p.modes.didFailToEnterFullScreen()
-        #expect(
-            p.window.calls == [.borderless(true), .borderless(false), .enter, .borderless(true)])
-        #expect(p.changes == [.borderless, .window, .borderless])
+        expectEqual(
+            p.window.calls, [.borderless(true), .borderless(false), .enter, .borderless(true)])
+        expectEqual(p.changes, [.borderless, .window, .borderless])
         #expect(!p.modes.isChanging)
     }
 
@@ -264,13 +265,13 @@ struct DisplayModeControllerTests {
         p.modes.request(.borderless)
         p.modes.willExitFullScreen()
         p.modes.didFailToExitFullScreen()
-        #expect(p.modes.mode == .fullscreen)
+        expectEqual(p.modes.mode, .fullscreen)
         #expect(!p.modes.isChanging)
-        #expect(p.window.calls == [.enter, .exit])
+        expectEqual(p.window.calls, [.enter, .exit])
         p.modes.toggleFullScreen()
         p.exited()
-        #expect(p.modes.mode == .window)
-        #expect(p.changes == [.fullscreen, .window])
+        expectEqual(p.modes.mode, .window)
+        expectEqual(p.changes, [.fullscreen, .window])
     }
 
     // A request that AppKit does not start ends at once.
@@ -279,16 +280,16 @@ struct DisplayModeControllerTests {
         p.window.startsChange = false
         // The window shows the full screen already: the enter ends with no callback.
         p.modes.request(.fullscreen)
-        #expect(p.modes.mode == .fullscreen)
+        expectEqual(p.modes.mode, .fullscreen)
         #expect(!p.modes.isChanging)
         // The exit of a window that is not in the full screen ends at once too, and a request
         // after it starts.
         p.modes.request(.window)
-        #expect(p.modes.mode == .window)
+        expectEqual(p.modes.mode, .window)
         #expect(!p.modes.isChanging)
         p.modes.request(.borderless)
-        #expect(p.modes.mode == .borderless)
-        #expect(p.changes == [.fullscreen, .window, .borderless])
+        expectEqual(p.modes.mode, .borderless)
+        expectEqual(p.changes, [.fullscreen, .window, .borderless])
     }
 
     // A callback that changes nothing gives no new mode.
@@ -298,11 +299,11 @@ struct DisplayModeControllerTests {
         p.modes.didExitFullScreen()
         p.modes.didFailToEnterFullScreen()
         p.modes.didFailToExitFullScreen()
-        #expect(p.modes.mode == .borderless)
+        expectEqual(p.modes.mode, .borderless)
         p.modes.request(.window)
         p.entered()
         p.modes.didEnterFullScreen()
-        #expect(p.changes == [.borderless, .window, .fullscreen])
+        expectEqual(p.changes, [.borderless, .window, .fullscreen])
     }
 
     // The window stays after a close. A request while it is closed changes nothing.
@@ -314,7 +315,7 @@ struct DisplayModeControllerTests {
         #expect(p.window.calls.isEmpty)
         p.window.isOpen = true
         p.modes.request(.borderless)
-        #expect(p.window.calls == [.borderless(true)])
+        expectEqual(p.window.calls, [.borderless(true)])
     }
 
     // AppKit changes the full screen only of a window that shows. A request for the full screen
@@ -324,10 +325,10 @@ struct DisplayModeControllerTests {
         p.window.canChangeFullScreen = false
         p.modes.request(.borderless)
         p.modes.toggleFullScreen()
-        #expect(p.window.calls == [.borderless(true)])
-        #expect(p.modes.mode == .borderless)
+        expectEqual(p.window.calls, [.borderless(true)])
+        expectEqual(p.modes.mode, .borderless)
         #expect(!p.modes.isChanging)
         p.modes.request(.window)
-        #expect(p.modes.mode == .window)
+        expectEqual(p.modes.mode, .window)
     }
 }

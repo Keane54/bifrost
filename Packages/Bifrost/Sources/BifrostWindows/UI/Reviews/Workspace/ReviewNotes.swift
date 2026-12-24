@@ -70,7 +70,7 @@ package final class ReviewNotes {
             ? .placed(anchor.place) : finder.spot(note.id.uuidString)
     }
 
-    // You're writing one on those lines, so the bar at the selection would be over it.
+    // You're writing one on those lines, so the menu of the selection would be over it.
     func isWriting(at place: FindingPlace) -> Bool {
         all.contains { open[$0.id] == .code && spot($0) == .placed(place) }
     }
@@ -117,7 +117,7 @@ package final class ReviewNotes {
 
     // MARK: - Writing
 
-    // N, or the bar at the selection.
+    // N, or a menu of the selection.
     package func write() {
         // Out of sight, the first press only shows where you are.
         guard let place = writing.current else { return files.goToCaret() }

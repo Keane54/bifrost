@@ -135,7 +135,8 @@ package final class ReviewFixes {
         if new != nil || flows[pr] != nil { flows[pr] = new }
     }
 
-    private var flow: ProposalsFlow? { files.pr.flatMap { flows[$0] } }
+    // The agent's questions go through it too (ReviewQuestions).
+    var flow: ProposalsFlow? { files.pr.flatMap { flows[$0] } }
 
     // MARK: - What there is
 
@@ -422,7 +423,7 @@ package final class ReviewFixes {
 
     // Their logins, which a yes to the sheet is for. nil while it can't name anybody.
     package func asked(with fix: Fix) -> [String]? {
-        guard let talk = facts.talk?.value, !facts.isTalkOld, let account = links.list().account,
+        guard facts.isTalkNew, let talk = facts.talk?.value, let account = links.list().account,
             let flow
         else { return nil }
         return flow.asksAgain(after: fix.change, talk, viewer: account)

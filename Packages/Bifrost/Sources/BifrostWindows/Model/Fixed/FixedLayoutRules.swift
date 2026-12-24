@@ -35,9 +35,9 @@ package enum FixedLayoutRules {
     // right column folds by itself, and the sessions column never does.
     package static let foldWidth = 1052.0, chatHeaderHeight = 44.0
     // The heights of the usage and status bodies under their title bars, and the least height
-    // Reviews keeps before those two shrink. The usage body holds both limits and the lines about
-    // extra usage under them, with the longest text they have without a notice.
-    package static let usageBody = 200.0, statusBody = 130.0, reviewsMin = 88.0
+    // Reviews keeps before those two shrink. The usage body holds the source, both limits and
+    // extra usage, with its detail on two lines but without a notice.
+    package static let usageBody = 228.0, statusBody = 130.0, reviewsMin = 88.0
 
     // The columns left to right, with a gap round them and between them. The chat takes whatever
     // the other two leave, so folding the right column gives it that room.

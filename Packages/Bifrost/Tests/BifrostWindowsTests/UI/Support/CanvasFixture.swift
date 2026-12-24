@@ -17,9 +17,14 @@ final class FakeBody: NSView {
     private(set) var rightPresses = 0
     private(set) var otherPresses = 0
     private(set) var passedOn: [NSEvent.EventType] = []
+    private var leftEvents = 0
+    // The number of mouse events so far, of every button and kind.
+    var heard: Int { leftEvents + rightPresses + otherPresses + passedOn.count }
 
     override var acceptsFirstResponder: Bool { true }
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { leftEvents += 1 }
+    override func mouseDragged(with event: NSEvent) { leftEvents += 1 }
+    override func mouseUp(with event: NSEvent) { leftEvents += 1 }
     override func rightMouseDown(with event: NSEvent) { rightPresses += 1 }
     override func otherMouseDown(with event: NSEvent) { otherPresses += 1 }
     override func rightMouseDragged(with event: NSEvent) { passedOn.append(event.type) }

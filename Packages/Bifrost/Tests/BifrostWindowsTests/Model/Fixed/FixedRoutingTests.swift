@@ -23,11 +23,11 @@ private func route(_ action: WindowAction, opened: [PanelID] = []) -> FixedRoute
 @Suite("routing the window actions in the Fixed layout")
 struct FixedRoutingTests {
     @Test func eachOpenHasItsRoute() {
-        #expect(Set(oneOfEachKind.map(\.kind)) == Set(PanelKind.allCases))
-        #expect(route(.open(.chat(session))) == .pick(session))
-        #expect(route(.open(.selectedItem)) == .pickSelected)
+        expectEqual(Set(oneOfEachKind.map(\.kind)), Set(PanelKind.allCases))
+        expectEqual(route(.open(.chat(session))), .pick(session))
+        expectEqual(route(.open(.selectedItem)), .pickSelected)
         for panel in [PanelID.reviews, .usageHud, .serviceStatus] {
-            #expect(route(.open(panel)) == .showRight)
+            expectEqual(route(.open(panel)), .showRight)
         }
         // Heimdall's approval panel and a module's panel open in the middle too, so an approval
         // and a module show in Fixed.
@@ -35,33 +35,33 @@ struct FixedRoutingTests {
             .showInfo(session), .eventLog, .answer, .trust, .dailyUpdate,
             .performance, .heimdall, .module(id: "ab", panel: "p"),
         ]
-        for panel in middle { #expect(route(.open(panel)) == .openInMiddle(panel)) }
+        for panel in middle { expectEqual(route(.open(panel)), .openInMiddle(panel)) }
         // Settings has a window of its own.
         let nowhere: [PanelID] = [
             .overview(1), .overview(4), .overviewSettings(2), .watchlist, .settings,
         ]
         for panel in nowhere {
-            #expect(route(.open(panel)) == .drop)
+            expectEqual(route(.open(panel)), .drop)
         }
         // The middle takes a panel exactly when its kind is one of those above.
         let middleKinds = Set(middle.map(\.kind))
         for panel in oneOfEachKind {
             let inMiddle = route(.open(panel)) == .openInMiddle(panel)
-            #expect(inMiddle == middleKinds.contains(panel.kind), "\(panel)")
+            expectEqual(inMiddle, middleKinds.contains(panel.kind), "\(panel)")
         }
     }
 
     @Test func aCloseStaysInTheMiddleOnlyForAPanelOpenThere() {
         let opened: [PanelID] = [.dailyUpdate, .showInfo(session)]
-        #expect(route(.close(.dailyUpdate), opened: opened) == .closeInMiddle(.dailyUpdate))
-        #expect(
-            route(.close(.showInfo(session)), opened: opened) == .closeInMiddle(.showInfo(session)))
-        #expect(route(.close(.showInfo(other)), opened: opened) == .passThrough)
-        #expect(route(.close(.dailyUpdate)) == .passThrough)
-        #expect(route(.close(.chat(session)), opened: opened) == .passThrough)
-        #expect(route(.close(.module(id: "ab", panel: "p")), opened: opened) == .passThrough)
-        #expect(route(.closeActive, opened: opened) == .closeFront)
-        #expect(route(.closeActive) == .closeFront)
+        expectEqual(route(.close(.dailyUpdate), opened: opened), .closeInMiddle(.dailyUpdate))
+        expectEqual(
+            route(.close(.showInfo(session)), opened: opened), .closeInMiddle(.showInfo(session)))
+        expectEqual(route(.close(.showInfo(other)), opened: opened), .passThrough)
+        expectEqual(route(.close(.dailyUpdate)), .passThrough)
+        expectEqual(route(.close(.chat(session)), opened: opened), .passThrough)
+        expectEqual(route(.close(.module(id: "ab", panel: "p")), opened: opened), .passThrough)
+        expectEqual(route(.closeActive, opened: opened), .closeFront)
+        expectEqual(route(.closeActive), .closeFront)
     }
 
     // A module's panel opens as a tab in the middle (user decision, 2026-12-07), and a close
@@ -70,13 +70,13 @@ struct FixedRoutingTests {
     @Test func aModulePanelOpensInTheMiddle() {
         let main = PanelID.module(id: "notes", panel: "main")
         let inbox = PanelID.module(id: "notes", panel: "inbox")
-        #expect(route(.open(main)) == .openInMiddle(main))
-        #expect(route(.open(inbox), opened: [main]) == .openInMiddle(inbox))
-        #expect(route(.open(main), opened: [main, inbox]) == .openInMiddle(main))
+        expectEqual(route(.open(main)), .openInMiddle(main))
+        expectEqual(route(.open(inbox), opened: [main]), .openInMiddle(inbox))
+        expectEqual(route(.open(main), opened: [main, inbox]), .openInMiddle(main))
         let opened: [PanelID] = [.dailyUpdate, main, inbox]
-        #expect(route(.close(main), opened: opened) == .closeInMiddle(main))
-        #expect(route(.close(inbox), opened: opened) == .closeInMiddle(inbox))
-        #expect(route(.close(inbox), opened: [.dailyUpdate, main]) == .passThrough)
+        expectEqual(route(.close(main), opened: opened), .closeInMiddle(main))
+        expectEqual(route(.close(inbox), opened: opened), .closeInMiddle(inbox))
+        expectEqual(route(.close(inbox), opened: [.dailyUpdate, main]), .passThrough)
     }
 
     @Test func layoutEditsAreDroppedAndBoundsPass() {
@@ -88,15 +88,16 @@ struct FixedRoutingTests {
             .restore(frame), .lock(frame, true), .lock(frame, false), .dropFocus,
         ]
         for action in edits {
-            #expect(route(action, opened: [.dailyUpdate]) == .drop, "\(action)")
+            expectEqual(route(action, opened: [.dailyUpdate]), .drop, "\(action)")
         }
-        #expect(route(.bounds(size(h: 900, w: 1440))) == .passThrough)
+        expectEqual(route(.bounds(size(h: 900, w: 1440))), .passThrough)
     }
 
     @Test func aReplaceOfAChatPasses() {
-        #expect(route(.replace(.chat(session), with: .chat(other))) == .passThrough)
+        expectEqual(route(.replace(.chat(session), with: .chat(other))), .passThrough)
         let opened: [PanelID] = [.chat(session), .dailyUpdate]
-        #expect(route(.replace(.chat(session), with: .chat(other)), opened: opened) == .passThrough)
-        #expect(route(.replace(.dailyUpdate, with: .eventLog), opened: opened) == .passThrough)
+        expectEqual(
+            route(.replace(.chat(session), with: .chat(other)), opened: opened), .passThrough)
+        expectEqual(route(.replace(.dailyUpdate, with: .eventLog), opened: opened), .passThrough)
     }
 }

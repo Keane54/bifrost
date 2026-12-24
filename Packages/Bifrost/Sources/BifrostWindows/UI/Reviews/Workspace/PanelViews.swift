@@ -71,7 +71,9 @@ extension ReviewPage {
                 ? []
                 : [
                     PanelLine(
-                        id: "summary", icon: .talk, name: "Summary", text: summary, goal: .submit)
+                        id: "summary", icon: .talk, name: "Comment",
+                        place: AgentReviewText.isAboutAll, text: summary,
+                        goal: .draft(ReviewWriting.summary))
                 ])
     }
 
@@ -104,10 +106,10 @@ extension ReviewPage {
             else { return false }
             // It's one line there until it's opened.
             findings.unfold(id)
-            return showInCode(place)
+            return showInCode(place, .finding(id))
         case .draft(let id):
             guard let note = writing.note(id), writing.isPlaced(note) else { return false }
-            return showInCode(note.anchor.place)
+            return showInCode(note.anchor.place, .note(id))
         default: return false
         }
     }
@@ -120,11 +122,10 @@ struct PanelView: View {
         if page.pr != nil {
             let lines = lines
             VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(PanelTab.allCases, id: \.self) { tab($0) }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 32)
+                PanelTabs(
+                    picked: page.panelTab,
+                    counts: PanelTab.allCases.map { ($0, count($0)) }
+                ) { page.panelTab = $0 }
                 HairLine()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -174,23 +175,66 @@ struct PanelView: View {
         }
     }
 
-    private func tab(_ tab: PanelTab) -> some View {
-        let isOn = page.panelTab == tab
-        let count = count(tab)
+}
+
+// The three tabs over the panel. None of them wraps or is cut off, down to the panel's narrowest.
+struct PanelTabs: View {
+    // The narrowest the panel gets, which has room for them with two figures on each.
+    static let least = 300.0
+
+    let picked: PanelTab
+    let counts: [(tab: PanelTab, count: Int)]
+    let pick: (PanelTab) -> Void
+
+    var body: some View {
+        SharedRow { ForEach(counts, id: \.tab) { tab($0.tab, $0.count) } }
+            .frame(height: 32)
+    }
+
+    private func tab(_ tab: PanelTab, _ count: Int) -> some View {
+        let isOn = picked == tab
         return Button {
-            page.panelTab = tab
+            pick(tab)
         } label: {
             HStack(spacing: 5) {
                 Text(tab.rawValue)
                 if count > 0 {
-                    Text("\(count)").font(QueueLook.font(.second))
+                    Text(count > 99 ? "99+" : "\(count)").font(QueueLook.font(.second))
                         .foregroundStyle(Look.second.color)
                 }
             }
+            .fixedSize()
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(TabStyle(isOn: isOn))
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+// Side by side over the whole width. Each has the room its words need and an equal part of the
+// rest.
+private struct SharedRow: Layout {
+    func sizeThatFits(
+        proposal size: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) -> CGSize {
+        let own = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(
+            width: max(size.width ?? 0, own.map(\.width).reduce(0, +)),
+            height: size.height ?? own.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let spare = max(0, bounds.width - widths.reduce(0, +)) / CGFloat(max(1, widths.count))
+        var x = bounds.minX
+        for (view, width) in zip(subviews, widths) {
+            view.place(
+                at: CGPoint(x: x, y: bounds.minY),
+                proposal: ProposedViewSize(width: width + spare, height: bounds.height))
+            x += width + spare
+        }
     }
 }
 

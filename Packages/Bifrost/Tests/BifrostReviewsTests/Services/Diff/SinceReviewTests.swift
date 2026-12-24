@@ -699,11 +699,34 @@ struct SinceReviewTests {
                 .0.commits
         }
         let new = try #require(try await commits(seen, head))
-        #expect(new.count == 4 && new.titles.count == 3 && new.at != nil)
-        #expect(new.titles.contains("Last") && !new.titles.contains("Somebody else's"))
+        #expect(new.count == 4 && new.at != nil && new.from == seen && new.to == head)
+        #expect(
+            new.list.map(\.title) == ["First", "Second \u{e9} | $(x)", "Merge main", "Last"])
+        #expect(new.list.map(\.isMerge) == [false, false, true, false])
+        // Each is compared with the one before it, and the merge with the branch.
+        #expect(new.list.map(\.parent) == [seen] + new.list.dropLast().map(\.id))
+        #expect(new.list.allSatisfy { !$0.author.isEmpty && $0.at != nil })
         #expect(try await commits(head, head) == nil)
-        // The branch was rewritten, so there's nothing to count from.
-        #expect(try await commits(seen, rewritten) == NewCommits())
+        // The branch was rewritten, so there's nothing to count from. The list has what's there.
+        let replaced = try #require(try await commits(seen, rewritten))
+        #expect(replaced.isReplaced && replaced.count == nil)
+        #expect(replaced.list.map(\.title) == ["Again"])
+    }
+
+    @Test(.tags(.realProcess)) func oneCommitByItself() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        try repo.write("a.txt", "a\n")
+        let start = try await repo.commit()
+        try repo.write("a.txt", "b\nc\n")
+        let one = try await repo.commit()
+        try repo.write("b.txt", "d\n")
+        _ = try await repo.commit()
+        try await repo.fetch()
+        let commit = NewCommit(id: one, parent: start, title: "One", author: "user-a")
+        #expect(try await repo.reader.size(of: commit) == DiffStat(files: 1, added: 2, removed: 1))
+        let comparison = try await repo.reader.compare(from: commit.parent, to: commit.id)
+        #expect(comparison.files.map(\.path) == ["a.txt"])
     }
 
     // The reviewed commit isn't in the clone. GitHub still has it, never had it, or can't be asked,

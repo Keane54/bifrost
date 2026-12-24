@@ -107,6 +107,10 @@ struct CodeLookTests {
                     #expect(contrast >= 4.5, "\(mark) on \(what)")
                 }
             }
+            for own in [plain, plain.under(CodeLook.current)] {
+                let below = own.under(CodeLook.agentNumber)
+                #expect(below.under(CodeLook.changedNumber).contrast(below) >= 4.5)
+            }
             for below in [plain, plain.under(CodeLook.current)] {
                 #expect(below.under(CodeLook.number).contrast(below) >= 4.5)
             }
@@ -171,16 +175,16 @@ struct CodeLookTests {
         }
         let before = places()
         await waitUntil { !colours(1).isEmpty && !colours(1, .left).isEmpty }
-        #expect(colours(1)["let"] == CodeLook.keyword)
-        #expect(colours(1)["// why"] == CodeLook.comment)
+        expectEqual(colours(1)["let"], CodeLook.keyword)
+        expectEqual(colours(1)["// why"], CodeLook.comment)
         #expect(colours(1).keys.contains { $0.contains("\u{21C4}") })
         #expect(places() == before && view.rows.files[0].tops == tops)
-        #expect(view.selection.mark == selection)
+        expectEqual(view.selection.mark, selection)
         view.code.copy(nil)
         let copied = view.code.pasteboard.string(forType: .string)
-        #expect(copied == (line as NSString).substring(with: NSRange(location: 2, length: 18)))
+        expectEqual(copied, (line as NSString).substring(with: NSRange(location: 2, length: 18)))
         // The old side goes by the name it had, and there that's a comment.
-        #expect(colours(1, .left)["# why"] == CodeLook.comment)
+        expectEqual(colours(1, .left)["# why"], CodeLook.comment)
     }
 
     // They're found once, so lines that are opened later and another size have them at once.
@@ -192,7 +196,7 @@ struct CodeLookTests {
         show(shown)
         #expect(colours(40)["let"] == CodeLook.keyword && colours(40)["40"] == CodeLook.digits)
         show(shown, size: 14)
-        #expect(colours(40)["let"] == CodeLook.keyword)
+        expectEqual(colours(40)["let"], CodeLook.keyword)
         // Another text has none of the old ones.
         show(try file("let a = 1", "import a"))
         #expect(colours(1).isEmpty)
@@ -209,6 +213,6 @@ struct CodeLookTests {
         let runs = try #require(
             drawn.rows.first.flatMap { CTLineGetGlyphRuns($0.line) as? [CTRun] })
         // bcd", the space, 12, and what's after it.
-        #expect(runs.map { CTRunGetStringRange($0).length } == [4, 1, 2, 2])
+        expectEqual(runs.map { CTRunGetStringRange($0).length }, [4, 1, 2, 2])
     }
 }

@@ -39,7 +39,7 @@ struct ReviewRowTests {
         #expect(
             mine[0].reviewers
                 == [Reviewer(name: "user-e", tone: .red), Reviewer(name: "Copilot", tone: .dim)])
-        // The open items of the first turn-on wait for Handle now: the Copilot thread, the
+        // The open items of the first turn-on wait for Address now: the Copilot thread, the
         // review body and the comment.
         #expect(mine[0].notes == ["3 older comments"])
         #expect(mine[0].tag?.tip == "1 check failed")

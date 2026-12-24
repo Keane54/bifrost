@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Darwin
 import Foundation
@@ -159,6 +160,13 @@ extension OpenFiles {
         return await saved.list()
     }
 
+    // Finish with a copy that nobody would miss anything of. When it's still there, the message
+    // says whether it waits for a program or was kept, and why.
+    func finishesClean(sourceLocation: SourceLocation = #_sourceLocation) async {
+        let left = await finish()
+        #expect(left == [], sourceLocation: sourceLocation)
+    }
+
     // Runs the step once, with the copy's new path, when everything is ready for the delete and
     // nothing has gone yet.
     func beforeTheDelete(_ step: @escaping @Sendable (String) -> Void) {
@@ -173,13 +181,15 @@ extension OpenFiles {
         }
     }
 
-    // The same at the second look, right before git status.
+    // The same at the second look, right before its git status. A new copy that's made meanwhile
+    // has one of its own, which could run the step in the middle of the look.
     func atTheSecondLook(_ step: @escaping @Sendable (String) -> Void) {
         let root = root
         let ran = Mutex(false)
         runner.onCommand { arguments, ended in
             guard arguments.contains("status"), !ended,
                 let id = try? FileManager.default.contentsOfDirectory(atPath: root).first,
+                arguments.contains("--work-tree=\(root)/\(id)/repo-a-7"),
                 ran.withLock({ defer { $0 = true }; return !$0 })
             else { return }
             step(root + "/" + id + "/repo-a-7")
@@ -227,7 +237,7 @@ extension SavedCopiesTests.Reasons {
         defer { c.f.folder.remove() }
         try c.write("build/debug/app.o", in: c.input)
         try c.write("input-0f8a2c1e5b7d.json", in: c.input)
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         #expect(await c.isGone())
         #expect(!c.f.exists(c.input) && c.f.events.values.isEmpty)
         _ = try await c.f.store.prepareWorktree(c.pr, head: c.head)
@@ -248,7 +258,7 @@ extension SavedCopiesTests.Reasons {
         c.beforeTheDelete { folder in
             _ = FileManager.default.createFile(atPath: folder + "/dir/.DS_Store", contents: nil)
         }
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         #expect(await c.isGone() && !c.f.exists(c.input) && c.f.events.values.isEmpty)
     }
 
@@ -263,7 +273,7 @@ extension SavedCopiesTests.Reasons {
         try FileManager.default.createDirectory(
             atPath: c.path + "/.claude/.cc-writes", withIntermediateDirectories: true)
         #expect(try await c.f.store.placeWorktree(c.pr, head: c.head).isKept)
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         #expect(await c.isGone())
     }
 
@@ -283,7 +293,7 @@ extension SavedCopiesTests.Reasons {
                 ? [".gitattributes": "*.bin filter=lfs -text\n", "x.bin": pointer] : [:])
         defer { c.f.folder.remove() }
         if kind == "submodule" { try await c.addSubmodule() }
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         #expect(await c.isGone() && c.f.events.values.isEmpty)
         guard kind == "lfs" else { return }
         // A changed LFS file is a change like any other.
@@ -610,7 +620,7 @@ extension SavedCopiesTests.Reasons {
         defer { c.f.folder.remove() }
         let outside = c.f.root + "/outside.txt"
         try FileManager.default.linkItem(atPath: c.path + "/a.txt", toPath: outside)
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         #expect(await c.isGone())
         #expect(c.text(outside) == "one\n" && c.f.mode(outside) & 0o200 != 0)
     }
@@ -656,6 +666,41 @@ extension SavedCopiesTests.Clearing {
         #expect(saved.map(\.isWaiting) == [false])
         #expect(saved.first?.reasons.first?.names == [kind == "file" ? "a.txt" : "dir/late.txt"])
         #expect(kind == "folder" || c.text(folder + "/a.txt") == "late")
+    }
+
+    // A program opens a file just after the first look for open files went past it, while it can
+    // still write in it. Only the last look before the delete can see that, and what the program
+    // writes afterwards is kept.
+    @Test func aFileOpenedRightBeforeTheDeleteIsKept() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let root = c.root
+        let opened = Mutex<Int32?>(nil)
+        // The first question about this process comes from the first look, which hears that it has
+        // ended. Every one after that gets the truth.
+        c.saved.openFiles = OpenFiles(
+            folder: { pid in
+                guard pid == getpid(), opened.withLock({ $0 }) == nil else {
+                    return OpenFiles.inTests.folder(pid)
+                }
+                let id = try? FileManager.default.contentsOfDirectory(atPath: root).first
+                let file = Darwin.open("\(root)/\(id ?? "")/repo-a-7/a.txt", O_RDWR)
+                opened.withLock { $0 = file }
+                return .failed(ESRCH)
+            }, file: OpenFiles.inTests.file)
+        let waiting = await c.finish()
+        let file = try #require(opened.withLock { $0 })
+        try #require(file >= 0)
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        #expect(waiting.map(\.isWaiting) == [true])
+        let folder = try #require(waiting.first?.folder?.plainPath)
+        try handle.write(contentsOf: Data("late".utf8))
+        try handle.close()
+        c.saved.lookAgain()
+        await c.saved.idle()
+        let saved = await c.saved.list()
+        #expect(saved.map(\.reasons) == [[CopyReason(.files, ["a.txt"])]])
+        #expect(c.text(folder + "/a.txt") == "late" && c.text(folder + "/dir/b.txt") == "two\n")
     }
 
     // A terminal stands in a folder of the copy.
@@ -728,7 +773,7 @@ extension SavedCopiesTests.Clearing {
         defer { program.terminate() }
         // The end of its output says that it closed the last one.
         _ = try output.fileHandleForReading.readToEnd()
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         #expect(await c.isGone() && program.isRunning)
     }
 
@@ -851,16 +896,18 @@ extension SavedCopiesTests.Clearing {
         #expect(try await c.survives(try #require(mine.withLock { $0 })))
     }
 
-    // Two clean-ups at once, and a third with a new copy being made: one of them moves it.
+    // Two clean-ups at once, and a third with a new copy being made: one of them moves it. They
+    // start as tasks of the main actor, so they queue in this order. With async let the second
+    // could come after the third, and it then met the new copy while git was still making it.
     @Test func twoCleanUpsAtOnceSaveItOnce() async throws {
         let c = try await Copy()
         defer { c.f.folder.remove() }
         try c.write("mine.txt")
-        async let first = c.saved.setAside(c.pr, withInput: true)
-        async let second = c.saved.setAside(c.pr, withInput: true)
-        async let third = c.f.store.prepareWorktree(c.pr, head: c.head)
-        #expect(await [first, second] == [.free, .free])
-        _ = try? await third
+        let first = Task { await c.saved.setAside(c.pr, withInput: true) }
+        let second = Task { await c.saved.setAside(c.pr, withInput: true) }
+        let third = Task { try await c.f.store.prepareWorktree(c.pr, head: c.head) }
+        #expect(await [first.value, second.value] == [.free, .free])
+        _ = try? await third.value
         c.saved.carryOn()
         c.saved.carryOn()
         await c.saved.idle()
@@ -868,6 +915,42 @@ extension SavedCopiesTests.Clearing {
         #expect(saved.count == 1 && c.f.events.values.count == 1)
         let folder = try #require(saved.first?.folder?.plainPath)
         #expect(c.text(folder + "/mine.txt") == "mine\n")
+    }
+
+    // A second clean-up, and a look at everything unfinished, both come when the first has its note
+    // and the copy hasn't moved yet. They wait for the first, so neither takes the copy or drops
+    // the note under it. The first stands still long enough for them to get there if they could.
+    @Test func aSecondCleanUpWaitsForTheFirst() async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        try c.write("mine.txt")
+        let (root, pr, copies) = (c.root, c.pr, c.saved)
+        let second = Mutex<Task<SavedCopies.Aside, Never>?>(nil)
+        c.hook.onChange {
+            guard second.withLock({ $0 }) == nil,
+                let id = try? FileManager.default.contentsOfDirectory(atPath: root).first,
+                let note = try? String(contentsOfFile: root + "/\(id)/saved.json", encoding: .utf8),
+                note.contains("\"moving\"")
+            else { return }
+            let through = DispatchSemaphore(value: 0)
+            let task = Task { @MainActor in
+                copies.carryOn()
+                let aside = await copies.setAside(pr, withInput: true)
+                through.signal()
+                return aside
+            }
+            second.withLock { $0 = task }
+            _ = through.wait(timeout: .now() + 0.5)
+        }
+        #expect(await c.saved.setAside(c.pr, withInput: true) == .free)
+        let other = try #require(second.withLock { $0 })
+        #expect(await other.value == .free)
+        await c.saved.idle()
+        let saved = await c.saved.list()
+        #expect(saved.count == 1 && c.f.events.values.count == 1)
+        let folder = try #require(saved.first?.folder?.plainPath)
+        #expect(c.text(folder + "/mine.txt") == "mine\n" && c.text(folder + "/a.txt") == "one\n")
+        #expect(c.text(folder + "/dir/b.txt") == "two\n")
     }
 
     // The storage of the saved copies takes no note, as on a full disk: the copy never leaves its
@@ -1029,7 +1112,7 @@ extension SavedCopiesTests.Stops {
             else { return }
             try? FileManager.default.copyItem(atPath: reviews, toPath: stop)
         }
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         c.hook.onChange(nil)
         try FileManager.default.removeItem(atPath: reviews)
         try FileManager.default.moveItem(atPath: stop, toPath: reviews)
@@ -1691,7 +1774,7 @@ extension SavedCopiesTests.Caches {
         #expect(PathStamp(c.path + "/" + cache.file) == whole)
         // The copy of an open PR that Bifrost doesn't see for a while stays for it.
         #expect(await c.f.store.hasWork(c.pr))
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         #expect(await c.isGone())
     }
 
@@ -1720,7 +1803,7 @@ extension SavedCopiesTests.Caches {
             .compactMap { $0 as? String }
         #expect(made.contains("CACHEDIR.TAG") && made.count > 5)
         for name in made { try c.age("app/.build/" + name, by: 3600) }
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         #expect(await c.isGone())
     }
 
@@ -1867,7 +1950,7 @@ extension SavedCopiesTests.Caches {
             else { return }
             try? fm.copyItem(atPath: reviews, toPath: stop)
         }
-        #expect(await c.finish().isEmpty)
+        await c.finishesClean()
         c.hook.onChange(nil)
         try FileManager.default.removeItem(atPath: reviews)
         try FileManager.default.moveItem(atPath: stop, toPath: reviews)

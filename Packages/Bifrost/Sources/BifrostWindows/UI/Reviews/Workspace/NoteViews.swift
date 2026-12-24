@@ -39,7 +39,8 @@ struct PrivateNoteView: View {
                     if side == .panel, let now, page.files.row(now.path) != nil {
                         Button("View") {
                             page.section = .files
-                            page.files.go(to: now, takesFocus: true)
+                            page.files.go(
+                                to: now, takesFocus: true, card: .privateNote(id))
                         }
                         .controlSize(.small)
                     }
@@ -77,14 +78,10 @@ struct PrivateNoteView: View {
         Text(verbatim: note.text).textSelection(.enabled)
         HStack(spacing: WritingLook.space) {
             Button("Edit") { notes.edit(id, in: side) }
-            Group {
-                if spot == .whole {
-                    AddToSummary(whyNot: why) { notes.addToSummary(id) }
-                } else {
-                    Button("Add to draft") { notes.addToReview(id) }
-                        .help(why ?? WritingText.addToReviewTip)
-                }
+            Button("Add to draft") {
+                if spot == .whole { notes.addToSummary(id) } else { notes.addToReview(id) }
             }
+            .help(why ?? WritingText.addToReviewTip)
             // The reason is only in the help, as it would be the same under each note of a merged
             // pull request.
             .disabled(why != nil || note.isNothing)

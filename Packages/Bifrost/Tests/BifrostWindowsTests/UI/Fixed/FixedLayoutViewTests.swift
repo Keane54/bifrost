@@ -140,11 +140,11 @@ struct FixedLayoutViewTests {
         let boxes = FixedLayoutRules.boxes(in: try #require(frames.right))
         let right = f.view.rightBoxes
         let titles = right.map { $0.titleLabel?.stringValue }
-        #expect(titles == ["Reviews", "Usage", "Service status"])
+        expectEqual(titles, ["Reviews", "Usage", "Service status"])
         let rects = [boxes.reviews, boxes.usage, boxes.status].map { f.points($0) }
-        #expect(right.map { $0.frame } == rects)
-        #expect(f.view.sessionsBox.frame == f.points(frames.sessions))
-        #expect(f.view.middleBox.frame == f.points(frames.middle))
+        expectEqual(right.map { $0.frame }, rects)
+        expectEqual(f.view.sessionsBox.frame, f.points(frames.sessions))
+        expectEqual(f.view.middleBox.frame, f.points(frames.middle))
         #expect(f.view.sessionsBox.titleLabel == nil)
         #expect(f.sessions.superview === f.view.sessionsBox.content)
         for (box, panel) in zip(right, FixedLayoutModel.rightPanels) {
@@ -152,11 +152,11 @@ struct FixedLayoutViewTests {
             // Under the title bar and inside the border.
             let frame = box.frame
             #expect(body.superview === box.content)
-            #expect(
-                f.place(of: body)
-                    == CGRect(
-                        x: frame.minX + 1, y: frame.minY + 29, width: frame.width - 2,
-                        height: frame.height - 30))
+            expectEqual(
+                f.place(of: body),
+                CGRect(
+                    x: frame.minX + 1, y: frame.minY + 29, width: frame.width - 2,
+                    height: frame.height - 30))
         }
     }
 
@@ -164,21 +164,21 @@ struct FixedLayoutViewTests {
         let f = try await Fixture(size: CGSize(width: 1440, height: 900))
         defer { f.close() }
         f.enter()
-        #expect(f.model.width == 1440)
+        expectEqual(f.model.width, 1440)
         #expect(f.model.rightShows)
         let reviews = try #require(f.bodies.views[.reviews])
         f.look.interfaceScale = 150
         f.view.applyLook()
         f.view.layoutSubtreeIfNeeded()
         // 1440 points are 960 units at 150 %, under the 1052 three columns need.
-        #expect(f.model.width == 960)
+        expectEqual(f.model.width, 960)
         #expect(!f.model.rightShows)
         #expect(f.view.rightBoxes.allSatisfy { $0.isHidden })
         let frames = FixedLayoutRules.frames(in: LayoutSize(w: 960, h: 600), rightShows: false)
-        #expect(f.view.sessionsBox.frame == f.points(frames.sessions))
-        #expect(f.view.middleBox.frame == f.points(frames.middle))
+        expectEqual(f.view.sessionsBox.frame, f.points(frames.sessions))
+        expectEqual(f.view.middleBox.frame, f.points(frames.middle))
         // Inside, the sessions host sits within the border, which is 1.5 points at 150 %.
-        #expect(f.place(of: f.sessions) == f.view.sessionsBox.frame.insetBy(dx: 1.5, dy: 1.5))
+        expectEqual(f.place(of: f.sessions), f.view.sessionsBox.frame.insetBy(dx: 1.5, dy: 1.5))
         #expect(reviews.window == nil)
         #expect(f.bodies.released.isEmpty)
     }
@@ -188,13 +188,13 @@ struct FixedLayoutViewTests {
         defer { f.close() }
         f.enter()
         let shown = FixedLayoutModel.rightPanels.compactMap { f.bodies.views[$0] }
-        #expect(shown.count == 3)
+        expectEqual(shown.count, 3)
         f.model.toggleRight()
         #expect(f.view.rightBoxes.allSatisfy { $0.isHidden })
         #expect(shown.allSatisfy { $0.window == nil })
         #expect(f.bodies.released.isEmpty)
         let folded = FixedLayoutRules.frames(in: LayoutSize(w: 1200, h: 800), rightShows: false)
-        #expect(f.view.middleBox.frame == f.points(folded.middle))
+        expectEqual(f.view.middleBox.frame, f.points(folded.middle))
         f.model.toggleRight()
         #expect(zip(f.view.rightBoxes, shown).allSatisfy { $1.superview === $0.content })
         #expect(FixedLayoutModel.rightPanels.allSatisfy { f.bodies.made[$0] == 1 })
@@ -211,15 +211,15 @@ struct FixedLayoutViewTests {
         #expect(!f.header.isHidden)
         #expect(f.view.tabStrip.isHidden)
         #expect(f.view.emptyMiddle.isHidden)
-        #expect(
-            f.place(of: f.header)
-                == CGRect(
-                    x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 44))
-        #expect(
-            f.place(of: body)
-                == CGRect(
-                    x: middle.minX + 1, y: middle.minY + 45, width: middle.width - 2,
-                    height: middle.height - 46))
+        expectEqual(
+            f.place(of: f.header),
+            CGRect(
+                x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 44))
+        expectEqual(
+            f.place(of: body),
+            CGRect(
+                x: middle.minX + 1, y: middle.minY + 45, width: middle.width - 2,
+                height: middle.height - 46))
     }
 
     // A chat that a canvas frame also holds only leaves the window when another pick comes, and
@@ -240,13 +240,13 @@ struct FixedLayoutViewTests {
         #expect(f.bodies.released.isEmpty)
         #expect(try #require(f.bodies.views[two]).isDescendant(of: f.view))
         f.model.pick(s3)
-        #expect(f.bodies.released == [two])
+        expectEqual(f.bodies.released, [two])
         f.view.tearDown()
         f.view.removeFromSuperview()
         f.canvas.isSuspended = false
         #expect(f.canvas.frameView(frame.id)?.shownBody === body)
         #expect(body.window === f.window)
-        #expect(f.bodies.made[one] == 1)
+        expectEqual(f.bodies.made[one], 1)
         #expect(!f.bodies.released.contains(one))
     }
 
@@ -265,35 +265,35 @@ struct FixedLayoutViewTests {
         #expect(!f.view.tabStrip.isHidden)
         // The header stays under the tabs, so the right column's toggle is always in reach.
         #expect(!f.header.isHidden)
-        #expect(
-            f.place(of: f.view.tabStrip)
-                == CGRect(
-                    x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 28))
-        #expect(
-            f.place(of: f.header)
-                == CGRect(
-                    x: middle.minX + 1, y: middle.minY + 29, width: middle.width - 2, height: 44))
-        #expect(
-            f.place(of: daily)
-                == CGRect(
-                    x: middle.minX + 1, y: middle.minY + 73, width: middle.width - 2,
-                    height: middle.height - 74))
+        expectEqual(
+            f.place(of: f.view.tabStrip),
+            CGRect(
+                x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 28))
+        expectEqual(
+            f.place(of: f.header),
+            CGRect(
+                x: middle.minX + 1, y: middle.minY + 29, width: middle.width - 2, height: 44))
+        expectEqual(
+            f.place(of: daily),
+            CGRect(
+                x: middle.minX + 1, y: middle.minY + 73, width: middle.width - 2,
+                height: middle.height - 74))
         // The chat is out of the window but kept.
         #expect(chat.window == nil)
         #expect(f.bodies.released.isEmpty)
         let tabs = f.view.tabStrip.rootView.tabs
-        #expect(tabs.map(\.title) == ["alpha", "Daily update"])
-        #expect(tabs.map(\.front) == [false, true])
-        #expect(tabs.map { $0.close == nil } == [true, false])
+        expectEqual(tabs.map(\.title), ["alpha", "Daily update"])
+        expectEqual(tabs.map(\.front), [false, true])
+        expectEqual(tabs.map { $0.close == nil }, [true, false])
         // The chat tab brings the same body back, and the Daily update is kept in turn.
         tabs[0].show()
         #expect(chat.isDescendant(of: f.view))
         #expect(daily.window == nil)
-        #expect(f.bodies.made[one] == 1)
+        expectEqual(f.bodies.made[one], 1)
         #expect(f.bodies.released.isEmpty)
         // Closing the last tab lets go of its body and the strip goes.
         f.view.tabStrip.rootView.tabs[1].close?()
-        #expect(f.bodies.released == [.dailyUpdate])
+        expectEqual(f.bodies.released, [.dailyUpdate])
         #expect(f.view.tabStrip.isHidden)
         #expect(!f.header.isHidden)
     }
@@ -312,24 +312,24 @@ struct FixedLayoutViewTests {
         f.enter()
         f.layout.apply(.open(module))
         #expect(body.isDescendant(of: f.view.middleBox))
-        #expect(body.reports == [true])
+        expectEqual(body.reports, [true])
         #expect(f.layout.layout.frame(of: module) == nil)
         f.layout.apply(.open(.dailyUpdate))
         #expect(body.window == nil)
-        #expect(body.reports == [true, false])
+        expectEqual(body.reports, [true, false])
         let tabs = f.view.tabStrip.rootView.tabs
-        #expect(tabs.map(\.title) == [FixedTexts.chatTab, "Notes", "Daily update"])
+        expectEqual(tabs.map(\.title), [FixedTexts.chatTab, "Notes", "Daily update"])
         tabs[1].show()
         #expect(body.isDescendant(of: f.view.middleBox))
-        #expect(body.reports == [true, false, true])
+        expectEqual(body.reports, [true, false, true])
         // The chat's tab in front takes it out the same way.
         f.view.tabStrip.rootView.tabs[0].show()
         #expect(body.window == nil)
-        #expect(body.reports == [true, false, true, false])
+        expectEqual(body.reports, [true, false, true, false])
         #expect(f.bodies.released.isEmpty)
         // Closing its tab lets go of it, which closes the panel in the hub.
         f.view.tabStrip.rootView.tabs[1].close?()
-        #expect(f.bodies.released == [module])
+        expectEqual(f.bodies.released, [module])
     }
 
     // Leaving Fixed opens each tab no frame holds as a panel, the front one last, so a module's
@@ -346,21 +346,21 @@ struct FixedLayoutViewTests {
         f.layout.apply(.open(inbox))
         f.layout.apply(.open(.dailyUpdate))
         f.view.tabStrip.rootView.tabs[2].show()
-        #expect(f.model.front == .panel(inbox))
+        expectEqual(f.model.front, .panel(inbox))
         let bodies = try [main, inbox].map { try #require(f.bodies.views[$0]) }
         #expect(bodies[0].window == nil)
         f.leave()
         for (panel, body) in zip([main, inbox], bodies) {
             let frame = try #require(f.layout.layout.frame(of: panel))
-            #expect(frame.panels == [panel])
+            expectEqual(frame.panels, [panel])
             #expect(f.canvas.frameView(frame.id)?.shownBody === body)
             #expect(body.window === f.window)
-            #expect(f.bodies.made[panel] == 1)
+            expectEqual(f.bodies.made[panel], 1)
         }
-        #expect(f.layout.layout.topFrame?.active == inbox)
+        expectEqual(f.layout.layout.topFrame?.active, inbox)
         #expect(f.layout.layout.frame(of: .dailyUpdate) != nil)
         // Only the right column's bodies, which no frame holds, are let go.
-        #expect(f.bodies.released == [PanelID.reviews, .usageHud, .serviceStatus].sorted())
+        expectEqual(f.bodies.released, [PanelID.reviews, .usageHud, .serviceStatus].sorted())
     }
 
     @Test func tearDownReleasesWhatTheLayoutDoesNotHold() async throws {
@@ -375,18 +375,18 @@ struct FixedLayoutViewTests {
         let held = [one, .reviews, .usageHud, .serviceStatus, .dailyUpdate].compactMap {
             f.bodies.views[$0]
         }
-        #expect(held.count == 5)
+        expectEqual(held.count, 5)
         f.view.tearDown()
         #expect(held.allSatisfy { !$0.isDescendant(of: f.view) })
-        #expect(f.bodies.released == [PanelID.usageHud, .serviceStatus, .dailyUpdate].sorted())
+        expectEqual(f.bodies.released, [PanelID.usageHud, .serviceStatus, .dailyUpdate].sorted())
         // Out of the window, as in Panels, a change of the model asks for no body.
         f.view.removeFromSuperview()
         let made = f.bodies.made
         f.model.pick(s2)
-        #expect(f.bodies.made == made)
+        expectEqual(f.bodies.made, made)
         f.canvas.isSuspended = false
-        #expect(f.bodies.views[.reviews]?.isDescendant(of: f.canvas) == true)
-        #expect(f.bodies.views[one]?.isDescendant(of: f.canvas) == true)
+        expectEqual(f.bodies.views[.reviews]?.isDescendant(of: f.canvas), true)
+        expectEqual(f.bodies.views[one]?.isDescendant(of: f.canvas), true)
     }
 
     // A chat in a back tab of a canvas frame, which the canvas never asked for, gets its body from
@@ -403,11 +403,11 @@ struct FixedLayoutViewTests {
         let back = try #require(f.layout.layout.frame(of: one))
         let front = try #require(f.layout.layout.frame(of: .eventLog))
         f.layout.apply(.stack(front.id, onto: back.id))
-        #expect(f.layout.layout.frame(of: one)?.active == .eventLog)
+        expectEqual(f.layout.layout.frame(of: one)?.active, .eventLog)
         #expect(f.bodies.made[one] == nil)
         f.enter()
         f.model.pick(s1)
-        #expect(f.bodies.made[one] == 1)
+        expectEqual(f.bodies.made[one], 1)
         f.model.pick(s2)
         #expect(!f.bodies.released.contains(one))
         f.layout.apply(.close(one))
@@ -429,12 +429,12 @@ struct FixedLayoutViewTests {
         let made = f.bodies.made
         f.view.update()
         f.model.pick(s2)
-        #expect(f.bodies.made == made)
+        expectEqual(f.bodies.made, made)
         #expect(f.view.window != nil)
         f.view.removeFromSuperview()
         f.enter()
-        #expect(f.bodies.views[.reviews]?.isDescendant(of: f.view) == true)
-        #expect(f.bodies.views[two]?.isDescendant(of: f.view) == true)
+        expectEqual(f.bodies.views[.reviews]?.isDescendant(of: f.view), true)
+        expectEqual(f.bodies.views[two]?.isDescendant(of: f.view), true)
     }
 
     @Test func theDialogLayerSitsOnTop() async throws {
@@ -444,12 +444,12 @@ struct FixedLayoutViewTests {
         let dialogs = NSView()
         f.view.dialogLayer = dialogs
         #expect(f.view.subviews.last === dialogs)
-        #expect(dialogs.frame == f.view.bounds)
+        expectEqual(dialogs.frame, f.view.bounds)
         f.model.pick(s1)
         f.layout.apply(.open(.dailyUpdate))
         #expect(f.view.subviews.last === dialogs)
         f.view.setFrameSize(NSSize(width: 1300, height: 820))
-        #expect(dialogs.frame == f.view.bounds)
+        expectEqual(dialogs.frame, f.view.bounds)
         // Leaving, Fixed lets go first and then the canvas takes it.
         f.view.dialogLayer = nil
         #expect(dialogs.superview == nil)
@@ -470,26 +470,26 @@ struct FixedLayoutViewTests {
         #expect(f.model.chatSession == nil)
         #expect(!f.view.emptyMiddle.isHidden)
         #expect(f.view.emptyMiddle.window === f.window)
-        #expect(f.view.emptyMiddle.rootView.text == FixedTexts.emptyMiddle)
+        expectEqual(f.view.emptyMiddle.rootView.text, FixedTexts.emptyMiddle)
         #expect(!f.bodies.made.keys.contains { $0.kind == .chat })
         // The header stays, with only the toggle, and the text sits under it.
         #expect(!f.header.isHidden)
         let frames = FixedLayoutRules.frames(in: LayoutSize(w: 1200, h: 800), rightShows: true)
         let middle = f.points(frames.middle)
-        #expect(
-            f.place(of: f.header)
-                == CGRect(
-                    x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 44))
-        #expect(
-            f.place(of: f.view.emptyMiddle)
-                == CGRect(
-                    x: middle.minX + 1, y: middle.minY + 45, width: middle.width - 2,
-                    height: middle.height - 46))
+        expectEqual(
+            f.place(of: f.header),
+            CGRect(
+                x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 44))
+        expectEqual(
+            f.place(of: f.view.emptyMiddle),
+            CGRect(
+                x: middle.minX + 1, y: middle.minY + 45, width: middle.width - 2,
+                height: middle.height - 46))
         // With a tab open the chat's tab says Chat, and it brings the text back.
         f.layout.apply(.open(.dailyUpdate))
         #expect(f.view.emptyMiddle.isHidden)
         let chatTab = try #require(f.view.tabStrip.rootView.tabs.first)
-        #expect(chatTab.title == FixedTexts.chatTab)
+        expectEqual(chatTab.title, FixedTexts.chatTab)
         chatTab.show()
         #expect(!f.view.emptyMiddle.isHidden)
         #expect(try #require(f.bodies.views[.dailyUpdate]).window == nil)
@@ -508,7 +508,7 @@ struct FixedLayoutViewTests {
         #expect(new !== old)
         #expect(old.superview == nil)
         #expect(new.superview === f.view.rightBoxes.first?.content)
-        #expect(f.bodies.made[.reviews] == 2)
+        expectEqual(f.bodies.made[.reviews], 2)
         #expect(f.bodies.released.isEmpty)
     }
 }

@@ -1,6 +1,7 @@
 // The GitHub of the tests of the writes of a request round: the pages of the full read of PR 7 of
 // the viewer, and the answers of the writes, for FakeGitHub.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -311,7 +312,8 @@ final class WritesFixture {
         }
         pr = try ReviewData.pr()
         self.head = try head ?? repo?.head ?? ReviewData.commit()
-        store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         repos = RepoStore(
             layout: layout, git: git, cloneAddress: { _ in address }, clock: ManualClock(),
             log: Recorder<ReviewsLogEvent>())

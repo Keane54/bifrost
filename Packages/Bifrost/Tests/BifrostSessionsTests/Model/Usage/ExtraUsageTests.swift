@@ -3,7 +3,7 @@ import BifrostTestSupport
 import Foundation
 import Testing
 
-// The rules and the lines of extra usage (docs/behaviour/usage.md, "Extra usage"). Every answer
+// The rules and the texts of extra usage (docs/behaviour/usage.md, "Extra usage"). Every answer
 // here is made up. The zone is UTC, so the times don't change with the zone of the computer.
 
 private let start = utcMs(2026, 11, 10, 14, 5)
@@ -34,6 +34,68 @@ private let firstRise = CreditsRise(from: start, to: start + 5 * minute, amount:
 private func rise(_ new: AccountUsage, after old: AccountUsage?) -> CreditsRise? {
     ExtraUsageRules.next(new, after: old).rise
 }
+
+// A state of the block of extra usage: whether it's on in the last answer, the account values, the
+// minutes since then, and the two texts. Missing information never reads as off, no news about the
+// spend never reads as nothing spent, and a spend that can't be written as money counts as unknown.
+private struct BlockState: CustomTestStringConvertible {
+    var testDescription: String
+    var on: Bool?
+    var account: AccountUsage?
+    var minutes = 5
+    var amounts = true
+    var value: String
+    var detail: String
+
+    init(
+        _ name: String, on: Bool?, _ account: AccountUsage?, after minutes: Int = 5,
+        amounts: Bool = true, _ value: String, _ detail: String
+    ) {
+        testDescription = name
+        self.on = on
+        self.account = account
+        self.minutes = minutes
+        self.amounts = amounts
+        self.value = value
+        self.detail = detail
+    }
+}
+
+private let limited = read(1234, limit: 5000)
+private let blockStates = [
+    BlockState(
+        "spent, with a limit", on: true, limited,
+        "$12.34 of $50.00", "$37.66 left this billing period"),
+    BlockState("spent, no limit", on: true, read(1234), "$12.34", "Spent this billing period"),
+    BlockState(
+        "spent and off", on: false, limited, "$12.34 of $50.00", "Disabled or used up"),
+    BlockState(
+        "spent and off, no limit", on: false, read(1234), "$12.34", "Disabled or used up"),
+    BlockState("nothing spent", on: true, read(0), "On", "Nothing spent this billing period"),
+    BlockState(
+        "nothing spent, 15 minutes old", on: true, read(0), after: 15,
+        "On", "Nothing spent this billing period"),
+    BlockState("on, no spend in the answer", on: true, read(nil), "On", "Spend unknown"),
+    BlockState(
+        "on, no currency", on: true, read(1234, currency: nil), "On", "Spend unknown"),
+    BlockState("on, amounts out", on: true, limited, amounts: false, "On", "Spend unknown"),
+    BlockState("off", on: false, read(0), "Off", "Disabled or used up"),
+    BlockState("off, no spend in the answer", on: false, read(nil), "Off", "Disabled or used up"),
+    BlockState(
+        "on and old", on: true, limited, after: 16, "On", "As of 14:05, newer spend unknown"),
+    BlockState(
+        "on, values cleared", on: true, nil, after: 1, "On", "As of 14:05, newer spend unknown"),
+    BlockState(
+        "off and old", on: false, limited, after: 16, "Off", "Disabled or used up, as of 14:05"),
+    BlockState(
+        "off since yesterday", on: false, nil, after: 24 * 60,
+        "Off", "Disabled or used up, as of Tue 14:05"),
+    BlockState("not known", on: nil, nil, "-", "Unavailable"),
+    BlockState("not known, values without a status", on: nil, read(0), "-", "Unavailable"),
+    // Nothing says that what's left can be used.
+    BlockState(
+        "spent, no status", on: nil, limited, "$12.34 of $50.00", "Spent this billing period"),
+]
 
 @Suite("extra usage")
 struct ExtraUsageTests {
@@ -181,55 +243,36 @@ struct ExtraUsageTests {
         #expect(ExtraUsageRules.showsAmounts)
     }
 
-    // There's always a status. Missing information never reads as disabled. A status shows its time
-    // once the values are old, and at once when an expired login has cleared them. With extra usage
-    // on, no news about the spend never reads as nothing spent.
-    @Test func theStatusSaysOnlyWhatIsKnown() {
-        func status(
-            _ status: ExtraUsageStatus?, after minutes: Int, _ account: AccountUsage? = read(0)
-        ) -> String {
-            ExtraUsageView.of(account, status: status, now: start + minutes * minute, zone: .gmt)
-                .status
-        }
-        let on = ExtraUsageStatus(on: true, at: start)
-        let off = ExtraUsageStatus(on: false, at: start)
-        #expect(status(nil, after: 0) == "Extra usage unavailable")
-        #expect(status(on, after: 15) == "Extra usage enabled")
-        #expect(status(off, after: 15) == "Extra usage disabled or used up")
-        let old = "Extra usage enabled, as of 14:05. Newer spend unknown."
-        #expect(status(on, after: 16) == old)
-        #expect(status(on, after: 1, nil) == old)
-        #expect(status(on, after: 1, read(nil)) == "Extra usage enabled, spend unknown")
-        #expect(status(off, after: 1, read(nil)) == "Extra usage disabled or used up")
-        #expect(status(nil, after: 1, nil) == "Extra usage unavailable")
-        #expect(
-            status(off, after: 24 * 60) == "Extra usage disabled or used up, as of Tue 14:05")
-        #expect(!ExtraUsageView.of(nil, status: nil, now: start).hasLink)
-        #expect(ExtraUsageView.of(nil, status: off, now: start).hasLink)
+    // Each state of the block at the bottom of the panel (BlockState). The link is there unless
+    // nothing is known.
+    @Test(arguments: blockStates)
+    fileprivate func theBlockSaysOnlyWhatIsKnown(_ state: BlockState) {
+        let view = ExtraUsageView.of(
+            state.account, status: state.on.map { ExtraUsageStatus(on: $0, at: start) },
+            now: start + state.minutes * minute, amounts: state.amounts, zone: .gmt, locale: us)
+        #expect(view == ExtraUsageView(value: state.value, detail: state.detail))
+        #expect(view.hasLink == (state.value != "-"))
     }
 
-    @Test func theNoticeAndTheSpendComeFromFreshValues() {
-        func view(
+    @Test func theNoticeComesFromFreshValues() {
+        func notice(
             _ account: AccountUsage?, after minutes: Int = 5, amounts: Bool = true
-        ) -> ExtraUsageView {
+        ) -> String? {
             ExtraUsageView.of(
                 account, status: nil, now: start + minutes * minute, amounts: amounts, zone: .gmt,
-                locale: us)
+                locale: us
+            ).notice
         }
-        #expect(view(nil) == ExtraUsageView())
-        #expect(view(AccountUsage(fetchedAt: start, limits: week(100))) == ExtraUsageView())
-        #expect(view(read(0)) == ExtraUsageView())
-        // The spend of earlier in the period is no notice.
-        let spend = ExtraUsageView.Spend(amount: "$12.34", detail: "Spent this billing period")
-        #expect(view(read(1234)) == ExtraUsageView(spend: spend))
-        let used = view(read(1234, after: 5, rise: firstRise))
-        #expect(used == ExtraUsageView(notice: "Extra credits used since 14:05", spend: spend))
-        // The notice doesn't depend on the amounts.
-        #expect(
-            view(read(1234, after: 5, rise: firstRise), amounts: false)
-                == ExtraUsageView(notice: "Extra credits used since 14:05"))
+        #expect(notice(nil) == nil)
+        // A limit at 100% and the spend of earlier in the period are no notice.
+        #expect(notice(AccountUsage(fetchedAt: start, limits: week(100))) == nil)
+        #expect(notice(read(1234)) == nil)
+        let used = read(1234, after: 5, rise: firstRise)
+        #expect(notice(used) == "Extra credits used since 14:05")
+        // It doesn't depend on the amounts.
+        #expect(notice(used, amounts: false) == "Extra credits used since 14:05")
         // Values more than 15 minutes old say nothing.
-        #expect(view(read(1234), after: 16) == ExtraUsageView())
+        #expect(notice(used, after: 21) == nil)
     }
 
     // The amounts are in minor units of the currency of the answer, and yen have none. The region
@@ -239,10 +282,11 @@ struct ExtraUsageTests {
         func amount(
             _ used: Double, _ currency: String?, limit: Double? = nil, locale: Locale = us
         ) -> String? {
-            ExtraUsageView.of(
-                read(used, currency: currency, limit: limit), status: nil, now: start,
-                amounts: true, locale: locale
-            ).spend.map { "\($0.amount), \($0.detail)" }
+            let view = ExtraUsageView.of(
+                read(used, currency: currency, limit: limit),
+                status: ExtraUsageStatus(on: true, at: start), now: start, amounts: true,
+                locale: locale)
+            return view.value == "On" ? nil : "\(view.value), \(view.detail)"
         }
         let period = ", Spent this billing period"
         #expect(amount(123_456, "usd") == "$1,234.56" + period)

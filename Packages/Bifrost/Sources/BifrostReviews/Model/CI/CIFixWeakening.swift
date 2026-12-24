@@ -100,11 +100,12 @@ extension CIFixRule {
     // which don't break at a dot between letters, so a name that can follow one
     // (self.assertEqual, cy.get().should) starts after any character that isn't part of a word.
     // The optional ! of a Rust macro sits in its own group, so a long run of spaces after a name
-    // is never split every possible way between two \s*.
+    // is never split every possible way between two \s*. A helper such as expectEqual counts, by
+    // the capital after expect, and expectation( and expected( don't, as they assert nothing.
     private static func assertions(in lines: [String]) -> Int {
         let assertion = #/
-            (?:^|\W)(?:expect|assert\w*|XCTAssert\w*|XCTFail|XCTUnwrap|Assert\.\w+|require\.\w+
-                |should\w*)(?:\s*!)?\s*[(.]
+            (?:^|\W)(?:expect(?:[A-Z]\w*)?|assert\w*|XCTAssert\w*|XCTFail|XCTUnwrap|Assert\.\w+
+                |require\.\w+|should\w*)(?:\s*!)?\s*[(.]
             | ^assert\b
             | \#require\s*\(
             | \bIssue\.record\s*\(

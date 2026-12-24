@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -76,7 +77,7 @@ struct SentCommentsTests {
     private func write(_ text: String) throws -> CommentEdit {
         sent.edit(mine)
         let id = try #require(edit?.id)
-        #expect(writing.focus == id)
+        expectEqual(writing.focus, id)
         sent.type(id, text)
         return try #require(edit)
     }
@@ -128,13 +129,13 @@ struct SentCommentsTests {
         workspace.page.open(try Workspace.key(2))
         #expect(sent.edits.isEmpty)
         try await load()
-        #expect(edit == one)
+        expectEqual(edit, one)
         sent.edit(mine)
-        #expect(sent.edits.count == 1)
+        expectEqual(sent.edits.count, 1)
         sent.discard(one.id)
         #expect(edit == nil)
         workspace.page.files.undo.undo()
-        #expect(edit == one)
+        expectEqual(edit, one)
         sent.type(one.id, "Teh end")
         sent.close(one.id)
         #expect(edit == nil && writes == 0)
@@ -154,7 +155,7 @@ struct SentCommentsTests {
         sent.save(one, over: nil, click: UserClick())
         await waitUntil { edit == nil && !sent.isBusy(mine) }
         #expect(writes == 1 && sent.message(mine) == nil && !sent.isOpen(one))
-        #expect(sent.text(mine) == "The end")
+        expectEqual(sent.text(mine), "The end")
     }
 
     // Both are shown, and only a click on the button that says so replaces the other one.
@@ -186,7 +187,7 @@ struct SentCommentsTests {
         try await load()
         sent.delete(mine, text: "Other words", click: UserClick())
         await waitUntil { sent.message(mine) == OwnChangeResult.changed("").message }
-        #expect(writes == 0)
+        expectEqual(writes, 0)
         // Edit starts from the words of now, and what was said about the other click is gone.
         sent.edit(mine)
         let again = try #require(edit)
@@ -231,7 +232,7 @@ struct SentCommentsTests {
         try draft(true)
         workspace.page.open(pr)
         await waitUntil { ready.button == "Ready for review" }
-        #expect(ready.note == "Asks user-b and user-c to review, and any code owners")
+        expectEqual(ready.note, "Asks user-b and user-c to review, and any code owners")
         github.answers["markPullRequestReadyForReview"] = .success(
             Data(
                 """
@@ -256,12 +257,12 @@ struct SentCommentsTests {
         ready.make(click: UserClick())
         await ready.making?.value
         #expect(writes == 0 && ready.message == OwnChangeResult.asksOthers(nil).message)
-        #expect(ready.note == "Asks user-b and user-c to review, and any code owners")
+        expectEqual(ready.note, "Asks user-b and user-c to review, and any code owners")
         github.answers["markPullRequestReadyForReview"] = .failure(.refused("No"))
         ready.make(click: UserClick())
         await ready.making?.value
         #expect(writes == 1 && ready.message == GitHubError.refused("No").message)
-        #expect(ready.note == "Asks user-b and user-c to review, and any code owners")
+        expectEqual(ready.note, "Asks user-b and user-c to review, and any code owners")
     }
 
     // A poll can end the doubt right before the click on Check again. That click still only looks.
@@ -293,7 +294,7 @@ struct SentCommentsTests {
         try draft(true, asked: [])
         ready.read()
         await waitUntil { ready.button != nil }
-        #expect(ready.note == "No reviewers yet. GitHub asks any code owners.")
+        expectEqual(ready.note, "No reviewers yet. GitHub asks any code owners.")
     }
 
     // Somebody else's says it's a draft, and that's all.
@@ -305,20 +306,18 @@ struct SentCommentsTests {
         await workspace.poll()
         #expect(ready.isDraft && ready.button == nil && ready.note == nil)
         #expect(!github.calls.contains(.read(OwnQueries.draftName)))
-        #expect(PRText.state(.open, isDraft: true) == "Draft" && PRText.state(.open) == nil)
-        #expect(PRText.state(.merged, isDraft: true) == "Merged")
     }
 
-    @Test func everyDraftSaysSoInTheList() throws {
+    // Where the row starts with a step there's no icon for it.
+    @Test func aDraftSaysSoWhereThereIsNoIcon() throws {
         var row = try draftRow()
         func why() -> String {
             QueueRow(row, isOpen: false, now: Workspace.now, zone: .gmt).why
         }
-        #expect(why() == "Draft \u{00b7} Checks failed")
-        row.reason = PRReason("Draft")
-        #expect(why() == "Draft")
+        expectEqual(why(), "Checks failed")
+        row.group = .needsAttention
+        expectEqual(why(), "Draft \u{00b7} Checks failed")
         row.isDraft = false
-        row.reason = PRReason("Checks failed")
-        #expect(why() == "Checks failed")
+        expectEqual(why(), "Checks failed")
     }
 }

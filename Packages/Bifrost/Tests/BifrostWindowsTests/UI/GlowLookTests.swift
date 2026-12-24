@@ -106,7 +106,7 @@ struct GlowLookTests {
     @Test func theLightStaysAboveTheEdge() throws {
         let glow = EdgeGlow(colour: ThemeTokens.watchGreen)
         let area = glow.layout(edgeWidth: 200, inset: 12, softness: 6)
-        #expect(area == CGRect(x: -6, y: -18, width: 212, height: 18))
+        expectEqual(area, CGRect(x: -6, y: -18, width: 212, height: 18))
         // A layer of Core Animation has y up, so the edge is the bottom of the area.
         glow.layer.frame = CGRect(origin: .zero, size: area.size)
         let below = NSEdgeInsets(top: 0, left: 0, bottom: 10, right: 0)
@@ -152,9 +152,9 @@ struct GlowLookTests {
         // fifth of it, and 12 points past the end nothing.
         #expect(abs(Double(middle) - 255 * a / 2) <= 2)
         #expect(Double(end) < Double(middle) / 5)
-        #expect(past == 0)
+        expectEqual(past, 0)
         // The light goes 3 softness lengths up, and no further.
-        #expect(alpha(pixels, image, x: Self.margins.left + 300.25, y: edge - 18.25) == 0)
+        expectEqual(alpha(pixels, image, x: Self.margins.left + 300.25, y: edge - 18.25), 0)
     }
 
     @Test(

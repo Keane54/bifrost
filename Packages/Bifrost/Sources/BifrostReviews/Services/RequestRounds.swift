@@ -3,8 +3,8 @@
 // the end of each request job, as an extension of ReviewRounds, which owns the queue, the gates
 // (the halts, the one start of an untrusted clone, Remove all clones) and the review part.
 // - A good poll queues a round for each PR of the user with new work only while the automatic
-//   rounds are on and the user confirmed them in this app (ReviewsState.allowsAutoFix). Handle
-//   now, Handle Copilot comments, Try again and an answer start one also with the gate closed, and
+//   rounds are on and the user confirmed them in this app (ReviewsState.allowsAutoFix). Address
+//   now, Address Copilot comments, Try again and an answer start one also with the gate closed, and
 //   so do Ask for changes and Redo it on a proposal, whose round takes only the answered items.
 // - A round (RequestRound) sends the writes of an earlier outbox first, then works, then sends
 //   its own writes (RoundWrites). A round that was posting when Bifrost quit sends the rest of
@@ -163,7 +163,7 @@ extension ReviewRounds {
     // requests"), in a task of ReviewRounds (discards): no round, own request or second discard
     // of the PR starts while it runs, and waitForEnd() waits for it. The files that the
     // confirm named go back to the commit that the worktree is at (RepoStore.discard), an own
-    // request file goes, and the reason of the row clears, so Handle now can start the round. A
+    // request file goes, and the reason of the row clears, so Address now can start the round. A
     // file that changed or came after the question stays, and so does the reason.
     package func discardChanges(_ pr: PRKey, click: UserClick) async -> DiscardOutcome {
         guard canDiscard(pr) else { return .notNow }
@@ -223,7 +223,7 @@ extension ReviewRounds {
 
     // MARK: - The clicks
 
-    // Handle now (all the work, also the older and the held items) or Handle Copilot comments
+    // Address now (all the work, also the older and the held items) or Address Copilot comments
     // (the threads of the later Copilot reviews): queue one request round of a PR of the user.
     package func handle(_ pr: PRKey, copilot: Bool) async {
         await queueRound(pr, trigger: copilot ? .copilot : .handleNow)
@@ -400,7 +400,7 @@ extension ReviewRounds {
     // after the trim. Redo it is only for a proposal that's out of date, and its answer is
     // ProposalRules.redoAnswer. The click stays in the state (reworkOnly), so a restart keeps the
     // round's shape, and a request job that's already waiting becomes the rework round, unless a
-    // click of the user (Handle now, Handle Copilot comments or Try again) queued it, and then it
+    // click of the user (Address now, Address Copilot comments or Try again) queued it, and then it
     // takes the items along with its own work. A card whose thread the last poll shows resolved
     // isn't work for any round, so it's never answered here and a click on it gives false. One
     // that shares the change goes in the same save instead, card and all, so it can't push the
@@ -739,7 +739,7 @@ extension ReviewRounds {
     // A failed request round: the round clears, its items wait in held, the click is spent, and
     // the row shows the reason with Try again. So a failure never starts again by itself. A
     // failure that only the user can clear (changes that no round made) shows Needs you with
-    // its reason instead, and Handle now starts the round again.
+    // its reason instead, and Address now starts the round again.
     // files: the changes that the safety net found (WaitsForYou.files).
     func failRequest(
         _ pr: PRKey, _ failure: RoundFailure, hold items: [NodeID], files: [String] = [],
@@ -820,8 +820,8 @@ extension ReviewRounds {
         changed()
     }
 
-    // The click that an entry of the file waits with: Handle now, Handle Copilot comments, Ask for
-    // changes or Redo it, or new work (an automatic round or an answer).
+    // The click that an entry of the file waits with: Address now, Address Copilot comments, Ask
+    // for changes or Redo it, or new work (an automatic round or an answer).
     static func requestTrigger(_ prState: PRState?) -> RoundTrigger {
         if prState?.handleOlder == true { return .handleNow }
         if prState?.handleCopilot == true { return .copilot }

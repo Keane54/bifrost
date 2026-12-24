@@ -4,6 +4,7 @@
 // read the content and call the actions of the model.
 import AppKit
 import BifrostChat
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostLook
@@ -110,33 +111,33 @@ struct SelectedItemTests {
     @Test func aRowWithNoPriorityShowsNoPriority() {
         let plain = details(row())
         #expect(plain.priority == nil)
-        #expect(plain.name == "fix-a")
-        #expect(plain.state == "Idle")
-        #expect(plain.stateColour == ThemeTokens.textDim)
-        #expect(plain.icon == SessionIconLook(row: row(), appIcon: nil, rowFlash: true))
+        expectEqual(plain.name, "fix-a")
+        expectEqual(plain.state, "Idle")
+        expectEqual(plain.stateColour, ThemeTokens.textDim)
+        expectEqual(plain.icon, SessionIconLook(row: row(), appIcon: nil, rowFlash: true))
         let p3 = details(row { $0.priority = .p3 })
-        #expect(p3.priority == PriorityMark(text: "3", colour: ThemeTokens.priority(3)))
+        expectEqual(p3.priority, PriorityMark(text: "3", colour: ThemeTokens.priority(3)))
         let working = details(row(state: .working))
-        #expect(working.state == "Working")
-        #expect(working.stateColour == ThemeTokens.textStrong)
+        expectEqual(working.state, "Working")
+        expectEqual(working.stateColour, ThemeTokens.textStrong)
     }
 
     // The bar of the Model row has the three band fills of the shown percent, and the strong text
     // colour with no band. With no percent, the bar is empty and the text is "-".
     @Test func theContextBarHasTheThreeBandFills() {
-        #expect(SelectedItemDetails.bandColour(.low) == ThemeTokens.ctxLow)
-        #expect(SelectedItemDetails.bandColour(.mid) == ThemeTokens.ctxMid)
-        #expect(SelectedItemDetails.bandColour(.high) == ThemeTokens.ctxHigh)
-        #expect(SelectedItemDetails.bandColour(nil) == ThemeTokens.textStrong)
+        expectEqual(SelectedItemDetails.bandColour(.low), ThemeTokens.ctxLow)
+        expectEqual(SelectedItemDetails.bandColour(.mid), ThemeTokens.ctxMid)
+        expectEqual(SelectedItemDetails.bandColour(.high), ThemeTokens.ctxHigh)
+        expectEqual(SelectedItemDetails.bandColour(nil), ThemeTokens.textStrong)
         let low = details(row { $0.usage = usage(12) }).context
-        #expect(low == ContextBar(fill: 12, colour: ThemeTokens.ctxLow, text: "12% context"))
+        expectEqual(low, ContextBar(fill: 12, colour: ThemeTokens.ctxLow, text: "12% context"))
         // 39.6 shows 40 %, so the bar has the mid band.
         let mid = details(row { $0.usage = usage(39.6) }).context
-        #expect(mid == ContextBar(fill: 39.6, colour: ThemeTokens.ctxMid, text: "40% context"))
+        expectEqual(mid, ContextBar(fill: 39.6, colour: ThemeTokens.ctxMid, text: "40% context"))
         let high = details(row { $0.usage = usage(120) }).context
-        #expect(high == ContextBar(fill: 100, colour: ThemeTokens.ctxHigh, text: "120% context"))
+        expectEqual(high, ContextBar(fill: 100, colour: ThemeTokens.ctxHigh, text: "120% context"))
         let none = details(row { $0.usage = usage(nil) }).context
-        #expect(none == ContextBar(fill: 0, colour: ThemeTokens.textStrong, text: "-"))
+        expectEqual(none, ContextBar(fill: 0, colour: ThemeTokens.textStrong, text: "-"))
     }
 
     // The facts are Project, Branch, Model and Cost, with "-" for no value. The panel shows no
@@ -148,8 +149,9 @@ struct SelectedItemTests {
                 $0.branch = "fix/a"
                 $0.usage = usage(50)
             })
-        #expect(
-            shown.facts == [
+        expectEqual(
+            shown.facts,
+            [
                 FactRow(label: "Project", value: "code/app", tip: "/Users/me/code/app"),
                 FactRow(label: "Branch", value: "fix/a"),
                 FactRow(label: "Model", value: "Opus 4.1", tip: "Opus 4.1"),
@@ -157,7 +159,7 @@ struct SelectedItemTests {
             ])
         #expect(!String(describing: shown).contains("the last reply"))
         let empty = details(row { $0.cwd = "" })
-        #expect(empty.facts.map(\.value) == ["-", "-", "-", "-"])
+        expectEqual(empty.facts.map(\.value), ["-", "-", "-", "-"])
         #expect(empty.facts[0].tip == nil)
     }
 
@@ -166,15 +168,15 @@ struct SelectedItemTests {
             $0.name = "my name"
             $0.claudeName = "claude-name"
         }
-        #expect(details(renamed).nameTip == aliasTip(renamed))
-        #expect(details(row()).nameTip == aliasTip(row()))
+        expectEqual(details(renamed).nameTip, aliasTip(renamed))
+        expectEqual(details(row()).nameTip, aliasTip(row()))
     }
 
     @Test func compactHasTheShrinkIcon() throws {
-        #expect(ActionButtonItem.icon(.compact) == .shrink)
+        expectEqual(ActionButtonItem.icon(.compact), .shrink)
         let compact = try #require(details(row()).buttons.first { $0.action == .compact })
-        #expect(compact.icon == .shrink)
-        #expect(compact.tip == "Compact")
+        expectEqual(compact.icon, .shrink)
+        expectEqual(compact.tip, "Compact")
         #expect(compact.enabled)
     }
 
@@ -182,30 +184,30 @@ struct SelectedItemTests {
     // action has its own icon.
     @Test func eachSelectedItemActionHasAButton() throws {
         let closed = details(row())
-        #expect(
-            closed.buttons.map(\.action)
-                == ActionModel.selectedItemActions(chatOpen: false) + [.watchAdd])
+        expectEqual(
+            closed.buttons.map(\.action),
+            ActionModel.selectedItemActions(chatOpen: false) + [.watchAdd])
         let open = details(row(), chatOpen: true)
-        #expect(
-            open.buttons.map(\.action)
-                == ActionModel.selectedItemActions(chatOpen: true) + [.watchAdd])
+        expectEqual(
+            open.buttons.map(\.action),
+            ActionModel.selectedItemActions(chatOpen: true) + [.watchAdd])
         #expect(!open.buttons.contains { $0.action == .open })
         let watched = details(row { $0.watch = RowWatch(colour: .red, order: 1) })
-        #expect(watched.buttons.last?.action == .watchRemove)
+        expectEqual(watched.buttons.last?.action, .watchRemove)
         let icons = (ActionModel.selectedItemActions + [.watchAdd, .watchRemove]).map {
             ActionButtonItem.icon($0)
         }
         #expect(!icons.contains(nil))
-        #expect(Set(icons).count == icons.count)
+        expectEqual(Set(icons).count, icons.count)
         // An action that is off keeps its button, with the reason in the tooltip.
         let noId = details(row { $0.shortId = nil })
         let stop = try #require(noId.buttons.first { $0.action == .stop })
         #expect(!stop.enabled)
-        #expect(stop.tip == "Stop session\nWaiting for the session ID.")
+        expectEqual(stop.tip, "Stop session\nWaiting for the session ID.")
         // VoiceOver reads the reason of a button that is off as its hint.
-        #expect(stop.hint == "Waiting for the session ID.")
+        expectEqual(stop.hint, "Waiting for the session ID.")
         #expect(closed.buttons.first { $0.action == .open }?.hint == nil)
-        #expect(stop.label == "Stop session...")
+        expectEqual(stop.label, "Stop session...")
     }
 
     // Hand over shows the warning colour from 80 % context, after a round to a whole percent.
@@ -225,10 +227,10 @@ struct SelectedItemTests {
         #expect(details(row()).status == nil)
         let info = details(
             row(), status: .of(error: nil, notice: "Done.", sendLine: nil, sendFailed: false))
-        #expect(info.status == StatusMark(kind: .info, text: "Done."))
+        expectEqual(info.status, StatusMark(kind: .info, text: "Done."))
         let error = details(
             row(), status: .of(error: "Bad.", notice: "Done.", sendLine: nil, sendFailed: false))
-        #expect(error.status == StatusMark(kind: .error, text: "Bad.\nDone."))
+        expectEqual(error.status, StatusMark(kind: .error, text: "Bad.\nDone."))
     }
 
     // An error shows in words in the panel, and not only in a tooltip, so it takes room of its own.
@@ -245,11 +247,11 @@ struct SelectedItemTests {
         }
         let plain = height()
         p.h.runner.notify("Done.")
-        #expect(height() == plain)
+        expectEqual(height(), plain)
         p.h.runner.sendFailed(s2, .noMessages)
         #expect(height() > plain)
         p.model.closeErrors()
-        #expect(height() == plain)
+        expectEqual(height(), plain)
     }
 
     // With a selected row, the notice is in the info icon. With no selected row, it shows as a line
@@ -261,8 +263,8 @@ struct SelectedItemTests {
         #expect(p.model.content == .none(notice: "Done.", error: nil))
         p.h.selection.selectedId = s1
         let shown = try p.details()
-        #expect(shown.sessionId == s1)
-        #expect(shown.status == StatusMark(kind: .info, text: "Done."))
+        expectEqual(shown.sessionId, s1)
+        expectEqual(shown.status, StatusMark(kind: .info, text: "Done."))
         // A selected ID that is not in the rows is no selection.
         p.h.selection.selectedId = "9d9d9d9d-0000-4000-8000-000000000009"
         #expect(p.model.content == .none(notice: "Done.", error: nil))
@@ -282,10 +284,10 @@ struct SelectedItemTests {
         await p.model.sendBox.submit(s1)
         let failed = try p.details()
         let texts = "\(ActionRefusal.unknownApp.message)\nA slash command has one line."
-        #expect(failed.status == StatusMark(kind: .error, text: texts))
+        expectEqual(failed.status, StatusMark(kind: .error, text: texts))
         p.model.closeErrors()
         #expect(p.h.runner.error == nil)
-        #expect(try p.details().status == StatusMark(kind: .info, text: SendBoxModel.slashHint))
+        try expectEqual(p.details().status, StatusMark(kind: .info, text: SendBoxModel.slashHint))
     }
 
     // A button runs its action on the row of now.
@@ -308,17 +310,18 @@ struct SelectedItemTests {
         defer { driver.menu.close() }
         let menu = try #require(p.model.watchMenu(s1))
         let labels = menu.rows.compactMap { $0.spec?.label }
-        #expect(
-            labels == [
+        expectEqual(
+            labels,
+            [
                 "Dark red", "Red", "Amber", "Yellow", "Green", "Light blue", "Dark blue", "White",
             ])
         try p.pressWatchAdd(on: driver.menu)
-        #expect(try driver.root.list.state.rows == menu.rows)
+        try expectEqual(driver.root.list.state.rows, menu.rows)
         let red = try #require(menu.rows.firstIndex { $0.spec?.label == "Red" })
         try driver.click(driver.row(red))
         await p.h.settle()
         #expect(!driver.menu.isOpen)
-        #expect(p.h.row(s1)?.watch?.colour == .red)
+        expectEqual(p.h.row(s1)?.watch?.colour, .red)
         // A watched row has no colour menu.
         #expect(p.model.watchMenu(s1) == nil)
     }
@@ -389,8 +392,8 @@ struct SelectedItemTests {
         }
         let frame = place()
         #expect(frame.minY > 60)
-        #expect(frame.height.rounded() == SendBoxView.height(metrics: p.h.look.metrics))
-        #expect(Int(frame.minX.rounded()) == 12)
+        expectEqual(frame.height.rounded(), SendBoxView.height(metrics: p.h.look.metrics))
+        expectEqual(Int(frame.minX.rounded()), 12)
         p.h.selection.selectedId = nil
         await waitUntil {
             panel.layoutSubtreeIfNeeded()
@@ -438,7 +441,7 @@ struct SelectedItemTests {
         p.h.runner.run(.runSlash, s1)
         #expect(panel.sendBox.window != nil)
         #expect(panel.sendBox.hasFocus)
-        #expect(panel.sendBox.field.string == "/")
+        expectEqual(panel.sendBox.field.string, "/")
     }
 
     // Two sends fail in two sessions while a third is selected. Both reasons show, each with the
@@ -457,20 +460,20 @@ struct SelectedItemTests {
         await p.model.sendBox.submit(s2)
         let first = "Message to fix-a: \(InputRefusal.slashLines.message)"
         let second = "Message to fix-b: \(InputRefusal.tooLong.message)"
-        #expect(try p.details().status == StatusMark(kind: .error, text: "\(first)\n\(second)"))
+        try expectEqual(p.details().status, StatusMark(kind: .error, text: "\(first)\n\(second)"))
         p.h.selection.selectedId = nil
         #expect(p.model.content == .none(notice: nil, error: "\(first)\n\(second)"))
         p.h.selection.selectedId = s1
-        #expect(try p.details().status?.text == "\(second)\n\(InputRefusal.slashLines.message)")
+        try expectEqual(p.details().status?.text, "\(second)\n\(InputRefusal.slashLines.message)")
         // A change of one draft closes only its own reason.
         p.model.sendBox.setDraft(s2, "x")
-        #expect(try p.details().status?.text == InputRefusal.slashLines.message)
+        try expectEqual(p.details().status?.text, InputRefusal.slashLines.message)
         p.h.selection.selectedId = s3
-        #expect(try p.details().status?.text == first)
+        try expectEqual(p.details().status?.text, first)
         p.model.closeErrors()
         #expect(try p.details().status == nil)
         p.h.selection.selectedId = s1
-        #expect(try p.details().status?.text == SendBoxModel.slashHint)
+        try expectEqual(p.details().status?.text, SendBoxModel.slashHint)
     }
 
     // The drafts live in the part: a new body after a release shows the draft of the old one.
@@ -481,13 +484,13 @@ struct SelectedItemTests {
         let first = try p.panel()
         await waitUntil { first.sendBox.sessionId == s1 }
         first.sendBox.field.insertText("kept", replacementRange: NSRange(location: 0, length: 0))
-        #expect(p.model.sendBox.draft(s1) == "kept")
+        expectEqual(p.model.sendBox.draft(s1), "kept")
         p.window.contentView = nil
         p.part.releaseBody(for: .selectedItem)
         let second = try p.panel()
         #expect(second !== first)
         await waitUntil { second.sendBox.sessionId == s1 }
-        #expect(second.sendBox.field.string == "kept")
+        expectEqual(second.sendBox.field.string, "kept")
     }
 
     // The part makes the body of the one panel selected-item, and the same body until the

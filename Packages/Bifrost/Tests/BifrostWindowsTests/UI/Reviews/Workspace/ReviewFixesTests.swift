@@ -197,7 +197,7 @@ final class ReviewFixesTests {
         #expect(bare.card.line != nil && FixText.reason(bare) == nil)
         await change { $0.line = "It has to be two." }
         await waitUntil { self.fixes.waiting.first.flatMap(FixText.reason) != nil }
-        #expect(fixes.waiting.first.flatMap(FixText.reason) == "It has to be two.")
+        expectEqual(fixes.waiting.first.flatMap(FixText.reason), "It has to be two.")
         await end()
     }
 
@@ -213,15 +213,15 @@ final class ReviewFixesTests {
         workspace.head.read.head = try commit("c")
         await workspace.poll()
         await waitUntil { self.fixes.canAdd && self.fixes.current != first }
-        #expect(fixes.current?.push.from == (try commit("c")))
+        expectEqual(fixes.current?.push.from, (try commit("c")))
         // The same lines aren't drawn again.
-        #expect(fixes.code.comparisonID == drawing)
+        expectEqual(fixes.code.comparisonID, drawing)
 
         conflicts = [try commit("d")]
         workspace.head.read.head = try commit("d")
         await workspace.poll()
         await waitUntil { self.fixes.problem != nil }
-        #expect(fixes.problem == .newCommit(try commit("d")))
+        expectEqual(fixes.problem, .newCommit(try commit("d")))
         #expect(fixes.current == nil && fixes.drawn != nil && !fixes.canAdd)
         fixes.addToDraft()
         #expect(writing.draft.fixes.isEmpty)
@@ -235,7 +235,7 @@ final class ReviewFixesTests {
         fixes.code.heard(.needs(path: "Sources/File0.swift"))
         await fixes.code.diffs["Sources/File0.swift"]?.value
         #expect(!fixes.code.unloaded.isEmpty && !fixes.canAdd)
-        #expect(fixes.code.shown.first?.folded == true)
+        expectEqual(fixes.code.shown.first?.folded, true)
         workspace.unloadable = []
         fixes.code.fold("Sources/File0.swift")
         await fixes.code.diffs["Sources/File0.swift"]?.value
@@ -254,16 +254,16 @@ final class ReviewFixesTests {
             ReviewFixes.Answer(
                 conversation: item, text: FixText.reply, isFinished: true, resolves: true)
         ]
-        #expect(fixes.answers(to: shown) == goes)
+        expectEqual(fixes.answers(to: shown), goes)
         fixes.addToDraft()
         #expect(fixes.answers(to: shown) == goes && writing.isTicked(item))
-        #expect(
-            writing.draft.resolves
-                == [ResolveTick(conversation: item, lastSeen: Workspace.now, fix: item)])
+        expectEqual(
+            writing.draft.resolves,
+            [ResolveTick(conversation: item, lastSeen: Workspace.now, fix: item)])
         let fix = DraftFix(id: item, commit: try commit("1"))
         #expect(writing.draft.fixes == [fix] && !fixes.canAdd && fixes.canTakeOut)
         #expect(reply?.text == FixText.reply && reply?.finished == true && reply?.fix == item)
-        #expect(reply?.lastSeen == Workspace.now)
+        expectEqual(reply?.lastSeen, Workspace.now)
         writing.resolve(item, false)
         #expect(writing.draft.fixes == [fix] && fixes.answers(to: shown).first?.resolves == false)
         fixes.takeOut()
@@ -274,10 +274,10 @@ final class ReviewFixesTests {
         #expect(writing.draft.fixes.isEmpty && reply?.finished == false)
         // Nothing would be fixed, so nothing is resolved either.
         #expect(!writing.isTicked(item))
-        #expect(reply.map(writing.draft.lacksFix) == true)
+        expectEqual(reply.map(writing.draft.lacksFix), true)
         fixes.addToDraft()
         #expect(writing.draft.replies.count == 1 && reply?.finished == true)
-        #expect(reply.map(writing.draft.lacksFix) == false)
+        expectEqual(reply.map(writing.draft.lacksFix), false)
 
         fixes.takeOut()
         let id = try #require(reply?.id)
@@ -322,8 +322,8 @@ final class ReviewFixesTests {
             await waitUntil { self.fixes.canAdd && self.fixes.openID == .item(id) }
             fixes.addToDraft()
         }
-        #expect(writing.draft.fixes.map(\.id) == [other, item])
-        #expect(writing.draft.replies.map(\.fix) == [other, item])
+        expectEqual(writing.draft.fixes.map(\.id), [other, item])
+        expectEqual(writing.draft.replies.map(\.fix), [other, item])
         let shown = try #require(fixes.open)
         #expect(fixes.others(than: shown) == 1 && !fixes.isShared(shown))
         #expect(FixText.joins(1).contains("one commit with the other fix"))
@@ -349,8 +349,8 @@ final class ReviewFixesTests {
         #expect(Set(going.map(\.id)) == ["T1", "T2"] && going.allSatisfy { $0.kind == .reply })
         #expect(going.allSatisfy { $0.text == "Fixed by \u{2026}" && $0.place == "a.txt:1" })
         fixes.addToDraft()
-        #expect(writing.draft.fixes.map(\.id) == [item])
-        #expect(Set(writing.draft.replies.map(\.conversation)) == [item, other])
+        expectEqual(writing.draft.fixes.map(\.id), [item])
+        expectEqual(Set(writing.draft.replies.map(\.conversation)), [item, other])
         #expect(writing.isTicked(item) && writing.isTicked(other))
         fixes.takeOut()
         #expect(writing.draft.replies.allSatisfy { !$0.finished })
@@ -361,8 +361,8 @@ final class ReviewFixesTests {
         await fixes.discard()
         #expect(!fixes.isOpen && fixes.all.map(\.id) == [.item(other)])
         fixes.open(.item(other))
-        #expect(fixes.typedMessage == "half a")
-        #expect(fixes.open.map(fixes.isShared) == false)
+        expectEqual(fixes.typedMessage, "half a")
+        expectEqual(fixes.open.map(fixes.isShared), false)
         await end()
     }
 
@@ -393,7 +393,7 @@ final class ReviewFixesTests {
         let outbox = Outbox(
             headSHA: id, mergeBase: id, startedAt: Workspace.now, seen: [:], posts: [post])
         let posted = try #require(OutboxRules.body(of: post, in: outbox))
-        #expect(said.text?.replacing("\u{2026}", with: id.short) == posted)
+        expectEqual(said.text?.replacing("\u{2026}", with: id.short), posted)
         await end()
     }
 
@@ -410,22 +410,22 @@ final class ReviewFixesTests {
         var asked: [SheetText.Going] {
             fixes.open.map(fixes.going)?.filter { $0.kind == .request } ?? []
         }
-        #expect(asked.map(\.name) == ["user-b", "user-c"])
+        expectEqual(asked.map(\.name), ["user-b", "user-c"])
         #expect(asked.allSatisfy { $0.note == FixText.asksAgain })
         let named = try fixes.asked(with: #require(fixes.open))
-        #expect(named == ["user-b", "user-c"])
+        expectEqual(named, ["user-b", "user-c"])
 
         var open = try thread(try #require(NodeID("T9")))
         open.thread.comments[0].author.login = "user-c"
         workspace.talk.threads.append(open)
         workspace.page.facts.read()
         await waitUntil { asked.count == 1 }
-        #expect(asked.map(\.name) == ["user-b"])
+        expectEqual(asked.map(\.name), ["user-b"])
 
         workspace.talk.decisions = []
         workspace.page.facts.read()
         await waitUntil { asked.isEmpty }
-        #expect(fixes.open.map(fixes.going)?.map(\.kind) == [.reply])
+        expectEqual(fixes.open.map(fixes.going)?.map(\.kind), [.reply])
 
         // The yes is for the names that were on the sheet, whatever has been read since.
         await fixes.apply(try #require(fixes.current?.push), asking: named, click: UserClick())
@@ -443,7 +443,7 @@ final class ReviewFixesTests {
         #expect(reply?.finished == false && reply.map(writing.draft.lacksFix) == true)
         #expect(fixes.waiting.isEmpty && fixes.unused.map(\.id) == [.item(item)])
         let state = try #require(store.state.prs[pr])
-        #expect(ProposalRules.openCounts(state).proposals == 0)
+        expectEqual(ProposalRules.openCounts(state).proposals, 0)
         await fixes.bringBack()
         #expect(fixes.waiting.count == 1 && fixes.unused.isEmpty)
         await end()
@@ -468,7 +468,7 @@ final class ReviewFixesTests {
         let (pr, item) = (pr, item)
         await store.update { $0.prs[pr]?.questions[item] = nil }
         await waitUntil { self.fixes.problem == .gone }
-        #expect(writing.draft == draft)
+        expectEqual(writing.draft, draft)
         await end()
     }
 
@@ -482,7 +482,7 @@ final class ReviewFixesTests {
         fixes.editMessage()
         #expect(fixes.focus == .message && fixes.typedMessage == "fix: two" && !fixes.canAdd)
         fixes.type(message: "fix: make it two")
-        #expect(store.files[pr].messages == [item: "fix: make it two"])
+        expectEqual(store.files[pr].messages, [item: "fix: make it two"])
         fixes.saveMessage()
         await fixes.saving?.value
         #expect(fixes.messageProblem == "Not now." && fixes.typedMessage == "fix: make it two")
@@ -498,7 +498,7 @@ final class ReviewFixesTests {
         #expect(store.files[pr].messages.isEmpty)
         await waitUntil { self.fixes.canAdd }
         #expect(fixes.message == "fix: make it two" && fixes.typedMessage == nil)
-        #expect(fixes.current?.push.message == "fix: make it two")
+        expectEqual(fixes.current?.push.message, "fix: make it two")
         fixes.addToDraft()
         #expect(writing.draft.fixes.first?.commit == (try commit("9")) && !fixes.canEditMessage)
         await end()
@@ -513,7 +513,7 @@ final class ReviewFixesTests {
         fixes.editMessage()
         fixes.type(message: "half a")
         fixes.leaveMessage()
-        #expect(fixes.typedMessage == "half a")
+        expectEqual(fixes.typedMessage, "half a")
         fixes.cancelMessage()
         #expect(fixes.typedMessage == nil && store.files[pr].messages.isEmpty)
         await end()
@@ -551,7 +551,7 @@ final class ReviewFixesTests {
     @Test func nothingGoesWhileItIsSwitchedOff() async throws {
         try await openPage()
         fixes.addToDraft()
-        #expect(workspace.page.writing.draft.fixes.count == 1)
+        expectEqual(workspace.page.writing.draft.fixes.count, 1)
         #expect(!ReviewPageLinks().sendsFixes)
         workspace.links.sendsFixes = false
         fixes.takeOut()
@@ -563,7 +563,7 @@ final class ReviewFixesTests {
         #expect(!fixes.canApply && fixes.notes == nil)
         #expect(applied.isEmpty && reworked.isEmpty)
         let panel = flow(pr)
-        #expect(panel.cards.count == 1)
+        expectEqual(panel.cards.count, 1)
         // One that doesn't go through leaves everything as it was, what you've typed too.
         fixes.editMessage()
         fixes.type(message: "half a")
@@ -590,12 +590,12 @@ final class ReviewFixesTests {
         let push = try #require(fixes.current?.push)
         await fixes.apply(push, asking: nil, click: UserClick())
         #expect(applied == [[item]] && fixes.waiting.isEmpty)
-        #expect(fixes.open?.card.phase.text == ProposalTexts.pushed(try commit("1")))
+        expectEqual(fixes.open?.card.phase.text, ProposalTexts.pushed(try commit("1")))
         #expect(fixes.problem == nil && fixes.drawn != nil)
         // It's on the branch, so a second yes to the same question does nothing.
         #expect(!fixes.canApply(push))
         await fixes.apply(push, asking: nil, click: UserClick())
-        #expect(applied == [[item]])
+        expectEqual(applied, [[item]])
         await end()
     }
 

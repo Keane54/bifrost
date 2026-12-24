@@ -35,8 +35,9 @@ struct FileRowsTests {
         try await load(
             ["src/a.ts", "src/b.ts", "src/deep/c.ts", "src/a.test.ts", "x.lock"],
             generated: ["x.lock"])
-        #expect(
-            ids == [
+        expectEqual(
+            ids,
+            [
                 "folder:src", "src/a.ts", "src/b.ts", "folder:src/deep", "src/deep/c.ts",
                 // The tests come after the source, so their folder is there again.
                 "folder:src'", "src/a.test.ts", "folder:Generated", "x.lock",
@@ -61,7 +62,7 @@ struct FileRowsTests {
         files.go(to: "src/part1/file3.ts")
         #expect(ids.count == 23 && ids.contains("src/part1/file3.ts"))
         files.folders["folder:src/part0"] = true
-        #expect(ids.count == 43)
+        expectEqual(ids.count, 43)
     }
 
     @Test func theMarksSayWhatIsInAFile() async throws {
@@ -70,6 +71,6 @@ struct FileRowsTests {
         await files.diffs["src/b.ts"]?.value
         #expect(FileMarks.all(workspace.page).isEmpty)
         workspace.page.writing.comment(on: FindingPlace(path: "src/b.ts", line: 1, side: .right))
-        #expect(FileMarks.all(workspace.page) == ["src/b.ts": .draft])
+        expectEqual(FileMarks.all(workspace.page), ["src/b.ts": .draft])
     }
 }

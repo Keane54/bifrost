@@ -36,3 +36,9 @@ package let testGit: String = {
     else { return stub }
     return path
 }()
+
+// The one config file of the tests' git, for GIT_CONFIG_GLOBAL with GIT_CONFIG_NOSYSTEM set, so git
+// reads nothing of the user's. It leaves out what no test looks at: the sample hooks of each new
+// repository, the flushes, and the tidying up git starts after a commit or a fetch.
+package let testGitConfig =
+    (try? Repo.root().appending(path: "scripts/test.gitconfig").path) ?? "/dev/null"

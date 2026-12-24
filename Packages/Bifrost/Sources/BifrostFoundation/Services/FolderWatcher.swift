@@ -18,9 +18,10 @@ package protocol FolderWatching: AnyObject {
 // Watches folders through a FolderReconciler, which looks at the files themselves whenever kqueue,
 // FSEvents or the poll says something may have changed, and reports each name whose lstat
 // signature changed. So a write in place, a file renamed over the name (a bundler's or an editor's
-// safe save), a new file and a folder removed and made again all count, each once, and FSEvents
-// running late or losing events doesn't lose a change. latency is how long FSEvents gathers events
-// before it hands them over.
+// safe save), a new file and a folder removed and made again all count, and FSEvents running late
+// or losing events doesn't lose a change. Every changed name is reported, and one may come twice
+// (FolderReconciler says when). latency is how long FSEvents gathers events before it hands them
+// over.
 //
 // Each look's changes hop to the main actor in a Task, and they're reported there to whatever is
 // watched by then: a stop, or a watch that no longer has the folder or the name, drops them, while

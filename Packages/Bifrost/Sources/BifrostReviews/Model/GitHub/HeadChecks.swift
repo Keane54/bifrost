@@ -47,7 +47,8 @@ package struct HeadCheck: Sendable, Equatable {
     package var outcome: CheckOutcome
     // Only for the word beside the check. It counts as passed, and nothing decides by this.
     package var passedAs: PassedAs?
-    // Only for what's shown. An approval and the rounds go by every check, required or not.
+    // For what's shown, and for whether an agent can review (PullRequest.checksStopReview). An
+    // approval and the other rounds go by every check, required or not.
     package var need: CheckNeed
     package var source: CheckSource
     // The page of the check on GitHub or on the CI service. Only an http or https address.
@@ -74,6 +75,9 @@ package struct HeadCheck: Sendable, Equatable {
         if case .actions(let job, _) = source { return job }
         return nil
     }
+
+    // Only for what's shown, like passedAs.
+    package var isSkipped: Bool { passedAs == .skipped }
 
     package var isFailed: Bool {
         if case .failed = outcome { return true }

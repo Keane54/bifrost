@@ -79,8 +79,8 @@ package enum KeyTable {
         case .selectRow, .selectPrev, .selectNext, .focusOverview, .prevStackTab, .nextStackTab,
             .nextOverviewTab, .prevOverviewTab, .escape:
             .moving
-        case .closePanel, .loadLayout, .saveLayout, .eventLog, .usageHud, .settings,
-            .toggleFullscreen:
+        case .closePanel, .loadLayout, .saveLayout, .eventLog, .usageHud, .openReviewWindow,
+            .settings, .toggleFullscreen:
             .panels
         case .dictation: .dictation
         }

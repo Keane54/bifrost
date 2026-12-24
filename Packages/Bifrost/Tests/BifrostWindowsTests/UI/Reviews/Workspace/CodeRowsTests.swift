@@ -43,16 +43,17 @@ struct CodeRowsTests {
     @Test func aFileIsItsHeaderAndItsLines() throws {
         let file = FileShown(path: "a", diff: try diff())
         let unified = rows([file, FileShown(path: "b"), FileShown(path: "c", folded: true)])
-        #expect(kinds(unified) == [.header, .gap] + Array(repeating: .line, count: 9) + [.gap])
+        expectEqual(kinds(unified), [.header, .gap] + Array(repeating: .line, count: 9) + [.gap])
         #expect(kinds(unified, 1) == [.header, .loading] && kinds(unified, 2) == [.header])
         let height = look.header + 2 * look.gap + 9 * look.row
-        #expect(
-            unified.tops == [
+        expectEqual(
+            unified.tops,
+            [
                 0, height, height + look.header + look.message,
                 height + 2 * look.header + look.message,
             ])
         // Side by side the old line is next to the first new one.
-        #expect(kinds(rows([file], [], .sideBySide)).count { $0 == .line } == 8)
+        expectEqual(kinds(rows([file], [], .sideBySide)).count { $0 == .line }, 8)
     }
 
     // Every height leads to the row that's there, from the first point to the last.
@@ -64,7 +65,7 @@ struct CodeRowsTests {
         var spot = try #require(all.spot(at: 0))
         var count = 1
         while let next = all.after(spot) {
-            #expect(all.bottom(spot) == all.top(next))
+            expectEqual(all.bottom(spot), all.top(next))
             #expect(
                 all.spot(at: all.top(next)) == next && all.spot(at: all.top(next) - 0.5) == spot)
             spot = next
@@ -86,7 +87,7 @@ struct CodeRowsTests {
             let drawn = DrawnText(
                 text.text, start: text.start, isPlain: text.isPlain, in: all.geometry.text)
             #expect(drawn.rows.count > 2)
-            #expect(all.bottom(spot) - all.top(spot) == Double(drawn.rows.count) * look.row)
+            expectEqual(all.bottom(spot) - all.top(spot), Double(drawn.rows.count) * look.row)
         }
     }
 
@@ -94,9 +95,9 @@ struct CodeRowsTests {
         let all = rows([FileShown(path: "a", diff: try diff(String(repeating: "x", count: 9000)))])
         let first = try #require(all.spot(of: right(21)))
         let last = try #require(all.spot(of: right(21), piece: 2))
-        #expect(last.row == first.row + 2)
-        #expect(all.files[0].text(all[last], .right)?.start == 8000)
-        #expect(all[try #require(all.after(last))].line(.right) == 22)
+        expectEqual(last.row, first.row + 2)
+        expectEqual(all.files[0].text(all[last], .right)?.start, 8000)
+        expectEqual(all[try #require(all.after(last))].line(.right), 22)
     }
 
     // Beside a very long line a short one is there once, and not once for each piece.
@@ -107,7 +108,7 @@ struct CodeRowsTests {
                 changes: [LineChange(old: 1..<2, new: 1..<2)]))
         let file = rows([FileShown(path: "a", diff: diff)], [], .sideBySide).files[0]
         let texts = file.rows.filter { $0.kind == .line }.map { file.text($0, .left)?.text }
-        #expect(texts == ["short", nil, nil])
+        expectEqual(texts, ["short", nil, nil])
     }
 
     // A character that would start a new line inside of one has a sign in its place, or the rest
@@ -125,7 +126,7 @@ struct CodeRowsTests {
         #expect(drawn.rows.count == 1 && all.bottom(spot) - all.top(spot) == look.row)
         #expect(text.text.count == 3 && text.text != "a\(character)b")
         let line = try #require(drawn.rows.first?.line)
-        #expect(CTLineGetGlyphCount(line) == 3)
+        expectEqual(CTLineGetGlyphCount(line), 3)
     }
 
     // Two lines that read the same say how they differ, and that's no part of the text.
@@ -137,7 +138,7 @@ struct CodeRowsTests {
         let notes = file.rows.filter { $0.kind == .line }.map { row in
             file.text(row, row.new > 0 ? .right : .left)?.note
         }
-        #expect(notes == ["  CRLF", "  LF", "  LF", "  No newline at end of file"])
+        expectEqual(notes, ["  CRLF", "  LF", "  LF", "  No newline at end of file"])
         // It takes its room, so a line that just fits gets another row for it.
         let fits = CodeGeometry(size: 12, layout: .unified, width: 900).text.fits
         let long = String(repeating: "x", count: fits)
@@ -161,8 +162,8 @@ struct CodeRowsTests {
         let same = try #require(FileDiff(old: ["a"], new: ["a"], changes: []))
         let all = rows([FileShown(path: "a", diff: empty), FileShown(path: "b", diff: same)])
         #expect(kinds(all) == [.header, .message] && kinds(all, 1) == [.header, .message, .gap])
-        #expect(DiffNote.text(empty) == "This file is empty.")
-        #expect(DiffNote.text(same) == "No lines changed.")
+        expectEqual(DiffNote.text(empty), "This file is empty.")
+        expectEqual(DiffNote.text(same), "No lines changed.")
     }
 
     @Test func aCommentStandsUnderItsLine() throws {
@@ -184,23 +185,23 @@ struct CodeRowsTests {
                     })
                 return all.files[0].rows[row - 1]
             }
-            #expect(try above("file").kind == .header)
-            #expect(try above("new").line(.right) == 21)
-            #expect(try above("old").line(.left) == 20)
+            try expectEqual(above("file").kind, .header)
+            try expectEqual(above("new").line(.right), 21)
+            try expectEqual(above("old").line(.left), 20)
             #expect(try above("hidden").hidden.contains(5))
-            #expect(all.files[0].rows.last?.kind == .card)
-            #expect(kinds(all).count { $0 == .card } == cards.count)
+            expectEqual(all.files[0].rows.last?.kind, .card)
+            expectEqual(kinds(all).count { $0 == .card }, cards.count)
         }
     }
 
     @Test func aHiddenLineIsInItsGapAndALostOneIsTheNearest() throws {
         let all = rows([FileShown(path: "a", diff: try diff())])
         let gap = try #require(all.spot(of: right(5)))
-        #expect(all[gap].kind == .gap)
+        expectEqual(all[gap].kind, .gap)
         // The old numbers after the change are one less than the new ones.
         let old = try #require(all.spot(of: LinePlace(path: "a", side: .left, line: 21)))
-        #expect(all[old].line(.right) == 22)
-        #expect(all.spot(of: right(500))?.row == all.files[0].rows.count - 1)
+        expectEqual(all[old].line(.right), 22)
+        expectEqual(all.spot(of: right(500))?.row, all.files[0].rows.count - 1)
         #expect(all.spot(of: right(1, "z")) == nil)
     }
 
@@ -213,7 +214,7 @@ struct CodeRowsTests {
         let again = all.show(files, cards: [], geometry: geometry)
         let turned = all.show(files.reversed(), cards: [], geometry: geometry)
         #expect(first && !again && turned)
-        #expect(all.file("b") == 0)
+        expectEqual(all.file("b"), 0)
     }
 
     // Only what has a new height moves.

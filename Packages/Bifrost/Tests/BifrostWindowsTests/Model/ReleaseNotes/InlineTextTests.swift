@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -17,26 +18,28 @@ struct InlineTextTests {
     }
 
     @Test func boldAndCodeAreParts() {
-        #expect(parts("a **b** c `d` e") == ["t:a ", "b:b", "t: c ", "c:d", "t: e"])
-        #expect(parts("plain") == ["t:plain"])
+        expectEqual(parts("a **b** c `d` e"), ["t:a ", "b:b", "t: c ", "c:d", "t: e"])
+        expectEqual(parts("plain"), ["t:plain"])
         #expect(parts("").isEmpty)
     }
 
     @Test func aMarkerWithNoEndOrNoContentStaysAsText() {
-        #expect(parts("a **b") == ["t:a **b"])
-        #expect(parts("a `b") == ["t:a `b"])
-        #expect(parts("a **** b") == ["t:a **** b"])
-        #expect(parts("a `` b") == ["t:a `` b"])
+        expectEqual(parts("a **b"), ["t:a **b"])
+        expectEqual(parts("a `b"), ["t:a `b"])
+        expectEqual(parts("a **** b"), ["t:a **** b"])
+        expectEqual(parts("a `` b"), ["t:a `` b"])
     }
 
     @Test func otherMarkupIsPlainText() {
-        #expect(parts("[link](https://x.invalid) <b>x</b> _i_") == [
-            "t:[link](https://x.invalid) <b>x</b> _i_"
-        ])
+        expectEqual(
+            parts("[link](https://x.invalid) <b>x</b> _i_"),
+            [
+                "t:[link](https://x.invalid) <b>x</b> _i_"
+            ])
     }
 
     @Test func theAttributedTextHasTheSameCharacters() {
         let text = InlineText.attributed("a **b** `c`")
-        #expect(String(text.characters) == "a b c")
+        expectEqual(String(text.characters), "a b c")
     }
 }

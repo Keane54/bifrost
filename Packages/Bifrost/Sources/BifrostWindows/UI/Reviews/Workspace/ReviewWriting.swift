@@ -22,9 +22,9 @@ package final class ReviewWriting {
 
     // What stands between the lines of the code, in its order.
     package private(set) var cards: [CardPlace] = []
-    // A box stands where the bar about the selection would be. It's kept and not worked out by the
+    // A box stands where the menu under the selection would be. It's kept and not worked out by the
     // view, as that would then draw the code again with every letter.
-    package private(set) var hidesBar = false
+    package private(set) var hidesMenu = false
     // The lines the open boxes are about, kept for the same reason.
     package private(set) var picked: [FindingPlace] = []
     // The line you wanted to comment on that takes none.
@@ -34,6 +34,9 @@ package final class ReviewWriting {
     private var open: Set<UUID> = []
     // What a finished text said when you opened it again. While it still says that it's finished.
     @ObservationIgnored private var before: [UUID: String] = [:]
+    // What your draft says about the whole pull request. GitHub has one text for that, the summary
+    // of the review, so it's edited like a comment but has no ID of its own.
+    package static let summary = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
     // The comparison your draft was last moved to.
     private var movedTo: UUID?
     package private(set) var isMoving = false
@@ -116,7 +119,9 @@ package final class ReviewWriting {
     // Ticks of conversations that GitHub doesn't have any more. There's nothing left to resolve and
     // nowhere to untick them, and one would hold the whole submission.
     private var lostTicks: [NodeID] {
-        guard let talk = facts.talk?.value, !talk.truncated, talk.key == files.pr else { return [] }
+        // One you've ticked since can be missing from an older read.
+        guard facts.isTalkNew, let talk = facts.talk?.value, !talk.truncated, talk.key == files.pr
+        else { return [] }
         let there = Set(talk.threads.map(\.thread.id))
         return draft.resolves.map(\.conversation).filter {
             !there.contains($0) && !isLocked($0)
@@ -131,7 +136,8 @@ package final class ReviewWriting {
 
     // A part of a submission that isn't done yet stays as it was sent.
     package func isLocked(_ id: UUID) -> Bool {
-        sent.contains {
+        if id == Self.summary { return saved.submission?.isOpen ?? false }
+        return sent.contains {
             switch $0 {
             case .review(let review): review.notes.contains(id)
             case .reply(let reply): reply.draft == id
@@ -182,6 +188,8 @@ package final class ReviewWriting {
         movedTo = nil
         moveProblem = nil
         says = [:]
+        open.remove(Self.summary)
+        before[Self.summary] = nil
         // An empty one is left when Bifrost quit with it open.
         left()
         take(placed())
@@ -205,7 +213,7 @@ package final class ReviewWriting {
                 isCovered(place)
                     || draft.comments.contains { open.contains($0.id) && $0.anchor.place == place }
             } ?? false
-        if hides != hidesBar { hidesBar = hides }
+        if hides != hidesMenu { hidesMenu = hides }
         let about = draft.comments.filter { open.contains($0.id) && isPlaced($0) }
             .map(\.anchor.place)
         if about != picked { picked = about }
@@ -219,7 +227,7 @@ package final class ReviewWriting {
         files.reading.currentLine.flatMap { files.file($0.path)?.folded == false ? $0 : nil }
     }
 
-    // C, or the bar at the selection.
+    // C, or a menu of the selection.
     package func comment() {
         // Out of sight, the first press only shows where you are.
         guard let place = current else { return files.goToCaret() }
@@ -297,6 +305,13 @@ package final class ReviewWriting {
 
     func canResolve(_ conversation: NodeID) -> Bool {
         thread(conversation).map { $0.viewerCanResolve && !$0.thread.isResolved } ?? false
+    }
+
+    // There's something to do about it, or something of yours to see.
+    func hasAnswer(_ conversation: NodeID) -> Bool {
+        guard let thread = thread(conversation) else { return false }
+        return isAnswering(conversation) || thread.viewerCanReply || canResolve(conversation)
+            || thread.thread.isResolved && thread.viewerCanReopen || says[conversation] != nil
     }
 
     // These fixes leave your draft without having been pushed.
@@ -390,14 +405,16 @@ package final class ReviewWriting {
     // MARK: - A box
 
     package func text(_ id: UUID) -> String? {
-        note(id)?.text ?? draft.replies.first { $0.id == id }?.text
+        if id == Self.summary { return draft.summary }
+        return note(id)?.text ?? draft.replies.first { $0.id == id }?.text
     }
 
     package func edit(_ id: UUID) {
         guard !isLocked(id), let text = text(id) else { return }
         let isFinished =
-            note(id)?.finished ?? draft.replies.first { $0.id == id }?.finished ?? false
-        if isFinished { before[id] = text }
+            id == Self.summary
+            || (note(id)?.finished ?? draft.replies.first { $0.id == id }?.finished ?? false)
+        if isFinished, before[id] == nil { before[id] = text }
         open.insert(id)
         focus = id
         moved()
@@ -408,7 +425,9 @@ package final class ReviewWriting {
         guard !isLocked(id), self.text(id) != text else { return }
         let isFinished = before[id] == text
         change { draft in
-            if let at = draft.comments.firstIndex(where: { $0.id == id }) {
+            if id == Self.summary {
+                draft.summary = text
+            } else if let at = draft.comments.firstIndex(where: { $0.id == id }) {
                 draft.comments[at].text = text
                 draft.comments[at].finished = isFinished
             } else if let at = draft.replies.firstIndex(where: { $0.id == id }) {
@@ -435,6 +454,31 @@ package final class ReviewWriting {
             }
         }
         shut(id)
+    }
+
+    // You opened one that's in your draft already.
+    package func isChanging(_ id: UUID) -> Bool { before[id] != nil }
+
+    // It says what it said before, and Cmd+Z brings your change back.
+    package func cancel(_ id: UUID) {
+        guard let old = before[id], !isLocked(id), let new = text(id) else { return close(id) }
+        put(old, in: id, insteadOf: new)
+        shut(id)
+    }
+
+    private func put(_ text: String, in id: UUID, insteadOf other: String) {
+        guard text != other, self.text(id) == other, !isLocked(id) else { return }
+        change { draft in
+            if id == Self.summary {
+                draft.summary = text
+            } else if let at = draft.comments.firstIndex(where: { $0.id == id }) {
+                (draft.comments[at].text, draft.comments[at].finished) = (text, true)
+            } else if let at = draft.replies.firstIndex(where: { $0.id == id }) {
+                (draft.replies[at].text, draft.replies[at].finished) = (text, true)
+            }
+        }
+        guard !other.trimmed().isEmpty else { return }
+        files.undo.registerUndo(withTarget: self) { $0.put(other, in: id, insteadOf: text) }
     }
 
     // The text stays, as unfinished when you've changed it. Only an empty box is gone, and when it
@@ -467,7 +511,11 @@ package final class ReviewWriting {
     }
 
     private func keepForUndo(_ id: UUID) {
-        if let note = note(id), !note.text.trimmed().isEmpty {
+        if id == Self.summary {
+            let text = draft.summary
+            guard !text.trimmed().isEmpty else { return }
+            files.undo.registerUndo(withTarget: self) { $0.bringBack(text) }
+        } else if let note = note(id), !note.text.trimmed().isEmpty {
             files.undo.registerUndo(withTarget: self) { $0.bringBack(note) }
         } else if let reply = draft.replies.first(where: { $0.id == id }),
             !reply.text.trimmed().isEmpty
@@ -478,9 +526,17 @@ package final class ReviewWriting {
 
     private func remove(_ id: UUID) {
         change { draft in
+            if id == Self.summary { draft.summary = "" }
             draft.comments.removeAll { $0.id == id }
             draft.replies.removeAll { $0.id == id }
         }
+    }
+
+    // After what you've written there since.
+    private func bringBack(_ summary: String) {
+        guard !isLocked(Self.summary) else { return }
+        change { $0.summary = AgentReviewText.adding(summary, to: $0.summary).all }
+        files.undo.registerUndo(withTarget: self) { $0.delete(Self.summary) }
     }
 
     private func bringBack(_ note: DraftNote) {
@@ -726,8 +782,8 @@ package final class ReviewWriting {
         return SubmitFacts(
             now: now, mergeBases: comparison.bases.base.mergeBases, account: account,
             isOwn: isOwn, known: known.map(\.id.text),
-            // After a read that failed nobody knows who has decided what since.
-            reviewers: isOwn && !facts.isTalkOld
+            // With an older read nobody knows who has decided what since.
+            reviewers: isOwn && facts.isTalkNew
                 ? OutboxRules.reviewersToOffer(talk, viewer: account) : [],
             comments: comments,
             shows: { comment in

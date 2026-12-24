@@ -7,7 +7,9 @@ import BifrostDailyUpdate
 // the label of the row.
 package enum ReviewsSettingsRow: String, Sendable, CaseIterable {
     case watch = "Watch GitHub"
-    case autoFix = "Handle comments on my PRs automatically"
+    // It has the name of the window in it (ReviewWindowText.name).
+    case button = "Open Reviews in PR Workspace"
+    case autoFix = "Address comments on my PRs automatically"
     case resolveConflicts = "Resolve merge conflicts automatically"
     case pushMerges = "Push resolved merges automatically"
     case fixCI = "Fix failing CI automatically"

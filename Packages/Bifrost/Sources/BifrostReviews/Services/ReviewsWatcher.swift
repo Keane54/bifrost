@@ -64,6 +64,8 @@ package enum ReviewsNotice: Sendable, Equatable {
     // findings of the mark, or says that Claude found nothing to flag.
     case reviewed(PRKey)
     case needsYou(PRKey, questions: Int)
+    // The agent of a review asked you something and waits.
+    case reviewAsks(PRKey)
     // A CI round held its fix for the user (CIHold).
     case ciFixHeld(PRKey)
     case trustNeeded(RepoName)
@@ -107,10 +109,13 @@ package final class ReviewsWatcher {
     @ObservationIgnored package var focused: @MainActor () -> Bool = { false }
 
     // True when a row flashes or needs the user: a new request whose CI does not fail
-    // (ReviewRow.flash), a draft to check, or a question of Claude or work that waits for the
-    // user on a PR of the user. Reviewed and Closed stay quiet, so they never count.
+    // (ReviewRow.flash), a draft to check, a review whose agent waits for an answer, or a question
+    // or work that waits for the user on a PR of the user. Somebody else's draft waits for its
+    // author, and Reviewed and Closed stay quiet, so none of those count.
     package var attention: Bool {
-        toReview.contains { $0.flash || $0.state == .toReview(.draftReady) }
+        toReview.contains {
+            $0.flash || $0.asks || $0.state == .toReview(.draftReady) && !$0.isDraft
+        }
             || mine.contains {
                 if case .mine(_, let claude) = $0.state { claude.needsTheUser } else { false }
             }
@@ -132,7 +137,7 @@ package final class ReviewsWatcher {
     @ObservationIgnored private let log: any ReviewsLog
     @ObservationIgnored private let timeline: Timeline
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored private let openPanel: @MainActor () -> Void
+    @ObservationIgnored private let clicked: @MainActor (ReviewsNotice) -> Void
     @ObservationIgnored private let pollTimer: TimerSlot
     @ObservationIgnored private let pauseTimer: TimerSlot
     @ObservationIgnored private var config = ReviewsConfig()
@@ -167,14 +172,14 @@ package final class ReviewsWatcher {
         github: GitHubClient, store: Result<ReviewsStore, ReviewsStoreError>,
         notifier: any Notifier, health: HealthReporter, log: any ReviewsLog,
         clock: any Clock<Duration>, now: @escaping () -> Date,
-        openPanel: @escaping @MainActor () -> Void
+        clicked: @escaping @MainActor (ReviewsNotice) -> Void
     ) {
         self.github = github
         self.notifier = notifier
         self.health = health
         self.log = log
         self.now = now
-        self.openPanel = openPanel
+        self.clicked = clicked
         timeline = Timeline(clock)
         pollTimer = TimerSlot(clock: clock)
         pauseTimer = TimerSlot(clock: clock)
@@ -263,6 +268,8 @@ package final class ReviewsWatcher {
         case .waiting: poll()
         case .polling(let task, _): phase = .polling(task, again: true)
         }
+        // What has to pass can have changed on GitHub.
+        failures = [:]
         refreshing = true
         readScopes()
     }
@@ -324,7 +331,8 @@ package final class ReviewsWatcher {
 
     private func fetch() async -> Result<PollAnswer, GitHubError> {
         do throws(GitHubError) {
-            return .success(await completed(try await github.poll()))
+            let answer = await completed(try await github.poll())
+            return .success(await withFailures(answer))
         } catch {
             return .failure(error)
         }
@@ -357,6 +365,51 @@ package final class ReviewsWatcher {
                         id: id, resolved: resolved, path: "", line: nil, reviewID: nil,
                         comments: [], commentsCut: true))
             }
+        }
+        return answer
+    }
+
+    // A failure as a poll shows it, and whether only optional checks failed.
+    private struct Failure {
+        var head, base: String
+        var names: [String]
+        var isOptional: Bool
+    }
+
+    @ObservationIgnored private var failures: [PRKey: Failure] = [:]
+
+    // The answer with whether the failed checks of each For review PR have to pass. It's one small
+    // call for all of them, and there's none while each failure has had its answer already. A poll
+    // that can't list every check of a PR can't tell a new failure either, so that one is asked for
+    // each time. Without an answer it isn't known, and a failed check then stops a review.
+    private func withFailures(_ answer: PollAnswer) async -> PollAnswer {
+        var answer = answer
+        var known: [PRKey: Failure] = [:]
+        var open: [PRKey: [String]] = [:]
+        for pr in answer.toReview where pr.ci == .failing && pr.checks.rollup == .failing {
+            let names = pr.checks.checks.filter(\.isFailed).map(\.name).sorted()
+            if let old = failures[pr.key], old.head == pr.headSHA, old.base == pr.baseRef,
+                old.names == names, !pr.checks.cut
+            {
+                known[pr.key] = old
+            } else {
+                open[pr.key] = names
+            }
+        }
+        if !open.isEmpty,
+            let read = try? await FailedChecksQuery.read(open.keys.sorted(), client: github)
+        {
+            for pr in answer.toReview {
+                guard let names = open[pr.key], let said = read[pr.key], said.head == pr.headSHA
+                else { continue }
+                known[pr.key] = Failure(
+                    head: pr.headSHA, base: pr.baseRef, names: names, isOptional: said.isOptional)
+            }
+        }
+        failures = known
+        for index in answer.toReview.indices {
+            answer.toReview[index].failsOnlyOptional =
+                known[answer.toReview[index].key]?.isOptional
         }
         return answer
     }
@@ -402,9 +455,9 @@ package final class ReviewsWatcher {
     }
 
     // The notifications of the new requests, after the rows of a good poll. A new request
-    // notifies one time, at the first poll where its row flashes, so a request whose CI fails
-    // waits (ReviewsState.recordNotices). The waits go into the state only when they change. At
-    // most maxNotifications requests show one notification each. More give one summary.
+    // notifies one time, at the first poll where its row flashes, so a request that a failed check
+    // stops waits (ReviewsState.recordNotices). The waits go into the state only when they change.
+    // At most maxNotifications requests show one notification each. More give one summary.
     private func notifyNew(_ arrived: Set<PRKey>) {
         guard let store else { return }
         let rows = toReview
@@ -502,7 +555,7 @@ package final class ReviewsWatcher {
         let until = now().addingTimeInterval(config.pause.seconds)
         edit { state in
             state.pauses[pr] = until
-            state.requests[pr]?.noticeWaitsForCI = false
+            state.requests[pr]?.endWait()
         }
     }
 
@@ -573,12 +626,12 @@ package final class ReviewsWatcher {
     // MARK: - The notifications
 
     // Show a notification of Reviews. It shows only with Notifications on in Settings and with
-    // no focus in the window. A click opens the Reviews panel.
+    // no focus in the window. The shell knows where a click goes.
     package func notify(_ notice: ReviewsNotice) {
         guard config.notifications, !focused() else { return }
         let note = AlertNote(title: Self.title(notice), body: body(notice), source: .reviews)
         notifier.show(
-            note, onClick: { [openPanel] _ in openPanel() },
+            note, onClick: { [clicked] _ in clicked(notice) },
             onFailed: { [weak self] in self?.refused() })
     }
 
@@ -589,6 +642,7 @@ package final class ReviewsWatcher {
         case .draftReady: "Agent review ready"
         case .reviewed: "The agent suggests you approve"
         case .needsYou: "Comments need you"
+        case .reviewAsks: "The agent needs you"
         case .ciFixHeld: "CI fix pending review"
         case .trustNeeded: "The agent needs your trust"
         }
@@ -614,6 +668,8 @@ package final class ReviewsWatcher {
             return questions == 1
                 ? "1 comment on \(pr.text) needs you."
                 : "\(questions) comments on \(pr.text) need you."
+        case .reviewAsks(let pr):
+            return "The agent has a question about \(pr.text). Reply to continue the review."
         case .ciFixHeld(let pr):
             return "A CI fix on \(pr.text) is pending review."
         case .trustNeeded(let repo):

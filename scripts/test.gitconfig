@@ -1,0 +1,7 @@
+# The git config of the tests (testGitConfig in TestGit.swift).
+[init]
+	templateDir =
+[core]
+	fsync = none
+[maintenance]
+	auto = false

@@ -35,6 +35,23 @@ package enum CIHold {
         return question
     }
 
+    // The card of a finished fix that a round kept, with what the session and the outgoing check
+    // said of it.
+    static func card(
+        _ held: HeldChange, _ fix: CIRoundRule.MadeFix, as kept: CIRoundRule.Kept, at time: Date
+    ) -> Question {
+        var card =
+            switch kept {
+            case .waiting(let why, let ci):
+                question(held, why: why, and: ci, summary: fix.summary, at: time)
+            case .unused: unused(held, summary: fix.summary, at: time)
+            case .maybePushed: question(held, why: .maybePushed, summary: fix.summary, at: time)
+            }
+        card.checks = fix.checks
+        card.mayHold = fix.mayHold
+        return card
+    }
+
     private static func question(
         _ change: HeldChange, line: String?, summary: String, at time: Date
     ) -> Question {
@@ -132,10 +149,7 @@ package enum CIHold {
             leave(base, at: time, asks: !headMoved, in: &prState)
             return .leftToUser
         }
-        if prState.ci?.handledHead == base {
-            prState.ci?.handledHead = nil
-            prState.ci?.handled = []
-        }
+        prState.ci?.clearKey(of: base)
         return .madeAgain
     }
 
@@ -174,6 +188,50 @@ package enum CIHold {
     // was made for, or that commit passed.
     package static func isStale(_ pr: PullRequest, _ change: HeldChange) -> Bool {
         pr.headSHA != change.base.hex || pr.checks.verdict == .passed
+    }
+
+    // What a poll means for the held fix of the PR.
+    enum Polled: Sendable, Equatable {
+        case nothing
+        // The head it moved to is the fix, so it got there after all.
+        case landed(CommitID)
+        // The head moved off it, and it may be on GitHub: look for it on the branch first.
+        case look
+        case outOfDate
+    }
+
+    // applying: the cards that an Apply or a submission covers now, which stay as they are.
+    static func polled(
+        _ pr: PullRequest, _ prState: PRState, applying: Set<NodeID>
+    ) -> Polled {
+        guard let held = waiting(in: prState),
+            ProposalRules.takesAnswer(item, in: prState, applying: applying)
+        else { return .nothing }
+        let change = held.change
+        if pr.headSHA == change.commit.hex { return .landed(change.commit) }
+        if held.question.outOfDate || !isStale(pr, change) { return .nothing }
+        let mayBeThere = prState.ci?.chain.contains(change.commit) == true
+        return pr.headSHA != change.base.hex && mayBeThere ? .look : .outOfDate
+    }
+
+    // What Ask for changes does by a fresh read of the head, or by nil when the read failed.
+    enum SendBack: Sendable, Equatable {
+        // A round makes the fix again with the notes.
+        case redo
+        // The head passed or moved, so there's nothing to redo.
+        case outOfDate
+        // A round only starts on a head that failed. The fix stays, and its card says why.
+        case say(CIHoldReason)
+    }
+
+    static func sendBack(_ read: HeadRead?, base: CommitID) -> SendBack {
+        guard let read else { return .say(.cantTell) }
+        if read.head != base || read.checks.verdict == .passed { return .outOfDate }
+        return switch read.checks.verdict {
+        case .failing(let failed) where !failed.isEmpty: .redo
+        case .running: .say(.running)
+        default: .say(.cantTell)
+        }
     }
 
     // The CI question that Ask for changes turns the held fix into, answered with the user's

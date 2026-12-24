@@ -59,6 +59,7 @@ private func samples() throws -> [GitCommand] {
         .fileList(from: head, to: other, renames: true),
         .replay(try commit(), from: try commit(), onto: try commit()),
         .patch(from: head, to: other, ["src/a.swift"]), .blobPatch(head, other), .blobSize(head),
+        .lineCounts(from: try commit(), to: try commit(other)),
         .find(["-x"], in: head, ["src/a.swift"]), .generatedMarks(in: head, ["src/a.swift"]),
         .isHere(try commit()),
     ]
@@ -126,6 +127,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .fileList: "fileList"
     case .replay: "replay"
     case .patch: "patch"
+    case .lineCounts: "lineCounts"
     case .blobPatch: "blobPatch"
     case .blobSize: "blobSize"
     case .find: "find"
@@ -137,7 +139,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 63)
+        #expect(Set(try samples().map(caseName)).count == 64)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {

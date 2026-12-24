@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostKeyboard
 import BifrostLayout
 import BifrostLook
@@ -60,25 +61,25 @@ struct MenuModelTests {
             .window: "Window", .borderless: "Borderless", .fullscreen: "Fullscreen",
         ]
         let view = items(make(), "View")
-        #expect(view.filter(isModeItem).map(\.title) == ["Window", "Borderless", "Fullscreen"])
+        expectEqual(view.filter(isModeItem).map(\.title), ["Window", "Borderless", "Fullscreen"])
         for mode in DisplayMode.allCases {
             let checked = allItems(make()).filter { $0.action.isChecked(in: mode) }
-            #expect(checked.map(\.title) == [titles[mode]])
+            expectEqual(checked.map(\.title), [titles[mode]])
         }
     }
 
     @Test
     func theViewItemsCallTheHandlers() {
         let model = make()
-        #expect(item(model, "View", "Window")?.action == .mode(.window))
-        #expect(item(model, "View", "Borderless")?.action == .mode(.borderless))
-        #expect(item(model, "View", "Fullscreen")?.action == .toggleFullScreen)
+        expectEqual(item(model, "View", "Window")?.action, .mode(.window))
+        expectEqual(item(model, "View", "Borderless")?.action, .mode(.borderless))
+        expectEqual(item(model, "View", "Fullscreen")?.action, .toggleFullScreen)
     }
 
     @Test
     func fullscreenHasItsKey() {
         let model = make()
-        #expect(item(model, "View", "Fullscreen")?.key == cmd("Control+F"))
+        expectEqual(item(model, "View", "Fullscreen")?.key, cmd("Control+F"))
         #expect(item(model, "View", "Borderless")?.key == nil)
         #expect(item(model, "View", "Window")?.key == nil)
     }
@@ -88,9 +89,9 @@ struct MenuModelTests {
     func closePanelHasCmdW() {
         let model = make()
         let close = item(model, "Window", "Close Panel")
-        #expect(close?.key == cmd("W"))
-        #expect(close?.action == .closePanel)
-        #expect(allItems(model).filter { $0.key == cmd("W") }.map(\.title) == ["Close Panel"])
+        expectEqual(close?.key, cmd("W"))
+        expectEqual(close?.action, .closePanel)
+        expectEqual(allItems(model).filter { $0.key == cmd("W") }.map(\.title), ["Close Panel"])
     }
 
     @Test
@@ -120,7 +121,7 @@ struct MenuModelTests {
             default: false
             }
         }
-        #expect(own.count == 9)
+        expectEqual(own.count, 9)
         for item in own {
             guard let key = item.key else { continue }
             #expect(!kept.contains(key), "\(item.title)")
@@ -130,22 +131,22 @@ struct MenuModelTests {
     @Test
     func theMenuUsesTheKeyMap() {
         let model = make()
-        #expect(item(model, "Window", "Close Panel")?.key == cmd("W"))
-        #expect(item(model, "View", "Fullscreen")?.key == cmd("Control+F"))
+        expectEqual(item(model, "Window", "Close Panel")?.key, cmd("W"))
+        expectEqual(item(model, "View", "Fullscreen")?.key, cmd("Control+F"))
         // A changed key in the settings gives a changed key equivalent.
         let changed = KeyMap(
             keyChanges(["close-panel:mod": "Mod+Shift+W", "toggle-fullscreen:mod": "Mod+Alt+F"]))
         let custom = make(keys: changed)
-        #expect(item(custom, "Window", "Close Panel")?.key == cmd("Shift+W"))
-        #expect(item(custom, "View", "Fullscreen")?.key == cmd("Alt+F"))
+        expectEqual(item(custom, "Window", "Close Panel")?.key, cmd("Shift+W"))
+        expectEqual(item(custom, "View", "Fullscreen")?.key, cmd("Alt+F"))
     }
 
     // A menu key without Cmd would be taken from every text box, so Settings shows its key only
     // when it has one. The key itself still works.
     @Test func settingsShowsItsKeyOnlyWithCmd() {
-        #expect(item(make(), "Bifrost", "Settings…")?.key == cmd(","))
+        expectEqual(item(make(), "Bifrost", "Settings…")?.key, cmd(","))
         let moved = make(keys: KeyMap(keyChanges(["settings:mod": "Mod+Shift+,"])))
-        #expect(item(moved, "Bifrost", "Settings…")?.key == cmd("Shift+,"))
+        expectEqual(item(moved, "Bifrost", "Settings…")?.key, cmd("Shift+,"))
         for binding in [KeyBinding.off, .chord(chord("Control+P"))] {
             let model = make(keys: KeyMap([.settings: binding]))
             #expect(item(model, "Bifrost", "Settings…")?.key == nil)
@@ -170,37 +171,40 @@ struct MenuModelTests {
         let zoomIn = item(model, "View", "Zoom In")
         let zoomOut = item(model, "View", "Zoom Out")
         let actual = item(model, "View", "Actual Size")
-        #expect(zoomIn?.key == cmd("="))
-        #expect(zoomOut?.key == cmd("-"))
+        expectEqual(zoomIn?.key, cmd("="))
+        expectEqual(zoomOut?.key, cmd("-"))
         #expect(actual != nil)
         #expect(actual?.key == nil)
-        #expect([zoomIn, zoomOut, actual].map { $0?.action } == [
-            .zoom(.zoomIn), .zoom(.zoomOut), .zoom(.reset),
-        ])
+        expectEqual(
+            [zoomIn, zoomOut, actual].map { $0?.action },
+            [
+                .zoom(.zoomIn), .zoom(.zoomOut), .zoom(.reset),
+            ])
     }
 
     @Test("zoom steps the scale by 10 from 80 to 150 and Actual Size is 100")
     func zoomStep() {
-        #expect(MenuModel.zoomStep(100, .zoomIn) == 110)
-        #expect(MenuModel.zoomStep(140, .zoomIn) == 150)
-        #expect(MenuModel.zoomStep(150, .zoomIn) == 150)
-        #expect(MenuModel.zoomStep(100, .zoomOut) == 90)
-        #expect(MenuModel.zoomStep(90, .zoomOut) == 80)
-        #expect(MenuModel.zoomStep(80, .zoomOut) == 80)
-        #expect(MenuModel.zoomStep(130, .reset) == 100)
-        #expect(MenuModel.zoomStep(80, .reset) == 100)
+        expectEqual(MenuModel.zoomStep(100, .zoomIn), 110)
+        expectEqual(MenuModel.zoomStep(140, .zoomIn), 150)
+        expectEqual(MenuModel.zoomStep(150, .zoomIn), 150)
+        expectEqual(MenuModel.zoomStep(100, .zoomOut), 90)
+        expectEqual(MenuModel.zoomStep(90, .zoomOut), 80)
+        expectEqual(MenuModel.zoomStep(80, .zoomOut), 80)
+        expectEqual(MenuModel.zoomStep(130, .reset), 100)
+        expectEqual(MenuModel.zoomStep(80, .reset), 100)
     }
 
     // Each key of the model is in the list: the native model gives the role items their keys. Only
-    // Settings shares its key with a binding, and both open Settings.
+    // Settings and the review window share their key with a binding, which does the same.
     @Test
     func noKeyOfTheDefaultMap() {
         let renderer = Set(
-            KeyMap.defaults.activeBindings.filter { $0.slot != .settings }
+            KeyMap.defaults.activeBindings
+                .filter { $0.slot != .settings && $0.slot != .openReviewWindow }
                 .map { binding($0.chord) })
         let keys = allItems(make()).compactMap(\.key)
         let texts = Set(keys.map(binding))
-        #expect(texts.count == keys.count)
+        expectEqual(texts.count, keys.count)
         #expect(texts.contains("Mod+="))
         #expect(texts.contains("Mod+-"))
         for text in texts.sorted() {
@@ -219,29 +223,34 @@ struct MenuModelTests {
                 return item.title + key
             }
         }
-        #expect(model.menus.map(\.title) == ["Bifrost Dev", "Edit", "View", "Window", "Help"])
-        #expect(
-            entries(model, "Bifrost Dev").map(row) == [
+        expectEqual(model.menus.map(\.title), ["Bifrost Dev", "Edit", "View", "Window", "Help"])
+        expectEqual(
+            entries(model, "Bifrost Dev").map(row),
+            [
                 "About Bifrost Dev", "Check for Updates…", "-", "Settings… [Mod+,]", "-",
                 "Hide Bifrost Dev [Mod+H]",
                 "Hide Others [Mod+Alt+H]", "Show All", "-", "Quit Bifrost Dev [Mod+Q]",
             ])
-        #expect(
-            entries(model, "Edit").map(row) == [
+        expectEqual(
+            entries(model, "Edit").map(row),
+            [
                 "Undo [Mod+Z]", "Redo [Mod+Shift+Z]", "-", "Cut [Mod+X]", "Copy [Mod+C]",
                 "Paste [Mod+V]", "Select All [Mod+A]",
             ])
-        #expect(
-            entries(model, "View").map(row) == [
+        expectEqual(
+            entries(model, "View").map(row),
+            [
                 "Window", "Borderless", "Fullscreen [Mod+Control+F]", "-", "Zoom In [Mod+=]",
                 "Zoom Out [Mod+-]", "Actual Size",
             ])
-        #expect(
-            entries(model, "Window").map(row) == [
-                "Open Review Window", "-", "Close Panel [Mod+W]", "Minimize [Mod+M]", "Zoom",
+        expectEqual(
+            entries(model, "Window").map(row),
+            [
+                "Open PR Workspace [Mod+P]", "-", "Close Panel [Mod+W]", "Minimize [Mod+M]", "Zoom",
             ])
-        #expect(
-            entries(model, "Help").map(row) == [
+        expectEqual(
+            entries(model, "Help").map(row),
+            [
                 "Keyboard Shortcuts", "Event Log", "Performance", "Release Notes", "Introduction",
             ])
     }
@@ -261,15 +270,15 @@ struct MenuModelTests {
             return actions.filter { !$0.isEnabled(in: state) }
         }
         let modes: [MenuItemModel.Action] = [.mode(.window), .mode(.borderless), .toggleFullScreen]
-        #expect(disabled { $0.windowOpen = false } == modes)
-        #expect(disabled { $0.panelShows = false } == [.closePanel])
+        expectEqual(disabled { $0.windowOpen = false }, modes)
+        expectEqual(disabled { $0.panelShows = false }, [.closePanel])
         let zoom: [MenuItemModel.Action] = [.zoom(.zoomIn), .zoom(.zoomOut), .zoom(.reset)]
         let settings = [MenuItemModel.Action.settings] + zoom
         let help = HelpItem.allCases.map(MenuItemModel.Action.help)
-        #expect(disabled { $0.settingsOpen = false } == settings + help)
+        expectEqual(disabled { $0.settingsOpen = false }, settings + help)
         // The build that only reviews has no Settings.
-        #expect(disabled { $0.isReviewOnly = true } == [.settings] + help)
-        #expect(disabled { $0.canCheckForUpdates = false } == [.checkForUpdates])
+        expectEqual(disabled { $0.isReviewOnly = true }, [.settings] + help)
+        expectEqual(disabled { $0.canCheckForUpdates = false }, [.checkForUpdates])
     }
 
     // MARK: - The review window in front
@@ -286,28 +295,34 @@ struct MenuModelTests {
         #expect(!make().menus.contains { $0.title == "Review" })
         let model = MenuModel.make(
             appName: "Bifrost", keys: .defaults, review: true, explains: true)
-        #expect(model.menus.map(\.title) == ["Bifrost", "Edit", "View", "Review", "Window", "Help"])
+        expectEqual(
+            model.menus.map(\.title), ["Bifrost", "Edit", "View", "Review", "Window", "Help"])
         let commands = items(model, "Review").compactMap { item -> ReviewCommand? in
             if case .review(let command) = item.action { command } else { nil }
         }
-        #expect(Set(commands) == Set(ReviewCommand.allCases))
+        expectEqual(Set(commands), Set(ReviewCommand.allCases))
         // With no agent there's no item for one either.
         let without = MenuModel.make(appName: "Bifrost", keys: .defaults, review: true)
         #expect(!items(without, "Review").contains { $0.action == .review(.explain) })
-        #expect(items(without, "Review").count == commands.count - 1)
+        expectEqual(items(without, "Review").count, commands.count - 1)
         let keys = items(model, "Review").compactMap(\.key)
-        #expect(keys == [cmd("F"), cmd("G"), chord("Mod+Shift+G"), chord("Mod+Shift+Enter")])
-        #expect(item(model, "View", "Actual Size")?.key == cmd("0"))
+        expectEqual(keys, [cmd("F"), cmd("G"), chord("Mod+Shift+G"), chord("Mod+Shift+Enter")])
+        expectEqual(item(model, "View", "Actual Size")?.key, cmd("0"))
     }
 
     @Test func theWindowMenuOpensTheReviewWindow() {
-        #expect(items(make(), "Window").first?.action == .openReviewWindow)
+        let item = items(make(), "Window").first
+        #expect(item?.action == .openReviewWindow && item?.key == cmd("P"))
+        // A menu can't show a key with no Cmd, and the key layer has that one.
+        let keys = KeyMap(stored: ["open-review-window:mod": "Control+P"])
+        let other = MenuModel.make(appName: "Bifrost", keys: keys)
+        #expect(items(other, "Window").first?.key == nil)
     }
 
     @Test func theItemsActOnTheReviewWindow() {
         let state = ready(
             .review(ReviewMenuState(on: [.files], off: [.codeOnly], isFullScreen: true)))
-        #expect(MenuItemModel.title(of: .closePanel, in: state) == "Close Window")
+        expectEqual(MenuItemModel.title(of: .closePanel, in: state), "Close Window")
         #expect(MenuItemModel.Action.closePanel.isEnabled(in: state))
         #expect(!MenuItemModel.Action.mode(.borderless).isEnabled(in: state))
         #expect(!MenuItemModel.Action.mode(.borderless).isChecked(in: state))
@@ -316,16 +331,16 @@ struct MenuModelTests {
         #expect(!MenuItemModel.Action.review(.codeOnly).isEnabled(in: state))
         // An item that can't act says why, where there's more than one reason.
         let update = MenuItemModel.Action.review(.updateBranch)
-        #expect(MenuItemModel.title(of: update, in: state) == "Update Branch\u{2026}")
+        expectEqual(MenuItemModel.title(of: update, in: state), "Update Branch\u{2026}")
         let held = ready(
             .review(
                 ReviewMenuState(
                     off: [.updateBranch], why: [.updateBranch: "conflicts with main"])))
-        #expect(
-            MenuItemModel.title(of: update, in: held) == "Update Branch (conflicts with main)")
+        expectEqual(
+            MenuItemModel.title(of: update, in: held), "Update Branch (conflicts with main)")
         #expect(!update.isEnabled(in: held))
         let main = ready(.main)
-        #expect(MenuItemModel.title(of: .closePanel, in: main) == "Close Panel")
+        expectEqual(MenuItemModel.title(of: .closePanel, in: main), "Close Panel")
         #expect(!MenuItemModel.Action.review(.files).isEnabled(in: main))
         #expect(MenuItemModel.Action.mode(.borderless).isChecked(in: main))
     }
@@ -362,8 +377,8 @@ struct MenuModelTests {
 
     // The limits of the Zoom items are the limits of the Interface scale setting.
     @Test func theZoomLimitsAreTheScaleChoices() {
-        #expect(MenuModel.zoomStep(150, .zoomIn) == CanvasMetrics.scaleChoices.last)
-        #expect(MenuModel.zoomStep(80, .zoomOut) == CanvasMetrics.scaleChoices.first)
-        #expect(MenuModel.zoomStep(120, .reset) == Settings().interfaceScale)
+        expectEqual(MenuModel.zoomStep(150, .zoomIn), CanvasMetrics.scaleChoices.last)
+        expectEqual(MenuModel.zoomStep(80, .zoomOut), CanvasMetrics.scaleChoices.first)
+        expectEqual(MenuModel.zoomStep(120, .reset), Settings().interfaceScale)
     }
 }

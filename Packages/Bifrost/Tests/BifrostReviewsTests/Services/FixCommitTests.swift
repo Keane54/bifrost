@@ -1,6 +1,7 @@
 // The fix commit of a request round (docs/behaviour/reviews.md, "The push and the writes"), with
 // the real git on the worktree of PR 7 of a local repository.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation

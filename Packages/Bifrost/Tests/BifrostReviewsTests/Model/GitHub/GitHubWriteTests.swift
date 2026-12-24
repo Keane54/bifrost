@@ -2,6 +2,7 @@
 // and the stdin of one gh call. The tests read both, so a new case or a changed text that names
 // another mutation fails here.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

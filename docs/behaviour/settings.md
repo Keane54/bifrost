@@ -294,7 +294,7 @@ changed, always in this order:
 | 5 | Watch GitHub | The Reviews watcher starts or stops |
 | 6 | Show team requests, or Repositories to ignore | The Reviews rows are built again |
 | 7 | GitHub poll interval | The next Reviews poll is planned with the new interval |
-| 8 | Handle comments on my PRs automatically | The automatic handling turns on or off |
+| 8 | Address comments on my PRs automatically | The automatic handling turns on or off |
 | 9 | Check for updates automatically | The updater's automatic checks and downloads turn on or off |
 
 Only the keys of Close Panel, Fullscreen and Settings rebuild the menu, because they're the only

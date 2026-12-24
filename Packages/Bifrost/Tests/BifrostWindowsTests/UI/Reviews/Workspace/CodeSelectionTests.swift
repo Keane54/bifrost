@@ -151,7 +151,7 @@ struct CodeSelectionTests {
                 let ends = [offset(mark.fixed), offset(mark.moving)].sorted()
                 let range = NSRange(location: ends[0], length: ends[1] - ends[0])
                 let names = moves[...count].map(\.name).joined(separator: ", ")
-                #expect(range == plain.selectedRange(), "\(names) from \(start) in line \(line)")
+                expectEqual(range, plain.selectedRange(), "\(names) from \(start) in line \(line)")
                 if range != plain.selectedRange() || seams.contains(offset(mark.moving)) { return }
             }
         }
@@ -192,7 +192,7 @@ struct CodeSelectionTests {
         for (line, at) in [(2, 2), (3, 0), (4, 20)] {
             let hasMoved = selection.move(.row, 1, extends: extends, in: lines)
             #expect(hasMoved)
-            #expect(selection.caret == place(line, at))
+            expectEqual(selection.caret, place(line, at))
         }
         for _ in 0..<3 { _ = selection.move(.row, -1, extends: extends, in: lines) }
         #expect(selection.caret == place(1, 20) && selection.isEmpty)
@@ -207,7 +207,7 @@ struct CodeSelectionTests {
             _ = selection.move(.character, 1, extends: false, in: lines)
             places.append(selection.caret?.at ?? -1)
         }
-        #expect(places == [1, 12, 14, 15])
+        expectEqual(places, [1, 12, 14, 15])
     }
 
     // A line of several pieces is one line, up, down and across.
@@ -219,11 +219,11 @@ struct CodeSelectionTests {
             #expect(selection.caret == place(2, at) && lines.spot(of: place(2, at))?.row == 3)
         }
         _ = selection.move(.line, 1, extends: false, in: lines)
-        #expect(selection.caret == place(2, 9000))
+        expectEqual(selection.caret, place(2, 9000))
         _ = selection.move(.row, 1, extends: false, in: lines)
-        #expect(selection.caret == place(3, 4))
+        expectEqual(selection.caret, place(3, 4))
         selection.put(.init(place(1), place(3, 4)))
-        #expect(selection.text(lines)?.count == 9011)
+        expectEqual(selection.text(lines)?.count, 9011)
     }
 
     // MARK: - Over what isn't text
@@ -240,18 +240,18 @@ struct CodeSelectionTests {
         ])
         var selection = CodeSelection(.init(place(2)))
         _ = selection.move(.row, 1, extends: false, in: lines)
-        #expect(selection.caret == place(27))
+        expectEqual(selection.caret, place(27))
         selection.put(.init(place(33)))
         _ = selection.move(.character, 1, extends: false, in: lines)
         _ = selection.move(.character, 1, extends: false, in: lines)
         _ = selection.move(.character, 1, extends: false, in: lines)
-        #expect(selection.caret == place(1, 0, .right, "c"))
+        expectEqual(selection.caret, place(1, 0, .right, "c"))
         _ = selection.move(.character, -1, extends: false, in: lines)
-        #expect(selection.caret == place(33, 2))
+        expectEqual(selection.caret, place(33, 2))
         // From a file that was folded with the caret in it, the next key goes on from there.
         selection.put(.init(place(30, 0, .right, "b")))
         _ = selection.move(.row, 1, extends: false, in: lines)
-        #expect(selection.caret == place(1, 0, .right, "c"))
+        expectEqual(selection.caret, place(1, 0, .right, "c"))
     }
 
     // MARK: - What's selected
@@ -259,49 +259,53 @@ struct CodeSelectionTests {
     // Old and new lines between each other were never one text, so it's one version or the other.
     @Test func aSelectionIsOfOneVersion() throws {
         let unified = lines([try edited()])
-        #expect(
-            selected(place(1), place(5, 4)).text(unified)
-                == "one\nnew two\nnew three\nnew more\nfour")
-        #expect(
-            selected(place(2, 0, .left), place(5, 4)).text(unified) == "old two\nold three\nfour")
+        expectEqual(
+            selected(place(1), place(5, 4)).text(unified),
+            "one\nnew two\nnew three\nnew more\nfour")
+        expectEqual(
+            selected(place(2, 0, .left), place(5, 4)).text(unified), "old two\nold three\nfour")
         // It goes back to the last line of its own version.
-        #expect(selected(place(2, 4, .left), place(3, 2)).text(unified) == "two\nold three")
-        #expect(selected(place(3, 9), place(3, 0, .left)).text(unified) == "new two\nnew three")
+        expectEqual(selected(place(2, 4, .left), place(3, 2)).text(unified), "two\nold three")
+        expectEqual(selected(place(3, 9), place(3, 0, .left)).text(unified), "new two\nnew three")
         let split = lines([try edited()], .sideBySide)
-        #expect(
-            selected(place(1, 1, .left), place(4, 4, .left)).text(split)
-                == "ne\nold two\nold three\nfour")
-        #expect(selected(place(2), place(4, 3)).text(split) == "new two\nnew three\nnew")
+        expectEqual(
+            selected(place(1, 1, .left), place(4, 4, .left)).text(split),
+            "ne\nold two\nold three\nfour")
+        expectEqual(selected(place(2), place(4, 3)).text(split), "new two\nnew three\nnew")
         #expect(selected(place(2), place(2)).text(split) == nil)
     }
 
     // The character that has a sign in its place is copied as it is.
     @Test func whatsCopiedIsWhatsInTheFile() throws {
         let lines = lines([try added(["a\rb\u{2028}c", "\tend"])])
-        #expect(selected(place(1), place(2, 4)).text(lines) == "a\rb\u{2028}c\n\tend")
+        expectEqual(selected(place(1), place(2, 4)).text(lines), "a\rb\u{2028}c\n\tend")
     }
 
     // The window makes a comment of these.
     @Test func aSelectionIsOnePlaceForEachFile() throws {
         let unified = lines([try edited(), try edited("b")])
-        #expect(
-            selected(place(3, 2), place(3, 1, .right, "b")).places(unified) == [
+        expectEqual(
+            selected(place(3, 2), place(3, 1, .right, "b")).places(unified),
+            [
                 FindingPlace(path: "a", line: 5, side: .right, startLine: 3),
                 FindingPlace(path: "b", line: 3, side: .right, startLine: 1),
             ])
-        #expect(
-            selected(place(2, 0, .left), place(3, 1, .left)).places(unified) == [
+        expectEqual(
+            selected(place(2, 0, .left), place(3, 1, .left)).places(unified),
+            [
                 FindingPlace(path: "a", line: 3, side: .left, startLine: 2)
             ])
         // It ends before the first letter of the last line, so that one isn't in it.
-        #expect(
-            selected(place(2), place(3)).places(unified) == [
+        expectEqual(
+            selected(place(2), place(3)).places(unified),
+            [
                 FindingPlace(path: "a", line: 2, side: .right)
             ])
         // Unchanged lines go by their new number, whichever side they're selected on.
         let split = lines([try edited()], .sideBySide)
-        #expect(
-            selected(place(4, 0, .left), place(4, 2, .left)).places(split) == [
+        expectEqual(
+            selected(place(4, 0, .left), place(4, 2, .left)).places(split),
+            [
                 FindingPlace(path: "a", line: 5, side: .right)
             ])
         #expect(selected(place(2), place(2)).places(split).isEmpty)
@@ -318,17 +322,17 @@ struct CodeSelectionTests {
         ] {
             var selection = CodeSelection(.init(before))
             selection.fit(lines)
-            #expect(selection.caret == after)
+            expectEqual(selection.caret, after)
             _ = selection.move(step, way, extends: false, in: lines)
-            #expect(selection.caret == to)
+            expectEqual(selection.caret, to)
         }
         var selection = selected(before, place(2, 8))
         selection.fit(lines)
-        #expect(selection.text(lines) == "\ntwo")
+        expectEqual(selection.text(lines), "\ntwo")
         // One that's still loading may have the place yet.
         selection = selected(before, before)
         selection.fit(self.lines([FileShown(path: "a")]))
-        #expect(selection.caret == before)
+        expectEqual(selection.caret, before)
     }
 
     // U and back again leaves the same text selected, and the caret where it was.
@@ -341,7 +345,7 @@ struct CodeSelectionTests {
             let before = selected(from, to)
             var other = before.carried(unified)
             other.settle(split)
-            #expect(other.text(split) == before.text(unified))
+            expectEqual(other.text(split), before.text(unified))
             var back = other.carried(split)
             back.settle(unified)
             #expect(back.text(unified) == before.text(unified) && back.caret == to)
@@ -349,6 +353,6 @@ struct CodeSelectionTests {
         // The old side of an unchanged line is the same line in unified.
         var caret = selected(place(4, 2, .left), place(4, 2, .left)).carried(split)
         caret.settle(unified)
-        #expect(caret.caret == place(5, 2))
+        expectEqual(caret.caret, place(5, 2))
     }
 }

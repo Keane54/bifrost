@@ -4,6 +4,7 @@
 // claude is a fake that runs no program, the text input is a fake that records each send, and
 // the result file and the worktree are real items in a temporary folder.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -45,7 +46,8 @@ struct SessionsFixture {
         self.folder = folder
         let layout = ReviewsLayout(
             folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
-        store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         let prompts = prompts
         sessions = PRSessions(
             store: store, registry: deps.registry, actions: deps.makeActions(),
@@ -75,6 +77,30 @@ struct SessionsFixture {
         AgentEntry(
             sessionId: id, cwd: "/w", isBackground: true, startedAt: 1, name: name,
             status: status, pid: 4242, id: shortID, waitingFor: waitingFor, jobState: jobState)
+    }
+
+    // The PR has the session as that of its review, whose findings are from the time, if there's
+    // one. The sessions go by the wall clock.
+    fileprivate func afterReview(_ wall: Wall, at time: Date? = nil) async throws -> PRSessions {
+        let (pr, commit) = (pr, try ReviewData.commit())
+        var prState = PRState()
+        prState.reviewSession = SessionRef(
+            sessionID: try #require(SessionID(Self.id)), name: Self.name, shortID: Self.shortID)
+        if let time {
+            prState.recommendation = RecommendationMark(
+                value: .approve, why: "", headSHA: commit, reviewID: nil, at: time)
+            let run = ReviewRun(
+                ReviewOutcome(
+                    recommendation: .approve, reason: "", note: "", summary: "", findings: []),
+                id: "run", commit: commit, at: time, diff: "",
+                base: ReviewedBase(branch: "main", mergeBases: [commit]))
+            _ = await store.files.save(pr) { $0.keep(run) }
+        }
+        let made = prState
+        await store.update { $0.prs[pr] = made }
+        return PRSessions(
+            store: store, registry: deps.registry, actions: deps.makeActions(),
+            claude: deps.claudeRunner(), clock: deps.clock, now: { wall.date }, testPrefix: true)
     }
 
     // Show the entry, as a PR session, and give its row.
@@ -701,6 +727,60 @@ struct PRSessionsTests {
         await waitUntil {
             f.deps.calls.claudeRuns.contains(["stop", "abcdef12"])
         }
+        sessions.stop()
+        await f.end()
+    }
+
+    // A session that's up in the PR Workspace is open, however long it's idle. Once it's gone from
+    // there it gets its 10 minutes, counted from then.
+    @Test func aSessionInTheWorkspaceGetsNoIdleStop() async throws {
+        let f = try await SessionsFixture()
+        await f.deps.start()
+        let row = try await f.show(SessionsFixture.entry(.idle))
+        let wall = Wall(Date(timeIntervalSince1970: Double(row.lastActivity) / 1000 + 599))
+        let sessions = try await f.afterReview(wall)
+        sessions.start()
+        let due = f.deps.clock.now.offset + .seconds(1)
+        await waitUntil { f.deadline == due }
+        sessions.show(SessionsFixture.id)
+        wall.date += 3600
+        f.deps.clock.advance(by: .seconds(1))
+        await waitUntil { sessions.idleTimerTask == nil }
+        await sessions.waitForEnd()
+        #expect(!f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]))
+
+        sessions.show(nil)
+        await sessions.waitForEnd()
+        #expect(!f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]))
+        #expect(sessions.idleTimerTask != nil)
+        wall.date += 600
+        f.deps.clock.advance(by: PRSessions.idleStop)
+        await waitUntil { f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]) }
+        sessions.stop()
+        await f.end()
+    }
+
+    // What you've talked about since the review would go with the session, so it stays for a day.
+    // With all of it in the findings, or none of it, it's 10 minutes.
+    @Test(arguments: [true, false])
+    func aTalkTheFindingsLackKeepsTheSessionForADay(_ isLacking: Bool) async throws {
+        let f = try await SessionsFixture()
+        await f.deps.start()
+        _ = try await f.show(SessionsFixture.entry(.busy))
+        let row = try await f.show(SessionsFixture.entry(.idle))
+        await waitUntil { f.deps.registry.knowsTerminals }
+        let talk = Date(timeIntervalSince1970: Double(try #require(row.lastBusyAt)) / 1000)
+        let wall = Wall(talk + 3600)
+        let sessions = try await f.afterReview(wall, at: isLacking ? talk - 60 : talk)
+        sessions.start()
+        if isLacking {
+            await waitUntil { sessions.idleTimerTask != nil }
+            await sessions.waitForEnd()
+            #expect(!f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]))
+            wall.date += 23 * 3600
+            f.deps.clock.advance(by: .seconds(23 * 3600 + 1))
+        }
+        await waitUntil { f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]) }
         sessions.stop()
         await f.end()
     }

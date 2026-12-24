@@ -2,6 +2,7 @@
 // is in SubmitterTests.
 import BifrostFoundation
 import BifrostReviews
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -60,7 +61,7 @@ struct SubmitModelTests {
     @Test func approveGoesWithTheLook() async throws {
         let model = model(nil, sends: false)
         #expect(!model.canAct && model.status == "Nothing to submit." && !model.needsDecision)
-        #expect(model.heading == "Submit review")
+        expectEqual(model.heading, "Submit review")
         model.summary = "Looks right."
         #expect(model.needsDecision)
         // The empty choice says that by itself.
@@ -71,7 +72,7 @@ struct SubmitModelTests {
         model.look = try look()
         model.choose(.approve)
         #expect(model.canAct && model.button == "Approve aaaaaaa for main" && !model.needsDecision)
-        #expect(model.operations.map(\.title) == ["Approve"])
+        expectEqual(model.operations.map(\.title), ["Approve"])
 
         model.look = nil
         #expect(model.choice == nil && !model.canAct && model.summary == "Looks right.")
@@ -95,7 +96,7 @@ struct SubmitModelTests {
         }
         // It's the only one there is, so nobody has to choose it.
         #expect(model.choice == .comment && !model.needsDecision && model.whyNot("Wait") == nil)
-        #expect(model.whyOff == "Off in this build. Approve on GitHub for now.")
+        expectEqual(model.whyOff, "Off in this build. Approve on GitHub for now.")
         #expect(model.notRead == nil)
         model.choose(.comment)
         #expect(model.canAct && model.button == "Submit comments")
@@ -137,7 +138,7 @@ struct SubmitModelTests {
         // It's the approval or nothing, as the rest of the list is as it was.
         #expect(!model.canChoose(.comment) && model.canChoose(.approve))
         model.choose(.approve)
-        #expect(model.button == "Approve aaaaaaa for main")
+        expectEqual(model.button, "Approve aaaaaaa for main")
         // Another comparison takes it away here too.
         model.look = nil
         #expect(model.choice == nil && model.button == "Post remaining")
@@ -159,11 +160,12 @@ struct SubmitModelTests {
         let paths = (0...4).map { "Sources/File\($0).swift" }
         let model = model(try look(notRead: Set(paths)))
         model.choose(.approve)
-        #expect(
-            model.notRead == "Not shown, as Git took too long: Sources/File0.swift, "
+        expectEqual(
+            model.notRead,
+            "Not shown, as Git took too long: Sources/File0.swift, "
                 + "Sources/File1.swift, Sources/File2.swift and 2 more")
         model.look = try look(notRead: [paths[4]])
-        #expect(model.notRead == "Not shown, as Git took too long: Sources/File4.swift")
+        expectEqual(model.notRead, "Not shown, as Git took too long: Sources/File4.swift")
         #expect(model.choice == .approve && model.canAct)
         model.look = try look()
         #expect(model.notRead == nil && model.choice == .approve)
@@ -179,7 +181,7 @@ struct SubmitModelTests {
         let click = Task { await model.act(click: UserClick()) }
         while !model.isWaiting { await Task.yield() }
         #expect(model.isLocked && model.status == "Waiting for updates to finish")
-        #expect(model.whyNot(nil) == model.status)
+        expectEqual(model.whyNot(nil), model.status)
         model.stopWaiting()
         #expect(!model.isLocked && model.canAct && model.summary == "Two points.")
         turns.give(pr)
@@ -208,39 +210,40 @@ struct SubmitModelTests {
                 $0.draft = ReviewDraft()
                 write(&$0.draft)
             }
-            #expect((model.whyNot(nil) == nil) == model.canAct)
+            expectEqual((model.whyNot(nil) == nil), model.canAct)
             return model.whyNot(nil)
         }
         let long = String(repeating: "a", count: ReviewResult.maxReviewBody + 1)
-        #expect(why { _ in } == "Nothing to submit.")
+        expectEqual(why { _ in }, "Nothing to submit.")
         #expect(why { $0.replies = [reply("Yes.")] } == nil)
-        #expect(why { $0.comments = [note("Why?")] } == SubmissionProblem.noDecision.message)
-        #expect(model.whyNot("Wait") == "Choose Comment or Request changes.")
+        expectEqual(why { $0.comments = [note("Why?")] }, SubmissionProblem.noDecision.message)
+        expectEqual(model.whyNot("Wait"), "Choose Comment or Request changes.")
 
         model.choose(.requestChanges)
-        #expect(why { $0.comments = [note("Why?")] } == "Request changes needs a summary.")
+        expectEqual(why { $0.comments = [note("Why?")] }, "Request changes needs a summary.")
         model.choose(.comment)
         #expect(why { $0.comments = [note("Why?")] } == nil)
-        #expect(why { $0.comments = [note(" ")] } == "A comment or reply is empty.")
-        #expect(why { $0.replies = [reply("")] } == "A comment or reply is empty.")
-        #expect(why { $0.summary = long } == "The summary is too long for GitHub.")
-        #expect(why { $0.comments = [note(long)] } == "A comment or reply is too long for GitHub.")
-        #expect(
-            why { $0.replies = [reply("Yes."), reply("No.")] }
-                == "A conversation has two replies. Put them in one.")
-        #expect(
-            why { $0.comments = [note("Why?", on: now.tip)] }
-                == "1 comment is on lines that have changed.")
+        expectEqual(why { $0.comments = [note(" ")] }, "A comment or reply is empty.")
+        expectEqual(why { $0.replies = [reply("")] }, "A comment or reply is empty.")
+        expectEqual(why { $0.summary = long }, "The summary is too long for GitHub.")
+        expectEqual(
+            why { $0.comments = [note(long)] }, "A comment or reply is too long for GitHub.")
+        expectEqual(
+            why { $0.replies = [reply("Yes."), reply("No.")] },
+            "A conversation has two replies. Put them in one.")
+        expectEqual(
+            why { $0.comments = [note("Why?", on: now.tip)] },
+            "1 comment is on lines that have changed.")
         model.facts.shows = { _ in false }
-        #expect(
-            why { $0.comments = [note("Why?")] }
-                == "1 comment is on lines GitHub doesn't take comments on.")
+        expectEqual(
+            why { $0.comments = [note("Why?")] },
+            "1 comment is on lines GitHub doesn't take comments on.")
 
         // An approval waits for what only the page knows, and for the changes on the screen.
         model.choose(.approve)
         #expect(why { _ in } == nil && model.whyNot("Checks must pass") == "Checks must pass")
         model.facts.mergeBases = []
-        #expect(why { _ in } == SubmissionProblem.otherChanges)
+        expectEqual(why { _ in }, SubmissionProblem.otherChanges)
         await end()
     }
 
@@ -260,16 +263,16 @@ struct SubmitModelTests {
             look: nil, submitter: submitter, files: store.files)
         // With no fix there's nothing new to look at, so nobody's offered.
         #expect(model.reviewers.isEmpty && model.operations.isEmpty && !model.canAct)
-        #expect(model.heading == "Submit comments")
+        expectEqual(model.heading, "Submit comments")
 
         let fix = DraftFix(id: try #require(NodeID("t1")), commit: now.tip)
         #expect(await store.files.save(pr) { $0.draft.include(fix) })
         #expect(model.reviewers == [reviewer] && model.asks(reviewer))
         #expect(!model.canAct && model.status == "Preparing the fixes\u{2026}")
-        #expect(model.whyNot(nil) == model.status)
+        expectEqual(model.whyNot(nil), model.status)
         await model.prepare()
         #expect(!model.canAct && model.status == ProposalTexts.notNow(.notReady))
-        #expect(model.whyNot(nil) == model.status)
+        expectEqual(model.whyNot(nil), model.status)
 
         let work = Fixes(
             made: MadeFixes(
@@ -285,12 +288,12 @@ struct SubmitModelTests {
         await model.prepare()
         #expect(!model.canAct && model.remedies == [.accept])
         #expect(model.changes.map(\.name) == ["fix: two"] && model.changes.first?.paths == ["a"])
-        #expect(model.status == "Check this before it's posted, as it may contain a token.")
-        #expect(model.whyNot(nil) == model.status)
+        expectEqual(model.status, "Check this before it's posted, as it may contain a token.")
+        expectEqual(model.whyNot(nil), model.status)
         model.run(.accept, click: UserClick())
         #expect(model.canAct && model.button == "Push fixes and submit" && model.remedies.isEmpty)
-        #expect(model.operations.map(\.title) == ["Push fixes", "Request review"])
-        #expect(model.operations.first?.texts == ["fix: two"])
+        expectEqual(model.operations.map(\.title), ["Push fixes", "Request review"])
+        expectEqual(model.operations.first?.texts, ["fix: two"])
         model.ask(reviewer, false)
         #expect(model.button == "Push fixes" && model.operations.map(\.title) == ["Push fixes"])
         // The next sheet still knows, for as long as the draft is there.

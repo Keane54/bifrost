@@ -80,13 +80,13 @@ struct DialogFocusTests {
         await gate.waitUntilHolding()
         #expect(model.busy)
         #expect(p.focusInDialog)
-        #expect(p.zone == .modal)
+        expectEqual(p.zone, .modal)
         // A field that the start turns off gives the focus to the window: the layer keeps it.
         _ = p.window.makeFirstResponder(p.window)
         #expect(p.focusInDialog)
         _ = p.window.makeFirstResponder(p.body)
         #expect(p.focusInDialog)
-        #expect(p.zone == .modal)
+        expectEqual(p.zone, .modal)
         gate.openAll()
         await p.h.finish(start)
         #expect(!p.window.dialogIsOpen)
@@ -142,7 +142,7 @@ struct DialogFocusTests {
         #expect(!model.busy)
         // The failure asks for the focus with a count that only rises, so SwiftUI sees it also
         // when it never saw busy as true.
-        #expect(model.focusReturns == 1)
+        expectEqual(model.focusReturns, 1)
         await waitUntil { p.fieldHasFocus() }
         // The field writes its text again when it gets the focus. The same text keeps the reason.
         #expect(model.reason != nil)
@@ -177,7 +177,7 @@ struct DialogFocusTests {
             #expect(p.window.firstResponder === layer.focusHolder)
         }
         p.h.dialogs.escape()
-        #expect(await ask.value == false)
+        await expectEqual(ask.value, false)
         #expect(p.window.firstResponder === p.body)
     }
 
@@ -202,10 +202,10 @@ struct DialogFocusTests {
         gate.openAll()
         await p.h.finish(start)
         #expect(!model.busy)
-        #expect(model.focusReturns == 1)
+        expectEqual(model.focusReturns, 1)
         await waitUntil { p.fieldHasFocus(text: "/p") }
         // The field writes its text again when it gets the focus. The same text keeps the reason.
-        #expect(model.reason == ActionRefusal.claudeNotFound.message)
+        expectEqual(model.reason, ActionRefusal.claudeNotFound.message)
         model.cancel()
         #expect(p.window.firstResponder === p.body)
     }
@@ -223,9 +223,9 @@ struct DialogFocusTests {
         let model = try p.h.renameDialog()
         #expect(!driver.menu.isOpen)
         #expect(!p.window.menuIsOpen)
-        #expect(driver.closes == 1)
+        expectEqual(driver.closes, 1)
         #expect(p.focusInDialog)
-        #expect(p.zone == .modal)
+        expectEqual(p.zone, .modal)
         model.cancel()
         #expect(p.window.firstResponder === p.body)
     }

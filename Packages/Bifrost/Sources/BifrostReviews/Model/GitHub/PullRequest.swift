@@ -204,6 +204,13 @@ package struct PullRequest: Sendable, Equatable {
     // didn't give it in a form Bifrost can read.
     package var mergeStatus: MergeStatus? = nil
     package var mergeSettings: MergeSettings? = nil
+    // Whether GitHub says that none of the failed checks has to pass (FailedChecksQuery). nil: it
+    // isn't known. Only a For review PR has it.
+    package var failsOnlyOptional: Bool?
+
+    // A failed check stops an agent's review, unless it's known not to be a required one. A failure
+    // of the test merge isn't about any single check, so that stops it too.
+    package var checksStopReview: Bool { ci == .failing && failsOnlyOptional != true }
 
     package var url: URL { key.webURL }
 }

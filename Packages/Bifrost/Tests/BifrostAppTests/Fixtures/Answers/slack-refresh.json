@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "access_token": "ACCESS-TOKEN",
+  "refresh_token": "REFRESH-TOKEN",
+  "expires_in": 43200,
+  "token_type": "user",
+  "scope": "identify,channels:history,channels:read,users:read",
+  "user_id": "U0EXAMPLE1",
+  "team": { "id": "T0EXAMPLE1", "name": "example-team" },
+  "app_id": "A0EXAMPLE1",
+  "enterprise": null,
+  "is_enterprise_install": false
+}

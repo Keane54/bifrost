@@ -3,6 +3,7 @@
 // saved of your review"). The restart closes the store and opens the same folder with new services.
 // No test reaches GitHub.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

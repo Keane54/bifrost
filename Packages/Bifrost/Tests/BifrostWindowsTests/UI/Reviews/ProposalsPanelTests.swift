@@ -122,7 +122,7 @@ private final class ProposalsPanelFixture {
 
     // A flow whose links record each click and change the store as the rounds would.
     func flow(_ pr: PRKey) -> ProposalsFlow {
-        let (store, commit) = (store, commit)
+        let (store, commit, at) = (store, commit, at)
         let links = ProposalsLinks(
             apply: { [weak self] items, _ in
                 self?.applied.append(items)
@@ -142,6 +142,7 @@ private final class ProposalsPanelFixture {
                         case .handleMyself: state.prs[pr]?.questions[item] = nil
                         }
                     }
+                    state.queue = [QueueEntry(pr: pr, kind: .request, at: at)]
                 }
                 return true
             },
@@ -181,8 +182,8 @@ private final class ProposalsPanelFixture {
 struct ProposalsPanelTests {
     // The panel opens 780 wide and 560 high, room for a diff line and a card's buttons.
     @Test func thePanelIs780PointsWide() {
-        #expect(PanelKind.answer.defaultSize.w == 780)
-        #expect(PanelKind.answer.defaultSize.h == 560)
+        expectEqual(PanelKind.answer.defaultSize.w, 780)
+        expectEqual(PanelKind.answer.defaultSize.h, 560)
     }
 
     // The title is "Proposals" with the PR after it. A second open while it's open for the PR
@@ -190,11 +191,11 @@ struct ProposalsPanelTests {
     // starts again.
     @Test func theTitleIsProposals() async throws {
         let f = try await ProposalsPanelFixture()
-        #expect(PanelTitle.of(.answer, rows: []) == "Proposals")
+        expectEqual(PanelTitle.of(.answer, rows: []), "Proposals")
         #expect(f.panels.titleSuffix(for: .answer) == nil)
         await f.open()
-        #expect(f.opened.values == [.answer])
-        #expect(f.panels.titleSuffix(for: .answer) == "Owner-A/Repo-A #7")
+        expectEqual(f.opened.values, [.answer])
+        expectEqual(f.panels.titleSuffix(for: .answer), "Owner-A/Repo-A #7")
         let flow = try #require(f.proposals.flow)
         let reply = CardID.item(try f.node("PRRT_3"))
         f.proposals.askForChanges(reply)
@@ -216,48 +217,49 @@ struct ProposalsPanelTests {
         let f = try await ProposalsPanelFixture()
         await f.open()
         let cards = f.proposals.cards
-        #expect(cards.map(\.tag) == [.workflow, .ticket, .reply])
+        expectEqual(cards.map(\.tag), [.workflow, .ticket, .reply])
         for card in cards {
-            #expect(card.actions == [.apply, .askForChanges, .handleMyself])
-            #expect(f.labels(card) == ["Apply and resolve", "Revise\u{2026}", "Discard"])
+            expectEqual(card.actions, [.apply, .askForChanges, .handleMyself])
+            expectEqual(f.labels(card), ["Apply and resolve", "Revise\u{2026}", "Discard"])
         }
-        #expect(
-            cards.map(\.after) == [
+        expectEqual(
+            cards.map(\.after),
+            [
                 "Apply pushes this change and resolves the thread.",
                 "Apply updates PTF-0808 in Board-A, then replies and resolves the thread.",
                 "Apply posts this reply and resolves the thread.",
             ])
-        #expect(f.proposals.intro == "3 comments need you, and there's a proposal for each.")
+        expectEqual(f.proposals.intro, "3 comments need you, and there's a proposal for each.")
         #expect(f.proposals.showsApplyAll && f.proposals.applyAllText == "Apply all 3")
         let change = try f.card("PRRT_1")
-        #expect(change.place == ".github/workflows/_production.yml line 12 · Copilot")
-        #expect(
-            change.line
-                == "Changes ready - 1 file, +2 \u{2212}2. It's accurate, the plan job never "
+        expectEqual(change.place, ".github/workflows/_production.yml line 12 · Copilot")
+        expectEqual(
+            change.line,
+            "Changes ready - 1 file, +2 \u{2212}2. It's accurate, the plan job never "
                 + "writes.")
         // What Apply and Redo are called when a ticket was written or couldn't be read.
         var ticket = try f.card("PRRT_2")
         guard case .ticket(var edit)? = ticket.ask else { throw CancellationError() }
         ticket.canReadAgain = true
-        #expect(ProposalsPanels.label(.redo, on: ticket) == "Try again")
+        expectEqual(ProposalsPanels.label(.redo, on: ticket), "Try again")
         ticket.canReadAgain = false
-        #expect(ProposalsPanels.label(.redo, on: ticket) == "Redo")
+        expectEqual(ProposalsPanels.label(.redo, on: ticket), "Redo")
         edit.doubtful = true
         ticket.ask = .ticket(edit)
-        #expect(ProposalsPanels.label(.apply, on: ticket) == "Reply and resolve")
+        expectEqual(ProposalsPanels.label(.apply, on: ticket), "Reply and resolve")
         f.proposals.apply(change.id)
         await f.proposals.task?.value
-        #expect(f.applied == [[try f.node("PRRT_1")]])
+        expectEqual(f.applied, [[try f.node("PRRT_1")]])
         f.proposals.askForChanges(change.id)
-        #expect(f.proposals.flow?.asking == [change.id])
-        #expect(change.placeholder == "What should change?")
+        expectEqual(f.proposals.flow?.asking, [change.id])
+        expectEqual(change.placeholder, "What should change?")
         #expect(
             ProposalsPanels.label(.send, on: change) == "Send"
                 && ProposalsPanels.label(.pick, on: change) == nil)
         f.proposals.draft(change.id).wrappedValue = "Keep write on the deploy job."
         f.proposals.send(change.id)
         await f.proposals.task?.value
-        #expect(f.reworked == [try f.node("PRRT_1")])
+        expectEqual(f.reworked, [try f.node("PRRT_1")])
         // The whole body lays out, a card with a box open included.
         let host = NSHostingController(rootView: ProposalsPanel(panels: f.proposals))
         #expect(host.sizeThatFits(in: CGSize(width: 780, height: 10_000)).height > 0)
@@ -274,9 +276,9 @@ struct ProposalsPanelTests {
             paths: ["src/limit.ts"], stat: DiffStat(files: 1, added: 1, removed: 1))
         let question = CIHold.unused(held, summary: "The test expects 20.", at: f.at)
         await f.store.update { $0.prs[f.pr]?.questions = [CIHold.item: question] }
-        #expect(f.proposals.cards.map(\.actions) == [[.handleMyself]])
-        #expect(
-            f.proposals.intro == "This CI fix wasn't used, so there's nothing you need to do.")
+        expectEqual(f.proposals.cards.map(\.actions), [[.handleMyself]])
+        expectEqual(
+            f.proposals.intro, "This CI fix wasn't used, so there's nothing you need to do.")
         await f.end()
     }
 
@@ -291,10 +293,10 @@ struct ProposalsPanelTests {
             held, why: .changesBehaviour, summary: "The test expects 20.", at: f.at)
         let card = ProposalCards.card(
             CIHold.item, question, board: .none, lacksWorkflowScope: false)
-        #expect(f.labels(card) == ["Apply and push", "Revise\u{2026}", "Discard"])
+        expectEqual(f.labels(card), ["Apply and push", "Revise\u{2026}", "Discard"])
         let comment = ProposalCards.card(
             try f.node("PRRT_1"), question, board: .none, lacksWorkflowScope: false)
-        #expect(f.labels(comment) == ["Apply and resolve", "Revise\u{2026}", "Discard"])
+        expectEqual(f.labels(comment), ["Apply and resolve", "Revise\u{2026}", "Discard"])
         await f.end()
     }
 
@@ -306,12 +308,12 @@ struct ProposalsPanelTests {
         await f.open()
         let change = try f.card("PRRT_1")
         #expect(change.fold == "The change" && change.commentFold == "Copilot's comment")
-        #expect(change.quote == "Make it read-only.")
+        expectEqual(change.quote, "Make it read-only.")
         #expect(f.proposals.isOpen(.proposal, of: change.id))
         #expect(!f.proposals.isOpen(.comment, of: change.id))
         let diff = try #require(f.proposals.diff(change))
-        #expect(diff.files.map(\.path) == [ProposalsPanelFixture.workflow])
-        #expect(diff.files.first?.lines.filter { $0.kind == .add }.count == 2)
+        expectEqual(diff.files.map(\.path), [ProposalsPanelFixture.workflow])
+        expectEqual(diff.files.first?.lines.filter { $0.kind == .add }.count, 2)
         // A small change shows whole, with its file open.
         let place = try #require(f.proposals.place(change))
         #expect(f.proposals.diffFolds.showsFiles(diff, at: place))
@@ -323,24 +325,24 @@ struct ProposalsPanelTests {
         #expect(f.proposals.isOpen(.comment, of: change.id))
         #expect(!f.proposals.isOpen(.proposal, of: change.id))
         let ticket = try f.card("PRRT_2")
-        #expect(ticket.fold == "The new acceptance criteria")
-        #expect(ticket.place == "PTF-0808, acceptance criteria · user-b")
+        expectEqual(ticket.fold, "The new acceptance criteria")
+        expectEqual(ticket.place, "PTF-0808, acceptance criteria · user-b")
         #expect(f.proposals.isOpen(.reply, of: ticket.id))
         #expect(f.proposals.isOpen(.proposal, of: ticket.id))
         let texts = TicketTexts(
             current: ProposalsPanelFixture.ticketNow, new: ProposalsPanelFixture.ticketNew)
         let pieces = try #require(f.proposals.pieces(texts))
-        #expect(pieces.filter { $0.mark == .inserted }.map(\.text) == ["(except Dependabot PRs)"])
+        expectEqual(pieces.filter { $0.mark == .inserted }.map(\.text), ["(except Dependabot PRs)"])
         let shown = ProposalsPanel.ticketText(pieces, new: texts.new)
-        #expect(String(shown.characters) == ProposalsPanelFixture.ticketNew)
+        expectEqual(String(shown.characters), ProposalsPanelFixture.ticketNew)
         // A removed piece reads with a space on each side, struck through.
         let removal = try #require(
             TextDiff.pieces("Given a PR from this repository, when", "Given a PR, when"))
-        #expect(
-            String(ProposalsPanel.ticketText(removal, new: "").characters)
-                == "Given a PR from this repository, when")
-        #expect(String(ProposalsPanel.ticketText(nil, new: "plain").characters) == "plain")
-        #expect(try f.card("PRRT_3").fold == "The reply")
+        expectEqual(
+            String(ProposalsPanel.ticketText(removal, new: "").characters),
+            "Given a PR from this repository, when")
+        expectEqual(String(ProposalsPanel.ticketText(nil, new: "plain").characters), "plain")
+        try expectEqual(f.card("PRRT_3").fold, "The reply")
         await f.end()
     }
 
@@ -374,10 +376,10 @@ struct ProposalsPanelTests {
         var other = DiffFolds()
         other.toggle(0, at: elsewhere)
         other.showFull(1, of: 0, at: elsewhere)
-        #expect(view(diff, DiffFolds()) == view(diff, other))
+        expectEqual(view(diff, DiffFolds()), view(diff, other))
         #expect(view(diff, DiffFolds()) != view(HeldDiff(files: [], bytes: 0), DiffFolds()))
         #expect(view(diff, DiffFolds()) != view(diff, turned))
-        #expect(fileView(1, DiffFolds()) == fileView(1, turned))
+        expectEqual(fileView(1, DiffFolds()), fileView(1, turned))
         #expect(fileView(0, DiffFolds()) != fileView(0, turned))
         var full = DiffFolds()
         full.showFull(1, of: 0, at: place)
@@ -398,22 +400,22 @@ struct ProposalsPanelTests {
             Issue.record("The choice card has no options.")
             return
         }
-        #expect(options.map(\.suggested) == [true, false])
-        #expect(choice.actions == [.pick, .somethingElse, .handleMyself])
-        #expect(f.labels(choice) == ["Something else", "I'll handle it"])
-        #expect(
-            choice.after
-                == "Picking one gets the change made or the reply written, ready for you to check.")
-        #expect(choice.placeholder == "What would you like instead?")
-        #expect(f.proposals.intro == "4 comments need you.")
+        expectEqual(options.map(\.suggested), [true, false])
+        expectEqual(choice.actions, [.pick, .somethingElse, .handleMyself])
+        expectEqual(f.labels(choice), ["Something else", "I'll handle it"])
+        expectEqual(
+            choice.after,
+            "Picking one gets the change made or the reply written, ready for you to check.")
+        expectEqual(choice.placeholder, "What would you like instead?")
+        expectEqual(f.proposals.intro, "4 comments need you.")
         let host = NSHostingController(rootView: ProposalsPanel(panels: f.proposals))
         #expect(host.sizeThatFits(in: CGSize(width: 780, height: 10_000)).height > 0)
         f.proposals.pick(choice.id, index: 0)
         await f.proposals.task?.value
-        #expect(f.answers == [[try f.node("PRRT_4"): .text("Add the cache to all six")]])
+        expectEqual(f.answers, [[try f.node("PRRT_4"): .text("Add the cache to all six")]])
         let working = try f.card("PRRT_4")
         #expect(working.phase == .working && working.actions.isEmpty)
-        #expect(working.phase.text == "Working on it, shouldn't take long...")
+        expectEqual(working.phase.text, "Working on it, shouldn't take long...")
         await f.end()
     }
 
@@ -423,13 +425,13 @@ struct ProposalsPanelTests {
         let f = try await ProposalsPanelFixture()
         await f.open()
         #expect(f.proposals.showsFooterLine)
-        #expect(ProposalTexts.footer == "Nothing is pushed or posted until you apply it.")
-        #expect(ProposalTexts.close == "Close")
+        expectEqual(ProposalTexts.footer, "Nothing is pushed or posted until you apply it.")
+        expectEqual(ProposalTexts.close, "Close")
         try await f.ask("PRRT_5", .question(.offLimits), minutes: 20)
         #expect(!f.proposals.showsFooterLine)
-        #expect(f.proposals.intro == "4 comments need you.")
+        expectEqual(f.proposals.intro, "4 comments need you.")
         f.proposals.close()
-        #expect(f.closed.values == [.answer])
+        expectEqual(f.closed.values, [.answer])
         await f.end()
     }
 
@@ -443,28 +445,29 @@ struct ProposalsPanelTests {
         await f.open()
         let question = try f.card("PRRT_5")
         #expect(question.tag.text == "Question" && question.placeholder == "Your answer")
-        #expect(question.summary == "The reviewer wants it read-only.")
-        #expect(
-            question.line
-                == "This comment is off-limits for an auto-fix, you'll need to take over.")
+        expectEqual(question.summary, "The reviewer wants it read-only.")
+        expectEqual(
+            question.line,
+            "This comment is off-limits for an auto-fix, you'll need to take over.")
         #expect(question.after == nil && question.fold == nil)
-        #expect(question.actions == [.send, .handleMyself])
-        #expect(f.labels(question) == ["Send", "I'll handle it"])
-        #expect(
-            try f.card("PRRT_6").line
-                == "This would change a ticket unrelated to this PR, you'll need to handle this.")
+        expectEqual(question.actions, [.send, .handleMyself])
+        expectEqual(f.labels(question), ["Send", "I'll handle it"])
+        try expectEqual(
+            f.card("PRRT_6").line,
+            "This would change a ticket unrelated to this PR, you'll need to handle this.")
         f.proposals.draft(question.id).wrappedValue = "  Leave the key file alone. "
         f.proposals.send(question.id)
         await f.proposals.task?.value
         let unrelated = try f.node("PRRT_6")
         f.proposals.handleMyself(.item(unrelated))
         await f.proposals.task?.value
-        #expect(
-            f.answers == [
+        expectEqual(
+            f.answers,
+            [
                 [try f.node("PRRT_5"): .text("Leave the key file alone.")],
                 [unrelated: .handleMyself],
             ])
-        #expect(try f.card("PRRT_5").phase == .working)
+        try expectEqual(f.card("PRRT_5").phase, .working)
         #expect(f.proposals.cards.allSatisfy { $0.id != .item(unrelated) })
         await f.end()
     }
@@ -483,17 +486,17 @@ struct ProposalsPanelTests {
             owner: try f.node("PRRT_7"), commit: other, base: other, message: "fix: the name",
             paths: ["src/a.swift"], stat: DiffStat(files: 1, added: 1, removed: 1))
         try await f.ask("PRRT_7", .change(held), minutes: 5)
-        #expect(changes.withLock { $0 } == 1)
+        expectEqual(changes.withLock { $0 }, 1)
         let card = try f.card("PRRT_7")
-        #expect(card.tag == .code)
+        expectEqual(card.tag, .code)
         // The fake clone has no such commit, so its card goes out of date once its read ends.
         #expect(await waitUntil { (try? f.card("PRRT_7").phase.text) != nil })
-        #expect(
-            try f.card("PRRT_7").phase
-                == .outOfDate(
-                    "Someone pushed to the PR and this change doesn't apply cleanly any more."))
-        #expect(try f.card("PRRT_7").actions == [.redo, .handleMyself])
-        #expect(f.labels(try f.card("PRRT_7")) == ["Redo", "Discard"])
+        try expectEqual(
+            f.card("PRRT_7").phase,
+            .outOfDate(
+                "Someone pushed to the PR and this change doesn't apply cleanly any more."))
+        try expectEqual(f.card("PRRT_7").actions, [.redo, .handleMyself])
+        expectEqual(f.labels(try f.card("PRRT_7")), ["Redo", "Discard"])
         await f.end()
     }
 
@@ -505,12 +508,12 @@ struct ProposalsPanelTests {
         let (pr, third) = (f.pr, try f.node("PRRT_3"))
         await f.store.update { $0.prs[pr]?.questions[third]?.thread = .resolved }
         #expect(f.proposals.openCards.count == 3 && f.proposals.resolvedCards.isEmpty)
-        #expect(f.proposals.intro == ProposalTexts.intro(comments: 2, allProposals: true))
-        #expect(try f.labels(f.card("PRRT_3")) == ["Bring back", "Clear"])
+        expectEqual(f.proposals.intro, ProposalTexts.intro(comments: 2, allProposals: true))
+        try expectEqual(f.labels(f.card("PRRT_3")), ["Bring back", "Clear"])
         f.panels.releaseBody(for: .answer)
         await f.open()
-        #expect(f.proposals.openCards.count == 2)
-        #expect(f.proposals.resolvedCards.map(\.id) == [.item(third)])
+        expectEqual(f.proposals.openCards.count, 2)
+        expectEqual(f.proposals.resolvedCards.map(\.id), [.item(third)])
         #expect(!f.proposals.showsResolved && !f.proposals.isOpen(.proposal, of: .item(third)))
         f.proposals.bringBack(.item(third))
         await f.proposals.task?.value
@@ -543,8 +546,8 @@ struct ProposalsPanelTests {
         #expect(f.applied.isEmpty)
         let card = try f.card("PRRT_3")
         #expect(card.phase == .gone && f.labels(card).isEmpty)
-        #expect(card.phase.text == "This proposal has changed, so it can't be applied.")
-        #expect(f.proposals.intro == "2 comments need you, and there's a proposal for each.")
+        expectEqual(card.phase.text, "This proposal has changed, so it can't be applied.")
+        expectEqual(f.proposals.intro, "2 comments need you, and there's a proposal for each.")
         let host = NSHostingController(rootView: ProposalsPanel(panels: f.proposals))
         #expect(host.sizeThatFits(in: CGSize(width: 780, height: 10_000)).height > 0)
         await f.end()
@@ -568,24 +571,25 @@ struct ProposalsPanelTests {
         f.proposals.openComment(try f.card("PRRT_1"))
         await f.proposals.task?.value
         let link = "https://github.com/Owner-A/Repo-A/pull/7#discussion_r1"
-        #expect(f.opener.calls == [.browse(link)])
+        expectEqual(f.opener.calls, [.browse(link)])
         f.opener.failure = .openFailed("The browser did not open.")
         f.proposals.openComment(try f.card("PRRT_1"))
         await f.proposals.task?.value
-        #expect(f.proposals.error == ActionRefusal.openFailed("The browser did not open.").message)
+        expectEqual(
+            f.proposals.error, ActionRefusal.openFailed("The browser did not open.").message)
         f.proposals.closeError()
         #expect(f.proposals.error == nil)
         #expect(first.id == .ci && first.place == "Failed checks on 0123456")
         #expect(first.line == "Failed: test, lint" && first.actions == [.send, .handleMyself])
         await f.store.update { $0.prs[f.pr]?.questions = [:] }
-        #expect(f.proposals.intro == ProposalsPanels.ciIntroText)
-        #expect(
-            ProposalsPanels.ciIntroText
-                == "The failed checks on this PR require your input before Bifrost can continue.")
+        expectEqual(f.proposals.intro, ProposalsPanels.ciIntroText)
+        expectEqual(
+            ProposalsPanels.ciIntroText,
+            "The failed checks on this PR require your input before Bifrost can continue.")
         #expect(!f.proposals.showsFooterLine)
         f.ci = nil
         #expect(f.proposals.cards.isEmpty && f.proposals.intro == nil)
-        #expect(ProposalsPanels.nothingText == "Nothing to review right now.")
+        expectEqual(ProposalsPanels.nothingText, "Nothing to review right now.")
         let host = NSHostingController(rootView: ProposalsPanel(panels: f.proposals))
         #expect(host.sizeThatFits(in: CGSize(width: 780, height: 10_000)).height > 0)
         await f.end()

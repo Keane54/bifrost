@@ -92,6 +92,8 @@ public struct Settings: Sendable, Equatable {
     package var reviewsFixCI = false
     // Show the review requests that a team gets, and not only the direct ones.
     package var reviewsTeamRequests = true
+    // The Reviews button of the side bar opens the review window, and not the panel.
+    package var reviewsButtonOpensWindow = true
     package var reviewsMaxSessions = 3
     package var reviewsPauseMinutes = 60
     package var reviewsPollMinutes = 2
@@ -147,8 +149,7 @@ extension Settings: Codable {
         case reviewsWatch, reviewsAutoFix, reviewsResolveConflicts, reviewsPushMerges, reviewsFixCI
         case reviewsTeamRequests, reviewsMaxSessions, reviewsPauseMinutes, reviewsPollMinutes
         case reviewsRequestModel, reviewsReviewModel, reviewsSignedCommits, reviewsAICoAuthor
-        case reviewsIgnore
-        case reviewsFolders
+        case reviewsIgnore, reviewsFolders, reviewsButtonOpensWindow
         case terminalFont, dailyUpdate, keys, setupDone, developerMode
     }
 
@@ -183,6 +184,7 @@ extension Settings: Codable {
         try container.encode(reviewsPushMerges, forKey: .reviewsPushMerges)
         try container.encode(reviewsFixCI, forKey: .reviewsFixCI)
         try container.encode(reviewsTeamRequests, forKey: .reviewsTeamRequests)
+        try container.encode(reviewsButtonOpensWindow, forKey: .reviewsButtonOpensWindow)
         try container.encode(reviewsMaxSessions, forKey: .reviewsMaxSessions)
         try container.encode(reviewsPauseMinutes, forKey: .reviewsPauseMinutes)
         try container.encode(reviewsPollMinutes, forKey: .reviewsPollMinutes)
@@ -276,6 +278,7 @@ package struct StoredSettings: Sendable, Equatable, Decodable {
         fields.read(.reviewsPushMerges, \.reviewsPushMerges)
         fields.read(.reviewsFixCI, \.reviewsFixCI)
         fields.read(.reviewsTeamRequests, \.reviewsTeamRequests)
+        fields.read(.reviewsButtonOpensWindow, \.reviewsButtonOpensWindow)
         fields.read(
             .reviewsMaxSessions, \.reviewsMaxSessions,
             where: Settings.reviewsMaxSessionsRange.contains)

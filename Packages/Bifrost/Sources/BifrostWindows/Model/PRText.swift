@@ -4,17 +4,6 @@ import BifrostReviews
 import Foundation
 
 package enum PRText {
-    // MARK: - The facts
-
-    // Nothing for one that's open, as that's the usual one.
-    package static func state(_ state: PRLifecycle, isDraft: Bool = false) -> String? {
-        switch state {
-        case .open: isDraft ? "Draft" : nil
-        case .closed: "Closed"
-        case .merged: "Merged"
-        }
-    }
-
     // A template's hints to whoever fills it in aren't for the reader. This takes them out of code
     // too, so it's for a line about a text and never for the text itself.
     package static func body(_ text: String) -> String {
@@ -58,12 +47,16 @@ package enum PRText {
             package var text: String
             // As it was typed, for Prose, which knows a hint from code that looks like one.
             package var typed: String
+            package var isBot: Bool
 
-            package init(id: String, author: String, at: Date, typed: String) {
+            package init(
+                id: String, author: String, at: Date, typed: String, isBot: Bool = false
+            ) {
                 self.id = id
                 self.author = author
                 self.at = at
                 self.typed = typed
+                self.isBot = isBot
                 text = PRText.body(typed)
             }
         }
@@ -79,9 +72,13 @@ package enum PRText {
         // There's more of it on GitHub.
         package var isPart = false
         package var said: [Said]
+    }
 
-        // Folded, there's only how it began.
-        package func shown(isWhole: Bool) -> [Said] { isWhole ? said : Array(said.prefix(1)) }
+    // "PD" for payments-dev, "JO" for joanne.
+    package static func initials(_ login: String) -> String {
+        let parts = login.split { !$0.isLetter && !$0.isNumber }
+        let letters = parts.count > 1 ? String(parts.prefix(2).compactMap(\.first)) : login
+        return String(letters.prefix(2)).uppercased()
     }
 
     package static func talk(_ full: FullThread) -> Talk {
@@ -100,7 +97,7 @@ package enum PRText {
     static func said(_ comment: PRComment) -> Talk.Said {
         Talk.Said(
             id: comment.id.text, author: comment.author.login, at: comment.createdAt,
-            typed: comment.body)
+            typed: comment.body, isBot: comment.author.isBot)
     }
 
     // From the oldest to the newest, so it reads as it happened.
@@ -129,9 +126,10 @@ package enum PRText {
     // a round, which waits until they're all done, and only says here why there's no result.
     package static func checks(_ checks: HeadChecks) -> String {
         switch CIState(checks) {
-        case .passed: counted(checks, "passed") { $0 == .passed }
-        case .failing: counted(checks, "failed") { if case .failed = $0 { true } else { false } }
-        case .running: counted(checks, "running") { $0 == .running }
+        // The skipped ones have a line of their own where they're listed.
+        case .passed: counted(checks, "passed") { $0.outcome == .passed && !$0.isSkipped }
+        case .failing: counted(checks, "failed") { $0.isFailed }
+        case .running: counted(checks, "running") { $0.outcome == .running }
         case nil: checks.verdict == .noChecks ? "No checks" : "Check status unavailable"
         }
     }
@@ -139,9 +137,9 @@ package enum PRText {
     // "3 checks failed". Without a number when the list is only a part, is of another commit, or
     // has none that says so, as when only the test merge failed.
     private static func counted(
-        _ checks: HeadChecks, _ word: String, _ isOne: (CheckOutcome) -> Bool
+        _ checks: HeadChecks, _ word: String, _ isOne: (HeadCheck) -> Bool
     ) -> String {
-        let count = checks.checks.count { isOne($0.outcome) }
+        let count = checks.checks.count(where: isOne)
         guard checks.onHead, !checks.cut, count > 0 else { return "Checks \(word)" }
         return "\(count) check\(count == 1 ? "" : "s") \(word)"
     }

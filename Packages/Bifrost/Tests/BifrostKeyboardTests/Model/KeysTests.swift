@@ -35,9 +35,9 @@ private func json(_ text: String) -> JSONValue? {
 struct KeysTests {
     @Test("the slot table has all slots and the dictation slot with unique IDs")
     func slotCount() {
-        #expect(KeySlot.all.count == 84)
-        #expect(Set(KeySlot.all.map(\.description)).count == 84)
-        #expect(KeySlot.all.filter { $0.group == .always }.count == 49)
+        #expect(KeySlot.all.count == 85)
+        #expect(Set(KeySlot.all.map(\.description)).count == 85)
+        #expect(KeySlot.all.filter { $0.group == .always }.count == 50)
         #expect(KeySlot.all.filter { $0.group == .single }.count == 24)
         #expect(KeySlot.all.filter { $0.group == .hold }.count == 10)
         #expect(KeySlot.all.filter { $0.group == .dictation }.count == 1)
@@ -51,12 +51,12 @@ struct KeysTests {
         #expect(ids[0] == "new-session:mod")
         #expect(ids[1] == "select-row.1:mod")
         #expect(ids[9] == "select-row.9:mod")
-        #expect(ids[48] == "toggle-fullscreen:mod")
-        #expect(ids[49] == "select-prev:key")
-        #expect(ids[72] == "escape:key")
-        #expect(ids[73] == "open:hold")
-        #expect(ids[82] == "set-priority.5:hold")
-        #expect(ids[83] == "dictation:hold")
+        #expect(ids[49] == "toggle-fullscreen:mod")
+        #expect(ids[50] == "select-prev:key")
+        #expect(ids[73] == "escape:key")
+        #expect(ids[74] == "open:hold")
+        #expect(ids[83] == "set-priority.5:hold")
+        #expect(ids[84] == "dictation:hold")
         #expect(KeySlot.dictation.description == "dictation:hold")
         #expect(KeySlot("dictation:hold") == .dictation)
         #expect(KeySlot.dictation.command == .dictation)
@@ -271,7 +271,15 @@ struct KeysTests {
         #expect(!list.contains { $0.slot.isMenu })
         #expect(!list.contains { $0.slot == keySlot("stop:mod") })
         #expect(!list.contains { $0.slot == keySlot("event-log:mod") })
-        #expect(list.count == 83 - 2 - 1 - 1)
+        #expect(list.count == 84 - 2 - 1 - 1)
+    }
+
+    @Test("a key that something else already had stays there")
+    func reviewWindowKey() {
+        #expect(KeyMap.defaults[.openReviewWindow].chord == chord("Mod+P"))
+        let keys = KeyMap(keyChanges(["event-log:mod": "Mod+P"]))
+        #expect(keys[keySlot("event-log:mod")].chord == chord("Mod+P"))
+        #expect(keys[.openReviewWindow].chord == nil && keys.conflicts.isEmpty)
     }
 
     @Test

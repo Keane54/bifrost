@@ -46,6 +46,11 @@ extension ReviewsState {
                 marks[pr.key] = known ?? RequestMark(firstSeen: seen, baseline: true)
             }
         }
+        // A draft isn't asking for anything yet, so it's a new request from when it's ready.
+        for pr in answer.toReview where pr.isDraft && pr.isDirectRequest {
+            marks[pr.key]?.baseline = false
+            marks[pr.key]?.wait()
+        }
         if answer.toReviewCut || !answer.errors.isEmpty {
             marks.merge(requests) { mark, _ in mark }
         }
@@ -101,8 +106,13 @@ extension ReviewsState {
     // rows are the For review rows of the poll, and arrived holds the requests that came with it
     // (recordPoll). A new request notifies one time, at the first poll where its row flashes. The
     // rules:
-    // - A request that came while its CI failed does not flash (ReviewRow.flash). Its notice
-    //   waits (RequestMark.noticeWaitsForCI) until a poll where its row flashes.
+    // - A request that came while a failed check stops a review does not flash (ReviewRow.flash).
+    //   Its notice waits (RequestMark.noticeWaitsForCI) until a poll where its row flashes.
+    // - 2.0.0 also let a notice wait for an optional check. One of those stays quiet while that's
+    //   all that fails, so an update doesn't notify of every old request at once. When GitHub says
+    //   that a required check fails, it's a wait like any other.
+    // - A draft's notice waits the same way until it's ready for review, also when the user has
+    //   looked at it or when it was there before the first turn-on.
     // - A waiting notice goes with no notification when the row is not a new request any more:
     //   the user reviewed the PR, acted on it in Bifrost or paused it, or others approved it.
     // - A PR with no row keeps its waiting notice, because a cut answer can miss an open request.
@@ -113,8 +123,18 @@ extension ReviewsState {
         for row in rows {
             guard let mark = requests[row.id], arrived.contains(row.id) || mark.noticeWaitsForCI
             else { continue }
+            if row.isDraft { continue }
+            if mark.noticeWaitsForCI, !mark.knowsOptional, row.state == .toReview(.newRequest),
+                row.ci == .failing, row.failsOnlyOptional != false
+            {
+                continue
+            }
             if row.flash { due.append(row.id) }
-            requests[row.id]?.noticeWaitsForCI = row.state == .toReview(.newRequest) && !row.flash
+            if row.state == .toReview(.newRequest), !row.flash {
+                requests[row.id]?.wait()
+            } else {
+                requests[row.id]?.endWait()
+            }
         }
         return due
     }
@@ -126,7 +146,7 @@ extension ReviewsState {
         hidden[pr.key] = max(now, pr.requestedAt)
     }
 
-    // The open items of the PRs of the user at the first turn-on: they wait for Handle now.
+    // The open items of the PRs of the user at the first turn-on: they wait for Address now.
     private static func openItems(_ answer: PollAnswer) -> [NodeID] {
         var seen: Set<NodeID> = []
         var items: [NodeID] = []

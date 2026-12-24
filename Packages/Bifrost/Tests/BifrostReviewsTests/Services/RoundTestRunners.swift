@@ -37,8 +37,10 @@ final class EditBeforeAddRunner: CommandRunner {
 
     // From now on git fails each reset that moves the index back once the fix's commit exists (the
     // move of that commit back to changes). The check on what goes out resets before it.
-    func failMixedReset() {
+    // fromNow: the fix's commit is there already, from before a quit.
+    func failMixedReset(fromNow: Bool = false) {
         failsReset.withLock { $0 = true }
+        if fromNow { committed.withLock { $0 = true } }
     }
 
     func run(_ command: Command) async -> ExecResult {

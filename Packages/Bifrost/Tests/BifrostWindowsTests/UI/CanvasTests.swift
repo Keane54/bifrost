@@ -26,16 +26,16 @@ struct CanvasTests {
         let a = f.open("settings", at: rect(100, 100, 400, 300))
         let b = f.open("watchlist", at: rect(600, 100, 300, 300))
         f.mouse.down(at: CGPoint(x: 200, y: 110), in: f.canvas)
-        #expect(f.model.layout.topFrame?.id == a)
+        expectEqual(f.model.layout.topFrame?.id, a)
         f.mouse.drag(to: CGPoint(x: 295, y: 112), in: f.canvas)
         // The raw rect: 95 to the right and 2 down. The right edge is 5 from the left edge of b.
-        #expect(f.view(a).frame == CGRect(x: 195, y: 102, width: 400, height: 300))
-        #expect(f.frame(a)?.rect == rect(100, 100, 400, 300))
+        expectEqual(f.view(a).frame, CGRect(x: 195, y: 102, width: 400, height: 300))
+        expectEqual(f.frame(a)?.rect, rect(100, 100, 400, 300))
         f.mouse.up(at: CGPoint(x: 295, y: 112), in: f.canvas)
         // The release snaps the right edge to b and the top edge to the top of b.
-        #expect(f.frame(a)?.rect == rect(200, 100, 400, 300))
-        #expect(f.view(a).frame == CGRect(x: 200, y: 100, width: 400, height: 300))
-        #expect(f.frame(b)?.rect == rect(600, 100, 300, 300))
+        expectEqual(f.frame(a)?.rect, rect(200, 100, 400, 300))
+        expectEqual(f.view(a).frame, CGRect(x: 200, y: 100, width: 400, height: 300))
+        expectEqual(f.frame(b)?.rect, rect(600, 100, 300, 300))
         #expect(f.model.drag == nil)
     }
 
@@ -53,14 +53,14 @@ struct CanvasTests {
             let point = CGPoint(x: 200 + Double(step) * 7, y: 110 + Double(step))
             f.mouse.drag(to: point, in: f.canvas)
         }
-        #expect(f.view(a).frame.origin == CGPoint(x: 240, y: 120))
-        #expect([f.view(b).frame, f.view(c).frame] == others)
+        expectEqual(f.view(a).frame.origin, CGPoint(x: 240, y: 120))
+        expectEqual([f.view(b).frame, f.view(c).frame], others)
         // The layout and the other frames get no step. The steps make no implicit animation.
-        #expect(f.model.layout == layout)
-        #expect(f.canvas.syncCount == syncs)
+        expectEqual(f.model.layout, layout)
+        expectEqual(f.canvas.syncCount, syncs)
         #expect(f.view(a).layer?.animationKeys() == nil)
         f.mouse.up(at: CGPoint(x: 340, y: 130), in: f.canvas)
-        #expect(f.frame(a)?.rect == rect(240, 120, 400, 300))
+        expectEqual(f.frame(a)?.rect, rect(240, 120, 400, 300))
     }
 
     @Test func theSnapMarksShowDuringADragAndGoAtTheRelease() {
@@ -71,22 +71,24 @@ struct CanvasTests {
         f.mouse.down(at: CGPoint(x: 200, y: 110), in: f.canvas)
         f.mouse.drag(to: CGPoint(x: 250, y: 160), in: f.canvas)
         // Far from each line: no mark.
-        #expect(f.canvas.marks.shown == [])
+        expectEqual(f.canvas.marks.shown, [])
         f.mouse.drag(to: CGPoint(x: 295, y: 112), in: f.canvas)
         let marks = [
             SnapMark(x: 600, y: 250, direction: .right), SnapMark(x: 600, y: 100, direction: .up),
         ]
-        #expect(f.canvas.marks.shown == marks)
-        #expect(f.model.drag?.marks == marks)
+        expectEqual(f.canvas.marks.shown, marks)
+        expectEqual(f.model.drag?.marks, marks)
         // Each arrow is 10 by 10, centred on its point and inside the area.
-        #expect(f.canvas.marks.arrowFrames == [
-            CGRect(x: 595, y: 245, width: 10, height: 10),
-            CGRect(x: 595, y: 95, width: 10, height: 10),
-        ])
+        expectEqual(
+            f.canvas.marks.arrowFrames,
+            [
+                CGRect(x: 595, y: 245, width: 10, height: 10),
+                CGRect(x: 595, y: 95, width: 10, height: 10),
+            ])
         #expect(!f.canvas.marks.isAccessibilityElement())
         #expect(f.canvas.marks.hitTest(CGPoint(x: 600, y: 250)) == nil)
         f.mouse.up(at: CGPoint(x: 295, y: 112), in: f.canvas)
-        #expect(f.canvas.marks.shown == [])
+        expectEqual(f.canvas.marks.shown, [])
     }
 
     @Test func aDropOnATitleBarStacksTheFramesAsTabs() throws {
@@ -97,20 +99,20 @@ struct CanvasTests {
         f.mouse.down(at: CGPoint(x: 150, y: 310), in: f.canvas)
         f.mouse.drag(to: CGPoint(x: 650, y: 110), in: f.canvas)
         // The outline is over the title bar of b, and no snap mark shows.
-        #expect(f.model.drag?.dropTarget == b)
+        expectEqual(f.model.drag?.dropTarget, b)
         #expect(!f.canvas.outline.isHidden)
-        #expect(f.canvas.outline.frame == CGRect(x: 600, y: 100, width: 300, height: 28))
-        #expect(f.canvas.marks.shown == [])
+        expectEqual(f.canvas.outline.frame, CGRect(x: 600, y: 100, width: 300, height: 28))
+        expectEqual(f.canvas.marks.shown, [])
         #expect(f.canvas.subviews.last === f.canvas.outline)
         f.mouse.up(at: CGPoint(x: 650, y: 110), in: f.canvas)
         #expect(f.canvas.outline.isHidden)
         #expect(f.frame(a) == nil)
         let stack = try #require(f.frame(b))
-        #expect(stack.panels == [panel("watchlist"), panel("settings")])
-        #expect(stack.active == panel("settings"))
+        expectEqual(stack.panels, [panel("watchlist"), panel("settings")])
+        expectEqual(stack.active, panel("settings"))
         let tabs = f.view(b).titleBar.tabViews
-        #expect(tabs.map(\.title) == ["Watchlist", "Settings"])
-        #expect(tabs.map(\.isActive) == [false, true])
+        expectEqual(tabs.map(\.title), ["Watchlist", "Settings"])
+        expectEqual(tabs.map(\.isActive), [false, true])
         #expect(f.canvas.frameView(a) == nil)
     }
 
@@ -125,21 +127,21 @@ struct CanvasTests {
         f.mouse.down(at: start, in: f.canvas)
         // 12 below the title bar (y 100 to 128) is not a tear-out.
         f.mouse.drag(to: CGPoint(x: start.x, y: 140), in: f.canvas)
-        #expect(f.model.layout.frames.count == 1)
+        expectEqual(f.model.layout.frames.count, 1)
         f.mouse.drag(to: CGPoint(x: start.x, y: 141), in: f.canvas)
         let torn = try #require(f.model.layout.frame(of: panel("watchlist")))
-        #expect(torn.id == FrameID(number: 3))
+        expectEqual(torn.id, FrameID(number: 3))
         // The new frame is 60 left of the pointer and 14 above it, with the size of the stack.
-        #expect(torn.rect == rect((start.x - 60).rounded(), 127, 300, 300))
-        #expect(f.frame(a)?.panels == [panel("settings")])
+        expectEqual(torn.rect, rect((start.x - 60).rounded(), 127, 300, 300))
+        expectEqual(f.frame(a)?.panels, [panel("settings")])
         #expect(f.view(a).titleBar.tabViews.isEmpty)
         // The same drag moves the new frame.
         f.mouse.drag(to: CGPoint(x: start.x - 100, y: 241), in: f.canvas)
         let x = (start.x - 160).rounded()
-        #expect(f.view(torn.id).frame.origin == CGPoint(x: x, y: 227))
+        expectEqual(f.view(torn.id).frame.origin, CGPoint(x: x, y: 227))
         f.mouse.up(at: CGPoint(x: start.x - 100, y: 241), in: f.canvas)
-        #expect(f.frame(torn.id)?.rect == rect(x, 227, 300, 300))
-        #expect(f.model.layout.topFrame?.id == torn.id)
+        expectEqual(f.frame(torn.id)?.rect, rect(x, 227, 300, 300))
+        expectEqual(f.model.layout.topFrame?.id, torn.id)
     }
 
     // The body view of a panel is made one time. It stays the same view through a stack, a tab
@@ -158,7 +160,7 @@ struct CanvasTests {
         // A click on the other tab shows its body.
         let first = try #require(f.view(a).titleBar.tabViews.first)
         f.mouse.drag(from: f.centre(of: first), through: [f.centre(of: first)], in: f.canvas)
-        #expect(f.frame(a)?.active == panel("watchlist"))
+        expectEqual(f.frame(a)?.active, panel("watchlist"))
         #expect(f.view(a).shownBody === watchlist)
         #expect(settings.superview == nil)
         f.model.apply(.minimise(a))
@@ -174,8 +176,8 @@ struct CanvasTests {
         #expect(torn.id != a)
         #expect(f.view(torn.id).shownBody === settings)
         #expect(f.view(a).shownBody === watchlist)
-        #expect(f.bodies.made == [panel("watchlist"): 1, panel("settings"): 1])
-        #expect(f.bodies.released == [])
+        expectEqual(f.bodies.made, [panel("watchlist"): 1, panel("settings"): 1])
+        expectEqual(f.bodies.released, [])
     }
 
     // A press on any part of a frame brings it to the front, also a press in the body and a
@@ -189,11 +191,11 @@ struct CanvasTests {
         let body = try #require(f.view(a).shownBody)
         let hit = f.mouse.down(at: CGPoint(x: 300, y: 250), in: f.canvas)
         #expect(hit === body)
-        #expect(f.model.layout.topFrame?.id == a)
+        expectEqual(f.model.layout.topFrame?.id, a)
         #expect(f.model.drag == nil)
         f.mouse.up(at: CGPoint(x: 300, y: 250), in: f.canvas)
         f.mouse.down(at: CGPoint(x: 700, y: 250), in: f.canvas, type: .rightMouseDown)
-        #expect(f.model.layout.topFrame?.id == b)
+        expectEqual(f.model.layout.topFrame?.id, b)
     }
 
     // A right or other-button press that the top frame passes on never reaches the frame under
@@ -224,11 +226,11 @@ struct CanvasTests {
                 #expect(hit === f.view(top).titleBar)
             }
         }
-        #expect(changes == 0)
-        #expect(f.model.layout.focusedFrame?.id == top)
+        expectEqual(changes, 0)
+        expectEqual(f.model.layout.focusedFrame?.id, top)
         #expect(f.view(top).isTop)
-        #expect(lowerBody.rightPresses == 0)
-        #expect(lowerBody.otherPresses == 0)
+        expectEqual(lowerBody.rightPresses, 0)
+        expectEqual(lowerBody.otherPresses, 0)
     }
 
     // A drag or a release of the right or other button, or a scroll, that the top frame passes
@@ -253,15 +255,15 @@ struct CanvasTests {
         for type in types {
             #expect(f.mouse.send(type, at: besideTheTopFrame, in: f.canvas) === cover)
         }
-        #expect(lowerBody.passedOn == types)
+        expectEqual(lowerBody.passedOn, types)
         f.canvas.dialogLayer = nil
         let overLowerBody = CGPoint(x: 300, y: 114)
         for type in types {
             #expect(f.mouse.send(type, at: overLowerBody, in: f.canvas) === f.view(top).titleBar)
         }
-        #expect(lowerBody.passedOn == types)
+        expectEqual(lowerBody.passedOn, types)
         #expect(topBody.passedOn.isEmpty)
-        #expect(f.model.layout.focusedFrame?.id == top)
+        expectEqual(f.model.layout.focusedFrame?.id, top)
     }
 
     // A right or other-button press, drag or release on the backdrop of a dialog stops at the
@@ -294,12 +296,12 @@ struct CanvasTests {
                 #expect(hit === host.view || hit?.isDescendant(of: host.view) == true)
             }
         }
-        #expect(f.model.layout.focusedFrame?.id == top)
+        expectEqual(f.model.layout.focusedFrame?.id, top)
         #expect(lowerBody.rightPresses == 0 && lowerBody.otherPresses == 0)
         #expect(lowerBody.passedOn.isEmpty)
         #expect(host.isOpen)
         host.escape()
-        #expect(await ask.value == false)
+        await expectEqual(ask.value, false)
     }
 
     // A right or other-button press, drag or release on the button of a chat's dictation notice
@@ -315,7 +317,7 @@ struct CanvasTests {
         f.bodies.given[panel("settings")] = chat
         let lower = f.open("settings", at: rect(100, 100, 400, 300))
         let top = f.open("watchlist", at: rect(600, 100, 300, 300))
-        #expect(f.model.layout.focusedFrame?.id == top)
+        expectEqual(f.model.layout.focusedFrame?.id, top)
         chat.showDictationNotice(
             NoticeLine(text: DictationNoticeText.error(.micDenied), opensSettings: true))
         chat.layoutSubtreeIfNeeded()
@@ -330,7 +332,7 @@ struct CanvasTests {
         for type in types { #expect(f.mouse.send(type, at: point, in: f.canvas) === button) }
         #expect(terminal.rightPresses == 0 && terminal.otherPresses == 0)
         #expect(terminal.passedOn.isEmpty)
-        #expect(f.model.layout.focusedFrame?.id == lower)
+        expectEqual(f.model.layout.focusedFrame?.id, lower)
     }
 
     // A press on a title bar button of a lower frame brings the frame to the front before the
@@ -343,10 +345,10 @@ struct CanvasTests {
         let button = f.view(a).titleBar.minimiseButton
         let hit = f.mouse.down(at: f.centre(of: button), in: f.canvas)
         #expect(hit === button)
-        #expect(f.model.layout.topFrame?.id == a)
+        expectEqual(f.model.layout.topFrame?.id, a)
         button.performClick(nil)
-        #expect(f.frame(a)?.minimised == true)
-        #expect(f.model.layout.topFrame?.id == b)
+        expectEqual(f.frame(a)?.minimised, true)
+        expectEqual(f.model.layout.topFrame?.id, b)
     }
 
     // A body that moves to another frame (a stack, a tear-out) stays in the window, and it keeps
@@ -364,7 +366,7 @@ struct CanvasTests {
             from: CGPoint(x: 150, y: 460), through: [CGPoint(x: 650, y: 110)], in: f.canvas)
         #expect(f.frame(b) == nil)
         #expect(settings.isDescendant(of: f.view(a)))
-        #expect(settings.leftWindow == 0)
+        expectEqual(settings.leftWindow, 0)
         #expect(f.window.firstResponder === settings)
         // A tear-out of the Settings tab.
         let tab = try #require(f.view(a).titleBar.tabViews.last)
@@ -374,7 +376,7 @@ struct CanvasTests {
             in: f.canvas)
         let torn = try #require(f.model.layout.frame(of: panel("settings")))
         #expect(settings.isDescendant(of: f.view(torn.id)))
-        #expect(settings.leftWindow == 0)
+        expectEqual(settings.leftWindow, 0)
         #expect(f.window.firstResponder === settings)
         // A stack by the layout (no drag) makes Settings the active tab of a. The Watchlist body
         // is the body of a tab that is not active now, so it leaves the window.
@@ -385,12 +387,12 @@ struct CanvasTests {
         let c = f.open("event-log", at: rect(100, 100, 300, 300))
         f.model.apply(.focus(a))
         f.model.apply(.focus(c))
-        #expect(settings.leftWindow == 0)
+        expectEqual(settings.leftWindow, 0)
         #expect(f.window.firstResponder === settings)
         // A minimised frame hides its body: the body stays in the window, but it does not keep
         // the keyboard focus, as an element with display: none.
         f.model.apply(.minimise(a))
-        #expect(settings.leftWindow == 0)
+        expectEqual(settings.leftWindow, 0)
         #expect(f.window.firstResponder !== settings)
     }
 
@@ -404,14 +406,14 @@ struct CanvasTests {
         button.performClick(nil)
         let menu = f.canvas.bifrostMenu
         let panel = try #require(menu.panels.first)
-        #expect(panel.list.state.rows == FrameMenu.rows(locked: false, setName: nil))
+        expectEqual(panel.list.state.rows, FrameMenu.rows(locked: false, setName: nil))
         menu.clicked([0])
-        #expect(f.frame(a)?.locked == true)
+        expectEqual(f.frame(a)?.locked, true)
         menu.close()
         // The title bar buttons are 24 units at the scale 150, with 12 units at the right.
-        #expect(button.frame.width == 36)
+        expectEqual(button.frame.width, 36)
         let close = f.view(a).titleBar.closeButton
-        #expect(close.frame.maxX == f.view(a).titleBar.bounds.width - 18)
+        expectEqual(close.frame.maxX, f.view(a).titleBar.bounds.width - 18)
     }
 
     @Test func anEdgeDragResizes() {
@@ -422,18 +424,18 @@ struct CanvasTests {
         let hit = f.mouse.down(at: CGPoint(x: 497, y: 250), in: f.canvas)
         #expect(hit === f.view(a))
         f.mouse.drag(to: CGPoint(x: 547, y: 250), in: f.canvas)
-        #expect(f.view(a).frame == CGRect(x: 100, y: 100, width: 450, height: 300))
+        expectEqual(f.view(a).frame, CGRect(x: 100, y: 100, width: 450, height: 300))
         f.mouse.up(at: CGPoint(x: 547, y: 250), in: f.canvas)
-        #expect(f.frame(a)?.rect == rect(100, 100, 450, 300))
+        expectEqual(f.frame(a)?.rect, rect(100, 100, 450, 300))
         // The bottom right corner is 12 by 12.
         f.mouse.drag(
             from: CGPoint(x: 540, y: 390), through: [CGPoint(x: 580, y: 440)], in: f.canvas)
-        #expect(f.frame(a)?.rect == rect(100, 100, 490, 350))
+        expectEqual(f.frame(a)?.rect, rect(100, 100, 490, 350))
         // The top edge is above the title bar, but the buttons are above the edge.
         let close = f.view(a).titleBar.closeButton
         let button = f.mouse.hitView(at: CGPoint(x: f.centre(of: close).x, y: 104), in: f.canvas)
         #expect(button === close)
-        #expect(f.view(a).edge(at: CGPoint(x: 200, y: 3)) == .n)
+        expectEqual(f.view(a).edge(at: CGPoint(x: 200, y: 3)), .n)
         #expect(f.view(a).edge(at: CGPoint(x: 200, y: 7)) == nil)
     }
 
@@ -453,14 +455,14 @@ struct CanvasTests {
         let f = CanvasFixture()
         defer { f.close() }
         let a = f.open("settings", at: rect(300, 200, 400, 300))
-        #expect(f.view(a).edge(at: local) == edge)
+        expectEqual(f.view(a).edge(at: local), edge)
         let start = CGPoint(x: 300 + local.x, y: 200 + local.y)
         let hit = f.mouse.down(at: start, in: f.canvas)
         #expect(hit === f.view(a))
         let end = CGPoint(x: start.x - 37, y: start.y - 23)
         f.mouse.drag(to: end, in: f.canvas)
         f.mouse.up(at: end, in: f.canvas)
-        #expect(f.frame(a)?.rect == result)
+        expectEqual(f.frame(a)?.rect, result)
     }
 
     // A drag step does not write the layout: the observers of the layout (the side bar) get no
@@ -480,9 +482,9 @@ struct CanvasTests {
         for step in 1...10 {
             f.mouse.drag(to: CGPoint(x: 200 + Double(step) * 9, y: 160), in: f.canvas)
         }
-        #expect(written.withLock { $0 } == 0)
+        expectEqual(written.withLock { $0 }, 0)
         f.mouse.up(at: CGPoint(x: 290, y: 160), in: f.canvas)
-        #expect(written.withLock { $0 } == 1)
+        expectEqual(written.withLock { $0 }, 1)
     }
 
     // At 90 %, one unit is 0.9 points. The frames and the outline snap to the device pixels, so
@@ -493,7 +495,7 @@ struct CanvasTests {
         let a = f.open("settings", at: rect(101, 101, 401, 301))
         f.open("watchlist", at: rect(601, 101, 301, 301))
         // 90.9, 90.9, 360.9 by 270.9 points snap to whole points at 1x and at 2x.
-        #expect(f.view(a).frame == CGRect(x: 91, y: 91, width: 361, height: 271))
+        expectEqual(f.view(a).frame, CGRect(x: 91, y: 91, width: 361, height: 271))
         let scale = f.window.backingScaleFactor
         func aligned(_ r: CGRect) -> Bool {
             [r.minX, r.minY, r.maxX, r.maxY].allSatisfy { ($0 * scale).rounded() == $0 * scale }
@@ -505,7 +507,7 @@ struct CanvasTests {
         #expect(aligned(f.view(a).frame))
         #expect(!f.canvas.outline.isHidden)
         // The title bar of 601, 101, 301 by 28 units is 540.9, 90.9, 270.9 by 25.2 points.
-        #expect(f.canvas.outline.frame == CGRect(x: 541, y: 91, width: 271, height: 25))
+        expectEqual(f.canvas.outline.frame, CGRect(x: 541, y: 91, width: 271, height: 25))
         f.mouse.up(at: CGPoint(x: 590.4, y: 100.8), in: f.canvas)
     }
 
@@ -521,19 +523,19 @@ struct CanvasTests {
         f.mouse.down(at: CGPoint(x: 200, y: 110), in: f.canvas)
         f.mouse.drag(to: CGPoint(x: 300, y: 210), in: f.canvas)
         #expect(f.model.drag == nil)
-        #expect(f.view(a).frame == CGRect(x: 100, y: 100, width: 400, height: 300))
+        expectEqual(f.view(a).frame, CGRect(x: 100, y: 100, width: 400, height: 300))
         f.mouse.up(at: CGPoint(x: 300, y: 210), in: f.canvas)
-        #expect(f.frame(a)?.rect == rect(100, 100, 400, 300))
+        expectEqual(f.frame(a)?.rect, rect(100, 100, 400, 300))
         // The Lock row of the Panel menu unlocks the frame.
         f.canvas.showMenu(for: a, from: f.view(a).titleBar.menuButton)
         let menu = f.canvas.bifrostMenu
-        #expect(
-            menu.panels.first?.list.state.rows == FrameMenu.rows(locked: true, setName: nil))
+        expectEqual(
+            menu.panels.first?.list.state.rows, FrameMenu.rows(locked: true, setName: nil))
         menu.clicked([0])
         menu.close()
-        #expect(f.frame(a)?.locked == false)
+        expectEqual(f.frame(a)?.locked, false)
         #expect(f.view(a).titleBar.lockView.isHidden)
-        #expect(f.view(a).edge(at: CGPoint(x: 397, y: 150)) == .e)
+        expectEqual(f.view(a).edge(at: CGPoint(x: 397, y: 150)), .e)
     }
 
     @Test func minimiseHidesTheFrameAndTheSideBarRestoresIt() async throws {
@@ -549,15 +551,15 @@ struct CanvasTests {
             log: Recorder<StoreEvent>())
         let sideBar = SideBarModel(layout: f.model, store: store)
         f.view(a).titleBar.minimiseButton.performClick(nil)
-        #expect(f.frame(a)?.minimised == true)
+        expectEqual(f.frame(a)?.minimised, true)
         #expect(f.view(a).isHidden)
-        #expect(sideBar.minimised.map(\.id) == [a])
-        #expect(f.model.layout.topFrame?.id == b)
+        expectEqual(sideBar.minimised.map(\.id), [a])
+        expectEqual(f.model.layout.topFrame?.id, b)
         sideBar.restore(a)
         #expect(!f.view(a).isHidden)
         #expect(sideBar.minimised.isEmpty)
-        #expect(f.model.layout.topFrame?.id == a)
-        #expect(f.canvas.subviews.firstIndex(of: f.view(a)) == 1)
+        expectEqual(f.model.layout.topFrame?.id, a)
+        expectEqual(f.canvas.subviews.firstIndex(of: f.view(a)), 1)
     }
 
     // A new body of a panel (a part that came after the start) shows in the frame of the panel
@@ -595,13 +597,13 @@ struct CanvasTests {
         #expect(body.superview === elsewhere)
         #expect(f.bodies.released.isEmpty)
         #expect(f.bodies.made[panel("watchlist")] == nil)
-        #expect(f.canvas.syncCount == syncs)
+        expectEqual(f.canvas.syncCount, syncs)
         f.canvas.isSuspended = false
-        #expect(f.canvas.syncCount == syncs + 1)
+        expectEqual(f.canvas.syncCount, syncs + 1)
         #expect(f.view(a).shownBody === body)
         #expect(body.isDescendant(of: f.view(a)))
-        #expect(f.view(a).frame == CGRect(x: 110, y: 110, width: 440, height: 330))
-        #expect(f.bodies.made[panel("watchlist")] == 1)
+        expectEqual(f.view(a).frame, CGRect(x: 110, y: 110, width: 440, height: 330))
+        expectEqual(f.bodies.made[panel("watchlist")], 1)
         #expect(f.bodies.released.isEmpty)
     }
 
@@ -624,7 +626,7 @@ struct CanvasTests {
         #expect(f.view(a).shownBody === new)
         #expect(new.isDescendant(of: f.view(a)))
         #expect(f.bodies.released.isEmpty)
-        #expect(f.bodies.made[panel("settings")] == 2)
+        expectEqual(f.bodies.made[panel("settings")], 2)
     }
 
     @Test func closeRemovesThePanelAndRemembersItsRect() throws {
@@ -635,13 +637,13 @@ struct CanvasTests {
         f.view(a).titleBar.closeButton.performClick(nil)
         #expect(f.frame(a) == nil)
         #expect(f.canvas.frameView(a) == nil)
-        #expect(f.model.layout.memory[panel("settings")] == rect(100, 100, 400, 300))
-        #expect(f.bodies.released == [panel("settings")])
+        expectEqual(f.model.layout.memory[panel("settings")], rect(100, 100, 400, 300))
+        expectEqual(f.bodies.released, [panel("settings")])
         #expect(body.superview == nil)
         f.model.apply(.open(panel("settings")))
         let again = try #require(f.model.layout.frame(of: panel("settings")))
-        #expect(again.rect == rect(100, 100, 400, 300))
-        #expect(f.bodies.made[panel("settings")] == 2)
+        expectEqual(again.rect, rect(100, 100, 400, 300))
+        expectEqual(f.bodies.made[panel("settings")], 2)
     }
 
     @Test func theBlurShowsOnlyWhereAFrameCoversALowerFrame() {
@@ -655,8 +657,8 @@ struct CanvasTests {
         f.model.apply(.setRect(b, rect(400, 200, 300, 300)))
         #expect(!f.view(a).blurShows)
         #expect(f.view(b).blurShows)
-        #expect(f.view(b).blurView?.isHidden == false)
-        #expect(f.view(a).blurView?.isHidden == true)
+        expectEqual(f.view(b).blurView?.isHidden, false)
+        expectEqual(f.view(a).blurView?.isHidden, true)
         // During a drag the live rect counts.
         f.mouse.down(at: CGPoint(x: 450, y: 210), in: f.canvas)
         f.mouse.drag(to: CGPoint(x: 850, y: 210), in: f.canvas)
@@ -671,7 +673,7 @@ struct CanvasTests {
         f.canvas.apply(CanvasSettings(blur: .material))
         #expect(f.view(a).blurView is NSVisualEffectView)
         #expect(f.view(a).blurShows)
-        #expect(f.view(a).blurView?.isHidden == false)
+        expectEqual(f.view(a).blurView?.isHidden, false)
         f.canvas.apply(CanvasSettings(blur: .none))
         #expect(f.view(a).blurView == nil)
     }
@@ -687,18 +689,18 @@ struct CanvasTests {
             let fill =
                 top
                 ? ThemeTokens.panelFocus(transparency: 20) : ThemeTokens.panel(transparency: 20)
-            #expect(look.fill == fill.cgColor)
-            #expect(look.border == (top ? textStrong30 : ThemeTokens.panelEdge.cgColor))
-            #expect(look.topLine == (top ? ThemeTokens.accent.cgColor : accent35))
-            #expect(look.glow == (top ? 1 : 0))
-            #expect(f.view(id).isTop == top)
+            expectEqual(look.fill, fill.cgColor)
+            expectEqual(look.border, (top ? textStrong30 : ThemeTokens.panelEdge.cgColor))
+            expectEqual(look.topLine, (top ? ThemeTokens.accent.cgColor : accent35))
+            expectEqual(look.glow, (top ? 1 : 0))
+            expectEqual(f.view(id).isTop, top)
         }
         check(b, top: true)
         check(a, top: false)
         // The glow is above the top edge only. Its strip starts 6 in from each end, and the light
         // goes 18 (3 softness lengths) past the strip. The canvas clips it at its own edge.
-        #expect(f.view(b).glowFrame == CGRect(x: -12, y: -18, width: 324, height: 18))
-        #expect(f.view(b).focusGlowStrip == CGRect(x: 18, y: 18, width: 288, height: 18))
+        expectEqual(f.view(b).glowFrame, CGRect(x: -12, y: -18, width: 324, height: 18))
+        expectEqual(f.view(b).focusGlowStrip, CGRect(x: 18, y: 18, width: 288, height: 18))
         #expect(f.canvas.clipsToBounds)
         f.mouse.down(at: CGPoint(x: 200, y: 110), in: f.canvas)
         f.mouse.up(at: CGPoint(x: 200, y: 110), in: f.canvas)
@@ -706,8 +708,8 @@ struct CanvasTests {
         check(b, top: false)
         // The change takes 250 ms, ease-out.
         let fill = try #require(f.view(a).fillLayer.animation(forKey: "backgroundColor"))
-        #expect(fill.duration == 0.25)
-        #expect(controlPoints(fill.timingFunction) == controlPoints(.init(name: .easeOut)))
+        expectEqual(fill.duration, 0.25)
+        expectEqual(controlPoints(fill.timingFunction), controlPoints(.init(name: .easeOut)))
         #expect(f.view(a).glowLayer.animation(forKey: "opacity") != nil)
     }
 
@@ -720,16 +722,16 @@ struct CanvasTests {
         let b = f.open("watchlist", at: rect(700, 400, 480, 380))
         let rects = f.model.layout.frames.map(\.rect)
         f.canvas.apply(CanvasSettings(interfaceScale: 150))
-        #expect(f.model.layout.bounds == LayoutSize(w: 800, h: 534))
-        #expect(f.model.layout.frames.map(\.rect) == rects)
-        #expect(f.view(a).frame == CGRect(x: 150, y: 150, width: 600, height: 450))
+        expectEqual(f.model.layout.bounds, LayoutSize(w: 800, h: 534))
+        expectEqual(f.model.layout.frames.map(\.rect), rects)
+        expectEqual(f.view(a).frame, CGRect(x: 150, y: 150, width: 600, height: 450))
         // b shows inside the smaller area: x 800 - 480 = 320, y 534 - 380 = 154.
-        #expect(f.view(b).frame == CGRect(x: 480, y: 231, width: 720, height: 570))
-        #expect(f.view(a).titleBar.frame.height == 42)
+        expectEqual(f.view(b).frame, CGRect(x: 480, y: 231, width: 720, height: 570))
+        expectEqual(f.view(a).titleBar.frame.height, 42)
         f.canvas.apply(CanvasSettings(interfaceScale: 100))
-        #expect(f.model.layout.bounds == LayoutSize(w: 1200, h: 801))
-        #expect(f.model.layout.frames.map(\.rect) == rects)
-        #expect(f.view(b).frame == CGRect(x: 700, y: 400, width: 480, height: 380))
+        expectEqual(f.model.layout.bounds, LayoutSize(w: 1200, h: 801))
+        expectEqual(f.model.layout.frames.map(\.rect), rects)
+        expectEqual(f.view(b).frame, CGRect(x: 700, y: 400, width: 480, height: 380))
     }
 
     // The store gets each change of the layout, but a drag holds the saves. One save follows the
@@ -757,11 +759,11 @@ struct CanvasTests {
         await clock.waitUntilNoSleepers()
         clock.advance(by: .seconds(5))
         f.mouse.drag(to: CGPoint(x: 250, y: 420), in: f.canvas)
-        #expect(clock.sleeperCount == 0)
-        #expect(try readSaved(file) == before)
+        expectEqual(clock.sleeperCount, 0)
+        try expectEqual(readSaved(file), before)
         f.mouse.up(at: CGPoint(x: 250, y: 420), in: f.canvas)
-        #expect(f.frame(a)?.rect == rect(150, 410, 400, 300))
-        #expect(store.state.current == f.model.layout.snapshot)
+        expectEqual(f.frame(a)?.rect, rect(150, 410, 400, 300))
+        expectEqual(store.state.current, f.model.layout.snapshot)
         // The end of the drag starts the timer again. The save comes 500 ms later.
         await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(500))
@@ -825,7 +827,7 @@ struct CanvasTests {
         let b = f.open("watchlist", at: rect(600, 100, 300, 300))
         f.model.apply(.stack(a, onto: b))
         let bar = f.view(b).titleBar
-        #expect(bar.tabViews.count == 2)
+        expectEqual(bar.tabViews.count, 2)
         let notice = DictationNoticeView()
         let slider = ScrollSlider()
         f.canvas.addSubview(notice)
@@ -836,13 +838,13 @@ struct CanvasTests {
             ]
         for view in views {
             let before = view.trackingAreas.filter { $0.owner === view }
-            #expect(before.count == 1)
-            #expect(before.first?.options.contains(.inVisibleRect) == true)
+            expectEqual(before.count, 1)
+            expectEqual(before.first?.options.contains(.inVisibleRect), true)
             view.updateTrackingAreas()
             view.setFrameOrigin(CGPoint(x: 40, y: 30))
             view.updateTrackingAreas()
             let after = view.trackingAreas.filter { $0.owner === view }
-            #expect(after.count == 1)
+            expectEqual(after.count, 1)
             #expect(after.first === before.first)
         }
     }
@@ -859,11 +861,11 @@ struct CanvasTests {
         let frame = c.open("overview:1")
         let view = try #require(c.frameView(frame))
         let label = try #require(view.titleBar.titleLabel)
-        #expect(label.stringValue == "Overview (Default)")
-        #expect(view.accessibilityLabel() == "Overview (Default)")
+        expectEqual(label.stringValue, "Overview (Default)")
+        expectEqual(view.accessibilityLabel(), "Overview (Default)")
         let text = label.attributedStringValue
-        #expect(colour(text, at: 0) == ThemeTokens.text.nsColor)
-        #expect(colour(text, at: "Overview (".count) == ThemeTokens.textDim.nsColor)
+        expectEqual(colour(text, at: 0), ThemeTokens.text.nsColor)
+        expectEqual(colour(text, at: "Overview (".count), ThemeTokens.textDim.nsColor)
         // The rename of the Panel menu: Up goes to the name field, and Enter saves the name.
         let driver = MenuDriver(menu: c.canvas.bifrostMenu)
         defer { c.canvas.bifrostMenu.close() }
@@ -874,25 +876,25 @@ struct CanvasTests {
         editor.selectAll(nil)
         editor.insertText("Ops", replacementRange: editor.selectedRange())
         try driver.key("Return", in: driver.root)
-        #expect(c.model.config(.overview(1)).name == "Ops")
+        expectEqual(c.model.config(.overview(1)).name, "Ops")
         await waitUntil { view.titleBar.titleLabel?.stringValue == "Overview (Ops)" }
         // A rename through the model, not through the Panel menu.
         c.model.update(.overview(1), .rename("Team"))
         await waitUntil { view.titleBar.titleLabel?.stringValue == "Overview (Team)" }
-        #expect(view.accessibilityLabel() == "Overview (Team)")
+        expectEqual(view.accessibilityLabel(), "Overview (Team)")
         // A stack: the tab of the Overview has the suffix in the dim colour, and the tab of
         // Settings has none.
         let settings = c.open("settings")
         c.layout.apply(.stack(frame, onto: settings))
         let tabs = try #require(c.frameView(settings)?.titleBar.tabViews)
-        #expect(tabs.map { $0.accessibilityLabel() } == ["Settings", "Overview (Team)"])
+        expectEqual(tabs.map { $0.accessibilityLabel() }, ["Settings", "Overview (Team)"])
         let tab = try #require(tabText(tabs[1]))
-        #expect(tab.string == "Overview (Team)")
-        #expect(colour(tab, at: "Overview (".count) == ThemeTokens.textDim.nsColor)
-        #expect(tabText(tabs[0])?.string == "Settings")
+        expectEqual(tab.string, "Overview (Team)")
+        expectEqual(colour(tab, at: "Overview (".count), ThemeTokens.textDim.nsColor)
+        expectEqual(tabText(tabs[0])?.string, "Settings")
         // overview:2 has its own set.
         let two = c.open("overview:2")
-        #expect(c.frameView(two)?.titleBar.titleLabel?.stringValue == "Overview 2 (Default)")
+        expectEqual(c.frameView(two)?.titleBar.titleLabel?.stringValue, "Overview 2 (Default)")
     }
 
     // Each Overview panel of the canvas shows the Overview, with its own rows view. A
@@ -915,12 +917,12 @@ struct CanvasTests {
         rows.layoutSubtreeIfNeeded()
         let layout = c.layout.layout
         rows.table.doubleClick(at: rowPoint(rows.table, row: 1))
-        #expect(c.selection.selectedId == external)
-        #expect(c.layout.layout == layout)
+        expectEqual(c.selection.selectedId, external)
+        expectEqual(c.layout.layout, layout)
         rows.table.doubleClick(at: rowPoint(rows.table, row: 0))
-        #expect(c.selection.selectedId == owned)
+        expectEqual(c.selection.selectedId, owned)
         let chat = try #require(SessionID(owned))
-        #expect(c.layout.layout.topFrame?.active == .chat(chat))
+        expectEqual(c.layout.layout.topFrame?.active, .chat(chat))
     }
 
     @Test
@@ -933,9 +935,9 @@ struct CanvasTests {
             .selectedItem: .crosshair, .serviceStatus: .activity, .settings: .settings,
             .showInfo: .info, .trust: .shieldCheck, .usageHud: .gauge, .watchlist: .eye,
         ]
-        #expect(icons.count == PanelKind.allCases.count)
+        expectEqual(icons.count, PanelKind.allCases.count)
         #expect(PanelKind.allCases.allSatisfy { $0.icon == icons[$0] })
-        #expect(Set(PanelKind.allCases.map(\.icon)).count == 17)
+        expectEqual(Set(PanelKind.allCases.map(\.icon)).count, 17)
     }
 }
 

@@ -27,7 +27,7 @@ package enum CIUnused: Sendable, Equatable {
 }
 
 // Why a finished fix is dropped.
-package enum CIDropped: Sendable, Equatable {
+package enum CIDropped: Error, Sendable, Equatable {
     case merged
     // "Fix failing CI automatically" went off while the round ran.
     case turnedOff

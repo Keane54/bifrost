@@ -1,0 +1,12 @@
+[
+  {
+    "cwd": "/work/docs",
+    "id": "00000001",
+    "kind": "background",
+    "name": "docs",
+    "pid": 22289,
+    "sessionId": "00000001-0000-4000-8000-000000000000",
+    "startedAt": 1793957986743,
+    "status": "idle"
+  }
+]

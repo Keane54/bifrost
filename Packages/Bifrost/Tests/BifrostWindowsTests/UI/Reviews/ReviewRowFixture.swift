@@ -6,6 +6,7 @@ import BifrostFoundation
 import BifrostLayout
 import BifrostLook
 import BifrostReviews
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

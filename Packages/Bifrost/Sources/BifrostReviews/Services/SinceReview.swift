@@ -3,6 +3,7 @@
 // from the person who reviews it. Git does the work: its merge puts the reviewed version on the new
 // base, and what differs from that is what the author did. Whatever can't be told is shown whole.
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 import OSLog
 
@@ -191,26 +192,52 @@ extension CloneReader {
 
     private func newCommits(since seen: CommitID, _ bases: FullBases) async throws -> NewCommits? {
         if seen == bases.head { return nil }
-        guard try await areAll([seen], in: bases.head) else { return NewCommits() }
+        let isReplaced = try await !areAll([seen], in: bases.head)
         let read = await git.run(
             .newCommits(since: seen, to: bases.head, target: bases.tip), in: .clone(repo))
         if read.end == .cancelled { throw CancellationError() }
         // Git puts a line of its own before each one, and a title is never more than one line.
         let lines = read.stdout.utf8.split(separator: UInt8(ascii: "\n"))
             .map { String(decoding: $0, as: UTF8.self) }
-        guard read.succeeded, lines.count.isMultiple(of: 2), lines.count < 2000 else {
-            return NewCommits()
-        }
-        // The hash, the time and the title.
-        let commits = stride(from: 1, to: lines.count, by: 2).map {
-            lines[$0].split(separator: " ", maxSplits: 2).map(String.init)
-        }
-        guard let newest = commits.first else { return nil }
+        let isRead = read.succeeded && lines.count.isMultiple(of: 2) && lines.count < 2000
+        let commits = isRead ? stride(from: 1, to: lines.count, by: 2).map { lines[$0] } : []
+        let list = commits.compactMap(Self.commit)
+        // The branch went back to one from before your review, or to what's in its target.
+        if isRead, commits.isEmpty, !isReplaced { return nil }
         return NewCommits(
-            count: commits.count,
-            titles: commits.prefix(3).reversed().compactMap { $0.count > 2 ? $0[2] : nil },
-            at: newest.count > 1
-                ? TimeInterval(newest[1]).map(Date.init(timeIntervalSince1970:)) : nil)
+            list.count == commits.count ? list.reversed() : [], from: seen, to: bases.head,
+            isReplaced: isReplaced)
+    }
+
+    // The hash, the parents, the time, the author and the title.
+    private static func commit(_ line: String) -> NewCommit? {
+        let fields = line.split(separator: "\0", maxSplits: 4, omittingEmptySubsequences: false)
+            .map(String.init)
+        guard fields.count == 5, let id = CommitID(fields[0]) else { return nil }
+        let parents = fields[1].split(separator: " ").compactMap { CommitID(String($0)) }
+        // The first commit of a history has nothing before it, which to git is the empty tree.
+        guard let parent = parents.first ?? CommitID("4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+        else { return nil }
+        return NewCommit(
+            id: id, parent: parent, isMerge: parents.count > 1,
+            title: withoutHiddenCharacters(fields[4]), author: withoutHiddenCharacters(fields[3]),
+            at: TimeInterval(fields[2]).map(Date.init(timeIntervalSince1970:)))
+    }
+
+    // How much one commit changes. Git fetches the files it needs for that.
+    @concurrent package func size(of commit: NewCommit) async throws -> DiffStat {
+        let read = try await mustRun(.lineCounts(from: commit.parent, to: commit.id))
+        var stat = DiffStat(files: 0, added: 0, removed: 0)
+        for line in read.stdout.split(separator: "\n") {
+            let fields = line.split(separator: "\t")
+            stat.files += 1
+            // A binary file has a dash for both.
+            if fields.count > 1, let added = Int(fields[0]), let removed = Int(fields[1]) {
+                stat.added += added
+                stat.removed += removed
+            }
+        }
+        return stat
     }
 
     func comparison(

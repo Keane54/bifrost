@@ -920,14 +920,6 @@ package final class RepoStore {
         }
     }
 
-    // Read the result file of the PR, at most limit bytes.
-    package func readResult(_ pr: PRKey, limit: Int) async -> ResultRead {
-        await readResult(
-            at: layout.inputFolder(pr.repo, number: pr.number).appending(
-                path: "result.json", directoryHint: .notDirectory),
-            limit: limit)
-    }
-
     // Read the result file of a round, at most limit bytes.
     package func readResult(at file: URL, limit: Int) async -> ResultRead {
         let path = file.plainPath

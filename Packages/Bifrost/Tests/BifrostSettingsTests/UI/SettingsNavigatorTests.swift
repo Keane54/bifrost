@@ -269,7 +269,7 @@ struct SettingsNavigatorTests {
         #expect(navigator.results?.count == 2)
     }
 
-    // Reset asks nothing, so on Handle comments it has to end at off.
+    // Reset asks nothing, so on Address comments it has to end at off.
     @Test func resetOfHandleCommentsEndsAtOff() async throws {
         let w = try await SettingsParts()
         try await w.model.store.edit {

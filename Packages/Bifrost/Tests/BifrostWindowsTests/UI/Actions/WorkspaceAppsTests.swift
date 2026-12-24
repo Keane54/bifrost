@@ -32,20 +32,20 @@ struct WorkspaceAppsTests {
         try files.createSymbolicLink(at: toPackage, withDestinationURL: package)
         try files.createSymbolicLink(at: toFile, withDestinationURL: file)
         let opener = WorkspaceOpener()
-        #expect(await opener.kind(plain) == .folder(plain))
-        #expect(await opener.kind(package) == .package(package))
-        #expect(await opener.kind(file) == .other)
+        await expectEqual(opener.kind(plain), .folder(plain))
+        await expectEqual(opener.kind(package), .package(package))
+        await expectEqual(opener.kind(file), .other)
         // A link counts as the item that it points to, and the result is the real path.
-        #expect(await opener.kind(toPackage) == .package(package))
-        #expect(await opener.kind(toFile) == .other)
-        #expect(await opener.kind(real.appending(path: "none")) == .missing)
+        await expectEqual(opener.kind(toPackage), .package(package))
+        await expectEqual(opener.kind(toFile), .other)
+        await expectEqual(opener.kind(real.appending(path: "none")), .missing)
         // A folder below a folder with no permissions can't be read.
         let closed = real.appending(path: "closed", directoryHint: .isDirectory)
         let inner = closed.appending(path: "inner", directoryHint: .isDirectory)
         try files.createDirectory(at: inner, withIntermediateDirectories: true)
         try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: closed.path)
         defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path) }
-        #expect(await opener.kind(inner) == .unreadable)
+        await expectEqual(opener.kind(inner), .unreadable)
     }
 
     // A read that does not end in openTimeout gives unknown, so AppActions refuses the open.
@@ -61,7 +61,7 @@ struct WorkspaceAppsTests {
         await gate.waitUntilHolding()
         await clock.waitForSleepers(1)
         clock.advance(by: AppActions.openTimeout)
-        #expect(await check.value == .unknown)
+        await expectEqual(check.value, .unknown)
     }
 
     // A failed app check refuses the start and the open with the text of the check, and nothing
@@ -79,7 +79,7 @@ struct WorkspaceAppsTests {
             try await opener.open(URL(filePath: "/nonexistent-bifrost-test/file"), with: app)
         }
         let path = app.path(percentEncoded: false)
-        #expect(checked.values == [path, path])
+        expectEqual(checked.values, [path, path])
     }
 
     // An address that is not https throws before the open, so the test opens nothing.

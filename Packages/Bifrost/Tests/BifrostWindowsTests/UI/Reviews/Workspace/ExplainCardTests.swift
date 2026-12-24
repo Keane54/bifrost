@@ -78,7 +78,7 @@ struct ExplainCardTests {
                 scope, files: 3))
     }
 
-    @Test func theCardIsUnderTheLastLineAndTheBarMakesRoom() async throws {
+    @Test func theCardIsUnderTheLastLineAndTheMenuMakesRoom() async throws {
         defer { folder.remove() }
         let model = try offer(MadeUpCLI())
         try await load()
@@ -86,27 +86,28 @@ struct ExplainCardTests {
         page.explainLines()
         #expect(model.card == nil && page.explainCards.isEmpty)
         select(3...5)
-        #expect(page.canExplain && !page.writing.hidesBar)
+        #expect(page.canExplain && !page.writing.hidesMenu)
         page.explainLines()
         await ended(model.running)
         let card = try #require(model.card)
         #expect(card.state == .answer("It adds.") && card.request?.lineCount == 3)
-        #expect(
-            page.explainCards == [
+        expectEqual(
+            page.explainCards,
+            [
                 CardPlace(
                     id: WritingCardID.explain(card.id).text, path: path,
                     under: LinePlace(path: path, side: .right, line: 5))
             ])
-        #expect(page.writing.hidesBar && workspace.review.draft == ReviewDraft())
+        #expect(page.writing.hidesMenu && workspace.review.draft == ReviewDraft())
         // Its lines are marked, also when you go on to other ones.
         #expect(page.explainedPlace == card.place && card.place.startLine == 3)
         select(7...8)
-        #expect(page.explainedPlace == card.place)
-        #expect(!page.writing.hidesBar)
+        expectEqual(page.explainedPlace, card.place)
+        #expect(!page.writing.hidesMenu)
         select(3...5)
-        #expect(page.writing.hidesBar)
+        #expect(page.writing.hidesMenu)
         page.closeExplain()
-        #expect(!page.writing.hidesBar && page.explainCards.isEmpty)
+        #expect(!page.writing.hidesMenu && page.explainCards.isEmpty)
         #expect(page.explainedPlace == nil)
     }
 
@@ -120,7 +121,7 @@ struct ExplainCardTests {
         page.explainLines()
         await ended(model.running)
         try again(.sinceReview)
-        #expect(page.explainCards.first?.under?.line == 5)
+        expectEqual(page.explainCards.first?.under?.line, 5)
         try again(head: "c")
         #expect(page.explainCards.count == 1 && page.explainCards.first?.under == nil)
         #expect(page.explainedPlace == nil)
@@ -138,10 +139,10 @@ struct ExplainCardTests {
             select(3...5, side)
             page.explainLines()
             await ended(model.running)
-            #expect(page.explainCards.first?.under?.line == 5)
+            expectEqual(page.explainCards.first?.under?.line, 5)
             try again(target: "next", tip: "d")
-            #expect((page.explainCards.first?.under != nil) == stays)
-            #expect(page.explainCards.count == 1)
+            expectEqual((page.explainCards.first?.under != nil), stays)
+            expectEqual(page.explainCards.count, 1)
             page.open(try Workspace.key(2))
         }
     }
@@ -161,7 +162,7 @@ struct ExplainCardTests {
             base: ReviewedBase(branch: "main", mergeBases: [facts.tip]))
         run.findings = [SavedFinding(id: "run-0", finding, lines: "let line3 = 3")]
         workspace.review.keep(run)
-        workspace.source.agent = .idle
+        workspace.source.agent = AgentFacts()
         let review = workspace.window()
         defer { review.window.close() }
         await review.openFiles(try Workspace.key(1))
@@ -191,7 +192,7 @@ struct ExplainCardTests {
             select(3...5)
             page.explainLines()
             try #require(await waitUntil { cli.runs.values.count == index + 1 })
-            #expect(model.card?.state == .explaining)
+            expectEqual(model.card?.state, .explaining)
             try leave()
             #expect(model.card == nil && page.explainCards.isEmpty)
             await ended(model.running)
@@ -208,7 +209,7 @@ struct ExplainCardTests {
         await review.settle { files.reading.currentLine?.line == 1 }
         #expect(review.menuState.can(.explain))
         try review.press("e")
-        #expect(model.card?.place.line == 1)
+        expectEqual(model.card?.place.line, 1)
         await ended(model.running)
         // It's really drawn, and it takes neither the focus nor your place.
         let card = try #require(page.explainCards.first)
@@ -217,8 +218,55 @@ struct ExplainCardTests {
         page.closeExplain()
         await review.settle { review.code?.rows.cardHeights.isEmpty == true }
         review.run(.explain)
-        #expect(model.card?.state == .explaining)
+        expectEqual(model.card?.state, .explaining)
         await ended(model.running)
+    }
+
+    // The menu under the selection, in the window: what's in it, what it's about, and Escape.
+    @Test func theMenuOfTheSelectionExplainsIt() async throws {
+        defer { folder.remove() }
+        let model = try offer(MadeUpCLI())
+        let review = workspace.window()
+        defer { review.window.close() }
+        await review.openFiles(try Workspace.key(1))
+        await review.settle { files.reading.currentLine?.line == 1 }
+        let code = try #require(review.code)
+        expectEqual(code.actions.all.map(\.name), ["Comment", "Private note", "Explain"])
+        // As the mouse leaves it.
+        func select(_ line: Int) async throws {
+            let place = CodePlace(path: path, side: .right, line: line, at: 0)
+            let from = try #require(code.codeLines.rect(place))
+            for (type, x) in [
+                (NSEvent.EventType.leftMouseDown, 1.0), (.leftMouseDragged, 30), (.leftMouseUp, 30),
+            ] {
+                let event = try #require(
+                    NSEvent.mouseEvent(
+                        with: type,
+                        location: code.code.convert(
+                            NSPoint(x: from.minX + x, y: from.midY), to: nil),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: review.window.windowNumber, context: nil, eventNumber: 0,
+                        clickCount: 1, pressure: 1))
+                switch type {
+                case .leftMouseDown: code.code.mouseDown(with: event)
+                case .leftMouseDragged: code.code.mouseDragged(with: event)
+                default: code.code.mouseUp(with: event)
+                }
+            }
+            await review.settle { !code.selectionMenu.isHidden }
+        }
+        try await select(2)
+        try review.press("Escape")
+        #expect(code.selectionMenu.isHidden && !code.selection.isEmpty)
+        try await select(3)
+        code.choose(try #require(code.actions.all.last))
+        #expect(model.card?.place.line == 3 && code.selectionMenu.isHidden)
+        await ended(model.running)
+        // With the menu closed Escape is the card's again, and that doesn't open the menu.
+        try review.press("Escape")
+        #expect(model.card == nil)
+        await review.settle { code.rows.cardHeights.isEmpty }
+        #expect(!page.writing.hidesMenu && code.selectionMenu.isHidden)
     }
 
     // What you select in the code itself, unified and side by side, is what's sent. A part of a
@@ -294,13 +342,13 @@ struct ExplainCardTests {
         let request = try #require(model.card?.request)
         #expect(request.text.hasSuffix("let key = \"***\"\n</code>"))
         let shown = try await area(review, request.text)
-        #expect(Array(shown.text.string.utf8) == Array(request.text.utf8))
+        expectEqual(Array(shown.text.string.utf8), Array(request.text.utf8))
         try again(head: "c")
         #expect(model.card?.request == request && page.explainCards.first?.under == nil)
         let saved = workspace.review
         model.send()
         await ended(model.running)
-        #expect(cli.runs.values.map { Array($0.utf8) } == [Array(request.text.utf8)])
+        expectEqual(cli.runs.values.map { Array($0.utf8) }, [Array(request.text.utf8)])
         #expect(workspace.review == saved && workspace.commands.isEmpty)
     }
 
@@ -362,17 +410,17 @@ struct ExplainCardTests {
         await review.settle { review.code?.showsStart(ofCard: id) == true }
         // Only the window with the keys sends anything.
         #expect(!review.window.performKeyEquivalent(with: enter))
-        #expect(model.card?.state == .asking)
+        expectEqual(model.card?.state, .asking)
         review.hasKeys = { true }
         #expect(review.window.performKeyEquivalent(with: enter))
-        #expect(model.card?.state == .explaining)
+        expectEqual(model.card?.state, .explaining)
         try #require(await waitUntil { cli.runs.values.count == 1 })
         try review.press("Escape")
         #expect(model.card == nil)
         await ended(model.running)
         // Nothing was ticked, so it asks again.
         try review.press("e")
-        #expect(model.card?.state == .asking)
+        expectEqual(model.card?.state, .asking)
         try review.press("Escape")
         #expect(model.card == nil && cli.runs.values.count == 1)
     }
@@ -413,7 +461,7 @@ struct ExplainCardTests {
         // Back in sight, the next one sends.
         code.bringUp(card: id)
         #expect(review.window.performKeyEquivalent(with: enter))
-        #expect(model.card?.state == .explaining)
+        expectEqual(model.card?.state, .explaining)
         page.closeExplain()
         await ended(model.running)
     }
@@ -493,12 +541,12 @@ struct ExplainCardTests {
 
     private func check(_ area: ProseArea) throws {
         #expect(abs(area.frame.height - WritingLook.mostText) < 0.5)
-        #expect(area.verticalScroller?.isHidden == false)
+        expectEqual(area.verticalScroller?.isHidden, false)
         let (layout, container) = (
             try #require(area.text.layoutManager), try #require(area.text.textContainer)
         )
         layout.ensureLayout(for: container)
-        #expect(layout.glyphRange(for: container).upperBound == layout.numberOfGlyphs)
+        expectEqual(layout.glyphRange(for: container).upperBound, layout.numberOfGlyphs)
         #expect(area.text.frame.height >= layout.usedRect(for: container).maxY)
         area.text.scrollToEndOfDocument(nil)
         #expect(area.contentView.bounds.maxY >= layout.usedRect(for: container).maxY)
@@ -550,6 +598,7 @@ struct ExplainCardTests {
         await review.openFiles(try Workspace.key(1))
         await review.settle { files.reading.currentLine?.line == 1 }
         #expect(!page.canExplain && !review.menuState.can(.explain))
+        expectEqual(page.codeActions.all.map(\.name), ["Comment", "Private note"])
         try review.press("e")
         review.run(.explain)
         #expect(model.card == nil && page.explainCards.isEmpty)

@@ -50,6 +50,7 @@ final class PRListController: NSViewController {
         }
         list.onReturn = { [weak self] in self?.onLeave() }
         list.onPointer = { [weak self] in self?.page.pointer(isOverList: $0) }
+        list.onPointed = { [weak self] in self?.page.pointer(isOn: $0) }
         list.onSight = { [weak self] _ in self?.lookBelow() }
         below.go = { [weak self] in self?.list.scroll(to: "group:\($0)", atTop: true) }
         let top = BarHost(rootView: AnyView(QueueBar(page: page, state: bar)))
@@ -118,7 +119,7 @@ final class PRListController: NSViewController {
         lookBelow()
     }
 
-    // The groups that start below what you can see. Snoozed and Closed can wait.
+    // The groups that start below what you can see. The folded ones can wait.
     private func lookBelow() {
         let ids = Set(list.below(slack: QueueLook.heading).filter(\.isHeading).map(\.id))
         let new = page.queue.groups
@@ -208,7 +209,12 @@ enum QueueRows {
                             })
                     }))
             if head.isFolded { continue }
+            var wait: PRWait?
             for row in group.rows {
+                if group.id == .waiting, let next = row.wait, next != wait {
+                    wait = next
+                    rows.append(small(WaitHeading(wait: next, count: queue.count(next)), isWide))
+                }
                 let made = make(
                     QueueRow(
                         row, isOpen: row.id == page.pr, unsent: unsent[row.id],
@@ -227,6 +233,14 @@ enum QueueRows {
             }
         }
         return rows
+    }
+
+    // The heading of Waiting stays at the top while its rows go by, and this one goes with them.
+    private static func small(_ heading: WaitHeading, _ isWide: Bool) -> TableRow {
+        TableRow(
+            id: "wait:\(heading.wait)", height: QueueLook.smallHeading, isSelectable: false,
+            shows: heading,
+            view: { AnyView(WaitHeadingView(heading: heading, isWide: isWide)) })
     }
 
     private static func note(

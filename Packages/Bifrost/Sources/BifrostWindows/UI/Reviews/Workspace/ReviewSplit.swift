@@ -1,8 +1,8 @@
 // The panels of the review window (docs/behaviour/review-window.md, "Panels"): the pull requests at
-// the left, the open one in the middle and Notes at the right, and the files at the left of the
-// code. They're the Mac's own split views, which remember the dividers and the folds. Bifrost adds
-// which ones have to go when there's no room for the code (PanelRoom), and that a panel that goes
-// gives the focus back.
+// the left, the open one in the middle and Notes at the right, the files at the left of the code,
+// and the session under it or at its side (SessionSplit). They're the Mac's own split views, which
+// remember the dividers and the folds. Bifrost adds which ones have to go when there's no room for
+// the code (PanelRoom), and that a panel that goes gives the focus back.
 import AppKit
 import BifrostLook
 import SwiftUI
@@ -16,6 +16,7 @@ final class ReviewSplit: NSSplitViewController {
     let main: ReviewMain
     let listItem: NSSplitViewItem
     var notesItem: NSSplitViewItem { main.panels.notesItem }
+    var session: SessionSplit { main.panels.session }
     private var filesItem: NSSplitViewItem { content.files.listItem }
     // What you've chosen, whatever there's room for.
     private(set) var wants = PanelRoom(list: true, files: true, notes: false)
@@ -101,8 +102,9 @@ final class ReviewSplit: NSSplitViewController {
     }
 
     private var place: PanelRoom.Page {
-        if page.isPageOpen { return .fix }
-        guard page.showsFiles else { return .other }
+        // One commit has the room of Files, so nothing moves when you go from one to the other.
+        if page.isPageOpen, !page.steps.isOpen { return .fix }
+        guard page.showsFiles || page.steps.isOpen else { return .other }
         return page.files.choices.sideBySide ? .codeSideBySide : .code
     }
 
@@ -112,7 +114,26 @@ final class ReviewSplit: NSSplitViewController {
         return PanelRoom(
             wants: wants, page: place, reading: isCodeOnly, pinned: pinned, width: window,
             listWidth: width(list, usual.list), filesWidth: width(content.files.list, usual.files),
-            notesWidth: PanelRoom.notes)
+            notesWidth: PanelRoom.notes, session: sessionWidth ?? 0)
+    }
+
+    // How wide the session can be at the side. The two lists make room for it, unless you've asked
+    // for one that had gone. nil: there's no room.
+    private var roomAtSide: Double? {
+        let window = Double(view.bounds.width)
+        let usual = PanelRoom.usual(window)
+        let room =
+            window - (pinned.list && wants.list ? usual.list : 0)
+            - (pinned.files && wants.files && place != .other ? usual.files : 0)
+            - (wants.notes ? PanelRoom.notes : 0) - SessionSplit.leastCode
+        return room < SessionSplit.leastWidth
+            ? nil : min(room, page.files.choices.sessionWidth ?? SessionSplit.usualWidth)
+    }
+
+    // nil: it's under the code, or not there.
+    private var sessionWidth: Double? {
+        guard page.session != nil, page.files.choices.sessionIsBeside == true else { return nil }
+        return roomAtSide
     }
 
     // Folds what there's no room for, and brings the rest back. It's asked when the window gets
@@ -126,11 +147,18 @@ final class ReviewSplit: NSSplitViewController {
         arrangedWidth = view.bounds.width
         let usual = PanelRoom.usual(Double(view.bounds.width))
         let room = room
+        let atSide = sessionWidth
         fold(listItem, !room.list || page.showsTable)
         fold(filesItem, !room.files)
         fold(notesItem, !room.notes || page.pr == nil)
         size(listItem, in: splitView, to: usual.list, from: PanelRoom.lists)
         size(filesItem, in: content.files.splitView, to: usual.files, from: PanelRoom.fileLists)
+        let sessionPlace = SessionPlace(
+            isBeside: atSide != nil, canMove: atSide != nil || roomAtSide != nil)
+        if page.sessionPlace != sessionPlace { page.sessionPlace = sessionPlace }
+        let hadFocus = session.pane.hasFocus
+        session.show(page.session?.id, width: atSide)
+        if hadFocus, !session.pane.hasFocus { focusContent() }
         returnFocus()
         tell()
     }
@@ -165,6 +193,7 @@ final class ReviewSplit: NSSplitViewController {
 
     // What you've chosen, for macOS to remember.
     func restore() {
+        session.show(nil, width: nil)
         isArranging = true
         fold(listItem, !wants.list)
         fold(filesItem, !wants.files)
@@ -319,24 +348,26 @@ final class ReviewMain: NSViewController {
     }
 }
 
-// The open pull request, and Notes at its right.
+// The open pull request with the session, and Notes at its right.
 @MainActor
 final class NotesSplit: NSSplitViewController {
     let notesItem: NSSplitViewItem
+    let session: SessionSplit
 
     init(page: ReviewPage, content: ReviewContent, remembers: Bool) {
+        session = SessionSplit(page: page, content: content)
         let notes = NSHostingController(rootView: PanelView(page: page))
         notes.sizingOptions = []
         notesItem = NSSplitViewItem(viewController: notes)
         notesItem.canCollapse = true
-        notesItem.minimumThickness = 260
+        notesItem.minimumThickness = PanelTabs.least
         notesItem.maximumThickness = 460
         notes.view.setFrameSize(NSSize(width: PanelRoom.notes, height: 800))
         notesItem.holdingPriority = .init(260)
         notesItem.isCollapsed = true
         super.init(nibName: nil, bundle: nil)
         splitView = HairSplitView()
-        let middle = NSSplitViewItem(viewController: content)
+        let middle = NSSplitViewItem(viewController: session)
         middle.minimumThickness = 300
         splitViewItems = [middle, notesItem]
         if remembers { splitView.autosaveName = "review-window-notes" }
@@ -353,7 +384,8 @@ final class ReviewContent: NSViewController {
     let files: FilesSplit
     private let overview: NSViewController
     private let checks: NSViewController
-    // The page of a fix or of a resolved merge, over whichever of the three you came from.
+    // The page of a fix, of a resolved merge or of one commit, over whichever of the
+    // three you came from.
     private let over: NSViewController
     private(set) var section: ReviewSection?
     private(set) var showsPage = false

@@ -33,6 +33,11 @@ struct LookTests {
         }
     }
 
+    // A merged pull request's badge is only ever on the page.
+    @Test func mergedCanBeReadOnThePage() {
+        #expect(contrast(RGB(Look.merged), page) >= 4.5)
+    }
+
     // It's for the numbers beside the code and for what an empty field says.
     @Test func faintTextCanBeReadWhereItIsUsed() {
         for under in [page, sideBar, RGB(Look.field)] + lines {

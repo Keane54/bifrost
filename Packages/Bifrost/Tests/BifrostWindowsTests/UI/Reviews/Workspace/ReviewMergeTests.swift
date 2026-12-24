@@ -48,11 +48,11 @@ final class ReviewMergeTests {
     @Test func itIsReadAndDiscardedButNotPushed() async throws {
         try await openPage()
         #expect(merge.isOpen && merge.problem == nil && !workspace.page.showsFiles)
-        #expect(merge.code.shown.map(\.path) == ["Sources/File0.swift"])
+        expectEqual(merge.code.shown.map(\.path), ["Sources/File0.swift"])
         let (open, shown) = (try #require(merge.open), try #require(merge.shown))
-        #expect(
-            MergeText.files(open, shown)
-                == "1 file had conflicts. 2 other files came in without any and "
+        expectEqual(
+            MergeText.files(open, shown),
+            "1 file had conflicts. 2 other files came in without any and "
                 + "aren\u{2019}t shown.")
         #expect(!merge.canPush)
         merge.push(click: UserClick())
@@ -145,7 +145,7 @@ final class ReviewMergeTests {
         workspace.links.asksAboutPushes = { true }
         #expect(merge.asksAboutPushes)
         merge.answerPushes(false)
-        #expect(workspace.commands == [.answerPushes(false)])
+        expectEqual(workspace.commands, [.answerPushes(false)])
         let review = workspace.window()
         defer { review.window.close() }
         await review.settle { review.split.content.showsPage }

@@ -3,6 +3,7 @@
 // it refuses a branch that is not at the expected head, else it makes its own commit of the
 // changes on that head.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation

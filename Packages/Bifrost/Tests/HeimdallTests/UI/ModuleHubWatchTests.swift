@@ -142,6 +142,44 @@ struct ModuleHubWatchTests {
         #expect(hub.entry("ideas")?.codeSha256 == hash("draw(2)"))
     }
 
+    // The real watcher may report one change twice (FolderReconciler). Twice before the files go
+    // quiet is one reload, and once more after that reload finds the build the module already runs,
+    // so the hub reads the folder and leaves the module running.
+    @Test func theSameReportAgainReloadsNothing() async throws {
+        let watcher = FakeFolderWatcher()
+        let rig = try HubRig(afterCode: HubRig.recordPid, watcher: watcher)
+        defer { rig.remove() }
+        let hub = rig.hub
+        let folder = try rig.moduleFolder("ideas", code: "draw()")
+        #expect(await hub.load(folder: folder) == nil)
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        let reads = rig.countReads()
+        // Lets the wait after a report run out, and the hub finish what it does then.
+        let quiet = { (read: Int) async in
+            rig.clock.advance(by: .milliseconds(300))
+            #expect(
+                await waitUntil {
+                    reads.arrivals == read && hub.reloadingAfterChange.isEmpty
+                        && hub.reloadTimers["ideas"]?.isPending != true
+                })
+        }
+
+        try rig.writeCode("draw(2)", in: folder)
+        watcher.change("module.js", in: folder)
+        watcher.change("module.js", in: folder)
+        await quiet(1)
+        #expect(rig.reloads == 1)
+        #expect(await waitUntil { rig.pids.count == 2 })
+
+        watcher.change("module.js", in: folder)
+        await quiet(2)
+        #expect(rig.reloads == 1)
+        #expect(rig.received(codeLine("draw(2)")))
+        #expect(rig.pids.count == 2)
+        #expect(hub.notice(of: "ideas") == nil)
+    }
+
     // A change while a reload has read the folder but not finished doesn't start a second reload
     // beside it. The first one goes round once more as it ends, and takes the newest code.
     @Test func aChangeDuringAReloadReloadsOnceMore() async throws {

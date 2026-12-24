@@ -133,6 +133,8 @@ extension Shell {
         links.cancelCopy = { [weak services] in services?.reviews?.repos?.cancelClone($0.repo) }
         links.now = { try await reader().now($0, $1) }
         links.compare = { try await reader().compare($0, $1) }
+        links.compareCommit = { try await reader().reader($0).compare(from: $1.parent, to: $1.id) }
+        links.commitSize = { try await reader().reader($0).size(of: $1) }
         links.diff = { try await reader().reader($0).diff($1, in: $2) }
         links.diffSince = { try await reader().reader($0).diff($1, since: $2) }
         links.find = { try await reader().reader($0).find($1, in: $2) }
@@ -171,10 +173,7 @@ extension Shell {
         links.asksAboutPushes = { [weak services] in
             pushes && services?.reviews?.asksAboutPushes ?? false
         }
-        links.agentReview = { [weak services] pr in
-            guard let services, services.sessions.status != .claudeNotFound else { return nil }
-            return AgentReview(services.reviews?.watcher?.toReview.first { $0.id == pr })
-        }
+        links.agent = { [weak services] pr in services.flatMap { agentFacts(pr, $0) } }
         // A build that only reads couldn't send it either, and the trial build can.
         let isTrial = services.trial != nil
         if isTrial || !services.readsOnly {
@@ -192,6 +191,34 @@ extension Shell {
             model.onlyComments = isTrial
             return model
         }
+    }
+
+    // What the agent is up to on the pull request. nil: there's no agent on this Mac.
+    private static func agentFacts(_ pr: PRKey, _ services: AppServices) -> AgentFacts? {
+        guard services.sessions.status != .claudeNotFound else { return nil }
+        guard let reviews = services.reviews, let watcher = reviews.watcher,
+            let state = reviews.store?.state
+        else { return AgentFacts() }
+        // Yours come first, as in the queue.
+        let rows = [watcher.mine, watcher.toReview, watcher.reviewed, watcher.closed].joined()
+        let row = rows.first { $0.id == pr }
+        let isReview = row?.tab != .mine
+        let round = state.prs[pr]?.round
+        var facts = AgentFacts(
+            row: row,
+            session: reviews.session(of: pr, in: services.sessions.rows).map {
+                $0.state == .needsYou || round?.askedAt != nil ? .needsYou : .open
+            }, since: round?.startedAt)
+        facts.isUpdating = round?.updates != nil
+        facts.update = reviews.rounds?.findingsUpdate(of: pr)
+        facts.others = state.prs.count { key, one in
+            key != pr
+                && one.round.map { ($0.kind == .review) == isReview && $0.askedAt == nil } ?? false
+        }
+        facts.isHeldUp = reviews.rounds?.queue.heldUp.contains(pr) ?? false
+        facts.pushesMerges = state.allowsMergePush(
+            services.settings?.settings.reviewsPushMerges ?? false)
+        return facts
     }
 
     // The menu bar asks when it's built, which is whenever the review window comes to the front.

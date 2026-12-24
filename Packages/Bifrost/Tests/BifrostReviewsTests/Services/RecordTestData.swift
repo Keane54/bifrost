@@ -1,5 +1,6 @@
 // The Event log's records in the tests of the rounds.
 @testable import BifrostReviews
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 

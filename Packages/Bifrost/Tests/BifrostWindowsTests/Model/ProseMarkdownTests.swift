@@ -53,7 +53,7 @@ struct ProseMarkdownTests {
 
     // "<kind> <depth> <marker>: <text>"
     private func shown(_ text: String) -> [String] {
-        ProseMarkdown.blocks(text).map { block in
+        ProseMarkdown.unfolded(ProseMarkdown.blocks(text)).map { block in
             let kind =
                 switch block.kind {
                 case .text: "text"
@@ -61,6 +61,7 @@ struct ProseMarkdownTests {
                 case .code(let language): "code \(language ?? "-")"
                 case .table: "table"
                 case .rule: "rule"
+                case .fold: "fold"
                 case .raw: "raw"
                 }
             let marker = block.marker.map { " \(block.depth)\($0)" } ?? ""
@@ -69,8 +70,9 @@ struct ProseMarkdownTests {
     }
 
     @Test func aDescriptionInItsBlocks() {
-        #expect(
-            shown(Self.description) == [
+        expectEqual(
+            shown(Self.description),
+            [
                 "heading2: Why",
                 "text: An attempt could stay pending for good, so every retry got a 409.\n"
                     + "This settles it from what the provider knows.",
@@ -82,13 +84,13 @@ struct ProseMarkdownTests {
                 "table: File\nWhat it does\nrefund-service.ts\nLooks up the attempt\nfirst\n"
                     + "types.ts\n",
                 "code ts: const found = await find(id);\n\nreturn found;\n", "rule: ",
-                "text: Pictures", "text: The list",
+                "fold: Pictures", "text: The list",
             ])
         let styles = ProseMarkdown.blocks(Self.description).flatMap(\.pieces)
-        #expect(styles.first { $0.text == "pending for good" }?.styles == [.bold])
-        #expect(styles.first { $0.text == "once" }?.styles == [.italic])
-        #expect(styles.first { $0.text == "Retries" }?.styles == [.struck])
-        #expect(styles.first { $0.text == "409" }?.styles == [.code])
+        expectEqual(styles.first { $0.text == "pending for good" }?.styles, [.bold])
+        expectEqual(styles.first { $0.text == "once" }?.styles, [.italic])
+        expectEqual(styles.first { $0.text == "Retries" }?.styles, [.struck])
+        expectEqual(styles.first { $0.text == "409" }?.styles, [.code])
     }
 
     // Every word that was typed is drawn, in its order, whatever the text is.
@@ -102,7 +104,7 @@ struct ProseMarkdownTests {
         "|a|\n|-|", "<!-- a", "[a](javascript:b)", "![a][b]\n\n[b]: file:///c",
     ])
     func noWordGoesMissing(_ text: String) {
-        let blocks = ProseMarkdown.blocks(text)
+        let blocks = ProseMarkdown.unfolded(ProseMarkdown.blocks(text))
         let drawn = blocks.map { "\($0.marker ?? "") \($0.text)" }.joined(separator: "\n")
         #expect(!drawn.allSatisfy(\.isWhitespace) || blocks.contains { $0.kind == .rule })
         func words(_ text: String) -> Set<String> {
@@ -110,8 +112,8 @@ struct ProseMarkdownTests {
         }
         // The names of things nobody sees: tags that go, languages, addresses and "&copy;".
         let unseen: Set = [
-            "br", "details", "summary", "ts", "https", "example", "com", "refunds", "a", "png",
-            "amp", "copy", "x", "b", "file", "c", "_",
+            "br", "details", "summary", "div", "ts", "https", "example", "com", "refunds", "a",
+            "png", "amp", "copy", "x", "b", "file", "c", "_",
         ]
         let joined = drawn.filter { $0.isLetter || $0.isNumber }
         for word in words(text).subtracting(unseen) {
@@ -120,7 +122,7 @@ struct ProseMarkdownTests {
     }
 
     @Test func aListCountsForItself() {
-        #expect(shown("1. a\n1. b\n1. c") == ["text 11.: a", "text 12.: b", "text 13.: c"])
+        expectEqual(shown("1. a\n1. b\n1. c"), ["text 11.: a", "text 12.: b", "text 13.: c"])
     }
 
     @Test func nothingToSay() {
@@ -131,8 +133,8 @@ struct ProseMarkdownTests {
     // What the parser would leave out shows as it was typed.
     @Test func whatWouldBeLostStaysAsItWas() {
         let table = "| a |\n|-|\n| b | gone |"
-        #expect(shown(table) == ["raw: \(table)"])
-        #expect(shown(">") == ["raw: >"])
+        expectEqual(shown(table), ["raw: \(table)"])
+        expectEqual(shown(">"), ["raw: >"])
     }
 
     // Only http and https can be opened. Every other address can be read.
@@ -145,11 +147,11 @@ struct ProseMarkdownTests {
             "https:", "data:text/html,x",
         ] {
             #expect(links("[words](\(address))").isEmpty, "\(address)")
-            #expect(
-                ProseMarkdown.blocks("[words](\(address))").first?.text == "words (\(address))")
+            expectEqual(
+                ProseMarkdown.blocks("[words](\(address))").first?.text, "words (\(address))")
         }
-        #expect(links("[a](HTTPS://example.com/b)").count == 1)
-        #expect(links("https://example.com").first?.absoluteString == "https://example.com")
+        expectEqual(links("[a](HTTPS://example.com/b)").count, 1)
+        expectEqual(links("https://example.com").first?.absoluteString, "https://example.com")
         // A picture isn't loaded, and one without a description still says that it's there.
         let picture = ProseMarkdown.blocks("![](http://example.com/a.png)").first?.pieces.first
         #expect(picture?.text == "Picture" && picture?.link?.host() == "example.com")
@@ -161,7 +163,7 @@ struct ProseMarkdownTests {
         let blocks = ProseMarkdown.blocks(Self.description)
         for lines in 1...40 {
             guard let short = ProseMarkdown.short(blocks, lines: lines) else { continue }
-            #expect(short == Array(blocks.prefix(short.count)))
+            expectEqual(short, Array(blocks.prefix(short.count)))
             if short.count > 1, case .heading = short.last?.kind {
                 Issue.record("a heading with nothing under it at \(lines)")
             }
@@ -200,23 +202,23 @@ struct ProseMarkdownTests {
         {
             let large = table(columns, rows)
             let blocks = ProseMarkdown.blocks("**Before**\n\n\(large)\n\n> after")
-            #expect(blocks.map(\.kind) == [.text, .raw, .text])
+            expectEqual(blocks.map(\.kind), [.text, .raw, .text])
             #expect(blocks[1].text == large && blocks[2].quotes.count == 1)
-            #expect(blocks[0].pieces.first?.styles == [.bold])
+            expectEqual(blocks[0].pieces.first?.styles, [.bold])
         }
         let fits = table(4, most / 4)
-        #expect(kinds(fits) == [.table(Array(repeating: .left, count: 4))])
+        expectEqual(kinds(fits), [.table(Array(repeating: .left, count: 4))])
         // They count together, so many that fit alone don't fit either.
         let many = Array(repeating: table(20, 50), count: 20).joined(separator: "\n\n")
-        #expect(kinds(many).count { $0 != .raw } == most / 1000)
+        expectEqual(kinds(many).count { $0 != .raw }, most / 1000)
         // They count from the first one to the next empty line, whatever stands between them.
-        #expect(kinds("|a|\n|-|\n# x\n" + table(40, 2)) == [.raw])
-        #expect(kinds(Self.withEmptyLookingRow(8000)) == [.raw])
-        #expect(kinds(table(2, 2) + "\n \t\n" + table(2, 2)).count == 2)
+        expectEqual(kinds("|a|\n|-|\n# x\n" + table(40, 2)), [.raw])
+        expectEqual(kinds(Self.withEmptyLookingRow(8000)), [.raw])
+        expectEqual(kinds(table(2, 2) + "\n \t\n" + table(2, 2)).count, 2)
         // In a quote, and without the bars at the sides.
-        #expect(kinds("> " + table(40, 3).replacing("\n", with: "\n> ")) == [.raw])
-        #expect(kinds("a|b\n-|-\nc|d") == [.table([.left, .left])])
-        #expect(kinds("a\n---\n\n" + String(repeating: "-", count: 200) + " b").count == 2)
+        expectEqual(kinds("> " + table(40, 3).replacing("\n", with: "\n> ")), [.raw])
+        expectEqual(kinds("a|b\n-|-\nc|d"), [.table([.left, .left])])
+        expectEqual(kinds("a\n---\n\n" + String(repeating: "-", count: 200) + " b").count, 2)
     }
 
     // MARK: - The links and hints of strangers
@@ -231,49 +233,52 @@ struct ProseMarkdownTests {
             "https://github.com@other.example/", "https://github.com:x@other.example/",
         ] {
             #expect(!hasLink(address) && !hasLink("[words](\(address))"))
-            #expect(shown("[words](\(address))") == "words (\(address))")
+            expectEqual(shown("[words](\(address))"), "words (\(address))")
         }
         let other = "https://other.example/a"
         for words in [
             "https://github.com/login", "github.com", "www.github.com", "github.com/a",
             "see https://github.com now", "HTTPS://GitHub.com",
         ] {
-            #expect(shown("[\(words)](\(other))") == "\(words) (\(other))")
+            expectEqual(shown("[\(words)](\(other))"), "\(words) (\(other))")
             #expect(hasLink("[\(words)](\(other))"))
         }
         for words in [
             "here", "README.md", "types.ts", "types.ts:42", "v1.2", "other.example/b", "e.g. this",
             "a/b.c",
         ] {
-            #expect(shown("[\(words)](\(other))") == words)
+            expectEqual(shown("[\(words)](\(other))"), words)
         }
-        #expect(shown("[www.other.example](\(other))") == "www.other.example")
-        #expect(shown(other) == other)
+        expectEqual(shown("[www.other.example](\(other))"), "www.other.example")
+        expectEqual(shown(other), other)
         // However long the host is, its end is there.
         let name = String(repeating: "a", count: 60)
         let host = "github.com.\(name).\(name).example"
         let long = shown("[github.com](https://\(host)/\(String(repeating: "c", count: 200)))")
-        #expect(long == "github.com (https://\(host)\u{2026})")
-        #expect(shown("[github.com](\(other)/\(String(repeating: "c", count: 200)))").count == 134)
+        expectEqual(long, "github.com (https://\(host)\u{2026})")
+        expectEqual(
+            shown("[github.com](\(other)/\(String(repeating: "c", count: 200)))").count, 134)
         // The same address isn't told again and again.
-        #expect(shown("[a][x] [b][x]\n\n[x]: x:y") == "a (x:y) b")
+        expectEqual(shown("[a][x] [b][x]\n\n[x]: x:y"), "a (x:y) b")
     }
 
     @Test func aHintIsHiddenAndCodeIsNot() {
         func shown(_ text: String, hides: Bool = true) -> [String] {
             ProseMarkdown.blocks(text, hidesHints: hides).map(\.text)
         }
-        #expect(
-            shown("<!-- Say\nwhy -->\nFixes it <!-- a --> now\n\n<!-- end -->") == [
+        expectEqual(
+            shown("<!-- Say\nwhy -->\nFixes it <!-- a --> now\n\n<!-- end -->"),
+            [
                 "Fixes it  now"
             ])
-        #expect(
-            shown("```html\n<!-- a -->\n```\nand `<!-- b -->`") == [
+        expectEqual(
+            shown("```html\n<!-- a -->\n```\nand `<!-- b -->`"),
+            [
                 "<!-- a -->\n", "and <!-- b -->",
             ])
         #expect(shown("<!-- a -->").isEmpty)
-        #expect(shown("<!-- a -->", hides: false) == ["<!-- a -->"])
-        #expect(shown("<!-- a") == ["<!-- a"])
+        expectEqual(shown("<!-- a -->", hides: false), ["<!-- a -->"])
+        expectEqual(shown("<!-- a"), ["<!-- a"])
     }
 
     // Somebody may try to make this slow. Each is read at the length GitHub takes at most, and
@@ -326,6 +331,6 @@ struct ProseMarkdownTests {
     @Test(arguments: hostile(8).indices)
     func aHostileTextIsReadInTime(_ number: Int) {
         let text = Self.hostile(60_000)[number]
-        #expect(ContinuousClock().measure { _ = ProseMarkdown.blocks(text) } < .seconds(5))
+        #expect(threadTime { _ = ProseMarkdown.blocks(text) } < .seconds(5))
     }
 }

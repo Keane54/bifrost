@@ -3,7 +3,8 @@
 // round (result ready). A file that is there but does not pass the check (a part of a write, or a
 // bad file) is no signal. The time limits are fail-safes only. The times are on the injected
 // clock (a Duration since the start of its Timeline). The first rule that holds gives the result:
-// 1. A prompt box ends the round at once: a session of a round must never ask.
+// 1. A prompt box ends the round at once: a session of a round must never ask. Only a review waits
+//    for your answer instead (QuestionWait), and that time counts for none of these.
 // 2. Past the time limit: a ready result wins at an idle row, or once a missing row is gone for
 //    goneGrace, as after a quit of Bifrost during the turn. A missing row with no result went by
 //    itself, and that isn't a timeout, however long Bifrost was closed. Else a timeout.

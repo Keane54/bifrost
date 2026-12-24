@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -62,19 +63,19 @@ struct SheetTextTests {
         }
         let passed = checks(.passed, [("lint", .passed)])
         #expect(wait(passed) == nil)
-        #expect(wait(passed, hasLooked: false)?.place == .changes)
+        expectEqual(wait(passed, hasLooked: false)?.place, .changes)
 
         let failed = wait(
             checks(.failing, [("integration-tests", .failed("FAILURE")), ("lint", .passed)]))
-        #expect(failed?.title == "Checks must pass before approval")
+        expectEqual(failed?.title, "Checks must pass before approval")
         #expect(failed?.detail == "integration-tests failed" && failed?.tone == .failed)
-        #expect(failed?.place == .checks)
-        #expect(
-            wait(checks(.failing, [("a", .failed("X")), ("b", .failed("X"))]))?.detail
-                == "2 checks failed")
-        #expect(wait(checks(.running, [("lint", .running)]))?.detail == "lint running")
+        expectEqual(failed?.place, .checks)
+        expectEqual(
+            wait(checks(.failing, [("a", .failed("X")), ("b", .failed("X"))]))?.detail,
+            "2 checks failed")
+        expectEqual(wait(checks(.running, [("lint", .running)]))?.detail, "lint running")
         #expect(wait(HeadChecks()) != nil)
-        #expect(wait(nil)?.detail == "The checks haven\u{2019}t been loaded")
+        expectEqual(wait(nil)?.detail, "The checks haven\u{2019}t been loaded")
     }
 
     // A new commit comes before the checks, as those are about it too.
@@ -82,7 +83,7 @@ struct SheetTextTests {
         let news = FilesText.News(commit: "ccccccc", target: nil)
         let wait = SheetText.approveWait(news: news, checks: nil, hasLooked: true)
         #expect(wait?.title == news.text && wait?.place == .newChanges)
-        #expect(wait?.button == news.button)
+        expectEqual(wait?.button, news.button)
     }
 
     // MARK: - What goes and what stays
@@ -102,30 +103,30 @@ struct SheetTextTests {
         }
 
         let goes = going(draft, push: [fix])
-        #expect(goes.map(\.kind) == [.push, .comment, .reply])
+        expectEqual(goes.map(\.kind), [.push, .comment, .reply])
         #expect(goes[0].name == "fix: two" && goes[0].place == "To topic, on top of aaaaaaa")
         #expect(goes[0].note == "B.swift and 1 more file" && goes[0].part == .fix(other))
         #expect(goes[1].text == "Sent." && goes[1].part == .text(sent.id))
         // Whoever you answer, not yourself, and the tick beside a reply is a line of that reply.
         #expect(goes[2].name == "To user-b" && goes[2].place == "A.swift:27")
-        #expect(goes[2].note == SheetText.resolves)
+        expectEqual(goes[2].note, SheetText.resolves)
 
         let stays = SheetText.staying(draft, notes: [], findings: [], thread: thread)
-        #expect(stays.map(\.text) == ["Not yet", "And"])
-        #expect(stays.map(\.box) == [open.id, draft.replies[1].id])
+        expectEqual(stays.map(\.text), ["Not yet", "And"])
+        expectEqual(stays.map(\.box), [open.id, draft.replies[1].id])
     }
 
     @Test func aTickWithoutAReplyIsARowOfItsOwn() {
         var draft = ReviewDraft()
         draft.resolves = [ResolveTick(conversation: talk, lastSeen: Workspace.now)]
-        #expect(going(draft).map(\.kind) == [.resolve])
-        #expect(going(draft).first?.part == .tick(talk))
+        expectEqual(going(draft).map(\.kind), [.resolve])
+        expectEqual(going(draft).first?.part, .tick(talk))
     }
 
     @Test func aPlaceIsShort() {
-        #expect(SheetText.place(note("", 52).anchor.place) == "A.swift:52\u{2013}53")
-        #expect(SheetText.place(note("", 53).anchor.place) == "A.swift:53")
-        #expect(SheetText.place(note("", side: .left).anchor.place) == "A.swift:53, old")
+        expectEqual(SheetText.place(note("", 52).anchor.place), "A.swift:52\u{2013}53")
+        expectEqual(SheetText.place(note("", 53).anchor.place), "A.swift:53")
+        expectEqual(SheetText.place(note("", side: .left).anchor.place), "A.swift:53, old")
     }
 
     // A suggestion is drawn as the change it makes, but only when all of the text can be: anything
@@ -137,14 +138,14 @@ struct SheetTextTests {
             return going(draft).first
         }
         let one = drawn("Like this:\n\n```suggestion\none\n\nthree\n```")
-        #expect(one?.text == "Like this:")
-        #expect(
-            one?.suggestion
-                == SheetText.Suggestion(
-                    path: "Sources/A.swift", start: 52, old: ["one", "two"],
-                    new: ["one", "", "three"]))
+        expectEqual(one?.text, "Like this:")
+        expectEqual(
+            one?.suggestion,
+            SheetText.Suggestion(
+                path: "Sources/A.swift", start: 52, old: ["one", "two"],
+                new: ["one", "", "three"]))
         // An empty one takes the lines away.
-        #expect(drawn("```suggestion\n```")?.suggestion?.new == [])
+        expectEqual(drawn("```suggestion\n```")?.suggestion?.new, [])
         for text in [
             "```suggestion\none\n```\nAnd more.", "```suggestion\none",
             "```suggestion\na\n```\n```suggestion\nb\n```", "```swift\none\n```",
@@ -152,17 +153,17 @@ struct SheetTextTests {
             #expect(drawn(text)?.suggestion == nil && drawn(text)?.text == text)
         }
         #expect(drawn("```suggestion\none\n```", side: .left)?.suggestion == nil)
-        #expect(drawn("````suggestion\n```\n````")?.suggestion?.new == ["```"])
+        expectEqual(drawn("````suggestion\n```\n````")?.suggestion?.new, ["```"])
         for part in ["`", "```suggestion\n"] {
             let text = String(repeating: part, count: 60_000 / part.count) + "x"
-            #expect(ContinuousClock().measure { _ = drawn(text) } < .seconds(1))
+            #expect(threadTime { _ = drawn(text) } < .seconds(1))
         }
     }
 
     @Test func theFootSaysWhatIsLeft() {
         #expect(SheetText.foot(left: nil, agents: 0) == nil)
-        #expect(
-            SheetText.foot(left: "9 files remaining since your review", agents: 1)
-                == "9 files remaining since your review \u{00b7} 1 unedited agent comment")
+        expectEqual(
+            SheetText.foot(left: "9 files remaining since your review", agents: 1),
+            "9 files remaining since your review \u{00b7} 1 unedited agent comment")
     }
 }

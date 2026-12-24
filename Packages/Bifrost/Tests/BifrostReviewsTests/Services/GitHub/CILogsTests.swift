@@ -1,5 +1,6 @@
 // The read of the logs of the failed Actions jobs of a CI round. The fake GitHub answers by the
 // name of the read, so no gh runs.
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

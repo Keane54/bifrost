@@ -65,21 +65,23 @@ struct RowMenuTests {
     @Test func theMenuHasTheEntriesInOrder() async throws {
         let h = try await ActionsHarness(active: [Entry.running(s1)], all: [Entry.stopped(s2)])
         let owned = try #require(h.row(s1))
-        #expect(
-            ids(RowMenu.rows(owned, runner: h.runner)) == [
+        expectEqual(
+            ids(RowMenu.rows(owned, runner: h.runner)),
+            [
                 "open", "send-message", "run-slash", "compact", "hand-over", "interrupt", "-",
                 "set-priority", "watch-add", "rename", "show-info", "copy-id", "open-project",
                 "open-in-terminal", "-", "stop", "delete",
             ])
         let labels = RowMenu.rows(owned, runner: h.runner).compactMap(\.spec?.label)
-        #expect(labels.first == "Open")
+        expectEqual(labels.first, "Open")
         #expect(labels.contains("Send message..."))
-        #expect(labels.last == "Delete session...")
+        expectEqual(labels.last, "Delete session...")
         // With the chat open, Close window takes the place of Open. A parked row has Resume.
         h.layout.openChat(s2)
         let parked = try #require(h.row(s2))
-        #expect(
-            ids(RowMenu.rows(parked, runner: h.runner)) == [
+        expectEqual(
+            ids(RowMenu.rows(parked, runner: h.runner)),
+            [
                 "send-message", "run-slash", "compact", "hand-over", "interrupt", "-",
                 "set-priority", "watch-add", "rename", "show-info", "copy-id", "open-project",
                 "open-in-terminal", "-", "resume", "close-window", "stop", "delete",
@@ -92,11 +94,11 @@ struct RowMenuTests {
         let rows = RowMenu.rows(row, runner: h.runner)
         let stop = try #require(rows.first { $0.id == "stop" }?.spec)
         #expect(!stop.enabled)
-        #expect(stop.reason == "Stop session\n\(ActionReasons.noProcess)")
+        expectEqual(stop.reason, "Stop session\n\(ActionReasons.noProcess)")
         // A disabled submenu keeps its place and its tooltip, and its rows do not open.
         let slash = try #require(rows.first { $0.id == "run-slash" })
-        #expect(slash.spec?.enabled == false)
-        #expect(slash.spec?.reason == "Run slash command\n\(ActionReasons.parked)")
+        expectEqual(slash.spec?.enabled, false)
+        expectEqual(slash.spec?.reason, "Run slash command\n\(ActionReasons.parked)")
         #expect(slash.submenu == nil)
         // An enabled entry has no tooltip.
         #expect(rows.first { $0.id == "rename" }?.spec?.reason == nil)
@@ -119,16 +121,16 @@ struct RowMenuTests {
         let none = MenuRow.radio(
             MenuItemSpec(id: "set-priority/none", label: "None", swatchSpace: true),
             checked: false)
-        #expect(priority == expected + [none])
+        expectEqual(priority, expected + [none])
         // Change colour checks the watch colour, with the square of each colour.
         let colours = try #require(rows.first { $0.id == "watch-colour" }?.submenu)
-        #expect(colours.count == WatchColour.allCases.count)
-        #expect(
-            colours.first { $0.id == "watch-colour/amber" }
-                == .radio(
-                    MenuItemSpec(
-                        id: "watch-colour/amber", label: "Amber", swatch: ThemeTokens.watchAmber),
-                    checked: true))
+        expectEqual(colours.count, WatchColour.allCases.count)
+        expectEqual(
+            colours.first { $0.id == "watch-colour/amber" },
+            .radio(
+                MenuItemSpec(
+                    id: "watch-colour/amber", label: "Amber", swatch: ThemeTokens.watchAmber),
+                checked: true))
     }
 
     @Test func aChosenItemRunsItsAction() async throws {
@@ -146,13 +148,13 @@ struct RowMenuTests {
             try driver.root.list.state.rows.firstIndex { $0.id == "rename" })
         try driver.click(driver.row(rename))
         #expect(!driver.menu.isOpen)
-        #expect(try h.renameDialog().sessionId == s1)
+        try expectEqual(h.renameDialog().sessionId, s1)
         try h.renameDialog().cancel()
         // A submenu choice runs with its value: Set priority, then 2.
         RowMenu.show(row, at: NSPoint(x: 40, y: 40), in: view, runner: h.runner, menu: driver.menu)
         let menu = RowMenu.menu(row, runner: h.runner)
-        #expect(menu.choices["set-priority/2"]?.0 == .setPriority)
-        #expect(menu.choices["set-priority/2"]?.1 == .priority(.p2))
+        expectEqual(menu.choices["set-priority/2"]?.0, .setPriority)
+        expectEqual(menu.choices["set-priority/2"]?.1, .priority(.p2))
         // Down from no highlight goes to the first row, and each Down passes a separator.
         let rows = try driver.root.list.state.rows
         let priority = try #require(rows.firstIndex { $0.id == "set-priority" })
@@ -163,7 +165,7 @@ struct RowMenuTests {
         try driver.key("Down")
         try driver.key("Return")
         await h.settle()
-        #expect(h.row(s1)?.priority == .p2)
+        expectEqual(h.row(s1)?.priority, .p2)
     }
 
     // A choice acts on the row of now, also before the menu shows a change: the watch of the
@@ -184,7 +186,7 @@ struct RowMenuTests {
         let stop = try #require(try driver.root.list.state.rows.firstIndex { $0.id == "stop" })
         h.runner.run(.copyId, s1)
         #expect(h.runner.isRunning(s1))
-        #expect(try driver.root.list.state.rows[stop].spec?.enabled == true)
+        try expectEqual(driver.root.list.state.rows[stop].spec?.enabled, true)
         try driver.click(driver.row(stop))
         #expect(!driver.menu.isOpen)
         #expect(!h.dialogs.isOpen)
@@ -208,12 +210,12 @@ struct RowMenuTests {
         let send = { () -> MenuItemSpec? in
             driver.menu.panels.first?.list.state.rows.first { $0.id == "send-message" }?.spec
         }
-        #expect(send()?.enabled == true)
+        expectEqual(send()?.enabled, true)
         await h.deps.show([Entry.running(s1, status: .waiting, waitingFor: "permission")]) {
             $0.first?.alert.blocksPrompt == true
         }
         await waitUntil { send()?.enabled == false }
-        #expect(send()?.reason == "Send message\n\(ActionReasons.redBox)")
+        expectEqual(send()?.reason, "Send message\n\(ActionReasons.redBox)")
         let index = try #require(
             try driver.root.list.state.rows.firstIndex { $0.id == "send-message" })
         try driver.click(driver.row(index))
@@ -228,14 +230,14 @@ struct RowMenuTests {
         let row = try #require(h.row(s1))
         let rows = RowMenu.rows(row, runner: h.runner)
         let colours = try #require(rows.first { $0.id == "watch-add" }?.submenu)
-        #expect(
-            colours
-                == WatchColour.allCases.map { colour in
-                    .item(
-                        MenuItemSpec(
-                            id: "watch-add/\(colour.rawValue)", label: colour.label,
-                            swatch: colour.token))
-                })
+        expectEqual(
+            colours,
+            WatchColour.allCases.map { colour in
+                .item(
+                    MenuItemSpec(
+                        id: "watch-add/\(colour.rawValue)", label: colour.label,
+                        swatch: colour.token))
+            })
     }
 
     // The menu closes when its row leaves the list. A menu of another row stays when a row
@@ -287,10 +289,10 @@ struct RowMenuTests {
         let stop = { () -> MenuItemSpec? in
             driver.menu.panels.first?.list.state.rows.first { $0.id == "stop" }?.spec
         }
-        #expect(stop()?.enabled == true)
+        expectEqual(stop()?.enabled, true)
         await h.deps.show([]) { $0.first?.state == .parked }
         await waitUntil { stop()?.enabled == false }
-        #expect(stop()?.reason == "Stop session\n\(ActionReasons.noProcess)")
+        expectEqual(stop()?.reason, "Stop session\n\(ActionReasons.noProcess)")
         #expect(try driver.root.list.state.rows.contains { $0.id == "resume" })
         #expect(driver.menu.isOpen)
     }
@@ -308,7 +310,7 @@ struct RowMenuTests {
         }
         let stop = Task { _ = try? await h.actions.run(.stop(s1)) }
         await waitUntil { !h.calls.claudeRuns.isEmpty }
-        #expect(h.calls.claudeRuns == [["stop", short1.text]])
+        expectEqual(h.calls.claudeRuns, [["stop", short1.text]])
         #expect(h.actions.isRunning(s1))
         let view = try #require(window.contentView)
         let row = try #require(h.row(s1))
@@ -316,13 +318,13 @@ struct RowMenuTests {
         let delete = { () -> MenuItemSpec? in
             driver.menu.panels.first?.list.state.rows.first { $0.id == "delete" }?.spec
         }
-        #expect(delete()?.enabled == false)
-        #expect(delete()?.reason == "Delete session\n\(ActionReasons.running)")
+        expectEqual(delete()?.enabled, false)
+        expectEqual(delete()?.reason, "Delete session\n\(ActionReasons.running)")
         await h.deps.show([]) { $0.first?.state == .parked }
         await h.finish(stop)
         #expect(!h.actions.isRunning(s1))
         await waitUntil { delete()?.enabled == true }
-        #expect(delete()?.enabled == true)
+        expectEqual(delete()?.enabled, true)
         #expect(driver.menu.isOpen)
     }
 
@@ -353,7 +355,7 @@ struct RowMenuTests {
         #expect(h.selection.selectedId == nil)
         overview.table.send(.leftMouseDown, at: overview.point(row: 1))
         overview.table.send(.leftMouseUp, at: overview.point(row: 1))
-        #expect(h.selection.selectedId == ids[1])
+        expectEqual(h.selection.selectedId, ids[1])
     }
 
     // The menu of a row that went before the right-click shows nothing.

@@ -3,6 +3,7 @@
 // fake attach of scripts/fake-claude and a fake size runner (FakeAttach.swift). No test runs the
 // real claude or attaches to a real session. The window is never ordered front.
 import AppKit
+import BifrostChatTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import BifrostWindows

@@ -2,6 +2,7 @@
 // test's own, which keeps what it took. No test reaches GitHub, so they show what Bifrost does with
 // an answer and not which one GitHub gives.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

@@ -44,15 +44,16 @@ struct WindowStateStoreTests {
         let dir = folder.url
         let file = dir.appending(path: "window-state.json")
         let store = await openStore(file)
-        #expect(store.state == WindowState(mode: .window, bounds: nil))
+        expectEqual(store.state, WindowState(mode: .window, bounds: nil))
         await store.update(mode: .borderless)
         let bounds = WindowBounds(x: 10, y: 20, width: 800, height: 600)
         await store.update(bounds: bounds)
-        #expect(
-            try readSaved(file) == [
+        try expectEqual(
+            readSaved(file),
+            [
                 "bounds": ["height": 600, "width": 800, "x": 10, "y": 20], "mode": "borderless",
             ])
-        #expect(await openStore(file).state == WindowState(mode: .borderless, bounds: bounds))
+        await expectEqual(openStore(file).state, WindowState(mode: .borderless, bounds: bounds))
     }
 
     // The shell can change the mode while a write of the bounds runs. Both updates end after the
@@ -74,9 +75,10 @@ struct WindowStateStoreTests {
         gate.open()
         gate.open()
         for update in [first, second, third] { await update.value }
-        #expect(gate.writes == 2)
-        #expect(
-            try readSaved(file) == [
+        expectEqual(gate.writes, 2)
+        try expectEqual(
+            readSaved(file),
+            [
                 "bounds": ["height": 600, "width": 800, "x": 10, "y": 20], "mode": "fullscreen",
             ])
     }
@@ -93,10 +95,10 @@ struct WindowStateStoreTests {
         let store = await openStore(file, log)
         await store.update(mode: .fullscreen)
         let error = FileError.system(.read, path: path(file), code: EISDIR)
-        #expect(
-            log.values == [.readFailed(file: path(file), what: "the window state", error: error)])
+        expectEqual(
+            log.values, [.readFailed(file: path(file), what: "the window state", error: error)])
         #expect(isFolder(file))
-        #expect(store.state.mode == .fullscreen)
+        expectEqual(store.state.mode, .fullscreen)
     }
 
     // A failed write logs its error, and the next update writes.
@@ -111,10 +113,10 @@ struct WindowStateStoreTests {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         await store.update(mode: .borderless)
         let text = FileError.system(.save, path: path(file), code: EISDIR)
-        #expect(log.values == [.saveFailed(what: "the window state", error: text)])
+        expectEqual(log.values, [.saveFailed(what: "the window state", error: text)])
         try FileManager.default.removeItem(at: file)
         await store.update(mode: .fullscreen)
-        #expect(try readSaved(file) == ["bounds": .null, "mode": "fullscreen"])
+        try expectEqual(readSaved(file), ["bounds": .null, "mode": "fullscreen"])
     }
 
     // A file that does not parse gets one copy through the shared saver, and the load keeps the
@@ -129,12 +131,12 @@ struct WindowStateStoreTests {
         let store = await openStore(file, log)
         await store.update(mode: .borderless)
         let copy = dir.appending(path: "window-state.json.unreadable")
-        #expect(try String(contentsOf: copy, encoding: .utf8) == "{ no")
-        #expect(try readSaved(file) == ["bounds": .null, "mode": "borderless"])
-        #expect(log.values == [.keptUnreadableCopy(file: path(file), copy: path(copy))])
+        try expectEqual(String(contentsOf: copy, encoding: .utf8), "{ no")
+        try expectEqual(readSaved(file), ["bounds": .null, "mode": "borderless"])
+        expectEqual(log.values, [.keptUnreadableCopy(file: path(file), copy: path(copy))])
         try FileManager.default.removeItem(at: copy)
         await store.update(mode: .window)
-        #expect(try names(dir) == ["window-state.json"])
+        try expectEqual(names(dir), ["window-state.json"])
     }
 
     @Test func unknownTopLevelKeysOfWindowStateJsonSurviveASave() async throws {
@@ -144,12 +146,12 @@ struct WindowStateStoreTests {
         let file = dir.appending(path: "window-state.json")
         try Data(#"{"mode":"fullscreen","display":{"id":2},"bounds":7}"#.utf8).write(to: file)
         let store = await openStore(file)
-        #expect(store.state.mode == .fullscreen)
+        expectEqual(store.state.mode, .fullscreen)
         #expect(store.state.bounds == nil)
-        #expect(store.state.unknown.values == ["display": ["id": 2]])
+        expectEqual(store.state.unknown.values, ["display": ["id": 2]])
         await store.update(mode: .window)
-        #expect(
-            try readSaved(file) == ["bounds": .null, "display": ["id": 2], "mode": "window"])
+        try expectEqual(
+            readSaved(file), ["bounds": .null, "display": ["id": 2], "mode": "window"])
     }
 
     // A file that the old code wrote gives the same state, and a save of that state writes the
@@ -164,8 +166,8 @@ struct WindowStateStoreTests {
         var expected = WindowState(
             mode: .borderless, bounds: WindowBounds(x: -240.5, y: 25, width: 1440, height: 900))
         expected.unknown = UnknownFields(["display": ["id": 2]])
-        #expect(store.state == expected)
+        expectEqual(store.state, expected)
         await store.update(mode: .borderless)
-        #expect(try String(contentsOf: file, encoding: .utf8) == fileOfTheOldCode)
+        try expectEqual(String(contentsOf: file, encoding: .utf8), fileOfTheOldCode)
     }
 }

@@ -619,8 +619,9 @@ straight away. FSEvents watches the same folders too, but only as a hint, as on 
 run minutes late or lost events altogether. While at least one dev module is loaded, one timer
 looks at every dev module's folder once a second, so a change neither of them reports is still
 found within about a second, and nothing polls while Developer mode is off or no dev module is
-loaded. Every look compares the files' details (inode, size and times) with the last look's, so a
-change is reported once however many of these tell of it. Each watched folder holds six
+loaded. Every look compares the files' details (inode, size and times) with the last look's, so
+several of these telling of a change don't repeat it. A look in the middle of a rename can still
+report that file twice, which reloads nothing twice. Each watched folder holds six
 descriptors for kqueue (its parent, itself and its four files) and one for each folder above it,
 which FSEvents keeps open to notice the path itself changing. That's well within launchd's soft
 limit of 256 open files, which Bifrost doesn't raise, for a handful of dev modules.

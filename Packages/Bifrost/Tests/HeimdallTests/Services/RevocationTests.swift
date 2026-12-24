@@ -22,6 +22,24 @@ private func setMode(_ mode: Int, _ folder: URL) throws {
         [.posixPermissions: mode], ofItemAtPath: folder.path(percentEncoded: false))
 }
 
+// The store's log, which makes one change on the main actor as soon as the first save has gone
+// through. The save's own task says so in its last turn, so the change comes straight after that
+// task ends, ahead of anything that was waiting for it.
+private final class ChangeAfterSave: StoreLog {
+    private let change = Mutex<(@MainActor () -> Void)?>(nil)
+
+    func make(_ change: @escaping @MainActor () -> Void) {
+        self.change.withLock { $0 = change }
+    }
+
+    func record(_ event: StoreEvent) {}
+
+    func worked(_ work: StoreWork) {
+        guard case .saved = work, let change = change.withLock({ $0.take() }) else { return }
+        Task { @MainActor in change() }
+    }
+}
+
 @MainActor
 @Suite("Revocations", .testTimeLimit, .waitsForCleanup)
 struct RevocationTests {
@@ -229,9 +247,8 @@ struct RevocationTests {
     }
 
     // A quit lands the write that ended and never the newest change, so a switch turned off between
-    // the two only gets its stamp back with its own save, and here that one fails. A task on either
-    // side of the quit waits for the same write to turn it off, as whichever way round the three
-    // are woken one of them is ahead of the quit.
+    // the two only gets its stamp back with its own save, and here that one fails. Tasks that wait
+    // for one write wake in any order, so the log makes the change, always ahead of the quit.
     @Test func aChangeMadeAsBifrostQuitsWaitsForItsOwnSave() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -244,28 +261,23 @@ struct RevocationTests {
             try rename(from, to)
         }
         try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+        let log = ChangeAfterSave()
         let store = await HeimdallStore.open(
-            folder: folder.url, clock: ManualClock(), log: Recorder<StoreEvent>(), steps: steps)
+            folder: folder.url, clock: ManualClock(), log: log, steps: steps)
         let order = Recorder<String>()
-        let saved = store.addDiscussSession("session")
-        let turnOff = { @MainActor in
-            await saved.value
-            guard !order.values.contains("off") else { return }
+        log.make {
             order.record("off")
             fails.withLock { $0 = true }
             store.update("demo") { $0.grants.set(.notify, on: false) }
         }
-        let tasks = [
-            Task { await turnOff() },
-            Task {
-                await store.retryNow()
-                order.record("quit")
-            },
-            Task { await turnOff() },
-        ]
+        store.addDiscussSession("session")
+        let quit = Task {
+            await store.retryNow()
+            order.record("quit")
+        }
         await gate.waitUntilWriting()
         gate.open()
-        for task in tasks { await ended(task) }
+        await ended(quit)
         #expect(order.values == ["off", "quit"])
         #expect(stamps(folder.url).isEmpty)
         #expect(store.taken["demo"] == .init(state: .saving, permissions: [.notify]))

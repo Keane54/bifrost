@@ -32,7 +32,7 @@ struct WindowStateTests {
         "a value that is not an object gives the default state",
         arguments: [JSONValue.null, [], "x", 7, true])
     func notObject(value: JSONValue) {
-        #expect(state(value) == WindowState(mode: .window, bounds: nil))
+        expectEqual(state(value), WindowState(mode: .window, bounds: nil))
     }
 
     @Test(
@@ -44,7 +44,7 @@ struct WindowStateTests {
             (.array(["fullscreen"]), .window),
         ])
     func mode(value: JSONValue, expected: DisplayMode) {
-        #expect(state(["mode": value]).mode == expected)
+        expectEqual(state(["mode": value]).mode, expected)
     }
 
     @Test(
@@ -59,7 +59,7 @@ struct WindowStateTests {
         ])
     func boundsLimits(width: JSONValue, height: JSONValue, kept: Bool) {
         let decoded = state(["bounds": boundsJSON(10, 20, width, height)])
-        #expect((decoded.bounds != nil) == kept)
+        expectEqual((decoded.bounds != nil), kept)
     }
 
     @Test(
@@ -67,7 +67,7 @@ struct WindowStateTests {
         arguments: [(-200.0, -30.0), (-240.5, 25.0), (0.0, 0.0), (1600.0, -1055.0)])
     func position(x: Double, y: Double) {
         let decoded = state(["bounds": boundsJSON(.number(x), .number(y), 800, 600)])
-        #expect(decoded.bounds == bounds(height: 600, width: 800, x: x, y: y))
+        expectEqual(decoded.bounds, bounds(height: 600, width: 800, x: x, y: y))
     }
 
     @Test(
@@ -77,67 +77,68 @@ struct WindowStateTests {
             ["x": 1, "y": 2, "width": 800], "x", 7, .null, [10, 20, 800, 600],
         ])
     func badBounds(value: JSONValue) {
-        #expect(state(["bounds": value, "mode": "borderless"]) == WindowState(mode: .borderless))
+        expectEqual(state(["bounds": value, "mode": "borderless"]), WindowState(mode: .borderless))
     }
 
     @Test("a bad mode keeps good bounds")
     func badModeKeepsBounds() {
         let decoded = state(["bounds": boundsJSON(-20, 10, 400, 300), "mode": "x"])
         let kept = bounds(height: 300, width: 400, x: -20, y: 10)
-        #expect(decoded == WindowState(mode: .window, bounds: kept))
+        expectEqual(decoded, WindowState(mode: .window, bounds: kept))
     }
 
     @Test("a file with no bounds has no bounds")
     func noBounds() {
-        #expect(state(["mode": "fullscreen"]) == WindowState(mode: .fullscreen, bounds: nil))
+        expectEqual(state(["mode": "fullscreen"]), WindowState(mode: .fullscreen, bounds: nil))
     }
 
     // The state keeps each key that is not mode or bounds, and the encode writes it again.
     @Test func theStateKeepsTheUnknownKeys() throws {
         let decoded = state(["mode": "fullscreen", "display": ["id": 2], "zoom": 1.5])
-        #expect(decoded.unknown.values == ["display": ["id": 2], "zoom": 1.5])
+        expectEqual(decoded.unknown.values, ["display": ["id": 2], "zoom": 1.5])
         let data = try JSONEncoder().encode(decoded)
-        #expect(try JSONDecoder().decode(WindowState.self, from: data) == decoded)
+        try expectEqual(JSONDecoder().decode(WindowState.self, from: data), decoded)
     }
 
     @Test("the encode gives the mode, and the bounds or null")
     func encode() throws {
-        #expect(try encoded(WindowState()) == ["bounds": .null, "mode": "window"])
+        try expectEqual(encoded(WindowState()), ["bounds": .null, "mode": "window"])
         let place = bounds(height: 900, width: 1440, x: -240.5, y: 25)
         let saved = WindowState(mode: .fullscreen, bounds: place)
-        #expect(
-            try encoded(saved) == [
+        try expectEqual(
+            encoded(saved),
+            [
                 "bounds": boundsJSON(-240.5, 25, 1440, 900), "mode": "fullscreen",
             ])
         let data = try JSONEncoder().encode(saved)
-        #expect(try JSONDecoder().decode(WindowState.self, from: data) == saved)
+        try expectEqual(JSONDecoder().decode(WindowState.self, from: data), saved)
     }
 
     @Test("bounds with the top edge area on a screen stay")
     func keepsBounds() {
         let saved = bounds(height: 700, width: 900, x: 100, y: 80)
-        #expect(WindowPlacement.restore(saved, workAreas: [screen]) == .at(saved))
+        expectEqual(WindowPlacement.restore(saved, workAreas: [screen]), .at(saved))
         // Only a 100 x 40 part of the top edge area must be on the screen.
         let mostlyOff = bounds(height: 700, width: 900, x: 1500, y: 960)
-        #expect(WindowPlacement.restore(mostlyOff, workAreas: [screen]) == .at(mostlyOff))
+        expectEqual(WindowPlacement.restore(mostlyOff, workAreas: [screen]), .at(mostlyOff))
         // The window can be on a second screen.
         let second = bounds(height: 1000, width: 1600, x: 1600, y: 0)
         let onSecond = bounds(height: 700, width: 900, x: 1700, y: 50)
-        #expect(WindowPlacement.restore(onSecond, workAreas: [screen, second]) == .at(onSecond))
+        expectEqual(WindowPlacement.restore(onSecond, workAreas: [screen, second]), .at(onSecond))
     }
 
     @Test("bounds off all screens give only the fallback size")
     func fallbackSize() {
-        #expect(WindowPlacement.restore(nil, workAreas: [screen]) == fallback)
+        expectEqual(WindowPlacement.restore(nil, workAreas: [screen]), fallback)
         let off = bounds(height: 700, width: 900, x: 3000, y: 80)
-        #expect(WindowPlacement.restore(off, workAreas: [screen]) == fallback)
+        expectEqual(WindowPlacement.restore(off, workAreas: [screen]), fallback)
         // The top edge area is above the screen.
         let above = bounds(height: 700, width: 900, x: 100, y: -700)
-        #expect(WindowPlacement.restore(above, workAreas: [screen]) == fallback)
+        expectEqual(WindowPlacement.restore(above, workAreas: [screen]), fallback)
         // Only 50 pixels of the width is on the screen.
         let narrow = bounds(height: 700, width: 900, x: 1550, y: 80)
-        #expect(WindowPlacement.restore(narrow, workAreas: [screen]) == fallback)
-        #expect(WindowPlacement.restore(off, workAreas: []) == fallback)
+        expectEqual(WindowPlacement.restore(narrow, workAreas: [screen]), fallback)
+        expectEqual(WindowPlacement.restore(off, workAreas: []), fallback)
     }
 
     // The file keeps the screen coordinates of the Electron app: the origin is the
@@ -153,8 +154,9 @@ struct WindowStateTests {
             WindowPlacement.fileBounds(appKit: $0, primaryScreenHeight: height)
         }
         // The work areas that Electron gives for the same screens.
-        #expect(
-            areas == [
+        expectEqual(
+            areas,
+            [
                 WindowBounds(x: 0, y: 25, width: 1440, height: 875),
                 WindowBounds(x: -240, y: -1055, width: 1920, height: 1055),
             ])
@@ -162,15 +164,15 @@ struct WindowStateTests {
         // area.
         let window = WindowBounds(x: 100, y: 1200, width: 1000, height: 700)
         let saved = WindowPlacement.fileBounds(appKit: window, primaryScreenHeight: height)
-        #expect(saved == WindowBounds(x: 100, y: -1000, width: 1000, height: 700))
-        #expect(WindowPlacement.restore(saved, workAreas: areas) == .at(saved))
-        #expect(WindowPlacement.appKitFrame(saved, primaryScreenHeight: height) == window)
+        expectEqual(saved, WindowBounds(x: 100, y: -1000, width: 1000, height: 700))
+        expectEqual(WindowPlacement.restore(saved, workAreas: areas), .at(saved))
+        expectEqual(WindowPlacement.appKitFrame(saved, primaryScreenHeight: height), window)
         // A window on the primary screen, saved by the Electron app.
         let electron = WindowBounds(x: 200, y: 100, width: 800, height: 600)
-        #expect(WindowPlacement.restore(electron, workAreas: areas) == .at(electron))
-        #expect(
-            WindowPlacement.appKitFrame(electron, primaryScreenHeight: height)
-                == WindowBounds(x: 200, y: 200, width: 800, height: 600))
+        expectEqual(WindowPlacement.restore(electron, workAreas: areas), .at(electron))
+        expectEqual(
+            WindowPlacement.appKitFrame(electron, primaryScreenHeight: height),
+            WindowBounds(x: 200, y: 200, width: 800, height: 600))
     }
 
     // A window-state.json from a screen set-up with a display that is not there
@@ -182,11 +184,11 @@ struct WindowStateTests {
         let above = WindowBounds(x: 100, y: -1000, width: 1000, height: 700)
         let centred = RestoredPlace.centred(
             width: WindowPlacement.defaultWidth, height: WindowPlacement.defaultHeight)
-        #expect(centred == .centred(width: 1440, height: 900))
-        #expect(WindowPlacement.restore(right, workAreas: [primary]) == centred)
-        #expect(WindowPlacement.restore(above, workAreas: [primary]) == centred)
+        expectEqual(centred, .centred(width: 1440, height: 900))
+        expectEqual(WindowPlacement.restore(right, workAreas: [primary]), centred)
+        expectEqual(WindowPlacement.restore(above, workAreas: [primary]), centred)
         // With the screen above connected again, the window opens at its place.
         let upper = WindowBounds(x: -240, y: -1055, width: 1920, height: 1055)
-        #expect(WindowPlacement.restore(above, workAreas: [primary, upper]) == .at(above))
+        expectEqual(WindowPlacement.restore(above, workAreas: [primary, upper]), .at(above))
     }
 }

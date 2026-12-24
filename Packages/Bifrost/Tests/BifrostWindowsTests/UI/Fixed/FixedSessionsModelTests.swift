@@ -77,14 +77,14 @@ struct FixedSessionsModelTests {
         #expect(model.listError == nil)
         source.apply(rows: [], error: .emptyOutput)
         #expect(!model.saysNoSessions)
-        #expect(model.listError == AgentListError.emptyOutput.message)
+        expectEqual(model.listError, AgentListError.emptyOutput.message)
         source.apply(ids: [s1])
         source.apply(rows: source.rows, error: .noArray)
-        #expect(model.groups.flatMap(\.items).count == 1)
-        #expect(model.listError == AgentListError.noArray.message)
+        expectEqual(model.groups.flatMap(\.items).count, 1)
+        expectEqual(model.listError, AgentListError.noArray.message)
         list.claudeMissing()
         #expect(!model.saysNoSessions)
-        #expect(model.listError == AgentListError.claudeNotFound.message)
+        expectEqual(model.listError, AgentListError.claudeNotFound.message)
     }
 
     // The rows land in their groups with the line under each name, and a New session start leads
@@ -96,14 +96,14 @@ struct FixedSessionsModelTests {
         ]
         let h = try await ActionsHarness(active: rows, all: [Entry.stopped(s3)])
         let c = Column(h)
-        #expect(c.model.groups.map(\.group) == [.needsYou, .working, .parked])
-        #expect(c.model.groups == FixedSessionGroups.groups(h.list.rows, starting: []))
-        #expect(c.model.sessionIds == [s2, s1, s3])
+        expectEqual(c.model.groups.map(\.group), [.needsYou, .working, .parked])
+        expectEqual(c.model.groups, FixedSessionGroups.groups(h.list.rows, starting: []))
+        expectEqual(c.model.sessionIds, [s2, s1, s3])
         let waiting = try #require(h.row(s2))
         let line = c.model.line(.row(waiting))
-        #expect(line.sessionId == s2)
-        #expect(line.subtitle == "permission")
-        #expect(line.dot == ThemeTokens.boxRed)
+        expectEqual(line.sessionId, s2)
+        expectEqual(line.subtitle, "permission")
+        expectEqual(line.dot, ThemeTokens.boxRed)
         #expect(line.app == nil)
         // The start shows while claude --bg runs.
         let gate = TestGate()
@@ -120,20 +120,20 @@ struct FixedSessionsModelTests {
         await gate.waitUntilHolding()
         let start = StartingSession(id: 1, name: "bifrost-test-n", cwd: "/p")
         let busy = try #require(h.row(s1))
-        #expect(c.model.groups.map(\.group) == [.needsYou, .working, .parked])
-        #expect(c.model.groups[1].items == [.starting(start), .row(busy)])
+        expectEqual(c.model.groups.map(\.group), [.needsYou, .working, .parked])
+        expectEqual(c.model.groups[1].items, [.starting(start), .row(busy)])
         let starting = c.model.line(.starting(start))
         #expect(starting.sessionId == nil)
         // With nothing picked, a start still isn't the picked line.
         #expect(c.model.selectedId == nil)
         #expect(!c.model.isPicked(starting))
-        #expect(starting.subtitle == CellContent.startingText)
-        #expect(starting.dot == ThemeTokens.textDim)
+        expectEqual(starting.subtitle, CellContent.startingText)
+        expectEqual(starting.dot, ThemeTokens.textDim)
         // Claude Code lists the new job, so its row shows and the start doesn't.
         h.deps.lists.active = rows + [Entry.running(newId, pid: nil)]
         gate.openAll()
         await waitUntil { h.row(newId) != nil }
-        #expect(h.runner.starting.map(\.shortId) == ["4cb23c30"])
+        expectEqual(h.runner.starting.map(\.shortId), ["4cb23c30"])
         #expect(!c.model.groups.flatMap(\.items).contains(where: isStart))
         #expect(c.model.sessionIds.contains(newId))
         h.deps.lists.active = rows + [Entry.running(newId, pid: 5151)]
@@ -148,18 +148,18 @@ struct FixedSessionsModelTests {
         let c = Column(h)
         h.layout.router = c.fixed
         h.layout.apply(.open(.dailyUpdate))
-        #expect(c.fixed.front == .panel(.dailyUpdate))
+        expectEqual(c.fixed.front, .panel(.dailyUpdate))
         #expect(c.model.selectedId == nil)
         c.model.click(s2)
-        #expect(h.selection.selectedId == s2)
-        #expect(c.model.selectedId == s2)
+        expectEqual(h.selection.selectedId, s2)
+        expectEqual(c.model.selectedId, s2)
         let picked = try #require(h.row(s2))
         let other = try #require(h.row(s1))
         #expect(c.model.isPicked(c.model.line(.row(picked))))
         #expect(!c.model.isPicked(c.model.line(.row(other))))
-        #expect(c.fixed.chatSession == SessionID(s2))
-        #expect(c.fixed.front == .chat)
-        #expect(c.fixed.opened == [.dailyUpdate])
+        expectEqual(c.fixed.chatSession, SessionID(s2))
+        expectEqual(c.fixed.front, .chat)
+        expectEqual(c.fixed.opened, [.dailyUpdate])
     }
 
     // The keys that pick a row count the sessions from the top of the column, through its groups,
@@ -181,12 +181,12 @@ struct FixedSessionsModelTests {
         h.layout.router = c.fixed
         for (key, session) in [("1", s2), ("2", s1), ("3", s3), ("4", s3)] {
             commands.run(keySlot("select-row.\(key):mod"))
-            #expect(h.selection.selectedId == session, "\(key)")
+            expectEqual(h.selection.selectedId, session, "\(key)")
         }
         // The session that's picked already comes back over a tab too.
         h.layout.apply(.open(.settings))
         commands.run(keySlot("select-row.3:mod"))
-        #expect(c.fixed.front == .chat)
+        expectEqual(c.fixed.front, .chat)
     }
 
     // While the dialog shows, New session is off and a second click does nothing, not even the
@@ -211,12 +211,12 @@ struct FixedSessionsModelTests {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let c = Column(h, runner: false)
         #expect(!c.model.newSessionEnabled)
-        #expect(c.model.newSessionLabel == "New session")
+        expectEqual(c.model.newSessionLabel, "New session")
         c.model.newSession()
         #expect(!h.dialogs.isOpen)
         #expect(c.model.notice == nil)
         #expect(c.model.error == nil)
-        #expect(c.model.sessionIds == [s1])
+        expectEqual(c.model.sessionIds, [s1])
     }
 
     @Test func theRunnersNoticeAndErrorShow() async throws {
@@ -224,12 +224,12 @@ struct FixedSessionsModelTests {
         let c = Column(h)
         #expect(c.model.notice == nil)
         h.runner.dialogBusy()
-        #expect(c.model.notice == ActionRunner.busyNotice)
+        expectEqual(c.model.notice, ActionRunner.busyNotice)
         // Warp opens a command file with claude's path, and the harness gives no path.
         h.values.apps = [InstalledApp(app: ProjectApp(id: .warp, label: "Warp"), path: "/W.app")]
         h.runner.run(.openInTerminal, s1)
         await h.settle()
-        #expect(c.model.error == ActionRefusal.claudeNotFound.message)
+        expectEqual(c.model.error, ActionRefusal.claudeNotFound.message)
         c.model.closeError()
         #expect(c.model.error == nil)
     }
@@ -237,20 +237,20 @@ struct FixedSessionsModelTests {
     @Test func newSessionHasItsLabelAndTip() async throws {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let c = Column(h)
-        #expect(c.model.newSessionLabel == "New session")
-        #expect(c.model.newSessionTip == "New session")
+        expectEqual(c.model.newSessionLabel, "New session")
+        expectEqual(c.model.newSessionTip, "New session")
     }
 
     @Test func theSettingsButtonOpensSettingsWithTheSideBarsDot() async throws {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let c = Column(h)
         #expect(c.model.settingsDot == nil)
-        #expect(c.model.settingsTip == "Settings")
+        expectEqual(c.model.settingsTip, "Settings")
         c.shell.dot = SideBarDot(text: SideBarView.settingsAttention)
-        #expect(c.model.settingsDot == SideBarDot(text: SideBarView.settingsAttention))
-        #expect(c.model.settingsTip == SideBarView.settingsAttention)
+        expectEqual(c.model.settingsDot, SideBarDot(text: SideBarView.settingsAttention))
+        expectEqual(c.model.settingsTip, SideBarView.settingsAttention)
         c.model.openSettings()
-        #expect(c.shell.settingsOpened == 1)
+        expectEqual(c.shell.settingsOpened, 1)
     }
 
     // In a window, a right-click or a Control-click on a row shows that row's menu at the click
@@ -290,10 +290,10 @@ struct FixedSessionsModelTests {
         let row = try #require(h.row(s2))
         let rowMenu = RowMenu.rows(row, runner: h.runner).map { $0.id ?? "-" }
         let right = try #require(event(.rightMouseDown, [], y: rect.midY))
-        #expect(host.row(at: right) == s2)
+        expectEqual(host.row(at: right), s2)
         host.rightMouseDown(with: right)
         #expect(driver.menu.isOpen)
-        #expect(driver.menu.panels.first?.list.state.rows.map { $0.id ?? "-" } == rowMenu)
+        expectEqual(driver.menu.panels.first?.list.state.rows.map { $0.id ?? "-" }, rowMenu)
         #expect(h.selection.selectedId == nil)
         driver.menu.close()
         host.mouseDown(with: try #require(event(.leftMouseDown, .control, y: rect.midY)))

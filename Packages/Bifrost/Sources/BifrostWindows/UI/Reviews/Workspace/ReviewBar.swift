@@ -11,9 +11,14 @@ enum BarLook {
     static let height: CGFloat = 40
     // What the window's own three buttons take.
     static let lights: CGFloat = 80
-    // Where the bar gets too tight for the title of the pull request, and for its repository.
-    static let titleWidth: CGFloat = 760
-    static let repoWidth: CGFloat = 620
+    // The room at the left that the title of the pull request needs, its repository, and at the
+    // least its number.
+    static let titleRoom: CGFloat = 280
+    static let repoRoom: CGFloat = 140
+    static let number: CGFloat = 60
+    // What stands beside the agent's button: the three views, and the two at the end.
+    static let tabs: CGFloat = 238
+    static let end: CGFloat = 56
 }
 
 // What the bars know about the window.
@@ -48,7 +53,6 @@ final class BarHost: NSHostingView<AnyView> {
 
 private struct BarSurface: ViewModifier {
     let state: ReviewBarState
-    @Environment(\.appearsActive) private var isActive
 
     func body(content: Content) -> some View {
         content
@@ -62,10 +66,6 @@ private struct BarSurface: ViewModifier {
                         TapGesture(count: 2).onEnded { state.doubleClicked() })
             }
             .overlay(alignment: .bottom) { HairLine() }
-            .overlay(alignment: .top) {
-                Rectangle().fill((isActive ? Look.accent : Look.accentQuiet).color)
-                    .frame(height: 1).accessibilityHidden(true)
-            }
     }
 }
 
@@ -163,6 +163,13 @@ struct BarButton: View {
     }
 }
 
+extension View {
+    // Out of the way without anything beside it moving. Nobody can click it or come to it then.
+    func keepsPlace(isShown: Bool) -> some View {
+        opacity(isShown ? 1 : 0).disabled(!isShown).accessibilityHidden(!isShown)
+    }
+}
+
 struct BarButtonStyle: ButtonStyle {
     var isOn = false
 
@@ -218,16 +225,47 @@ struct ReviewBar: View {
         .padding(.leading, state.leading + 12)
     }
 
+    // The agent's words go once they'd leave no room for the number of the pull request. Its title
+    // and its repository have gone before that.
+    private var room: Room {
+        let work = page.agentWork
+        let left = state.isListHidden ? state.leading + 38 : 20
+        let end = SubmitButton.width(page) + BarLook.end
+        let rest = width - left - BarLook.number - BarLook.tabs - end - 32
+        let sizes: [AgentLook.Size] = [.words, .short, .icon]
+        let size =
+            work.flatMap { work in
+                sizes.first { AgentLook.width(work, $0) + 8 <= rest }
+            } ?? .icon
+        let agent = work.map { AgentLook.width($0, size) + 8 } ?? 0
+        return Room(
+            work: work, size: size, title: BarLook.number + rest - agent,
+            isCentred: BarLook.tabs + 2 * max(end + agent + 22, left + 160) <= width)
+    }
+
+    private struct Room {
+        let work: AgentWork?
+        let size: AgentLook.Size
+        // What's left for the name of the pull request.
+        let title: CGFloat
+        // The three views are in the middle while there's room for that.
+        let isCentred: Bool
+    }
+
     private var open: some View {
-        HStack(spacing: 10) {
+        let room = room
+        return HStack(spacing: 10) {
             HStack(spacing: 14) {
                 if state.isListHidden { ListButton(state: state) }
-                title
+                title(room)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if page.pr != nil {
                 ReviewTabs(page: page, state: state)
                 HStack(spacing: 8) {
+                    if let work = room.work {
+                        AgentButton(work: work, page: page, size: room.size)
+                    }
                     SubmitButton(page: page, state: state)
                     MoreMenu(page: page, state: state)
                     BarButton(
@@ -237,17 +275,18 @@ struct ReviewBar: View {
                         state.run(.notes)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .fixedSize()
+                .frame(maxWidth: room.isCentred ? .infinity : nil, alignment: .trailing)
             }
         }
         .padding(.leading, state.isListHidden ? state.leading : 20)
     }
 
-    @ViewBuilder private var title: some View {
+    @ViewBuilder private func title(_ room: Room) -> some View {
         if let pr = page.pr {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 7) {
-                    if width > BarLook.repoWidth {
+                    if room.title > BarLook.repoRoom {
                         Text(pr.repo.name).font(QueueLook.font(.name, .semibold))
                             .foregroundStyle(Look.text.color)
                     }
@@ -255,8 +294,8 @@ struct ReviewBar: View {
                 }
                 .font(QueueLook.font(.name))
                 // Overview has the title itself, in large.
-                if page.section != .overview || page.isPageOpen, width > BarLook.titleWidth,
-                    let title = page.row?.title
+                if page.section != .overview || page.isPageOpen,
+                    room.title > BarLook.titleRoom, let title = page.row?.title
                 {
                     Text(title).font(QueueLook.font(.second)).help(title)
                 }
@@ -357,36 +396,44 @@ private struct SubmitButton: View {
     let page: ReviewPage
     let state: ReviewBarState
 
+    // What it says and how many comments are ready, or nil when there's no button.
+    private static func words(_ page: ReviewPage) -> (text: String, ready: Int)? {
+        guard let pr = page.pr, !page.isUnread else { return nil }
+        let saved = page.links.saved(pr)
+        let isOwn = page.writing.isOwn
+        let ready = QueueRow.Unsent(saved)?.ready ?? 0
+        if let sending = saved.submissionCount?.text { return (sending, 0) }
+        // On your own there's nothing to submit until you've written something.
+        guard !isOwn || ready > 0 else { return nil }
+        return (isOwn ? "Submit comments\u{2026}" : "Submit review\u{2026}", ready)
+    }
+
+    static func width(_ page: ReviewPage) -> CGFloat {
+        guard let (text, ready) = words(page) else { return 0 }
+        return TextWidth.of(text, isMedium: true) + 28 + (ready > 0 ? 34 : 0)
+    }
+
     var body: some View {
-        if let pr = page.pr {
-            let saved = page.links.saved(pr)
-            let isOwn = page.writing.isOwn
-            let ready = QueueRow.Unsent(saved)?.ready ?? 0
-            let sending = saved.submissionCount?.text
-            // On your own there's nothing to submit until you've written something.
-            if !page.isUnread, !isOwn || ready > 0 || sending != nil {
-                Button {
-                    state.run(.submit)
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(
-                            sending ?? (isOwn ? "Submit comments\u{2026}" : "Submit review\u{2026}")
-                        )
-                        if sending == nil, ready > 0 { CountBox(count: ready) }
-                    }
+        if let (text, ready) = Self.words(page) {
+            Button {
+                state.run(.submit)
+            } label: {
+                HStack(spacing: 8) {
+                    Text(text)
+                    if ready > 0 { CountBox(count: ready) }
                 }
-                // Overview and the page for a fix have a main button of their own.
-                .buttonStyle(
-                    LookButtonStyle(
-                        style: QueueLook.style,
-                        main: page.section != .overview && !page.isPageOpen)
-                )
-                .disabled(!page.canSubmit)
-                .help(
-                    page.submitHold
-                        ?? "\(page.writing.submitTitle)  \(ReviewCommand.submit.keyText ?? "")")
-                .accessibilityLabel(page.writing.submitTitle)
             }
+            // Overview and the page for a fix have a main button of their own.
+            .buttonStyle(
+                LookButtonStyle(
+                    style: QueueLook.style,
+                    main: page.section != .overview && !page.isPageOpen)
+            )
+            .disabled(!page.canSubmit)
+            .help(
+                page.submitHold
+                    ?? "\(page.writing.submitTitle)  \(ReviewCommand.submit.keyText ?? "")")
+            .accessibilityLabel(page.writing.submitTitle)
         }
     }
 }
@@ -410,6 +457,10 @@ private struct MoreMenu: View {
         Menu {
             Button("Open on GitHub") { state.run(.openOnGitHub) }
                 .disabled(page.pr == nil || page.links.openOnGitHub == nil || page.showsTable)
+            // Only while something that went wrong hasn't worked since.
+            if !page.showsTable, let pr = page.pr, let show = page.links.showInLog(pr) {
+                Button("Show in Event log", action: show)
+            }
             Button("Keyboard shortcuts") { state.run(.shortcuts) }
         } label: {
             Image(systemName: "ellipsis")

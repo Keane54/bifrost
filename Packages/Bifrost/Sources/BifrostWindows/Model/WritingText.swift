@@ -44,6 +44,7 @@ package enum WritingText {
     // The tip of Add to draft on a finding or a note, as it makes a comment out of what only you
     // could see until then.
     package static let addToReviewTip = "Adds it to your draft as a comment. \(audience)"
+    package static let editFirstTip = "Change the text before it goes into your draft"
 
     package enum Refusal: Sendable, Equatable {
         // The lines on the left are those of your last review, and GitHub has no such diff.

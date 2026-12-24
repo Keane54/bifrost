@@ -108,8 +108,16 @@ extension CodeView {
     }
 
     func sayMoved() {
-        guard let caret = selection.caret, codeLines.spot(of: caret) != nil else { return }
-        later(.moved(caret: codeLines.linePlace(caret), selection: selection.places(codeLines)))
+        if let event = movedEvent { later(event) }
+    }
+
+    private func sayMovedNow() {
+        if let event = movedEvent { say(event) }
+    }
+
+    private var movedEvent: DiffEvent? {
+        guard let caret = selection.caret, codeLines.spot(of: caret) != nil else { return nil }
+        return .moved(caret: codeLines.linePlace(caret), selection: selection.places(codeLines))
     }
 
     // MARK: - Going somewhere
@@ -159,7 +167,9 @@ extension CodeView {
         arriving = nil
         isUnsettled = false
         var to = CodePlace(path: place.path, side: place.side, line: place.line)
-        if let start = place.startLine, start != place.line {
+        // The lines of a finding are marked already, so those keep their own colours.
+        let isMarked = shown?.agents.contains(place) == true
+        if let start = place.startLine, start != place.line, !isMarked {
             let from = CodePlace(path: place.path, side: place.side, line: start)
             to = codeLines.end(of: to)
             selection.put(CodeSelection.Mark(from, to, side: place.side))
@@ -307,6 +317,7 @@ extension CodeView {
     }
 
     func press(_ event: NSEvent) {
+        closeMenu()
         let point = code.convert(event.locationInWindow, from: nil)
         guard let spot = line(at: point) else { return }
         endDrag()
@@ -394,7 +405,11 @@ extension CodeView {
         endDrag()
         refresh()
         sayMoved()
-        if drag.isOfNumbers, let place = selection.lastPlace(codeLines) { later(.pressed(place)) }
+        if drag.isOfNumbers {
+            if let place = selection.lastPlace(codeLines) { later(.pressed(place)) }
+        } else {
+            openMenu()
+        }
     }
 
     func endDrag() {
@@ -402,22 +417,24 @@ extension CodeView {
         drag = nil
     }
 
-    // The right button is about what's selected, or else about the word under it.
-    func pick(_ event: NSEvent) {
+    // The right button is about what's selected, or else about the word under it. False when it's
+    // about neither.
+    func pick(_ event: NSEvent) -> Bool {
         let point = code.convert(event.locationInWindow, from: nil)
-        guard let spot = line(at: point), drag == nil else { return }
+        guard let spot = line(at: point), drag == nil else { return false }
         let lines = codeLines
         let side = lines.side(at: Double(point.x))
         guard !isOnNumbers(point, side), let place = lines.place(near: point, on: side) else {
-            return
+            return false
         }
         let selected = CodeSelection.selected(spot, on: side, part, lines).range
-        if selected?.contains(place.at) == true { return }
+        if selected?.contains(place.at) == true { return true }
         let (from, to) = span(place, .word)
         selection.put(CodeSelection.Mark(from, to))
         arriving = nil
         refresh()
         sayMoved()
+        return true
     }
 
     // The + stands beside the line under the pointer, and the pointer says what a click would do.
@@ -458,25 +475,74 @@ extension CodeView {
         caretView.displayMode = .automatic
     }
 
-    // The bar is about what's selected, so it's by its end and gone when that can't be seen.
-    func placeBar() {
-        guard hasBar, drag == nil, isSelectionInSight, let part else {
-            bar.isHidden = true
+    // MARK: - The menus of the selection
+
+    // Once the page knows what's selected, as only then it can say whether a box stands there.
+    private func openMenu() {
+        guard let mark = selection.mark, !selection.isEmpty else { return }
+        Task { [weak self] in
+            guard let self, selection.mark == mark, drag == nil, !actions.all.isEmpty,
+                !actions.isCoveredNow()
+            else { return }
+            menuFor = mark
+            placeMenu()
+        }
+    }
+
+    // False when there was none to close.
+    @discardableResult
+    func closeMenu() -> Bool {
+        let wasOpen = !selectionMenu.isHidden
+        menuFor = nil
+        placeMenu()
+        return wasOpen
+    }
+
+    var copyAction: CodeAction { .copy { [weak self] in self?.code.copy(nil) } }
+
+    // The page hears where the caret is a moment after it's moved, so it's told once more: what
+    // you've chosen is about what you see selected.
+    func choose(_ action: CodeAction) {
+        closeMenu()
+        sayMovedNow()
+        action.run()
+    }
+
+    func menu(_ event: NSEvent) -> NSMenu {
+        closeMenu()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if pick(event), !actions.all.isEmpty {
+            for action in actions.all {
+                menu.addItem(.action(action) { [weak self] in self?.choose(action) })
+            }
+            menu.addItem(.separator())
+        }
+        let copy = copyAction
+        menu.addItem(.action(copy, isOn: !selection.isEmpty, copy.run))
+        return menu
+    }
+
+    // It's about what's selected, so it's by its end and gone when that can't be seen.
+    func placeMenu() {
+        if selection.mark != menuFor { menuFor = nil }
+        guard menuFor != nil, drag == nil, isSelectionInSight, let part else {
+            selectionMenu.isHidden = true
             return
         }
         let look = rows.geometry.look
         let side = rows.geometry.side(part.side)
-        let size = barSize
-        var y = rows.bottom(part.last) + look.bar
+        let size = menuSize
+        var y = rows.bottom(part.last) + look.menuGap
         if y + Double(size.height) > bottom {
-            let above = rows.top(part.first) - look.bar - Double(size.height)
-            y = above >= clear.lowerBound ? above : bottom - look.bar - Double(size.height)
+            let above = rows.top(part.first) - look.menuGap - Double(size.height)
+            y = above >= clear.lowerBound ? above : bottom - look.menuGap - Double(size.height)
         }
-        bar.frame = NSRect(
+        selectionMenu.frame = NSRect(
             x: side.lowerBound + look.gutter, y: y,
             width: min(size.width, side.upperBound - side.lowerBound - look.gutter),
             height: size.height)
-        bar.isHidden = false
+        selectionMenu.isHidden = false
     }
 }
 
@@ -550,10 +616,7 @@ final class CodeDocument: NSView, NSUserInterfaceValidations {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         window?.makeFirstResponder(self)
-        owner?.pick(event)
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
-        return menu
+        return owner?.menu(event)
     }
 
     override func updateTrackingAreas() {

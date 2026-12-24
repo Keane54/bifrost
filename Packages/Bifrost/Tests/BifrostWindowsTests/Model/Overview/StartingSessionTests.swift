@@ -18,23 +18,23 @@ struct StartingSessionTests {
         let other = SessionRow.test(sessionId: "s1", shortId: "aaaaaaaa")
         let external = SessionRow.test(sessionId: "s2", shortId: "4cb23c30", kind: .external)
         let own = SessionRow.test(sessionId: "s3", shortId: "4cb23c30")
-        #expect(StartingSession.shown([waiting, launched], rows: []) == [waiting, launched])
-        #expect(
-            StartingSession.shown([waiting, launched], rows: [other, external])
-                == [waiting, launched])
-        #expect(StartingSession.shown([waiting, launched], rows: [other, own]) == [waiting])
+        expectEqual(StartingSession.shown([waiting, launched], rows: []), [waiting, launched])
+        expectEqual(
+            StartingSession.shown([waiting, launched], rows: [other, external]),
+            [waiting, launched])
+        expectEqual(StartingSession.shown([waiting, launched], rows: [other, own]), [waiting])
     }
 
     @Test func theCellsOfAStartingRowShowTheNameTheStateAndTheProject() {
         let start = StartingSession(id: 1, name: "bifrost-test-a", cwd: "/Users/o/Developer/app")
-        #expect(CellContent.of(start, .name) == CellContent("bifrost-test-a"))
-        #expect(CellContent.of(start, .state) == CellContent("Starting…", .tone(.dim)))
-        #expect(
-            CellContent.of(start, .project)
-                == CellContent("Developer/app", tooltip: "/Users/o/Developer/app"))
+        expectEqual(CellContent.of(start, .name), CellContent("bifrost-test-a"))
+        expectEqual(CellContent.of(start, .state), CellContent("Starting…", .tone(.dim)))
+        expectEqual(
+            CellContent.of(start, .project),
+            CellContent("Developer/app", tooltip: "/Users/o/Developer/app"))
         for column in [OverviewColumn.kind, .priority, .branch, .model, .context, .cost, .activity]
         {
-            #expect(CellContent.of(start, column) == CellContent(""))
+            expectEqual(CellContent.of(start, column), CellContent(""))
         }
     }
 }

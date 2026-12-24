@@ -2,6 +2,7 @@
 // store in a temporary folder and the fake GitHub, with outboxes of replies, resolves and review
 // requests. No test here makes a commit or a push.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -164,6 +165,79 @@ struct RoundWritesTests {
         let state = try #require(f.state)
         #expect(state.round == nil && state.lastError == nil && state.outbox == nil)
         #expect(state.handled[first] != nil && state.handled[second] != nil)
+        await f.end()
+    }
+
+    // The list of writes was damaged, so the read of the file left it out, and the round was
+    // posting when Bifrost quit. The next start ends the round and says so, sends nothing, and the
+    // round's items wait for another one.
+    @Test func aPostingRoundWithNoWritesEndsAtTheStart() async throws {
+        let f = try await WritesFixture {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1")])
+        }
+        let (pr, item) = (f.pr, try ReviewData.node("PRRT_1"))
+        await f.save(f.outbox([]), posting: true, items: [item: Rows.at(-120)])
+        await f.store.update { $0.prs[pr]?.outbox = nil }
+        await f.writes.resume(pr)
+        #expect(f.github.calls.isEmpty)
+        #expect(f.state?.round == nil && f.state?.held == [item])
+        #expect(f.state?.lastError == RoundFailure.endFailed.message(for: .request))
+        await f.end()
+    }
+
+    // The PR's work is dropped while a reply goes, for example because the PR merged. The writes
+    // stop there, and saving how far they got doesn't bring the dropped ones back.
+    @Test func writesThatWereDroppedStayDropped() async throws {
+        let f = try await WritesFixture {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1")])
+        }
+        let (store, pr, item) = (f.store, f.pr, try ReviewData.node("PRRT_1"))
+        f.github.onWrite = { _ in await store.update { $0.prs[pr]?.outbox = nil } }
+        await f.save(
+            f.outbox(
+                [try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1")],
+                seen: [item: Rows.at(-120)]))
+        await #expect(throws: RoundFailure.endFailed) {
+            try await f.writes.run(try #require(f.state?.outbox), for: pr)
+        }
+        #expect(f.written == [.replyToThread(thread: item, body: "We keep it.")])
+        #expect(f.state?.outbox == nil)
+        await f.end()
+    }
+
+    // A quit cut off the reply of an Apply. It isn't on GitHub, and somebody has written there
+    // since. The Apply ends and shows the new comment, and its card keeps the reply for the next
+    // click, so your words don't go quietly.
+    @Test func aCutOffReplyOfAnApplyShowsTheNewComment() async throws {
+        let new = WritesData.Comment(
+            id: "PRRC_Q", login: "user-b", body: "What about the old rows?", at: Rows.at(-3))
+        let f = try await WritesFixture {
+            WritesData.github(
+                head: $0, threads: [WritesData.thread("PRRT_1", replies: [new])])
+        }
+        let (pr, item) = (f.pr, try ReviewData.node("PRRT_1"))
+        var outbox = f.outbox(
+            [try Posts.reply("PRRT_1", "It stays.", .sending), try Posts.resolve("PRRT_1")],
+            seen: [item: Rows.at(-120)])
+        outbox.applying = true
+        await f.save(outbox)
+        await f.store.update { state in
+            state.prs[pr]?.questions[item] = Question(
+                text: "Keep the rows.", ask: .reply("It stays."), line: "It's accurate.",
+                place: "src/a.swift line 12", at: Rows.at(-30), seenUntil: Rows.at(-120))
+        }
+        do throws(RoundFailure) {
+            try await f.writes.run(outbox, for: pr, byItself: true)
+            Issue.record("The Apply didn't stop.")
+        } catch {
+            guard case .newComment(let shown, isYours: false, isEdit: false) = error else {
+                Issue.record("The Apply stopped for something else: \(error)")
+                return await f.end()
+            }
+            #expect(shown.id.text == "PRRC_Q")
+        }
+        #expect(f.written.isEmpty && f.state?.outbox == nil)
+        #expect(f.state?.questions[item]?.ask == .reply("It stays."))
         await f.end()
     }
 

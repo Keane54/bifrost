@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostWindows
@@ -7,11 +8,11 @@ import Testing
 @Suite("release version")
 struct ReleaseVersionTests {
     @Test func aVersionHasThreeNumbersWithAnOptionalV() {
-        #expect(ReleaseVersion("1.2.3")?.description == "1.2.3")
-        #expect(ReleaseVersion("v1.2.3")?.description == "1.2.3")
-        #expect(ReleaseVersion("0.0.1")?.patch == 1)
-        #expect(ReleaseVersion("v1.2.3-beta.2+build.5")?.description == "1.2.3-beta.2")
-        #expect(ReleaseVersion("1.2.3-beta.2")?.pre == ["beta", "2"])
+        expectEqual(ReleaseVersion("1.2.3")?.description, "1.2.3")
+        expectEqual(ReleaseVersion("v1.2.3")?.description, "1.2.3")
+        expectEqual(ReleaseVersion("0.0.1")?.patch, 1)
+        expectEqual(ReleaseVersion("v1.2.3-beta.2+build.5")?.description, "1.2.3-beta.2")
+        expectEqual(ReleaseVersion("1.2.3-beta.2")?.pre, ["beta", "2"])
     }
 
     @Test(arguments: [
@@ -27,7 +28,7 @@ struct ReleaseVersionTests {
         #expect(version("1.2.3") < version("1.2.4"))
         #expect(version("1.9.0") < version("1.10.0"))
         #expect(version("2.0.0") > version("1.99.99"))
-        #expect(version("1.2.3") == version("v1.2.3+other"))
+        expectEqual(version("1.2.3"), version("v1.2.3+other"))
         #expect(version("0.9.0") <= version("0.9.0"))
     }
 

@@ -95,62 +95,65 @@ struct OverviewSettingsRulesTests {
 
     @Test func theColumnRowsAreAllColumnsInTabOrderWithKindLocked() {
         let list = rows(standard)
-        #expect(list.map(\.column) == OverviewColumn.allCases)
-        #expect(
-            list.map(\.label) == [
+        expectEqual(list.map(\.column), OverviewColumn.allCases)
+        expectEqual(
+            list.map(\.label),
+            [
                 "Kind", "Name", "Priority", "State", "Project", "Branch", "Model", "Context %",
                 "Cost", "Activity",
             ])
-        #expect(list.filter(\.visible).map(\.column) == OverviewColumn.defaultVisible)
-        #expect(list.filter(\.locked).map(\.column) == [.kind])
-        #expect(list.first == ColumnRow(column: .kind, label: "Kind", visible: true, locked: true))
+        expectEqual(list.filter(\.visible).map(\.column), OverviewColumn.defaultVisible)
+        expectEqual(list.filter(\.locked).map(\.column), [.kind])
+        expectEqual(
+            list.first, ColumnRow(column: .kind, label: "Kind", visible: true, locked: true))
         #expect(rows(standard, "nope").isEmpty)
     }
 
     @Test func aTurnedOnColumnStaysInItsPlaceInTheList() throws {
         let on = applying(.toggleColumn("t1", .cost))
-        #expect(rows(on).map(\.column) == rows(standard).map(\.column))
-        #expect(rows(on).first { $0.column == .cost }?.visible == true)
-        #expect(try tab(on).columns == [.kind, .name, .state, .project, .cost, .activity])
+        expectEqual(rows(on).map(\.column), rows(standard).map(\.column))
+        expectEqual(rows(on).first { $0.column == .cost }?.visible, true)
+        try expectEqual(tab(on).columns, [.kind, .name, .state, .project, .cost, .activity])
         let off = applying(.toggleColumn("t1", .cost), to: on)
-        #expect(rows(off) == rows(standard))
+        expectEqual(rows(off), rows(standard))
     }
 
     // A hidden column keeps its new place, and shows there when the user turns it on.
     @Test func aMovedColumnShowsAtItsNewPlaceAndAResetGivesTheDefaultList() throws {
         let moved = applying(.moveColumn("t1", .cost, before: .state))
-        #expect(
-            rows(moved).map(\.column) == [
+        expectEqual(
+            rows(moved).map(\.column),
+            [
                 .kind, .name, .priority, .cost, .state, .project, .branch, .model, .context,
                 .activity,
             ])
-        #expect(try tab(moved).columns == OverviewColumn.defaultVisible)
+        try expectEqual(tab(moved).columns, OverviewColumn.defaultVisible)
         let shown = applying(.toggleColumn("t1", .cost), to: moved)
-        #expect(try tab(shown).columns == [.kind, .name, .cost, .state, .project, .activity])
-        #expect(rows(applying(.resetTab("t1"), to: shown)) == rows(standard))
+        try expectEqual(tab(shown).columns, [.kind, .name, .cost, .state, .project, .activity])
+        expectEqual(rows(applying(.resetTab("t1"), to: shown)), rows(standard))
     }
 
     // MARK: - The filter switches
 
     @Test func showStateKeepsTheFixedOrderOfTheStates() throws {
         let parked = Rules.showState(standard, tab: "t1", .parked, true)
-        #expect(try tab(parked).filter.states == [.working, .needsYou, .error, .idle, .parked])
+        try expectEqual(tab(parked).filter.states, [.working, .needsYou, .error, .idle, .parked])
         let noIdle = Rules.showState(standard, tab: "t1", .idle, false)
-        #expect(try tab(noIdle).filter.states == [.working, .needsYou, .error])
+        try expectEqual(tab(noIdle).filter.states, [.working, .needsYou, .error])
         // A saved filter in another order gets the fixed order at its next change.
         let saved = try #require(
             OverviewConfig.parse([
                 "tabs": [["id": "t1", "name": "A", "filter": ["states": ["idle", "working"]]]]
             ]))
         let error = Rules.showState(saved, tab: "t1", .error, true)
-        #expect(try tab(error).filter.states == [.working, .error, .idle])
+        try expectEqual(tab(error).filter.states, [.working, .error, .idle])
     }
 
     @Test func showKindKeepsTheFixedOrderOfTheKinds() throws {
         let owned = Rules.showKind(standard, tab: "t1", .external, false)
-        #expect(try tab(owned).filter.kinds == [.owned])
+        try expectEqual(tab(owned).filter.kinds, [.owned])
         let both = Rules.showKind(owned, tab: "t1", .external, true)
-        #expect(try tab(both).filter.kinds == [.owned, .external])
+        try expectEqual(tab(both).filter.kinds, [.owned, .external])
         let none = Rules.showKind(owned, tab: "t1", .owned, false)
         #expect(try tab(none).filter.kinds.isEmpty)
     }
@@ -166,37 +169,37 @@ struct OverviewSettingsRulesTests {
         let changed = Rules.setBoxOnly(standard, tab: "t3", true)
         var expected = try tab(standard, "t3")
         expected.filter.boxOnly = true
-        #expect(try tab(changed, "t3") == expected)
-        #expect(changed.tabs.filter { $0.id != "t3" } == standard.tabs.filter { $0.id != "t3" })
+        try expectEqual(tab(changed, "t3"), expected)
+        expectEqual(changed.tabs.filter { $0.id != "t3" }, standard.tabs.filter { $0.id != "t3" })
     }
 
     @Test func aSwitchWithNoEffectOrAnUnknownTabGivesTheSameConfig() {
-        #expect(Rules.showState(standard, tab: "t1", .working, true) == standard)
-        #expect(Rules.showState(standard, tab: "t1", .parked, false) == standard)
-        #expect(Rules.showKind(standard, tab: "t1", .owned, true) == standard)
-        #expect(Rules.setBoxOnly(standard, tab: "t2", true) == standard)
-        #expect(Rules.setWatchedOnly(standard, tab: "t0", true) == standard)
-        #expect(Rules.showState(standard, tab: "nope", .parked, true) == standard)
-        #expect(Rules.showKind(standard, tab: "nope", .owned, false) == standard)
-        #expect(Rules.setBoxOnly(standard, tab: "nope", true) == standard)
-        #expect(Rules.setWatchedOnly(standard, tab: "nope", true) == standard)
+        expectEqual(Rules.showState(standard, tab: "t1", .working, true), standard)
+        expectEqual(Rules.showState(standard, tab: "t1", .parked, false), standard)
+        expectEqual(Rules.showKind(standard, tab: "t1", .owned, true), standard)
+        expectEqual(Rules.setBoxOnly(standard, tab: "t2", true), standard)
+        expectEqual(Rules.setWatchedOnly(standard, tab: "t0", true), standard)
+        expectEqual(Rules.showState(standard, tab: "nope", .parked, true), standard)
+        expectEqual(Rules.showKind(standard, tab: "nope", .owned, false), standard)
+        expectEqual(Rules.setBoxOnly(standard, tab: "nope", true), standard)
+        expectEqual(Rules.setWatchedOnly(standard, tab: "nope", true), standard)
     }
 
     // A reset gives back the filter of the standard tab, or the filter of All for an added tab.
     @Test func aResetGivesBackTheDefaultFilterOfTheTab() throws {
         let watched = Rules.showState(standard, tab: "t0", .working, false)
         let resetWatched = applying(.resetTab("t0"), to: watched)
-        #expect(try tab(resetWatched, "t0").filter == tab(standard, "t0").filter)
+        try expectEqual(tab(resetWatched, "t0").filter, tab(standard, "t0").filter)
         let added = applying(.addTab)
         let changed = Rules.showState(added, tab: "t6", .working, false)
         let resetAdded = applying(.resetTab("t6"), to: changed)
-        #expect(try tab(resetAdded, "t6").filter == tab(standard).filter)
+        try expectEqual(tab(resetAdded, "t6").filter, tab(standard).filter)
     }
 
     // MARK: - The drop of a column row
 
     @Test func aReleaseCountsUpTo24UnitsOutsideTheList() {
-        #expect(Rules.dropMargin == 24)
+        expectEqual(Rules.dropMargin, 24)
         let list = rect(h: 200, w: 300, x: 100, y: 50)
         #expect(Rules.inDropArea(list: list, point(x: 250, y: 150)))
         #expect(Rules.inDropArea(list: list, point(x: 100 - 24, y: 50 - 24)))
@@ -211,17 +214,17 @@ struct OverviewSettingsRulesTests {
     private func dropTarget(_ item: DropCase) {
         let before = Rules.dropTarget(
             order, dragged: item.dragged, over: item.over, upperHalf: item.upperHalf)
-        #expect(before == item.before)
+        expectEqual(before, item.before)
     }
 
     @Test func aDropTargetWithMoveColumnGivesTheOrderOfTheDrop() throws {
         let allColumns = try tab(standard).order
         let before = Rules.dropTarget(allColumns, dragged: .activity, over: 2, upperHalf: true)
         let moved = applying(.moveColumn("t1", .activity, before: before))
-        #expect(try tab(moved).columns == [.kind, .name, .activity, .state, .project])
+        try expectEqual(tab(moved).columns, [.kind, .name, .activity, .state, .project])
         let place = try #require(allColumns.firstIndex(of: .state))
         let same = Rules.dropTarget(allColumns, dragged: .state, over: place, upperHalf: true)
-        #expect(applying(.moveColumn("t1", .state, before: same)) == standard)
+        expectEqual(applying(.moveColumn("t1", .state, before: same)), standard)
     }
 
     @Test func anEmptyOrderGivesTheEnd() {
@@ -231,12 +234,12 @@ struct OverviewSettingsRulesTests {
     // MARK: - The colour keys
 
     @Test func theArrowKeysChooseTheNextColourAndWrapAtTheEnds() {
-        #expect(Rules.nextColour(11, key: .arrowRight) == 0)
-        #expect(Rules.nextColour(0, key: .arrowLeft) == 11)
-        #expect(Rules.nextColour(3, key: .arrowRight) == 4)
-        #expect(Rules.nextColour(3, key: .arrowLeft) == 2)
-        #expect(Rules.nextColour(3, key: .enter) == 3)
-        #expect(Rules.nextColour(3, key: .arrowUp) == 3)
-        #expect(Rules.nextColour(3, key: .arrowDown) == 3)
+        expectEqual(Rules.nextColour(11, key: .arrowRight), 0)
+        expectEqual(Rules.nextColour(0, key: .arrowLeft), 11)
+        expectEqual(Rules.nextColour(3, key: .arrowRight), 4)
+        expectEqual(Rules.nextColour(3, key: .arrowLeft), 2)
+        expectEqual(Rules.nextColour(3, key: .enter), 3)
+        expectEqual(Rules.nextColour(3, key: .arrowUp), 3)
+        expectEqual(Rules.nextColour(3, key: .arrowDown), 3)
     }
 }

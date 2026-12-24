@@ -31,12 +31,12 @@ struct ZoomStepTests {
             }.interfaceScale
         }
         for _ in 0..<5 { _ = try await zoom(.zoomIn) }
-        #expect(try await zoom(.zoomIn) == 150)
-        #expect(counter.writes == 5)
-        #expect(try await zoom(.reset) == 100)
+        try await expectEqual(zoom(.zoomIn), 150)
+        expectEqual(counter.writes, 5)
+        try await expectEqual(zoom(.reset), 100)
         for _ in 0..<2 { _ = try await zoom(.zoomOut) }
-        #expect(try await zoom(.zoomOut) == 80)
-        #expect(counter.writes == 8)
-        #expect(scale(try readSaved(file)) == 80)
+        try await expectEqual(zoom(.zoomOut), 80)
+        expectEqual(counter.writes, 8)
+        expectEqual(scale(try readSaved(file)), 80)
     }
 }

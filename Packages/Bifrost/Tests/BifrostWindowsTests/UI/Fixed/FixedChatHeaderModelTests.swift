@@ -61,13 +61,13 @@ struct FixedChatHeaderModelTests {
         #expect(p.model.row == nil)
         #expect(p.model.buttons.isEmpty)
         p.fixed.pick(s1)
-        #expect(p.model.row?.sessionId == s1)
+        expectEqual(p.model.row?.sessionId, s1)
         let buttons = p.model.buttons
-        #expect(buttons.map(\.action) == [.openInTerminal, .handOver])
-        #expect(buttons.map(\.label) == ["Open in terminal", "Hand over"])
-        #expect(buttons.map(\.tip) == ["Open in terminal", "Hand over"])
-        #expect(buttons.map(\.enabled) == [true, true])
-        #expect(buttons.map(\.warn) == [false, false])
+        expectEqual(buttons.map(\.action), [.openInTerminal, .handOver])
+        expectEqual(buttons.map(\.label), ["Open in terminal", "Hand over"])
+        expectEqual(buttons.map(\.tip), ["Open in terminal", "Hand over"])
+        expectEqual(buttons.map(\.enabled), [true, true])
+        expectEqual(buttons.map(\.warn), [false, false])
     }
 
     // With a tab in front of the chat the header keeps only the toggle, so the right column can
@@ -77,12 +77,12 @@ struct FixedChatHeaderModelTests {
         h.values.apps = [ghostty]
         let p = Header(h)
         p.fixed.pick(s1)
-        #expect(p.model.row?.sessionId == s1)
+        expectEqual(p.model.row?.sessionId, s1)
         _ = p.fixed.route(.open(.dailyUpdate))
         #expect(p.model.row == nil)
         #expect(p.model.buttons.isEmpty)
         p.fixed.showFront(.chat)
-        #expect(p.model.row?.sessionId == s1)
+        expectEqual(p.model.row?.sessionId, s1)
     }
 
     @Test func aClickRunsTheActionThroughTheRunner() async throws {
@@ -95,7 +95,7 @@ struct FixedChatHeaderModelTests {
         p.fixed.pick(s1)
         p.model.run(.openInTerminal)
         await h.settle()
-        #expect(h.clipboard.texts == [TerminalLauncher.attachCommand(short1)])
+        expectEqual(h.clipboard.texts, [TerminalLauncher.attachCommand(short1)])
         #expect(h.runner.error == nil)
     }
 
@@ -105,13 +105,13 @@ struct FixedChatHeaderModelTests {
         h.values.apps = [ghostty]
         let p = Header(h)
         p.fixed.pick(s1)
-        #expect(p.model.row?.sessionId == s1)
+        expectEqual(p.model.row?.sessionId, s1)
         p.fixed.pick(s2)
-        #expect(p.model.row?.sessionId == s2)
-        #expect(p.model.buttons.map(\.action) == [.openInTerminal, .handOver])
+        expectEqual(p.model.row?.sessionId, s2)
+        expectEqual(p.model.buttons.map(\.action), [.openInTerminal, .handOver])
         p.model.run(.openInTerminal)
         await h.settle()
-        #expect(h.clipboard.texts == [TerminalLauncher.attachCommand(short2)])
+        expectEqual(h.clipboard.texts, [TerminalLauncher.attachCommand(short2)])
     }
 
     // A parked session has no process to open or hand over, and each tip says why.
@@ -121,10 +121,10 @@ struct FixedChatHeaderModelTests {
         let p = Header(h)
         p.fixed.pick(s1)
         let buttons = p.model.buttons
-        #expect(buttons.map(\.action) == [.openInTerminal, .handOver])
-        #expect(buttons.map(\.enabled) == [false, false])
-        #expect(buttons[1].tip == "Hand over\n\(ActionReasons.parked)")
-        #expect(buttons[1].hint == ActionReasons.parked)
+        expectEqual(buttons.map(\.action), [.openInTerminal, .handOver])
+        expectEqual(buttons.map(\.enabled), [false, false])
+        expectEqual(buttons[1].tip, "Hand over\n\(ActionReasons.parked)")
+        expectEqual(buttons[1].hint, ActionReasons.parked)
     }
 
     // The bar and the text follow the shown percent, and from 80% Hand over takes the warning
@@ -137,14 +137,14 @@ struct FixedChatHeaderModelTests {
         #expect(p.model.contextTip == nil)
         p.usage(s1, percent: 62.4)
         let context = try #require(p.model.context)
-        #expect(context.text == "62%")
-        #expect(context.fill == 62.4)
-        #expect(context.band == .mid)
-        #expect(p.model.contextTip == "Context 62%")
-        #expect(p.model.buttons.first { $0.action == .handOver }?.warn == false)
+        expectEqual(context.text, "62%")
+        expectEqual(context.fill, 62.4)
+        expectEqual(context.band, .mid)
+        expectEqual(p.model.contextTip, "Context 62%")
+        expectEqual(p.model.buttons.first { $0.action == .handOver }?.warn, false)
         p.usage(s1, percent: 85)
-        #expect(p.model.context?.band == .high)
-        #expect(p.model.buttons.first { $0.action == .handOver }?.warn == true)
+        expectEqual(p.model.context?.band, .high)
+        expectEqual(p.model.buttons.first { $0.action == .handOver }?.warn, true)
     }
 
     // A context value that isn't a number shows no bar and no tip, rather than a nonsense percent.
@@ -163,11 +163,11 @@ struct FixedChatHeaderModelTests {
     @Test func theSubtitleIsTheProjectAndTheModel() async throws {
         let h = try await ActionsHarness(active: [Entry.running(s1, cwd: "/Users/me/code/app")])
         let p = Header(h)
-        #expect(p.model.subtitle == "")
+        expectEqual(p.model.subtitle, "")
         p.fixed.pick(s1)
-        #expect(p.model.subtitle == "code/app")
+        expectEqual(p.model.subtitle, "code/app")
         p.usage(s1, model: "claude-opus-5-5", percent: 10)
-        #expect(p.model.subtitle == "code/app · Opus 5.5")
+        expectEqual(p.model.subtitle, "code/app · Opus 5.5")
     }
 
     // Until the first layout the width is 0, so the narrow window folds the column. The toggle
@@ -176,16 +176,16 @@ struct FixedChatHeaderModelTests {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let p = Header(h)
         #expect(!p.model.rightShows)
-        #expect(p.model.foldTip == FixedTexts.showRight)
+        expectEqual(p.model.foldTip, FixedTexts.showRight)
         p.fixed.setWidth(1440)
         #expect(p.model.rightShows)
-        #expect(p.model.foldTip == FixedTexts.hideRight)
+        expectEqual(p.model.foldTip, FixedTexts.hideRight)
         p.model.toggleRight()
         #expect(!p.model.rightShows)
-        #expect(p.model.foldTip == FixedTexts.showRight)
+        expectEqual(p.model.foldTip, FixedTexts.showRight)
         #expect(h.store.state.fixedRightFolded)
         p.model.toggleRight()
-        #expect(p.model.foldTip == FixedTexts.hideRight)
+        expectEqual(p.model.foldTip, FixedTexts.hideRight)
         #expect(!h.store.state.fixedRightFolded)
     }
 
@@ -218,21 +218,21 @@ struct FixedChatHeaderModelTests {
         p.model.toggleRight()
         #expect(!p.model.rightShows)
         #expect(p.model.usageDot == nil)
-        #expect(p.model.foldTip == FixedTexts.showRight)
+        expectEqual(p.model.foldTip, FixedTexts.showRight)
         let used = SideBarDot(text: SideBarView.usageAttention, colour: Look.needsYou)
         p.credits.dot = used
-        #expect(p.model.usageDot == used)
-        #expect(p.model.foldTip == "Usage HUD - extra credits used recently")
-        #expect(p.model.foldLabel == FixedTexts.showRight)
+        expectEqual(p.model.usageDot, used)
+        expectEqual(p.model.foldTip, "Usage HUD - extra credits used recently")
+        expectEqual(p.model.foldLabel, FixedTexts.showRight)
         p.model.toggleRight()
         #expect(p.model.rightShows)
         #expect(p.model.usageDot == nil)
-        #expect(p.model.foldTip == FixedTexts.hideRight)
+        expectEqual(p.model.foldTip, FixedTexts.hideRight)
         // A window that's too narrow hides the column by itself.
         p.fixed.setWidth(900)
-        #expect(p.model.usageDot == used)
+        expectEqual(p.model.usageDot, used)
         p.credits.dot = nil
         #expect(p.model.usageDot == nil)
-        #expect(p.model.foldTip == FixedTexts.showRight)
+        expectEqual(p.model.foldTip, FixedTexts.showRight)
     }
 }

@@ -226,6 +226,27 @@ final class OverviewParts {
         return true
     }
 
+    // A real press on the header of the column that lets go over the middle of another one, or
+    // where it began. The header follows the press itself, as it does for a real mouse.
+    func pressHeader(_ column: OverviewColumn, releaseOver target: OverviewColumn? = nil) throws {
+        let start = headerPoint(column)
+        let end = target.map(headerPoint) ?? start
+        func event(_ type: NSEvent.EventType, x: CGFloat) -> NSEvent? {
+            NSEvent.mouseEvent(
+                with: type, location: header.convert(NSPoint(x: x, y: start.y), to: nil),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: 1)
+        }
+        let step = (end.x - start.x) / 8
+        let moves = try (target == nil ? [] : Array(1...8)).map {
+            try #require(event(.leftMouseDragged, x: start.x + step * CGFloat($0)))
+        }
+        let up = try #require(event(.leftMouseUp, x: end.x))
+        let press = try #require(event(.leftMouseDown, x: start.x))
+        expectEqual(TrackedPress.send(press, then: moves + [up], to: header), 0)
+    }
+
     // The middle of the header of the column, in the coordinates of the header.
     func headerPoint(_ column: OverviewColumn) -> NSPoint {
         let rect = header.headerRect(ofColumn: columnIndex(column))
@@ -299,34 +320,34 @@ struct OverviewTableTests {
         p.update(.setWidths(tab, [.name: 150]))
         await p.settle()
         let ids = p.table.tableColumns.map(\.identifier.rawValue)
-        #expect(ids == ["kind", "project", "name", "state", "branch", "activity"])
-        #expect(p.table.tableColumns.map(\.width) == [28, 200, 150, 84, 130, 112])
-        #expect(p.table.rowHeight == 22)
-        #expect(p.header.frame.height == 18)
+        expectEqual(ids, ["kind", "project", "name", "state", "branch", "activity"])
+        expectEqual(p.table.tableColumns.map(\.width), [28, 200, 150, 84, 130, 112])
+        expectEqual(p.table.rowHeight, 22)
+        expectEqual(p.header.frame.height, 18)
         // At an Interface scale of 150, each length is 1.5 times as long.
         p.look.interfaceScale = 150
         await p.settle()
-        #expect(p.table.tableColumns.map(\.width) == [42, 300, 225, 126, 195, 168])
-        #expect(p.table.rowHeight == 33)
-        #expect(p.header.frame.height == 27)
+        expectEqual(p.table.tableColumns.map(\.width), [42, 300, 225, 126, 195, 168])
+        expectEqual(p.table.rowHeight, 33)
+        expectEqual(p.header.frame.height, 27)
     }
 
     @Test func aHeaderClickSortsAndASecondClickReverses() async throws {
         let p = try await OverviewParts(rows: Self.three)
-        #expect(p.shownIDs == [Self.three[1], Self.three[0], Self.three[2]].map(\.sessionId))
-        #expect(p.header.sortMark(.name) == "▲")
+        expectEqual(p.shownIDs, [Self.three[1], Self.three[0], Self.three[2]].map(\.sessionId))
+        expectEqual(p.header.sortMark(.name), "▲")
         p.clickHeader(.state)
         await p.settle()
-        #expect(p.tab.sort == SortSpec(column: .state))
-        #expect(p.header.sortMark(.state) == "▲")
+        expectEqual(p.tab.sort, SortSpec(column: .state))
+        expectEqual(p.header.sortMark(.state), "▲")
         #expect(p.header.sortMark(.name) == nil)
         // The State column sorts alert, working, idle.
-        #expect(p.shownIDs == [Self.three[2], Self.three[1], Self.three[0]].map(\.sessionId))
+        expectEqual(p.shownIDs, [Self.three[2], Self.three[1], Self.three[0]].map(\.sessionId))
         p.clickHeader(.state)
         await p.settle()
-        #expect(p.tab.sort == SortSpec(column: .state, descending: true))
-        #expect(p.header.sortMark(.state) == "▼")
-        #expect(p.shownIDs == [Self.three[0], Self.three[1], Self.three[2]].map(\.sessionId))
+        expectEqual(p.tab.sort, SortSpec(column: .state, descending: true))
+        expectEqual(p.header.sortMark(.state), "▼")
+        expectEqual(p.shownIDs, [Self.three[0], Self.three[1], Self.three[2]].map(\.sessionId))
     }
 
     @Test func theFirstClickOnContextCostOrActivitySortsDown() async throws {
@@ -337,8 +358,8 @@ struct OverviewTableTests {
         for column in [OverviewColumn.context, .cost, .activity] {
             p.clickHeader(column)
             await p.settle()
-            #expect(p.tab.sort == SortSpec(column: column, descending: true))
-            #expect(p.header.sortMark(column) == "▼")
+            expectEqual(p.tab.sort, SortSpec(column: column, descending: true))
+            expectEqual(p.header.sortMark(column), "▼")
         }
     }
 
@@ -361,22 +382,35 @@ struct OverviewTableTests {
         }
         // A drop on a header to the right puts the column after it.
         #expect(await drag(.name, to: .project))
-        #expect(p.tab.columns == [.kind, .state, .project, .name, .activity])
+        expectEqual(p.tab.columns, [.kind, .state, .project, .name, .activity])
         // The kind column never moves.
         #expect(!(await drag(.kind, to: .project)))
-        #expect(p.tab.columns == [.kind, .state, .project, .name, .activity])
-        #expect(p.tab.sort == SortSpec(column: .name))
+        expectEqual(p.tab.columns, [.kind, .state, .project, .name, .activity])
+        expectEqual(p.tab.sort, SortSpec(column: .name))
         // No column moves before the kind column: a drag onto it stops directly after it.
         #expect(!(await drag(.activity, to: .kind)))
         #expect(await drag(.activity, to: .state))
-        #expect(p.tab.columns == [.kind, .activity, .state, .project, .name])
+        expectEqual(p.tab.columns, [.kind, .activity, .state, .project, .name])
         let ids = p.table.tableColumns.map(\.identifier.rawValue)
-        #expect(ids == ["kind", "activity", "state", "project", "name"])
+        expectEqual(ids, ["kind", "activity", "state", "project", "name"])
         // A press that moved no column moves nothing and does not sort.
         p.rows.headerDragEnded(p.rows.columnOrder)
         await p.settle()
-        #expect(p.tab.columns == [.kind, .activity, .state, .project, .name])
-        #expect(p.tab.sort == SortSpec(column: .name))
+        expectEqual(p.tab.columns, [.kind, .activity, .state, .project, .name])
+        expectEqual(p.tab.sort, SortSpec(column: .name))
+    }
+
+    // The same drag through the header's own press, from the button going down to its release,
+    // with AppKit's tracking in between. The new order has to reach the config, not only the table.
+    // A press that lets go where it began moves nothing.
+    @Test func aRealDragOfAHeaderIsKept() async throws {
+        let p = try await OverviewParts(rows: Self.three)
+        try p.pressHeader(.name, releaseOver: .project)
+        expectEqual(p.tab.columns, [.kind, .state, .project, .name, .activity])
+        #expect(p.rows.columnOrder == p.tab.columns && p.header.pressedColumn == nil)
+        await p.settle()
+        try p.pressHeader(.state)
+        expectEqual(p.tab.columns, [.kind, .state, .project, .name, .activity])
     }
 
     // The one move of a column between two orders: the column and the header it went onto.
@@ -384,12 +418,12 @@ struct OverviewTableTests {
         let before: [OverviewColumn] = [.kind, .name, .state, .project, .activity]
         let right = OverviewRowsView.move(
             from: before, to: [.kind, .state, .project, .name, .activity])
-        #expect(right?.0 == .name)
-        #expect(right?.1 == .project)
+        expectEqual(right?.0, .name)
+        expectEqual(right?.1, .project)
         let left = OverviewRowsView.move(
             from: before, to: [.kind, .activity, .name, .state, .project])
-        #expect(left?.0 == .activity)
-        #expect(left?.1 == .name)
+        expectEqual(left?.0, .activity)
+        expectEqual(left?.1, .name)
         #expect(OverviewRowsView.move(from: before, to: before) == nil)
         #expect(OverviewRowsView.move(from: before, to: [.kind, .name]) == nil)
     }
@@ -402,19 +436,19 @@ struct OverviewTableTests {
             await p.settle()
         }
         await resize(.name, by: 40)
-        #expect(p.tab.widths == [.name: 224])
-        #expect(p.table.tableColumns.map(\.width) == [28, 224, 84, 200, 112])
+        expectEqual(p.tab.widths, [.name: 224])
+        expectEqual(p.table.tableColumns.map(\.width), [28, 224, 84, 200, 112])
         // A resize does not sort.
-        #expect(p.tab.sort == SortSpec(column: .name))
+        expectEqual(p.tab.sort, SortSpec(column: .name))
         await resize(.name, by: 1000)
-        #expect(p.tab.widths == [.name: 600])
+        expectEqual(p.tab.widths, [.name: 600])
         await resize(.state, by: -1000)
-        #expect(p.tab.widths == [.name: 600, .state: 24])
-        #expect(p.table.tableColumns.map(\.width) == [28, 600, 24, 200, 112])
+        expectEqual(p.tab.widths, [.name: 600, .state: 24])
+        expectEqual(p.table.tableColumns.map(\.width), [28, 600, 24, 200, 112])
         // A width that the table shows from the config writes nothing.
         p.update(.setWidths(p.tab.id, [.project: 120]))
         await p.settle()
-        #expect(p.tab.widths == [.name: 600, .state: 24, .project: 120])
+        expectEqual(p.tab.widths, [.name: 600, .state: 24, .project: 120])
     }
 
     @Test func aClickSelectsAndADoubleClickOpens() async throws {
@@ -424,16 +458,16 @@ struct OverviewTableTests {
         #expect(driver.hitView(at: p.cellPoint(row: 1), in: p.table) === p.table)
         let ids = p.shownIDs
         p.click(row: 1)
-        #expect(p.selection.selectedId == ids[1])
+        expectEqual(p.selection.selectedId, ids[1])
         #expect(p.window.firstResponder === p.rows)
         #expect(p.sinks.opened.isEmpty)
         p.doubleClick(row: 2)
-        #expect(p.selection.selectedId == ids[2])
-        #expect(p.sinks.opened == [ids[2]])
+        expectEqual(p.selection.selectedId, ids[2])
+        expectEqual(p.sinks.opened, [ids[2]])
         // The selection of the table follows SelectionModel, so VoiceOver tells the selected
         // row. The row view draws the colours.
         await p.settle()
-        #expect(p.table.selectedRowIndexes == IndexSet(integer: 2))
+        expectEqual(p.table.selectedRowIndexes, IndexSet(integer: 2))
         p.selection.selectedId = nil
         await p.settle()
         #expect(p.table.selectedRowIndexes.isEmpty)
@@ -442,7 +476,7 @@ struct OverviewTableTests {
         // A press and a release on two rows is no click.
         p.mouse(.leftMouseDown, row: 0)
         p.mouse(.leftMouseUp, row: 1)
-        #expect(p.selection.selectedId == ids[2])
+        expectEqual(p.selection.selectedId, ids[2])
     }
 
     @Test func aDoubleClickDuringAHoldDoesNotOpen() async throws {
@@ -457,7 +491,7 @@ struct OverviewTableTests {
         p.send("o", down: false)
         #expect(p.sinks.opened.isEmpty)
         #expect(p.sinks.holdOpened.contains(ids[2]))
-        #expect(p.selection.selectedId == ids[0])
+        expectEqual(p.selection.selectedId, ids[0])
     }
 
     @Test func aRightClickCallsShowRowMenuAndKeepsTheSelection() async throws {
@@ -465,45 +499,45 @@ struct OverviewTableTests {
         let ids = p.shownIDs
         p.selection.selectedId = ids[0]
         p.mouse(.rightMouseDown, row: 2)
-        #expect(p.sinks.menus.map(\.id) == [ids[2]])
+        expectEqual(p.sinks.menus.map(\.id), [ids[2]])
         let menu = try #require(p.sinks.menus.first)
         #expect(menu.view === p.rows)
         let expected = p.rows.convert(p.cellPoint(row: 2), from: p.table)
-        #expect(menu.point == expected)
-        #expect(p.selection.selectedId == ids[0])
+        expectEqual(menu.point, expected)
+        expectEqual(p.selection.selectedId, ids[0])
         // A Control-click is a right-click.
         p.mouse(.leftMouseDown, row: 1, flags: .control)
-        #expect(p.sinks.menus.map(\.id) == [ids[2], ids[1]])
-        #expect(p.selection.selectedId == ids[0])
+        expectEqual(p.sinks.menus.map(\.id), [ids[2], ids[1]])
+        expectEqual(p.selection.selectedId, ids[0])
         // A right-click below the rows gives no menu.
         p.mouse(.rightMouseDown, at: NSPoint(x: 40, y: p.table.rect(ofRow: 2).maxY + 30))
-        #expect(p.sinks.menus.count == 2)
+        expectEqual(p.sinks.menus.count, 2)
         // The Show Menu action of VoiceOver on a row gives its menu too.
         let view = try #require(p.table.rowView(atRow: 1, makeIfNecessary: false))
         #expect(view.accessibilityPerformShowMenu())
-        #expect(p.sinks.menus.map(\.id) == [ids[2], ids[1], ids[1]])
-        #expect(p.selection.selectedId == ids[0])
+        expectEqual(p.sinks.menus.map(\.id), [ids[2], ids[1], ids[1]])
+        expectEqual(p.selection.selectedId, ids[0])
     }
 
     @Test func theEmptyTextsOfTheOverview() async throws {
         let p = try await OverviewParts(rows: [])
         #expect(!p.rows.emptyText.isHidden)
-        #expect(p.rows.emptyText.stringValue == "No sessions.")
+        expectEqual(p.rows.emptyText.stringValue, "No sessions.")
         // A list that hasn't loaded, as while a slow login shell answers, doesn't say that there
         // are none.
         p.sessions.read(from: FakeRowSource())
         await p.settle()
-        #expect(p.rows.emptyText.stringValue == "Looking for your sessions…")
+        expectEqual(p.rows.emptyText.stringValue, "Looking for your sessions…")
         p.sessions.read(from: p.source)
         // The All tab does not show a parked row.
         p.source.apply(rows: [overviewRow(1, state: .parked)], error: nil)
         await p.settle()
         #expect(!p.rows.emptyText.isHidden)
-        #expect(p.rows.emptyText.stringValue == "No sessions match the filters of this tab.")
+        expectEqual(p.rows.emptyText.stringValue, "No sessions match the filters of this tab.")
         p.source.apply(rows: Self.three, error: nil)
         await p.settle()
         #expect(p.rows.emptyText.isHidden)
-        #expect(p.table.numberOfRows == 3)
+        expectEqual(p.table.numberOfRows, 3)
     }
 
     @Test func theTableTakesNoKeyOfItsOwn() async throws {
@@ -517,7 +551,7 @@ struct OverviewTableTests {
         #expect(p.window.firstResponder === p.rows)
         // A key that no Bifrost key uses goes up the responder chain, past the table.
         p.send("q")
-        #expect(p.content.keys == ["q"])
+        expectEqual(p.content.keys, ["q"])
         guard
             let key = USKeyboard.keyEvent(
                 down: true, id: "z", mods: [], isRepeat: false, window: p.window)
@@ -526,13 +560,13 @@ struct OverviewTableTests {
             return
         }
         p.table.keyDown(with: key)
-        #expect(p.content.keys == ["q", "z"])
+        expectEqual(p.content.keys, ["q", "z"])
         // The arrow keys are Bifrost keys: they move the selection of SelectionModel in the rows
         // of the focused Overview, never the selection of the table.
         p.send("ArrowDown")
-        #expect(p.selection.selectedId == p.shownIDs[0])
+        expectEqual(p.selection.selectedId, p.shownIDs[0])
         #expect(p.table.selectedRowIndexes.isEmpty)
-        #expect(p.content.keys == ["q", "z"])
+        expectEqual(p.content.keys, ["q", "z"])
     }
 
     @Test func theRowsViewHasTheOverviewRowsMark() async throws {
@@ -540,22 +574,22 @@ struct OverviewTableTests {
         let rows = try #require(
             (p.panels.body(for: OverviewParts.panelID) as? OverviewPanel)?.rows)
         #expect(rows === p.rows)
-        #expect(rows.identifier == FocusMark.overviewRows(OverviewParts.panelID))
+        expectEqual(rows.identifier, FocusMark.overviewRows(OverviewParts.panelID))
         // The rows are not in the Tab loop. A click on a row focuses them.
         #expect(!rows.canBecomeKeyView)
         _ = p.window.makeFirstResponder(nil)
         p.click(row: 0)
         #expect(p.window.firstResponder === rows)
         let focus = KeyFocus(p.window.firstResponder, in: p.window)
-        #expect(focus.zone == .other)
-        #expect(focus.target?.overviewRows == "overview:1")
+        expectEqual(focus.zone, .other)
+        expectEqual(focus.target?.overviewRows, "overview:1")
         // A press on the header focuses the rows too, and its header has the tint until the
         // table ends the press. The table tracks the press itself, so the test gives the two
         // steps of the press.
         _ = p.window.makeFirstResponder(nil)
         let before = p.header.pressBegan(at: p.headerPoint(.name))
         #expect(p.window.firstResponder === rows)
-        #expect(p.header.pressedColumn == .name)
+        expectEqual(p.header.pressedColumn, .name)
         p.header.pressEnded(before)
         #expect(p.header.pressedColumn == nil)
     }
@@ -584,7 +618,7 @@ struct OverviewTableTests {
         let p = try await OverviewParts(rows: [watched, overviewRow(2, name: "bravo")])
         let rowView = try #require(p.table.rowView(atRow: 0, makeIfNecessary: false))
         let look = try #require((rowView as? OverviewRowView)?.look)
-        #expect(look.watch == ThemeTokens.watchAmber)
+        expectEqual(look.watch, ThemeTokens.watchAmber)
         #expect((p.table.rowView(atRow: 1, makeIfNecessary: false) as? OverviewRowView)?.look.watch
             == nil)
         // The pixels: the stripe of 3 units in the full colour at the left edge, then the colour
@@ -614,7 +648,7 @@ struct OverviewTableTests {
         // The selection shows on top of the watch colour, and the stripe stays.
         p.selection.selectedId = watched.sessionId
         await p.settle()
-        #expect((rowView as? OverviewRowView)?.look.selected == true)
+        expectEqual((rowView as? OverviewRowView)?.look.selected, true)
         let selected = Snapshot.pixels(
             try #require(Snapshot.image(of: rowView, background: ground.nsColor)))
         let start = (middle * width + 2) * 4
@@ -647,14 +681,14 @@ struct OverviewTableTests {
         await p.settle()
         for row in 0..<2 {
             let look = try #require(p.kindCell(row: row)?.icon.look)
-            #expect(look.glyph == .app(image))
-            #expect(look.title == "Example Term")
+            expectEqual(look.glyph, .app(image))
+            expectEqual(look.title, "Example Term")
             #expect(p.kindCell(row: row)?.icon.glyphView.image === image)
         }
         // The owned row with no app keeps the Bifrost mark.
-        #expect(p.kindCell(row: 2)?.icon.look?.glyph == .mark)
+        expectEqual(p.kindCell(row: 2)?.icon.look?.glyph, .mark)
         // One lookup for the bundle path of the two rows.
-        #expect(calls.values == ["/Applications/Example Term.app"])
+        expectEqual(calls.values, ["/Applications/Example Term.app"])
     }
 
     // An owned row in a chat window of Bifrost shows the icon of the running app, an owned row
@@ -681,22 +715,22 @@ struct OverviewTableTests {
         // Each owned row has an app: Bifrost, or Warp for bravo.
         await waitUntil { p.rows.input?.appIcons.count == 3 }
         await p.settle()
-        #expect(p.kindCell(row: 0)?.icon.look?.glyph == .app(bifrostImage))
-        #expect(p.kindCell(row: 1)?.icon.look?.glyph == .app(warpImage))
-        #expect(p.kindCell(row: 1)?.icon.look?.title == "Warp")
+        expectEqual(p.kindCell(row: 0)?.icon.look?.glyph, .app(bifrostImage))
+        expectEqual(p.kindCell(row: 1)?.icon.look?.glyph, .app(warpImage))
+        expectEqual(p.kindCell(row: 1)?.icon.look?.title, "Warp")
         // The chat of alpha attaches, and the chat of bravo too: a chat comes before Warp.
         chats.sessions = [alpha.sessionId, bravo.sessionId]
         await waitUntil {
             p.kindCell(row: 0)?.icon.look?.glyph == .app(bifrostImage)
                 && p.kindCell(row: 1)?.icon.look?.glyph == .app(bifrostImage)
         }
-        #expect(p.kindCell(row: 0)?.icon.look?.title == "Bifrost")
+        expectEqual(p.kindCell(row: 0)?.icon.look?.title, "Bifrost")
         // The chat of bravo ends: Warp shows again.
         chats.sessions = [alpha.sessionId]
         await waitUntil {
             p.kindCell(row: 1)?.icon.look?.glyph == .app(warpImage)
         }
-        #expect(p.kindCell(row: 2)?.icon.look?.glyph == .app(bifrostImage))
+        expectEqual(p.kindCell(row: 2)?.icon.look?.glyph, .app(bifrostImage))
     }
 
     // The icon of a terminal app comes from the path of its bundle. A path that is not an app
@@ -725,8 +759,8 @@ struct OverviewTableTests {
                 overviewRow(2, name: "bravo", lastActivity: now - 3_000_000),
             ], error: nil)
         await p.settle()
-        #expect(p.text(row: 0, column: .activity) == "59 s")
-        #expect(p.text(row: 1, column: .activity) == "50 min")
+        expectEqual(p.text(row: 0, column: .activity), "59 s")
+        expectEqual(p.text(row: 1, column: .activity), "50 min")
         // The earliest step of the rows: 1 s, until "1 min".
         await p.clock.waitForSleepers(1)
         p.wall.advance(1)
@@ -738,7 +772,7 @@ struct OverviewTableTests {
         await p.clock.waitForSleepers(1)
         p.wall.advance(30)
         p.clock.advance(by: .seconds(30))
-        #expect(p.text(row: 0, column: .activity) == "1 min")
+        expectEqual(p.text(row: 0, column: .activity), "1 min")
         p.wall.advance(30)
         p.clock.advance(by: .seconds(30))
         await waitUntil {
@@ -755,15 +789,15 @@ struct OverviewTableTests {
             rows: [overviewRow(1, name: "alpha", lastActivity: p.wall.milliseconds - 59_000)],
             error: nil)
         await p.settle()
-        #expect(p.text(row: 0, column: .activity) == "59 s")
+        expectEqual(p.text(row: 0, column: .activity), "59 s")
         await p.clock.waitForSleepers(exactly: 1)
         p.body.removeFromSuperview()
         await p.clock.waitUntilNoSleepers()
         p.wall.advance(61)
         p.clock.advance(by: .seconds(61))
-        #expect(p.text(row: 0, column: .activity) == "59 s")
+        expectEqual(p.text(row: 0, column: .activity), "59 s")
         p.content.addSubview(p.body)
-        #expect(p.text(row: 0, column: .activity) == "2 min")
+        expectEqual(p.text(row: 0, column: .activity), "2 min")
         await p.clock.waitForSleepers(exactly: 1)
     }
 
@@ -804,50 +838,50 @@ struct OverviewTableTests {
         p.send("Space", [.shift])
         #expect(abs(p.scrolled.y - (top + page)) < 1)
         p.send("PageUp")
-        #expect(p.scrolled.y == top)
+        expectEqual(p.scrolled.y, top)
         p.send("End")
         #expect(p.table.visibleRect.maxY >= p.table.rect(ofRow: 59).maxY)
         p.send("Home")
-        #expect(p.scrolled.y == top)
+        expectEqual(p.scrolled.y, top)
         // The columns are wider than the panel: Right and Left scroll them by 40 units.
         p.send("ArrowRight")
-        #expect(p.scrolled.x == 40)
+        expectEqual(p.scrolled.x, 40)
         p.send("ArrowLeft")
-        #expect(p.scrolled.x == 0)
+        expectEqual(p.scrolled.x, 0)
         // A key with Command does not scroll: it goes on up the responder chain. The arrow keys
         // move the selection.
         p.send("End", [.meta])
-        #expect(p.scrolled.y == top)
-        #expect(p.content.keys.count == 1)
+        expectEqual(p.scrolled.y, top)
+        expectEqual(p.content.keys.count, 1)
         p.send("ArrowDown")
         p.send("ArrowDown")
-        #expect(p.selection.selectedId == p.shownIDs[1])
-        #expect(p.scrolled.y == top)
+        expectEqual(p.selection.selectedId, p.shownIDs[1])
+        expectEqual(p.scrolled.y, top)
         // A key that does not scroll goes on up the responder chain.
         p.send("q")
-        #expect(p.content.keys.last == "q")
-        #expect(p.content.keys.count == 2)
+        expectEqual(p.content.keys.last, "q")
+        expectEqual(p.content.keys.count, 2)
     }
 
     // A press gives the row the press tint until the release, and the pointer gives the hover.
     @Test func aPressAndAHoverTintTheRow() async throws {
         let p = try await OverviewParts(rows: Self.three)
         p.mouse(.leftMouseDown, row: 1)
-        #expect(p.look(row: 1)?.pressed == true)
-        #expect(p.look(row: 0)?.pressed == false)
+        expectEqual(p.look(row: 1)?.pressed, true)
+        expectEqual(p.look(row: 0)?.pressed, false)
         p.mouse(.leftMouseUp, row: 1)
-        #expect(p.look(row: 1)?.pressed == false)
+        expectEqual(p.look(row: 1)?.pressed, false)
         p.hover(row: 2)
-        #expect(p.look(row: 2)?.hovered == true)
-        #expect(p.look(row: 1)?.hovered == false)
+        expectEqual(p.look(row: 2)?.hovered, true)
+        expectEqual(p.look(row: 1)?.hovered, false)
         p.hover(row: nil)
-        #expect(p.look(row: 2)?.hovered == false)
+        expectEqual(p.look(row: 2)?.hovered, false)
         // A row whose chat is open has the hover colour too.
         let id = p.shownIDs[0]
         p.layout.apply(.open(panel("chat:\(id)")))
         await p.settle()
-        #expect(p.look(row: 0)?.openChat == true)
-        #expect(p.look(row: 0)?.overlay == ThemeTokens.hover)
+        expectEqual(p.look(row: 0)?.openChat, true)
+        expectEqual(p.look(row: 0)?.overlay, ThemeTokens.hover)
     }
 
     // A re-sort under a still pointer gives the hover to the row that is under it now.
@@ -855,12 +889,12 @@ struct OverviewTableTests {
         let p = try await OverviewParts(rows: Self.three)
         p.hover(row: 0)
         let first = p.shownIDs[0]
-        #expect(p.look(row: 0)?.hovered == true)
+        expectEqual(p.look(row: 0)?.hovered, true)
         p.update(.sortBy(p.tab.id, .name))
         await p.settle()
         #expect(p.shownIDs[0] != first)
-        #expect(p.look(row: 0)?.hovered == true)
-        #expect(p.look(row: 2)?.hovered == false)
+        expectEqual(p.look(row: 0)?.hovered, true)
+        expectEqual(p.look(row: 2)?.hovered, false)
     }
 
     // A stop (the body leaves its window) clears the pointer, the hover and the press. So a row
@@ -869,11 +903,11 @@ struct OverviewTableTests {
         let p = try await OverviewParts(rows: Self.three)
         p.hover(row: 0)
         p.mouse(.leftMouseDown, row: 1)
-        #expect(p.look(row: 0)?.hovered == true)
-        #expect(p.look(row: 1)?.pressed == true)
+        expectEqual(p.look(row: 0)?.hovered, true)
+        expectEqual(p.look(row: 1)?.pressed, true)
         p.rows.stop()
-        #expect(p.look(row: 0)?.hovered == false)
-        #expect(p.look(row: 1)?.pressed == false)
+        expectEqual(p.look(row: 0)?.hovered, false)
+        expectEqual(p.look(row: 1)?.pressed, false)
         p.update(.sortBy(p.tab.id, .name))
         await p.settle()
         #expect((0..<3).allSatisfy { p.look(row: $0)?.hovered == false })
@@ -888,8 +922,8 @@ struct OverviewTableTests {
         p.update(.activate("t5"))
         await p.settle()
         let name = p.table.view(atColumn: p.columnIndex(.name), row: 0, makeIfNecessary: false)
-        #expect((name as? OverviewTextCell)?.label.textColor == ThemeTokens.parked.nsColor)
-        #expect(p.kindCell(row: 0)?.icon.glyphView.contentTintColor == ThemeTokens.parked.nsColor)
+        expectEqual((name as? OverviewTextCell)?.label.textColor, ThemeTokens.parked.nsColor)
+        expectEqual(p.kindCell(row: 0)?.icon.glyphView.contentTintColor, ThemeTokens.parked.nsColor)
     }
 
     // The error line shows the friendly reason of a failed update, and the reason of a missing
@@ -900,19 +934,19 @@ struct OverviewTableTests {
         let failed = AgentListError.commandFailed(detail: "exit 1")
         p.source.apply(rows: Self.three, error: failed)
         await waitUntil { !p.body.errorLine.isHidden }
-        #expect(p.body.errorLine.label.stringValue == failed.message)
+        expectEqual(p.body.errorLine.label.stringValue, failed.message)
         // The rows of the update stay.
-        #expect(p.table.numberOfRows == 3)
+        expectEqual(p.table.numberOfRows, 3)
         p.body.layoutSubtreeIfNeeded()
-        #expect(p.body.errorLine.frame.maxY == p.body.bounds.maxY)
-        #expect(p.body.rows.frame.maxY == p.body.errorLine.frame.minY)
+        expectEqual(p.body.errorLine.frame.maxY, p.body.bounds.maxY)
+        expectEqual(p.body.rows.frame.maxY, p.body.errorLine.frame.minY)
         p.source.apply(rows: Self.three, error: nil)
         await waitUntil { p.body.errorLine.isHidden }
         p.sessions.claudeMissing()
         await waitUntil { !p.body.errorLine.isHidden }
-        #expect(p.body.errorLine.label.stringValue == AgentListError.claudeNotFound.message)
+        expectEqual(p.body.errorLine.label.stringValue, AgentListError.claudeNotFound.message)
         await p.settle()
-        #expect(p.rows.emptyText.stringValue == "No sessions.")
+        expectEqual(p.rows.emptyText.stringValue, "No sessions.")
     }
 
     // The header cell of the sort column has the sort direction, for VoiceOver.
@@ -921,12 +955,12 @@ struct OverviewTableTests {
         func direction(_ column: OverviewColumn) -> NSAccessibilitySortDirection {
             p.table.tableColumns[p.columnIndex(column)].headerCell.accessibilitySortDirection()
         }
-        #expect(direction(.name) == .ascending)
-        #expect(direction(.state) == .unknown)
+        expectEqual(direction(.name), .ascending)
+        expectEqual(direction(.state), .unknown)
         p.update(.sortBy(p.tab.id, .state))
         p.update(.sortBy(p.tab.id, .state))
         await p.settle()
-        #expect(direction(.state) == .descending)
-        #expect(direction(.name) == .unknown)
+        expectEqual(direction(.state), .descending)
+        expectEqual(direction(.name), .unknown)
     }
 }

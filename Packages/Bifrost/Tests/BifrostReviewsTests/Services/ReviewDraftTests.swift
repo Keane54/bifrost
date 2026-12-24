@@ -2,6 +2,7 @@
 // disk that refuses, a quit, a push and a file from another Bifrost leave of it
 // (docs/behaviour/reviews.md, "Your draft").
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Synchronization

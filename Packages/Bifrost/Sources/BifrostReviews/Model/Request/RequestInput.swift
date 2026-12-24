@@ -322,7 +322,13 @@ package struct EarlierProposal: Sendable, Equatable {
         case .choices(let choices):
             fields["kind"] = "choices"
             fields["choices"] = .array(
-                choices.map { ["label": .string($0.label), "suggested": .bool($0.suggested)] })
+                choices.map { choice in
+                    var one: [String: JSONValue] = [
+                        "label": .string(choice.label), "suggested": .bool(choice.suggested),
+                    ]
+                    if let detail = choice.detail { one["detail"] = .string(detail) }
+                    return .object(one)
+                })
         case .question:
             break
         }

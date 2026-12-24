@@ -1,7 +1,6 @@
 // What somebody wrote, read as Markdown (docs/behaviour/review-window.md, "What's been written").
-// Apple's parser does the reading. This puts what it finds in blocks, in the order they're drawn,
-// and makes what it leaves out: check boxes, pictures and what HTML there may be. The text can
-// come from anybody, so every word of it shows, and nothing in it is loaded or run.
+// Apple's parser does the reading, and ProseReader puts what it finds in blocks. The text can come
+// from anybody, so every word of it shows, and nothing in it is loaded or run.
 import Foundation
 
 package struct ProseBlock: Sendable, Equatable {
@@ -12,26 +11,36 @@ package struct ProseBlock: Sendable, Equatable {
         case code(String?)
         case table([Side])
         case rule
+        // A line that opens, from <details>. The pieces are that line, and inside is the rest.
+        case fold
         // It couldn't be read, or a word would have gone missing. It shows as it was typed.
         case raw
     }
 
     package enum Side: Sendable { case left, centre, right }
 
-    // A hint is a comment in HTML, which the reader of a template isn't meant to see.
-    package enum Style: Sendable { case bold, italic, struck, code, hint }
+    // What's gone is a tag, or something in HTML that nobody's meant to see. It's only there until
+    // the blocks are compared with what was typed.
+    package enum Style: Sendable { case bold, italic, struck, code, gone }
 
     package struct Piece: Sendable, Equatable {
         package var text: String
         package var styles: Set<Style> = []
         // Only ever http or https.
         package var link: URL?
+        // Where a link goes as it was typed, until that's been looked at.
+        var address: String?
+        var isGone: Bool { styles.contains(.gone) }
     }
 
     package var kind: Kind
     package var pieces: [Piece] = []
     // The rows of a table with their cells, the heading first.
     package var rows: [[[Piece]]] = []
+    // Every table of Markdown has a heading, and one in HTML may not.
+    package var hasHeading = true
+    // What a fold opens to.
+    package var inside: [ProseBlock] = []
     // The quotes it's in, by what tells one from the next, from the outside in.
     package var quotes: [Int] = []
     // How many lists it's in, and what stands before the first block of an item.
@@ -63,46 +72,86 @@ package enum ProseMarkdown {
     // Quotes and lists in each other. The parser gives every word all of them again.
     static let maxNesting = 50
 
-    // hidesHints: leave out the comments of HTML, as GitHub does. Only where it is HTML, so one in
-    // a block of code is there.
-    package static func blocks(_ text: String, hidesHints: Bool = false) -> [ProseBlock] {
+    // Folds in one text, and in each other. One more than that shows what's in it.
+    static let maxFolds = 100
+    static let maxFoldDepth = 5
+
+    // hidesHints: leave out the comments of HTML and what's in a script, as GitHub does. In your
+    // own words they show, as you'd send them without knowing.
+    // isStart: there's more of the text, so what's open at the end isn't a mistake.
+    package static func blocks(
+        _ text: String, hidesHints: Bool = false, isStart: Bool = false
+    ) -> [ProseBlock] {
         guard !isNested(text) else { return raw(text) }
         var all: [ProseBlock] = []
         for (index, part) in parts(text).enumerated() {
-            var blocks = part.isTable ? raw(part.text) : read(part.text)
-            if hidesHints { hide(&blocks) }
+            var blocks =
+                part.isTable
+                ? raw(part.text) : read(part.text, hidesHints: hidesHints, isStart: isStart)
             // Each part counts its quotes from the start again.
-            if index > 0 {
-                for at in blocks.indices {
-                    blocks[at].quotes = blocks[at].quotes.map { $0 + index << 32 }
-                }
-            }
+            if index > 0 { move(&blocks, by: index << 32) }
             all += blocks
         }
         return all
+    }
+
+    private static func move(_ blocks: inout [ProseBlock], by step: Int) {
+        for at in blocks.indices {
+            blocks[at].quotes = blocks[at].quotes.map { $0 + step }
+            move(&blocks[at].inside, by: step)
+        }
+    }
+
+    // Every fold with what's in it right under it, for where nothing can open.
+    package static func unfolded(_ blocks: [ProseBlock]) -> [ProseBlock] {
+        blocks.flatMap { block -> [ProseBlock] in
+            var own = block
+            own.inside = []
+            return [own] + unfolded(block.inside)
+        }
     }
 
     private static func raw(_ text: String) -> [ProseBlock] {
         [ProseBlock(kind: .raw, pieces: [ProseBlock.Piece(text: text)])]
     }
 
-    private static func read(_ text: String) -> [ProseBlock] {
-        let raw = raw(text)
+    private static func read(_ text: String, hidesHints: Bool, isStart: Bool) -> [ProseBlock] {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false, interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let read = try? AttributedString(markdown: text, options: options) else { return raw }
-        var reader = Reader()
-        for run in read.runs { reader.add(String(read[run.range].characters), run) }
-        reader.end()
-        let hasAll = !reader.blocks.isEmpty && isWhole(text, reader.blocks)
-        return hasAll || text.allSatisfy(\.isWhitespace) ? reader.blocks : raw
+        guard let read = try? AttributedString(markdown: text, options: options) else {
+            return raw(text)
+        }
+        var reader = ProseReader(read, hidesHints: hidesHints, isStart: isStart)
+        let blocks = reader.blocks()
+        guard isWhole(text, blocks) else { return raw(text) }
+        let shown = shown(blocks)
+        // One that's only hints has nothing to say, and any other text has.
+        let isEmpty = shown.isEmpty && blocks.isEmpty && !text.allSatisfy(\.isWhitespace)
+        return isEmpty ? raw(text) : shown
     }
 
-    private static func hide(_ blocks: inout [ProseBlock]) {
-        for at in blocks.indices { blocks[at].pieces.removeAll { $0.styles.contains(.hint) } }
-        blocks.removeAll {
-            $0.kind == .text && $0.marker == nil && $0.text.allSatisfy(\.isWhitespace)
+    // Without what's gone, and the blocks that had nothing else.
+    private static func shown(_ blocks: [ProseBlock]) -> [ProseBlock] {
+        blocks.compactMap { block in
+            var block = block
+            block.pieces.removeAll { $0.isGone || $0.text.isEmpty }
+            for row in block.rows.indices {
+                for column in block.rows[row].indices {
+                    block.rows[row][column].removeAll { $0.isGone || $0.text.isEmpty }
+                }
+            }
+            block.inside = shown(block.inside)
+            let isEmpty = block.pieces.allSatisfy(\.text.isEmpty)
+            switch block.kind {
+            case .fold where block.inside.isEmpty:
+                block.kind = .text
+                return isEmpty ? nil : block
+            case .fold where isEmpty: block.pieces = [ProseBlock.Piece(text: "Details")]
+            case .text where block.marker == nil && isEmpty: return nil
+            default: break
+            }
+            return block
         }
     }
 
@@ -241,9 +290,11 @@ package enum ProseMarkdown {
     // cell that a table has no column for, for example. It goes over both once, however the text
     // was made up.
     private static func isWhole(_ text: String, _ blocks: [ProseBlock]) -> Bool {
-        let shown = blocks.lazy.flatMap { block -> String in
+        let shown = unfolded(blocks).lazy.flatMap { block -> String in
             let language = if case .code(let name) = block.kind { name ?? "" } else { "" }
-            return "\(block.marker ?? "")\(language)\(block.text)"
+            // What's gone from round the rows of a table is with the table itself.
+            let own = block.rows.isEmpty ? "" : block.pieces.map(\.text).joined()
+            return "\(block.marker ?? "")\(language)\(own)\(block.text)"
         }
         var drawn = shown.makeIterator()
         for letter in typed(text) {
@@ -256,7 +307,8 @@ package enum ProseMarkdown {
     }
 
     // The letters and digits of a text without the ones nobody sees: where a link goes, the name
-    // of a character such as "&amp;", and a mark that's drawn as something else.
+    // of a character such as "&amp;", and a mark that's drawn as something else. A tag is in the
+    // blocks as a piece that's gone, so only ProseReader decides what one is.
     private static func typed(_ text: String) -> [Character] {
         var letters: [Character] = []
         for line in text.split(whereSeparator: \.isNewline) {
@@ -298,8 +350,6 @@ package enum ProseMarkdown {
                     if skips(to: "]") { continue }
                 case "[" where has("[x]"): at += 2
                 case "&": if skips(to: ";", within: 34) { continue }
-                case "<" where hiddenTags.contains(where: has):
-                    if skips(to: ">", within: maxTag) { continue }
                 case let one where one.isLetter || one.isNumber: letters.append(one)
                 default: break
                 }
@@ -307,221 +357,5 @@ package enum ProseMarkdown {
             }
         }
         return letters
-    }
-
-    fileprivate static let maxTag = 200
-    private static let hiddenTags = [
-        "<br", "<details", "</details", "<summary", "</summary",
-    ]
-}
-
-// MARK: - From runs to blocks
-
-private struct Reader {
-    private typealias Intent = PresentationIntent.Kind
-    typealias Run = AttributedString.Runs.Run
-
-    private(set) var blocks: [ProseBlock] = []
-    private var open: Int?
-    // The items whose mark has been drawn.
-    private var begun: Set<Int> = []
-    // The addresses that stand in the text already.
-    private var told: Set<String> = []
-
-    mutating func add(_ text: String, _ run: Run) {
-        guard let parts = run.presentationIntent?.components, let inner = parts.first else {
-            return html(text)
-        }
-        let table = parts.first { if case .table = $0.kind { true } else { false } }
-        let id = table?.identity ?? inner.identity
-        if open != id {
-            begin(parts, table ?? inner)
-            open = id
-        }
-        let at = blocks.count - 1
-        guard at >= 0 else { return }
-        let pieces = pieces(text, run)
-        guard table != nil else {
-            if case .rule = blocks[at].kind { return }
-            blocks[at].pieces += pieces
-            return
-        }
-        // The heading is row 0, and the parser leaves out the cells with nothing in them.
-        var (row, column) = (0, 0)
-        for part in parts {
-            switch part.kind {
-            case .tableCell(let index): column = index
-            case .tableRow(let index): row = index
-            default: break
-            }
-        }
-        while blocks[at].rows.count <= row {
-            blocks[at].rows.append(Array(repeating: [], count: columns(blocks[at])))
-        }
-        guard column < blocks[at].rows[row].count else { return }
-        blocks[at].rows[row][column] += pieces
-    }
-
-    mutating func end() {
-        for at in blocks.indices { tick(at) }
-        blocks.removeAll {
-            $0.kind == .text && $0.marker == nil && $0.pieces.allSatisfy(\.text.isEmpty)
-        }
-    }
-
-    private func columns(_ block: ProseBlock) -> Int {
-        if case .table(let sides) = block.kind { sides.count } else { 0 }
-    }
-
-    private mutating func begin(
-        _ parts: [PresentationIntent.IntentType], _ own: PresentationIntent.IntentType
-    ) {
-        var block = ProseBlock(kind: .text)
-        var isOrdered = false
-        var marks: [String] = []
-        for part in parts.reversed() {
-            switch part.kind {
-            case .blockQuote: block.quotes.append(part.identity)
-            case .orderedList, .unorderedList:
-                block.depth += 1
-                isOrdered = part.kind == .orderedList
-            case .listItem(let number):
-                guard begun.insert(part.identity).inserted else { break }
-                marks.append(isOrdered ? "\(number)." : "\u{2022}")
-            default: break
-            }
-        }
-        if !marks.isEmpty { block.marker = marks.joined(separator: " ") }
-        switch own.kind {
-        case .header(let level): block.kind = .heading(level)
-        case .codeBlock(let language): block.kind = .code(language == "<none>" ? nil : language)
-        case .thematicBreak: block.kind = .rule
-        case .table(let columns):
-            block.kind = .table(
-                columns.map {
-                    switch $0.alignment {
-                    case .center: .centre
-                    case .right: .right
-                    default: .left
-                    }
-                })
-        default: break
-        }
-        blocks.append(block)
-    }
-
-    private mutating func pieces(_ text: String, _ run: Run) -> [ProseBlock.Piece] {
-        let intent = run.inlinePresentationIntent ?? []
-        if intent.contains(.softBreak) || intent.contains(.lineBreak) {
-            // GitHub begins a new line in a comment where the text does.
-            return [ProseBlock.Piece(text: "\n")]
-        }
-        if intent.contains(.inlineHTML) { return Self.written(text) }
-        var styles: Set<ProseBlock.Style> = []
-        if intent.contains(.stronglyEmphasized) { styles.insert(.bold) }
-        if intent.contains(.emphasized) { styles.insert(.italic) }
-        if intent.contains(.strikethrough) { styles.insert(.struck) }
-        if intent.contains(.code) { styles.insert(.code) }
-        var piece = ProseBlock.Piece(text: text, styles: styles)
-        let target = run.link ?? run.imageURL
-        if run.imageURL != nil, text.allSatisfy({ $0 == "\u{FFFC}" }) { piece.text = "Picture" }
-        guard let target else { return [piece] }
-        let scheme = target.scheme?.lowercased()
-        let address = target.absoluteString
-        // A name in front of the host is only there to look like one.
-        if scheme == "https" || scheme == "http", let host = target.host(), target.user() == nil,
-            target.password() == nil
-        {
-            piece.link = target
-            guard Self.claims(piece.text, anotherThan: host) else { return [piece] }
-            return [piece, ProseBlock.Piece(text: " (\(Self.short(address)))")]
-        }
-        // Where it goes can't be opened from here, so that's in the text, once for each address.
-        let isSaid = address.isEmpty || address.hasSuffix(text)
-        guard !isSaid, told.insert(address).inserted else { return [piece] }
-        return [piece, ProseBlock.Piece(text: " (\(address))")]
-    }
-
-    // The host is what somebody looks for here, so all of that is always there.
-    private static func short(_ address: String) -> String {
-        let start = address.range(of: "://")?.upperBound ?? address.startIndex
-        let host = address[start...].firstIndex { "/?#".contains($0) } ?? address.endIndex
-        let most = address.index(address.startIndex, offsetBy: 120, limitedBy: address.endIndex)
-        let end = max(host, most ?? address.endIndex)
-        return address[..<end] + (end < address.endIndex ? "\u{2026}" : "")
-    }
-
-    // True when the words of a link are an address with another host than the one it opens.
-    private static func claims(_ words: String, anotherThan host: String) -> Bool {
-        func bare(_ host: some StringProtocol) -> String {
-            let host = host.lowercased()
-            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        }
-        return words.split(whereSeparator: \.isWhitespace).contains { word in
-            let word = word.lowercased().trimmingCharacters(in: .punctuationCharacters)
-            let scheme = word.range(of: "://")
-            let rest = scheme.map { word[$0.upperBound...] } ?? word[...]
-            let own = rest.prefix { !"/?#:\\".contains($0) }
-            guard !own.isEmpty, bare(own) != bare(host) else { return false }
-            if scheme != nil || own.hasPrefix("www.") { return true }
-            // "README.md" is a file, and "example.com" and "example.md/login" are addresses.
-            guard own.contains("."), own.first != "." else { return false }
-            let ending = own.split(separator: ".").last ?? ""
-            return rest[own.endIndex...].first == "/" || Self.endings.contains(String(ending))
-        }
-    }
-
-    private static let endings: Set<String> = [
-        "com", "org", "net", "io", "dev", "app", "gov", "edu", "co", "ai", "uk", "de", "eu",
-    ]
-
-    // HTML on lines of its own. What's in a <details> shows, and the rest is text.
-    private mutating func html(_ text: String) {
-        open = nil
-        var pieces = Self.written(text.trimmingCharacters(in: .newlines))
-        guard !pieces.allSatisfy({ $0.text.allSatisfy(\.isWhitespace) }) else { return }
-        // Where a tag was alone on its line.
-        pieces[0].text = String(pieces[0].text.drop(while: \.isNewline))
-        while pieces[pieces.count - 1].text.last?.isNewline == true {
-            pieces[pieces.count - 1].text.removeLast()
-        }
-        blocks.append(ProseBlock(kind: .text, pieces: pieces))
-    }
-
-    // HTML as text, with its comments apart.
-    private static func written(_ html: String) -> [ProseBlock.Piece] {
-        var (pieces, rest) = ([ProseBlock.Piece](), html[...])
-        func add(_ text: Substring, _ styles: Set<ProseBlock.Style> = []) {
-            let text = styles.isEmpty ? plain(String(text)) : String(text)
-            if !text.isEmpty { pieces.append(ProseBlock.Piece(text: text, styles: styles)) }
-        }
-        while let start = rest.range(of: "<!--"),
-            let end = rest[start.upperBound...].range(of: "-->")
-        {
-            add(rest[..<start.lowerBound])
-            add(rest[start.lowerBound..<end.upperBound], [.hint])
-            rest = rest[end.upperBound...]
-        }
-        add(rest)
-        return pieces
-    }
-
-    private static func plain(_ html: String) -> String {
-        guard html.contains("<") else { return html }
-        return html.replacing(/(?i)<br\s{0,9}\/?>\n?/, with: "\n")
-            .replacing(/(?i)<\/?(?:details|summary)\b[^>]{0,180}>/, with: "")
-    }
-
-    // "[ ] " at the start of an item is a check box. It's a sign in the text, so it can't be
-    // clicked.
-    private mutating func tick(_ at: Int) {
-        guard blocks[at].marker != nil, let first = blocks[at].pieces.first, first.styles.isEmpty,
-            first.link == nil
-        else { return }
-        for (typed, sign) in [("[ ] ", "\u{2610}"), ("[x] ", "\u{2611}"), ("[X] ", "\u{2611}")]
-        where first.text.hasPrefix(typed) {
-            blocks[at].marker = sign
-            blocks[at].pieces[0].text.removeFirst(typed.count)
-        }
     }
 }

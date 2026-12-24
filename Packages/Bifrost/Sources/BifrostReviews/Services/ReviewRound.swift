@@ -24,6 +24,13 @@
 //    the PR (ReviewRun), with its summary, its note and each finding, and the mark of the PR shows
 //    it on the row.
 // A round whose session ran when Bifrost started goes on at step 4 (resume).
+//
+// An update of the findings (update) is steps 4 and 5 alone, in the session of the review: a
+// message asks for the whole result again, with a token and a file of its own, and it goes into the
+// run it's about. Its commit is the one of that review, whatever has been pushed since.
+//
+// A question of the agent doesn't end the round. It waits for your answer without a slot, for at
+// most a day.
 import BifrostFoundation
 import BifrostSessions
 import Foundation
@@ -72,11 +79,15 @@ final class ReviewRound {
     // A session started in the clone: Claude Code trusts it.
     private let startedSession: () -> Void
     private let changed: () -> Void
+    // The round waits for your answer, or goes on, and whether you have to hear of it.
+    private let waits: (Bool) -> Void
+    private let asked: () -> Void
 
     init(
         pr: PRKey, parts: Parts, model: ModelChoice, viewer: @escaping () -> String?,
         stopRequested: @escaping () -> Bool, takeTryOnce: @escaping () -> Bool,
-        startedSession: @escaping () -> Void, changed: @escaping () -> Void
+        startedSession: @escaping () -> Void, changed: @escaping () -> Void,
+        waits: @escaping (Bool) -> Void, asked: @escaping () -> Void
     ) {
         self.pr = pr
         self.parts = parts
@@ -86,6 +97,8 @@ final class ReviewRound {
         self.takeTryOnce = takeTryOnce
         self.startedSession = startedSession
         self.changed = changed
+        self.waits = waits
+        self.asked = asked
     }
 
     private var store: ReviewsStore { parts.store }
@@ -182,8 +195,53 @@ final class ReviewRound {
     func resume(_ round: ActiveRound) async throws(Stop) -> Ended {
         // The user stopped it before the quit.
         guard !round.stoppedByUser else { throw .failed(.stopped) }
-        guard let head = round.headSHA, let base = round.baseSHA,
-            let id = round.sessionID?.text, let viewer = viewer()
+        guard let id = round.sessionID?.text else { throw .failed(.noResult) }
+        let input = try await input(of: round, token: round.token)
+        // The time that went on an open question isn't part of the round's.
+        let now = parts.now()
+        let elapsed = max((round.askedAt ?? now).timeIntervalSince(round.startedAt), 0)
+        let askedAt = round.askedAt.map { asked in
+            sessions.time - .seconds(max(now.timeIntervalSince(asked), 0))
+        }
+        if askedAt != nil { waits(true) }
+        return try await finish(
+            input: input, base: round.base, session: id,
+            startedAt: (askedAt ?? sessions.time) - .seconds(elapsed), corrects: false,
+            askedAt: askedAt)
+    }
+
+    // The findings again from the same session, for the run that the round of the state names.
+    func update(_ round: ActiveRound) async throws(Stop) -> Ended {
+        guard let id = round.sessionID?.text else { throw .failed(.noResult) }
+        let token = UUID().uuidString.lowercased()
+        let input = try await input(of: round, token: token)
+        guard let row = sessions.anyRow(id: id) else { throw .failed(.sessionEnded) }
+        let startedAt = sessions.time
+        let time = parts.now()
+        // It's on disk before the message goes, so after a restart Bifrost knows which result to
+        // wait for.
+        await store.update { state in
+            state.prs[pr]?.round?.phase = .running
+            state.prs[pr]?.round?.token = token
+            state.prs[pr]?.round?.startedAt = time
+        }
+        changed()
+        try checkHalt()
+        do throws(InputRefusal) {
+            try await sessions.tell(id, PRSessionArgs.update(input.files, token: token))
+        } catch {
+            try checkHalt()
+            throw .failed(.startFailed(StepReason(error.message)))
+        }
+        return try await finish(
+            input: input, base: round.base, session: id, startedAt: startedAt, corrects: true,
+            begun: row)
+    }
+
+    // What the result of a round of the state is checked against. The diff comes from the clone and
+    // never from the input folder, which the session can change.
+    private func input(of round: ActiveRound, token: String?) async throws(Stop) -> ReviewInput {
+        guard let head = round.headSHA, let base = round.baseSHA, let viewer = viewer()
         else { throw .failed(.noResult) }
         let (pr, repos) = (pr, repos)
         // The merge base of the base and the head: an Electron round saved the tip of the base
@@ -194,15 +252,12 @@ final class ReviewRound {
         }
         guard let text else { throw .failed(.tooLarge) }
         let folder = repos.layout.inputFolder(pr.repo, number: pr.number)
-        let input = ReviewInput(
-            pr: pr, round: round.token, baseSHA: base, headSHA: head, mergeBase: mergeBase,
+        return ReviewInput(
+            pr: pr, round: token, baseSHA: base, headSHA: head, mergeBase: mergeBase,
             viewer: viewer, baseline: Baseline(kind: .first),
-            files: ReviewInput.Files(folder: folder, reReview: false),
+            files: ReviewInput.Files(
+                folder: folder, reReview: false, update: round.updates == nil ? nil : token),
             diff: DiffLines.parse(text))
-        let elapsed = Duration.seconds(max(parts.now().timeIntervalSince(round.startedAt), 0))
-        return try await finish(
-            input: input, base: round.base, session: id, startedAt: sessions.time - elapsed,
-            corrects: false)
     }
 
     // Steps 4 and 5: the end of the turn, the check of the result and its save. The worktree stays
@@ -210,7 +265,7 @@ final class ReviewRound {
     // at it (RepoStore.reviewWorktree). corrects: a bad result gets its one correction.
     private func finish(
         input: ReviewInput, base: ReviewedBase?, session: String, startedAt: Duration,
-        corrects: Bool
+        corrects: Bool, askedAt: Duration? = nil, begun: SessionRow? = nil
     ) async throws(Stop) -> Ended {
         // The result that the last check of the turn end accepted. The round uses this result and
         // never reads the file again, so a session that writes the file after the end changes
@@ -224,14 +279,15 @@ final class ReviewRound {
             // The turn ends at once when the result passes the check of the round.
             let end = try await sessions.waitForTurnEnd(
                 id: session, startedAt: startedAt, resultFile: input.files.result,
-                limit: ReviewRounds.limit,
+                limit: ReviewRounds.limit, begun: begun,
                 check: { try? ReviewResult.check($0, input: input).get() },
-                refusal: corrects ? refusal : nil)
+                refusal: corrects ? refusal : nil, questions: questions(askedAt))
             switch end {
             case .ended(let outcome):
                 accepted = outcome
             case .blocked(let outcome):
-                // A session of a round must never ask. Its result counts only when it is good.
+                // Nobody answered in time, or it asked with its result written. That one counts
+                // when it's good.
                 (accepted, blocked) = (outcome, true)
                 await sessions.stop(id: session)
             }
@@ -251,11 +307,37 @@ final class ReviewRound {
         return try await post(outcome, input: input, base: base)
     }
 
+    // An open question is in the state too, so a restart goes on waiting where it was.
+    private func questions(_ askedAt: Duration?) -> QuestionWait {
+        QuestionWait(
+            askedAt: askedAt, limit: ReviewRounds.answerLimit,
+            asked: { [self] isPrompt in
+                let time = parts.now()
+                await store.update { [pr] in $0.prs[pr]?.round?.askedAt = time }
+                waits(true)
+                changed()
+                if !isPrompt { asked() }
+            },
+            answered: { [self] in
+                let time = parts.now()
+                await store.update { [pr] state in
+                    guard var round = state.prs[pr]?.round, let asked = round.askedAt else {
+                        return
+                    }
+                    round.startedAt += max(time.timeIntervalSince(asked), 0)
+                    round.askedAt = nil
+                    state.prs[pr]?.round = round
+                }
+                waits(false)
+                changed()
+            })
+    }
+
     // Why the result file gave no good result (a read for the failure text only): a session that
     // ended with no accepted result.
     private func resultFailure(input: ReviewInput) async -> RoundFailure {
         let limit = ReviewResult.maxBytes
-        return await repos.readResult(pr, limit: limit).failure(limit: limit) {
+        return await repos.readResult(at: input.files.result, limit: limit).failure(limit: limit) {
             ReviewResult.check($0, input: input).refusal
         }
     }
@@ -270,15 +352,21 @@ final class ReviewRound {
         let (pr, head, repos) = (pr, input.headSHA, repos)
         let time = parts.now()
         // A round that another change cleared, for example because the request went, saves nothing.
-        guard store.state.prs[pr]?.round != nil else { throw .failed(.notSaved) }
+        guard let round = store.state.prs[pr]?.round else { throw .failed(.notSaved) }
         // Only for the text of the lines of each finding, so a diff that git can't give again
         // doesn't stop the result.
         let diff = try? await repos.diff(pr.repo, from: input.mergeBase, to: head)
         let run = ReviewRun(
             outcome, id: input.round ?? UUID().uuidString.lowercased(), commit: head, at: time,
             diff: (diff ?? nil) ?? "", base: base)
-        guard await store.files.save(pr, { $0.add(run) }) else { throw .failed(.notSaved) }
-        let saved = store.files[pr].runs.last { $0.id == run.id } ?? run
+        let id = round.updates ?? run.id
+        guard
+            await store.files.save(
+                pr, { round.updates == nil ? $0.add(run) : $0.update(id, with: run) })
+        else { throw .failed(.notSaved) }
+        guard let saved = store.files[pr].runs.last(where: { $0.id == id }) else {
+            throw .failed(.notSaved)
+        }
         let mark = RecommendationMark(
             value: saved.verdict, why: saved.reason, headSHA: saved.commit, reviewID: nil,
             at: saved.at, note: saved.note, findings: saved.findings.map(\.finding),

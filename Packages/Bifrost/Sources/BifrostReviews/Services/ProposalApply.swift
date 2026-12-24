@@ -1,5 +1,5 @@
 // Apply and resolve (docs/behaviour/reviews.md, "The push and the writes"). The click on a card is
-// the user's consent, so an Apply needs Reviews on but not "Handle comments on my PRs
+// the user's consent, so an Apply needs Reviews on but not "Address comments on my PRs
 // automatically", and it sends exactly what the card showed:
 // - A held change goes to GitHub as its held commit, a fast-forward from its base, or for signed
 //   commits through the same createCommitOnBranch a fix uses. When the PR head moved, the change
@@ -193,11 +193,13 @@ final class ProposalApply {
             // from a card the rework left alone.
             if ProposalRules.sentBack(change.commit, in: prState) { return .notNow(.changed) }
             return await applyChange(change, pr, tries: 2, asking: asking)
-        case .reply(let text): return await applyReply(text, of: question.ask, item: item, pr)
+        case .reply(let text):
+            return await applyReply(text, of: question.ask, item: item, pr, asking: asking)
         // The ticket may have been written already, so only the reply is left.
         case .ticket(let edit) where edit.doubtful:
-            return await applyReply(edit.reply, of: question.ask, item: item, pr)
-        case .ticket(let edit): return await applyTicket(edit, item: item, pr)
+            return await applyReply(edit.reply, of: question.ask, item: item, pr, asking: asking)
+        case .ticket(let edit):
+            return await applyTicket(edit, item: item, pr, asking: asking)
         case .question, .choices: return .notNow(.changed)
         }
     }
@@ -306,10 +308,10 @@ final class ProposalApply {
     }
 
     // The reply of an ask that has nothing else to send, posted as the session wrote it.
-    private func applyReply(_ text: String, of ask: Ask, item: NodeID, _ pr: PRKey) async
-        -> ApplyEnd
-    {
-        let outbox: Outbox
+    private func applyReply(
+        _ text: String, of ask: Ask, item: NodeID, _ pr: PRKey, asking: [String]?
+    ) async -> ApplyEnd {
+        var outbox: Outbox
         do throws(Stop) {
             let full = try await read(pr)
             try await checkNeeded([item], full, pr)
@@ -321,6 +323,7 @@ final class ProposalApply {
                 items: [item], change: nil, reply: text, full: full,
                 seen: Self.seen([item], prState), startedAt: now(), signed: signed(),
                 sent: Self.sent([item], prState))
+            outbox.confirmed = asking
             try await save(outbox, pr)
         } catch {
             if Task.isCancelled { return .notNow(.notReady) }
@@ -340,7 +343,9 @@ final class ProposalApply {
     // the text the card showed as now. changed: someone changed the field since, so nothing is
     // written and the card goes out of date. A job that fails (nil) posts nothing and leaves the
     // card as it was, and a doubtful write posts nothing and marks the edit.
-    private func applyTicket(_ edit: TicketEdit, item: NodeID, _ pr: PRKey) async -> ApplyEnd {
+    private func applyTicket(
+        _ edit: TicketEdit, item: NodeID, _ pr: PRKey, asking: [String]?
+    ) async -> ApplyEnd {
         // The card offers no Apply without them, so the board or the texts changed since it did.
         guard let board = board(), board.canEdit(edit.field), let texts = edit.texts else {
             // An earlier edit of this Apply all wrote to the same field. The card goes back to
@@ -375,10 +380,11 @@ final class ProposalApply {
         // keeps it for the next poll rather than asking the board again. Its times come from the
         // question as the re-check found it, since the card can change while the job runs (an
         // I'll handle it, for one), and the reply still has to go.
-        let outbox = OutboxRules.planApply(
+        var outbox = OutboxRules.planApply(
             items: [item], change: nil, reply: edit.reply, full: full,
             seen: [item: question.seenUntil], startedAt: now(), signed: signed(),
             sent: question.sentFrom.map { [item: $0] } ?? [:])
+        outbox.confirmed = asking
         do throws(Stop) {
             try await save(outbox, pr)
         } catch {
@@ -395,29 +401,11 @@ final class ProposalApply {
     // MARK: - A held CI fix
 
     // What a fresh read of the head and a look on the branch say about a held CI fix that isn't
-    // pushed yet or may be. While the same failure still stands, the look is left out.
-    private enum CIFixNow {
-        // The same failure still stands.
-        case needed(HeadRead)
-        // The fix is on the branch, as this commit, and only needs recording.
-        case landed(HeadRead, CommitID)
-        // The writes refuse the PR, and say why.
-        case goes(HeadRead)
-        // The head passed or moved, and the fix isn't on the branch.
-        case over
-        // GitHub doesn't say the failure still stands, and the fix isn't on the branch.
-        case unclear(CIHoldReason, HeadRead)
-        // The PR can't be read.
-        case unread
-        // The branch can't be read, and the same failure isn't there or the fix may be on it. over:
-        // the head passed or moved.
-        case unseen(PushRefusal, CIHoldReason, HeadRead, over: Bool)
-    }
-
-    // looks: look on the branch whatever CI says, for a fix whose push had begun.
+    // pushed yet or may be (CIApplyRule.now). looks: look on the branch whatever CI says, for a
+    // fix whose push had begun.
     private func ciFixNow(
         _ commit: CommitID, base: CommitID, _ pr: PRKey, looks: Bool = false
-    ) async throws(Stop) -> CIFixNow {
+    ) async throws(Stop) -> CIApplyRule.Now {
         let read: HeadRead
         do throws(GitHubError) {
             read = try await HeadQueries.read(pr, client: github)
@@ -425,51 +413,39 @@ final class ProposalApply {
             if Task.isCancelled { throw .end(.notNow(.notReady)) }
             return .unread
         }
-        guard read.state == .open, let target = PushTarget(read) else { return .goes(read) }
         let mark = store.state.prs[pr]?.ci
-        let failure = mark?.handledHead == base ? mark?.handled ?? [] : []
-        let need = read.head == base ? CIRule.need(read.checks, for: failure) : .over
-        if need == .needed && !looks { return .needed(read) }
-        let why = need == .unsettled ? CIHoldReason.running : .cantTell
+        if let now = CIApplyRule.now(read, base: base, mark: mark, looks: looks) { return now }
+        guard let target = PushTarget(read) else { return .goes(read) }
         let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
+        let look: CIApplyRule.Look
         do throws(PushRefusal) {
             let remote = try await pusher.fetchBranch(target.branch, pr: pr)
             if try await pusher.isAncestor(commit, of: remote, pr: pr) {
-                return .landed(read, commit)
-            }
-            if let made = try await Self.landed(commit, on: base, remote: remote, pusher, pr) {
-                return .landed(read, made)
+                look = .success(commit)
+            } else {
+                look = .success(
+                    try await Self.landed(commit, on: base, remote: remote, pusher, pr))
             }
         } catch {
             if Task.isCancelled { throw .end(.notNow(.notReady)) }
-            return .unseen(error, why, read, over: need == .over)
+            look = .failure(error)
         }
-        switch need {
-        case .needed: return .needed(read)
-        case .over: return .over
-        case .otherFailure, .unsettled, .unknown: return .unclear(why, read)
-        }
+        return CIApplyRule.now(read, base: base, mark: mark, look: look)
     }
 
     // What a click on Apply or Try again does about what CI says now. The result is the read the
     // writes go by, or nil when the PR couldn't be read, which they then do themselves.
-    private func checkClicked(_ now: CIFixNow, _ commit: CommitID, _ pr: PRKey)
+    private func checkClicked(_ now: CIApplyRule.Now, _ commit: CommitID, _ pr: PRKey)
         async throws(Stop) -> HeadRead?
     {
-        switch now {
-        case .needed(let read), .goes(let read), .landed(let read, _): return read
-        case .over: throw .outOfDate
-        case .unclear(let why, let read):
+        switch CIApplyRule.click(now) {
+        case .go(let read): return read
+        case .outOfDate: throw .outOfDate
+        case .say(let why, let read):
             try await sayFirst(why, commit, pr)
             return read
-        case .unread:
-            try await sayFirst(.cantTell, commit, pr)
-            return nil
-        case .unseen(let refusal, _, _, over: true):
+        case .fail(let refusal):
             throw .end(.failed(RoundFailure.pushFailed(refusal).message(for: .request)))
-        case .unseen(_, let why, let read, over: false):
-            try await sayFirst(why, commit, pr)
-            return read
         }
     }
 
@@ -527,14 +503,13 @@ final class ProposalApply {
                 unread[pr] = nil
                 return .goes(read)
             }
-            switch now {
-            case .needed where began: await takeBack(nil, looked: true, pr)
-            case .needed(let read), .goes(let read), .landed(let read, _):
+            switch CIApplyRule.kept(now, began: began) {
+            case .takeBack(let why): await takeBack(why, looked: true, pr)
+            case .go(let read):
                 unread[pr] = nil
                 return .goes(read)
-            case .over: throw .outOfDate
-            case .unclear(let why, _): await takeBack(why, looked: true, pr)
-            case .unread, .unseen:
+            case .outOfDate: throw .outOfDate
+            case .wait:
                 unread[pr, default: 0] += 1
                 if unread[pr, default: 0] >= Self.unreadTries {
                     await takeBack(nil, looked: false, pr)
@@ -559,7 +534,7 @@ final class ProposalApply {
     func look(_ pr: PRKey) async {
         guard let held = CIHold.waiting(in: store.state.prs[pr]) else { return }
         let commit = held.change.commit
-        let now: CIFixNow
+        let now: CIApplyRule.Now
         do throws(Stop) {
             now = try await ciFixNow(commit, base: held.change.base, pr, looks: true)
         } catch {

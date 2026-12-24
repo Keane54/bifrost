@@ -14,7 +14,7 @@ struct ProseAreaTests {
 
     private func area(_ text: String, width: Double, most: Double? = nil) -> ProseArea {
         let area = ProseArea(label: nil, most: most)
-        area.show(ProseMarkdown.blocks(text))
+        area.show(ProseMarkdown.unfolded(ProseMarkdown.blocks(text)))
         area.frame = NSRect(x: 0, y: 0, width: width, height: area.height(at: width))
         area.layoutSubtreeIfNeeded()
         return area
@@ -31,10 +31,10 @@ struct ProseAreaTests {
                 try #require(area.text.layoutManager), try #require(area.text.textContainer)
             )
             layout.ensureLayout(for: container)
-            #expect(Double(layout.usedRect(for: container).height.rounded(.up)) == height)
-            #expect(area.height(at: width) == height)
-            #expect(Double(area.text.frame.height) == height)
-            #expect(Double(area.contentView.bounds.width) == width)
+            expectEqual(Double(layout.usedRect(for: container).height.rounded(.up)), height)
+            expectEqual(area.height(at: width), height)
+            expectEqual(Double(area.text.frame.height), height)
+            expectEqual(Double(area.contentView.bounds.width), width)
         }
     }
 
@@ -50,7 +50,7 @@ struct ProseAreaTests {
 
     @Test func aTableThatFitsDoesNotScroll() {
         let area = area(ProseMarkdownTests.description, width: 560)
-        #expect(area.text.frame.width == 560)
+        expectEqual(area.text.frame.width, 560)
     }
 
     // The table is as wide as it needs, and the words over it stay where you can see them.
@@ -85,9 +85,9 @@ struct ProseAreaTests {
             page.addSubview(area)
             area.scrollWheel(with: try wheel(down: -12, across: 0))
             area.scrollWheel(with: try wheel(down: -12, across: 3))
-            #expect(page.count == 2)
+            expectEqual(page.count, 2)
             area.scrollWheel(with: try wheel(down: -1, across: -20))
-            #expect(page.count == (own ? 2 : 3))
+            expectEqual(page.count, (own ? 2 : 3))
         }
     }
 
@@ -98,15 +98,15 @@ struct ProseAreaTests {
         area.open = { opened.append($0) }
         let storage = try #require(area.text.textStorage)
         let link = try #require(storage.attribute(.link, at: 0, effectiveRange: nil) as? URL)
-        #expect(
-            storage.attribute(.toolTip, at: 0, effectiveRange: nil) as? String
-                == "https://example.com/x")
+        expectEqual(
+            storage.attribute(.toolTip, at: 0, effectiveRange: nil) as? String,
+            "https://example.com/x")
         #expect(area.textView(area.text, clickedOnLink: link, at: 0) && opened == [link])
         var links = 0
         storage.enumerateAttribute(
             .link, in: NSRange(location: 0, length: storage.length)
         ) { value, _, _ in links += value == nil ? 0 : 1 }
-        #expect(links == 1)
+        expectEqual(links, 1)
     }
 
     // AppKit stops the app when it draws a table inside of another block of its text.
@@ -136,10 +136,10 @@ struct ProseAreaTests {
         let area = ProseArea(label: "Shared", most: 100)
         let words = "**a** `b`\n| c |\n<b>"
         area.show(exactly: words, font: WritingLook.codeFont)
-        #expect(area.text.string == words)
+        expectEqual(area.text.string, words)
         #expect(area.height(at: 300) < 100)
         area.show(exactly: String(repeating: "a\n", count: 100), font: WritingLook.codeFont)
-        #expect(area.height(at: 300) == 100)
+        expectEqual(area.height(at: 300), 100)
     }
 
     // The end of what you see fades until you're at the end of the text.
@@ -152,14 +152,14 @@ struct ProseAreaTests {
         long.reflectScrolledClipView(long.contentView)
         #expect(fade.isHidden)
         let short = area("A line.", width: 300, most: WritingLook.mostText)
-        #expect(short.subviews.first { $0 is MoreBelow }?.isHidden == true)
+        expectEqual(short.subviews.first { $0 is MoreBelow }?.isHidden, true)
     }
 
     // The name of a language isn't a line of the code, but a suggestion says that it's one.
     @Test func aBlockOfCodeHasOnlyItsCode() {
-        #expect(area("```ts\nlet a\n```", width: 300).text.string == "let a")
+        expectEqual(area("```ts\nlet a\n```", width: 300).text.string, "let a")
         let suggestion = area("```suggestion\nlet a\n```", width: 300).text.string
-        #expect(suggestion == "suggestion\nlet a")
+        expectEqual(suggestion, "suggestion\nlet a")
     }
 
     // What shows without a click. The slowest is a table at both limits, at about 0.17 seconds on
@@ -167,7 +167,13 @@ struct ProseAreaTests {
     @Test(arguments: ProseMarkdownTests.hostile(8).indices)
     func aHostileTextIsLaidOutInTime(_ number: Int) {
         let text = ProseMarkdownTests.hostile(ProseMarkdown.maxStart)[number]
-        #expect(ContinuousClock().measure { _ = area(text, width: 560) } < .seconds(3))
+        #expect(threadTime { _ = area(text, width: 560) } < .seconds(3))
+    }
+
+    @Test(arguments: HTMLCases.hostile(8).indices)
+    func hostileHTMLIsLaidOutInTime(_ number: Int) {
+        let text = HTMLCases.hostile(ProseMarkdown.maxStart)[number]
+        #expect(threadTime { _ = area(text, width: 560) } < .seconds(3))
     }
 
     // The preview of a link loads its page.
@@ -182,8 +188,8 @@ struct ProseAreaTests {
         let row = "| one | two `x` | three |\n"
         let long = "|a|b|c|\n|-|-|-|\n" + String(repeating: row, count: 60_000 / row.count)
         let start = try #require(ProseMarkdown.start(long))
-        let time = ContinuousClock().measure { _ = area(start, width: 560) }
-        // About 45 ms on the Mac it was made on. The limit is wide, as a test Mac can be busy.
+        let time = threadTime { _ = area(start, width: 560) }
+        // About 45 ms on the Mac it was made on. The limit is wide, as a slow core takes longer.
         #expect(time < .seconds(1))
     }
 }

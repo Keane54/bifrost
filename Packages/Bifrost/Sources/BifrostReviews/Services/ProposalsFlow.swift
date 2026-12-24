@@ -8,8 +8,10 @@
 //   except Redo it on a ticket edit, which only has the ticket read again (redoTicket), and Ask
 //   for changes on a held CI fix, which goes to a CI round as the answer to a CI question. A pick,
 //   Something else and a question card's answer go through answerQuestions, and the CI card's
-//   through answerCI. The card then says it's on its way while the store holds the answer, until
-//   the round gives a new proposal or settles the item.
+//   through answerCI. The card then says it's on its way for as long as the round that takes it
+//   waits or runs, and a round that failed or was called off leaves none that says so. One that
+//   couldn't go says so and keeps its text. The review window has a flow of its own, so a question
+//   that was answered there says it's on its way here too.
 // - A change card's patch comes from the clone, once for each held commit (loadPatches), and its
 //   diff is made off the main actor, since a patch can be megabytes. Apply only goes once it can
 //   show, whatever its size, and a held commit git can't hand over any more goes out of date in
@@ -148,6 +150,15 @@ package final class ProposalsFlow {
             .map(\.login)
     }
 
+    // The same for an Apply of the reply that's held for the item.
+    package func asksAgain(
+        afterReplyTo item: NodeID, _ full: FullPR, viewer: String
+    ) -> [String] {
+        OutboxRules.reviewersToAsk(
+            afterReplyTo: item, full, of: pr, viewer: viewer, in: store.state
+        ).map(\.login)
+    }
+
     // The CI card first, then the comment cards, oldest first: each unanswered or quiet question of
     // the store, a card waiting on its round, and a card whose Apply went. Reviews that's off has
     // none.
@@ -158,11 +169,20 @@ package final class ProposalsFlow {
         if let ci = links.ciQuestion() {
             var card = ProposalCards.card(ci: ci)
             card.busy = busy.contains(.ci)
+            if let mark = marks[.ci], mark.ci == ci.question, case .blocked = mark.phase {
+                card.phase = mark.phase
+            }
             cards.append(card)
-        } else if let mark = marks[.ci], let asked = mark.ci, let stored = prState.ci?.question,
-            stored.head == asked.head, stored.at == asked.at, stored.answer != nil
-        {
-            cards.append(mark.card)
+        } else if let stored = prState.ci?.question, stored.answer != nil, isDue(.ci, prState) {
+            if let mark = marks[.ci], let asked = mark.ci, stored.head == asked.head,
+                stored.at == asked.at
+            {
+                cards.append(mark.card)
+            } else {
+                let card = ProposalCards.card(
+                    ci: OpenCIQuestion(question: stored, failedJobs: stored.jobs))
+                cards.append(settled(card, .working))
+            }
         }
         let board = links.board()
         let lacksScope = links.lacksWorkflowScope()
@@ -199,8 +219,14 @@ package final class ProposalsFlow {
                 if card.note == nil, answered.contains(id) { card.note = ProposalTexts.youReplied }
                 if card.note == card.phase.text { card.note = nil }
                 items.append((question.at, id.text, card))
+            } else if !isDue(.request, prState) {
+                continue
             } else if let mark, mark.phase == .reworking || mark.phase == .working {
                 items.append((question.at, id.text, mark.card))
+            } else if question.ask.onlyAsks {
+                let card = ProposalCards.card(
+                    id, question, board: board, lacksWorkflowScope: lacksScope)
+                items.append((question.at, id.text, settled(card, .working)))
             }
         }
         for (cardID, mark) in marks {
@@ -220,6 +246,13 @@ package final class ProposalsFlow {
 
     package func card(_ id: CardID) -> ProposalCard? {
         cards.first { $0.id == id }
+    }
+
+    // The round that takes an answer waits or runs. It's in the queue from the save that has the
+    // answer, and it goes in the save that has what came of it.
+    private func isDue(_ kind: PRSessionKind, _ prState: PRState) -> Bool {
+        prState.round?.kind == kind
+            || store.state.queue.contains { $0.pr == pr && $0.kind == kind }
     }
 
     // The reason of the last failed round of the PR, which the panel shows under the intro. A
@@ -336,33 +369,32 @@ package final class ProposalsFlow {
         guard !busy.contains(id), let card = card(id) else { return }
         let text = draft(id).trimmed()
         guard !text.isEmpty else { return }
-        busy.insert(id)
+        begin(id)
         defer { busy.remove(id) }
         let phase: CardPhase
         var answered: CIQuestion?
         switch card.tag {
         case .ci:
-            guard card.actions.contains(.send), let asked = links.ciQuestion()?.question,
-                await links.answerCI(.text(text))
+            guard card.actions.contains(.send), let asked = links.ciQuestion()?.question
             else { return }
+            guard await links.answerCI(.text(text)) else { return refuse(card) }
             phase = .working
             answered = asked
         case .question:
-            guard card.actions.contains(.send), let item = id.item,
-                await links.answer([item: .text(text)])
-            else { return }
+            guard card.actions.contains(.send), let item = id.item else { return }
+            guard await links.answer([item: .text(text)]) else { return refuse(card) }
             phase = .working
         case .choice:
-            guard asking.contains(id), card.actions.contains(.somethingElse), let item = id.item,
-                await links.answer([item: .text(text)])
+            guard asking.contains(id), card.actions.contains(.somethingElse), let item = id.item
             else { return }
+            guard await links.answer([item: .text(text)]) else { return refuse(card) }
             phase = .working
         case .workflow, .code, .ticket, .reply:
             guard asking.contains(id), card.actions.contains(.askForChanges), let item = id.item
             else { return }
             let sharers = sharers(of: item)
             guard await links.rework(item, text) else {
-                if item == CIHold.item { keepNotes(card) }
+                if item == CIHold.item { keepNotes(card) } else { refuse(card) }
                 return
             }
             if item == CIHold.item {
@@ -381,9 +413,9 @@ package final class ProposalsFlow {
             card.actions.contains(.pick), case .choices(let choices)? = card.ask,
             choices.indices.contains(index)
         else { return }
-        busy.insert(id)
+        begin(id)
         defer { busy.remove(id) }
-        guard await links.answer([item: .text(choices[index].label)]) else { return }
+        guard await links.answer([item: .text(choices[index].label)]) else { return refuse(card) }
         settle(card, .working, ci: nil)
     }
 
@@ -411,19 +443,20 @@ package final class ProposalsFlow {
 
     // Try again on the CI card: the question goes, and a round looks at the checks again.
     package func tryAgain(_ id: CardID) async {
-        guard !busy.contains(id), card(id)?.actions.contains(.tryAgain) == true else { return }
-        busy.insert(id)
+        guard !busy.contains(id), let card = card(id), card.actions.contains(.tryAgain)
+        else { return }
+        begin(id)
         defer { busy.remove(id) }
-        _ = await links.retryCI()
+        if !(await links.retryCI()) { refuse(card) }
     }
 
     // I'll handle it: the item is the user's now, or the failed CI on this head is, and the card
     // goes. Clear on a quiet card does the same.
     package func handleMyself(_ id: CardID) async {
-        guard !busy.contains(id), let actions = card(id)?.actions,
-            actions.contains(.handleMyself) || actions.contains(.clear)
+        guard !busy.contains(id), let card = card(id),
+            card.actions.contains(.handleMyself) || card.actions.contains(.clear)
         else { return }
-        busy.insert(id)
+        begin(id)
         defer { busy.remove(id) }
         let handled: Bool
         if let item = id.item {
@@ -431,7 +464,7 @@ package final class ProposalsFlow {
         } else {
             handled = await links.answerCI(.handleMyself)
         }
-        guard handled else { return }
+        guard handled else { return refuse(card) }
         asking.remove(id)
         typed[id] = nil
         marks[id] = nil
@@ -589,6 +622,28 @@ package final class ProposalsFlow {
         case .done, .gone, .lost: closeBox(card.id)
         default: break
         }
+    }
+
+    // A new try takes back what the last one said.
+    private func begin(_ id: CardID) {
+        busy.insert(id)
+        if marks[id]?.phase == .blocked(ProposalTexts.notSent) { marks[id] = nil }
+    }
+
+    // The answer to a question, or the notes for a reply or a ticket edit, couldn't go. It's still
+    // open, so its card says so and everything else about it stays. A fix says it elsewhere, and
+    // one that has a reason already keeps that.
+    private func refuse(_ card: ProposalCard) {
+        let phase = CardPhase.blocked(ProposalTexts.notSent)
+        switch card.tag {
+        case .choice, .question, .ci: break
+        case .reply, .ticket: guard card.phase == .ready || card.phase == phase else { return }
+        case .workflow, .code: return
+        }
+        marks[card.id] = Mark(
+            phase: phase, card: settled(card, phase),
+            question: card.id.item.flatMap { store.state.prs[pr]?.questions[$0] },
+            ci: card.id == .ci ? links.ciQuestion()?.question : nil)
     }
 
     // The card's box closes and its text goes, once nothing can send it.

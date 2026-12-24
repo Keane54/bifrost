@@ -72,6 +72,20 @@ extension ReviewPage {
                 state: FixText.state(fix, isInDraft: fixes.isInDraft(fix)),
                 title: FixText.name(fix.change.message))
         }
+        known.held = questions.held.compactMap { card in
+            guard let item = card.id.item, let ask = card.ask else { return nil }
+            var held = OverviewFacts.Held(
+                id: card.id, item: item, isReply: true, state: HeldText.state(card), text: "")
+            switch ask {
+            case .reply(let reply):
+                held.text = "\u{201c}\(OverviewPoints.line(reply))\u{201d}"
+            case .ticket(let edit):
+                held.isReply = false
+                held.text = ProposalTexts.ticketPlace(key: edit.key, field: edit.field)
+            case .change, .choices, .question: return nil
+            }
+            return held
+        }
         known.findings = findings.open.map { saved in
             let place: FindingPlace? =
                 if case .placed(let place) = findings.spot(saved) { place } else { nil }
@@ -84,8 +98,9 @@ extension ReviewPage {
         known.commits = files.newCommits
         known.hasStarted = QueueRow.Unsent(links.saved(pr)) != nil
         known.canUpdate = branchOffer == .offered
-        known.canAnswer = links.openQuestions != nil
+        known.canAnswer = !questions.open.isEmpty
         known.hasSession = links.openSession(pr) != nil
+        known.agent = agentWork?.says
         return OverviewPoints.all(known)
     }
 
@@ -157,7 +172,7 @@ extension ReviewPage {
         guard let full = writing.thread(conversation), let place = Self.place(full) else {
             return false
         }
-        return showInCode(place)
+        return showInCode(place, .conversation(conversation))
     }
 
     // A finding you can get to in the code.
@@ -168,10 +183,10 @@ extension ReviewPage {
         return files.row(place.path) != nil
     }
 
-    package func showInCode(_ place: FindingPlace) -> Bool {
+    func showInCode(_ place: FindingPlace, _ card: WritingCardID) -> Bool {
         guard files.row(place.path) != nil else { return false }
         section = .files
-        files.go(to: place, takesFocus: true)
+        files.go(to: place, takesFocus: true, card: card)
         return true
     }
 }

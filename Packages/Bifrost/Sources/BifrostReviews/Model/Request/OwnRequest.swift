@@ -122,7 +122,7 @@ package enum OwnRequestStop: Error, Sendable, Equatable {
     // The way out when the branch on GitHub moved: the worktree can move to the new head only
     // when the change is out of it.
     private static let startAgain =
-        "Ask the agent in its session to undo it, choose Handle now, then ask for it again."
+        "Ask the agent in its session to undo it, choose Address now, then ask for it again."
 
     package var message: String {
         switch self {

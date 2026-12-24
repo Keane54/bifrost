@@ -57,13 +57,14 @@ struct CodeViewTextTests {
 
     private func show(
         _ files: [FileShown], comparison: UUID? = nil, layout: DiffLayout = .unified,
-        matches: [LineMatch] = [], match: LineMatch? = nil, bar: AnyView? = nil,
+        matches: [LineMatch] = [], match: LineMatch? = nil, actions: CodeActions = CodeActions(),
         jump: DiffJump? = nil
     ) {
         view.show(
             DiffShown(
                 layout: layout, comparison: comparison ?? id, files: files, matches: matches,
-                match: match, header: { AnyView(Text($0)) }, card: { AnyView(Text($0)) }, bar: bar),
+                match: match, header: { AnyView(Text($0)) }, card: { AnyView(Text($0)) },
+                actions: actions),
             jump: jump, size: 12
         ) { [heard] in heard.events.append($0) }
         window.layoutIfNeeded()
@@ -146,8 +147,8 @@ struct CodeViewTextTests {
         try press("ArrowRight", [.shift], times: 3)
         #expect(caret == place(3, 3) && view.caretView.isHidden)
         await waitUntil { moved.last?.1.isEmpty == false }
-        #expect(moved.last?.0 == place(3).linePlace)
-        #expect(moved.last?.1 == [FindingPlace(path: "0", line: 3, side: .right)])
+        expectEqual(moved.last?.0, place(3).linePlace)
+        expectEqual(moved.last?.1, [FindingPlace(path: "0", line: 3, side: .right)])
     }
 
     // Holding Down through a file and into the next one. The caret is always in clear sight with
@@ -166,7 +167,7 @@ struct CodeViewTextTests {
                     ? view.bottom - Double(rect.maxY) : Double(rect.minY) - view.clear.lowerBound
                 #expect(isNearAnEnd || ahead >= look.ahead * look.row - 0.01)
             }
-            #expect(caret == (way > 0 ? place(80, 0, "1") : place(1)))
+            expectEqual(caret, (way > 0 ? place(80, 0, "1") : place(1)))
         }
     }
 
@@ -202,7 +203,7 @@ struct CodeViewTextTests {
         scroll(to: 200)
         shown[1].diff = try Workspace.diff(50)
         show(shown, comparison: view.shown?.comparison)
-        #expect(caret?.path == "0")
+        expectEqual(caret?.path, "0")
         // A folded one has no line, and the next key goes on from its header.
         show(
             shown, comparison: view.shown?.comparison,
@@ -216,11 +217,11 @@ struct CodeViewTextTests {
         var shown = try files([10, nil])
         show(shown)
         try press("ArrowDown", times: 12)
-        #expect(caret == place(10, 0))
+        expectEqual(caret, place(10, 0))
         await waitUntil { heard.events.contains(.needs(path: "1")) }
         shown[1].diff = try Workspace.diff(50)
         show(shown)
-        #expect(caret == place(1, 0, "1"))
+        expectEqual(caret, place(1, 0, "1"))
         try press("ArrowDown", [.meta])
         #expect(caret?.line == 50 && view.bottom >= view.rows.height - 1)
     }
@@ -237,7 +238,7 @@ struct CodeViewTextTests {
                 old: [], new: (1...100).map { "other \($0)" },
                 changes: [LineChange(old: 1..<1, new: 1..<101)]))
         show([FileShown(path: "0", diff: new)], comparison: UUID())
-        #expect(caret == place(1))
+        expectEqual(caret, place(1))
     }
 
     // The files load again after a push. Once they're there you're at the same line, at the same
@@ -280,9 +281,9 @@ struct CodeViewTextTests {
             old: (1...40).map { "\($0)" }, new: (1...40).map { "line \($0)" },
             changes: [LineChange(old: 1..<41, new: 1..<41)])
         show([file], layout: .sideBySide)
-        #expect(copied() == "3")
+        expectEqual(copied(), "3")
         try press("ArrowLeft", [.shift])
-        #expect(caret == CodePlace(path: "0", side: .left, line: 3))
+        expectEqual(caret, CodePlace(path: "0", side: .left, line: 3))
     }
 
     // Side by side, the pane you're in is the one with the caret and its line.
@@ -298,11 +299,11 @@ struct CodeViewTextTests {
         #expect(caret == CodePlace(path: "0", side: .left, line: 5) && current() == [.left])
         try press("ArrowDown", times: 15)
         // The old text has no line beside the second new one.
-        #expect(caret == CodePlace(path: "0", side: .left, line: 20))
+        expectEqual(caret, CodePlace(path: "0", side: .left, line: 20))
         try press("ArrowDown")
-        #expect(caret == CodePlace(path: "0", side: .left, line: 21))
+        expectEqual(caret, CodePlace(path: "0", side: .left, line: 21))
         try press("ArrowRight", [.meta, .alt])
-        #expect(caret == place(22))
+        expectEqual(caret, place(22))
     }
 
     // MARK: - Focus
@@ -323,7 +324,7 @@ struct CodeViewTextTests {
         #expect(!isActive().contains(false))
         window.makeFirstResponder(nil)
         #expect(!isActive().isEmpty && !isActive().contains(true))
-        #expect(view.selection.text(view.codeLines) == "let line1 = 1\n")
+        expectEqual(view.selection.text(view.codeLines), "let line1 = 1\n")
     }
 
     // MARK: - The pointer
@@ -333,33 +334,163 @@ struct CodeViewTextTests {
         try click(place(4, 6))
         #expect(caret == place(4, 6) && view.selection.isEmpty)
         try click(place(6, 2), .shift)
-        #expect(copied() == "ne4 = 4\nlet line5 = 5\nle")
+        expectEqual(copied(), "ne4 = 4\nlet line5 = 5\nle")
         try click(place(4, 6), clicks: 2)
-        #expect(copied() == "line4")
+        expectEqual(copied(), "line4")
         try click(place(4, 6), clicks: 3)
-        #expect(copied() == "let line4 = 4")
+        expectEqual(copied(), "let line4 = 4")
         // Beside the end of a line it's the end of it.
         try mouse(.leftMouseDown, NSPoint(x: 800, y: try point(place(5)).y))
         try mouse(.leftMouseUp, NSPoint(x: 800, y: try point(place(5)).y))
-        #expect(caret == place(5, 13))
+        expectEqual(caret, place(5, 13))
     }
 
     // Held below the edge it goes on scrolling, as it does in any text.
     @Test func aDragGoesOnPastTheEdge() async throws {
-        show(try files([300]), bar: AnyView(Text("Comment")))
+        show(try files([300]), actions: CodeActions([action("Comment")]))
         try mouse(.leftMouseDown, try point(place(3, 4)))
         try mouse(.leftMouseDragged, NSPoint(x: 200, y: view.bottom + 60))
         for _ in 0..<30 { view.dragOn() }
-        #expect(view.top > 500 && view.bar.isHidden)
+        #expect(view.top > 500 && view.selectionMenu.isHidden)
         let line = try #require(caret?.line)
         #expect(line > 40)
         try mouse(.leftMouseUp, NSPoint(x: 200, y: view.bottom - 60))
         #expect(view.drag == nil && copied()?.hasPrefix("line3 = 3\nlet line4 = 4\n") == true)
-        #expect(!view.bar.isHidden && view.clear.contains(Double(view.bar.frame.minY)))
         await waitUntil { moved.last?.1.first?.startLine == 3 }
+        await waitUntil { isMenuOpen }
+        #expect(view.clear.contains(Double(view.selectionMenu.frame.minY)))
         // It's about what's selected, so it goes when that can't be seen.
         scroll(to: view.rows.height)
-        #expect(view.bar.isHidden)
+        #expect(!isMenuOpen)
+    }
+
+    // MARK: - The menus of the selection
+
+    private final class Ran { var names: [String] = [] }
+
+    private func action(_ name: String, _ ran: Ran? = nil) -> CodeAction {
+        CodeAction(name: name, symbol: "circle", key: "c") { ran?.names.append(name) }
+    }
+
+    private var isMenuOpen: Bool { !view.selectionMenu.isHidden }
+
+    private func drag(_ from: CodePlace, _ to: CodePlace) throws {
+        try mouse(.leftMouseDown, try point(from))
+        try mouse(.leftMouseDragged, try point(to))
+        try mouse(.leftMouseUp, try point(to))
+    }
+
+    private func rightClick(_ point: NSPoint) throws -> NSMenu {
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown, location: view.code.convert(point, to: nil),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: 1))
+        return try #require(view.code.menu(for: event))
+    }
+
+    private func names(_ menu: NSMenu) -> [String] { menu.items.map(\.title) }
+
+    // With the keyboard it would be over the lines you're about to select.
+    @Test func theMenuOpensAfterTheMouseAndNotTheKeyboard() async throws {
+        show(try files([100]), actions: CodeActions([action("Comment")]))
+        try click(place(3, 2))
+        try press("ArrowDown", [.shift], times: 2)
+        await waitUntil { moved.last?.1.first?.startLine == 3 }
+        #expect(!isMenuOpen)
+        try drag(place(5), place(6, 4))
+        await waitUntil { isMenuOpen }
+        #expect(Double(view.selectionMenu.frame.minY) > view.rows.bottom(try spot(6)))
+        try press("ArrowDown", [.shift])
+        #expect(!isMenuOpen)
+        // Neither a click by itself nor the numbers select anything to have it for.
+        try click(place(9, 2))
+        await waitUntil { moved.last?.0.line == 9 }
+        #expect(!isMenuOpen)
+        // Where there's nothing to do but Copy, only the right button has a menu.
+        show(try files([100]))
+        try drag(place(5), place(6, 4))
+        await waitUntil { moved.last?.1.first?.startLine == 5 }
+        #expect(!isMenuOpen)
+    }
+
+    private func spot(_ line: Int) throws -> CodeRows.Spot {
+        try #require(view.rows.spot(of: place(line).linePlace))
+    }
+
+    @Test func whatYouChooseClosesTheMenu() async throws {
+        let ran = Ran()
+        show(try files([100]), actions: CodeActions([action("Comment", ran)]))
+        try drag(place(5), place(6, 4))
+        await waitUntil { isMenuOpen }
+        view.code.pasteboard.clearContents()
+        view.choose(view.copyAction)
+        #expect(!isMenuOpen)
+        expectEqual(view.code.pasteboard.string(forType: .string), "let line5 = 5\nlet ")
+        // Drawing the code again doesn't bring it back.
+        show(try files([100]), actions: CodeActions([action("Comment", ran)]))
+        #expect(!isMenuOpen && !view.selection.isEmpty)
+        try drag(place(7), place(8, 4))
+        await waitUntil { isMenuOpen }
+        #expect(view.closeMenu() && !isMenuOpen)
+        #expect(!view.closeMenu() && ran.names.isEmpty)
+    }
+
+    // A box that opens there takes its place for good, and where one stands already it never opens.
+    @Test func aBoxAtTheLinesClosesTheMenuForGood() async throws {
+        let shown = try files([100])
+        let all = [action("Comment")]
+        show(shown, actions: CodeActions(all))
+        try drag(place(5), place(6, 4))
+        await waitUntil { isMenuOpen }
+        show(shown, actions: CodeActions(all, isCovered: true) { true })
+        #expect(!isMenuOpen)
+        show(shown, actions: CodeActions(all))
+        #expect(!isMenuOpen)
+        show(shown, actions: CodeActions(all, isCovered: true) { true })
+        try drag(place(5), place(6, 5))
+        await waitUntil { moved.last?.1.first?.startLine == 5 }
+        show(shown, actions: CodeActions(all))
+        #expect(!isMenuOpen)
+    }
+
+    @Test func theRightButtonHasTheSameActions() async throws {
+        let ran = Ran()
+        var said: [LinePlace] = []
+        let comment = CodeAction(name: "Comment", symbol: "circle", key: "c") { [heard] in
+            ran.names.append("Comment")
+            for case .moved(let caret, _) in heard.events { said = [caret] }
+        }
+        show(try files([100]), actions: CodeActions([comment]))
+        try drag(place(5), place(6, 4))
+        await waitUntil { isMenuOpen }
+        // On what's selected it's about that.
+        expectEqual(names(try rightClick(try point(place(5, 3)))), ["Comment", "", "Copy"])
+        #expect(!isMenuOpen && copied() == "let line5 = 5\nlet ")
+        // Elsewhere it's about the word there, and the page knows that before the action runs.
+        let menu = try rightClick(try point(place(12, 5)))
+        expectEqual(copied(), "line12")
+        menu.performActionForItem(at: 0)
+        #expect(ran.names == ["Comment"] && said.first?.line == 12)
+        expectEqual(menu.items.map(\.keyEquivalent), ["c", "", "c"])
+        expectEqual(menu.items.last?.keyEquivalentModifierMask, .command)
+    }
+
+    // On the numbers or a header the actions would be about other lines.
+    @Test func besideTheCodeTheRightButtonOnlyCopies() throws {
+        show(try files([100]), actions: CodeActions([action("Comment")]))
+        let numbers = NSPoint(x: 30, y: try point(place(8)).y)
+        let menu = try rightClick(numbers)
+        #expect(names(menu) == ["Copy"] && menu.items.first?.isEnabled == false)
+        try drag(place(5), place(6, 4))
+        expectEqual(names(try rightClick(NSPoint(x: 300, y: 10))), ["Copy"])
+        let copy = try rightClick(numbers)
+        view.code.pasteboard.clearContents()
+        copy.performActionForItem(at: 0)
+        expectEqual(view.code.pasteboard.string(forType: .string), "let line5 = 5\nlet ")
+        show(try files([100]))
+        expectEqual(names(try rightClick(try point(place(5, 3)))), ["Copy"])
     }
 
     // The + and the numbers are about whole lines.
@@ -378,7 +509,7 @@ struct CodeViewTextTests {
         try mouse(.leftMouseDown, try number(8))
         try mouse(.leftMouseDragged, try number(6))
         try mouse(.leftMouseUp, try number(6))
-        #expect(copied() == "let line6 = 6\nlet line7 = 7\nlet line8 = 8")
+        expectEqual(copied(), "let line6 = 6\nlet line7 = 7\nlet line8 = 8")
         await waitUntil {
             heard.events.contains(
                 .pressed(FindingPlace(path: "0", line: 8, side: .right, startLine: 6)))
@@ -395,7 +526,7 @@ struct CodeViewTextTests {
         view.code.pasteboard.clearContents()
         view.code.pasteboard.setString("mine", forType: .string)
         view.code.copy(nil)
-        #expect(view.code.pasteboard.string(forType: .string) == "mine")
+        expectEqual(view.code.pasteboard.string(forType: .string), "mine")
         let item = NSMenuItem(title: "", action: #selector(NSText.copy(_:)), keyEquivalent: "")
         #expect(!view.code.validateUserInterfaceItem(item))
         // All of the file as it is now, not with the old lines in between.
@@ -423,7 +554,7 @@ struct CodeViewTextTests {
             return marks
         }
         #expect(marks().keys.sorted() == [3, 5] && marks()[5]?.isNow == true)
-        #expect(marks()[3]?.isNow == false)
+        expectEqual(marks()[3]?.isNow, false)
         // Going to it puts the caret there, so the arrows go on from it once find is closed.
         show(
             shown, matches: matches, match: matches[0],

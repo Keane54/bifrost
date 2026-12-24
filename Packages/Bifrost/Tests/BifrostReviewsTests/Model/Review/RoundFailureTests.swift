@@ -1,5 +1,6 @@
 // The texts of a failed review round or request round (docs/behaviour/reviews.md, "Review
 // rounds" and "Request rounds").
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Testing
@@ -246,7 +247,7 @@ struct RoundFailureTests {
             #expect(next(.write(.refused("rate limit")), owner) == "Choose Try again in a while.")
         }
         let refused = WritesFailure.write(.refused("Not Found"))
-        #expect(next(refused, .round) == "Choose Handle now once that's sorted.")
+        #expect(next(refused, .round) == "Choose Address now once that's sorted.")
         #expect(next(refused, .apply) == "Choose Apply once that's sorted.")
         #expect(next(.read(.refused("Not Found")), .ownRequest) == ask + " once that's sorted.")
         #expect(next(.commit("fatal: x"), .ownRequest) == ask + ".")
@@ -274,7 +275,7 @@ struct RoundFailureTests {
         #expect(failure.next(for: .request) == step)
         let text = failure.message(for: .request)
         #expect(text.contains("Try again") == step.offersTryAgain, "\(text)")
-        #expect(!step.offersTryAgain || !text.contains("Handle now"))
+        #expect(!step.offersTryAgain || !text.contains("Address now"))
     }
 
     // A review names its own button.
@@ -295,7 +296,7 @@ struct RoundFailureTests {
     }
 
     // A conflict round keeps its failures in its mark (ConflictFailure). Only the safety net gives
-    // it a reason of the row, which sends the user to Resolve now, not to Handle now.
+    // it a reason of the row, which sends the user to Resolve now, not to Address now.
     @Test func aConflictRoundHasTheTextOfTheSafetyNet() {
         #expect(
             RoundFailure.changesNotOnGitHub.message(for: .conflict)
@@ -340,7 +341,7 @@ struct RoundFailureTests {
             RoundFailure.writesRefused(done: 1, total: 3, .refused("Not allowed"))
                 .message(for: .request)
                 == "GitHub stopped after 1 of 3 updates. GitHub refused the request: Not allowed. "
-                + "Bifrost dropped the rest. Once that's sorted, choose Handle now to start over.")
+                + "Bifrost dropped the rest. Once that's sorted, choose Address now to start over.")
         #expect(PushRefusal.refused("").message.contains("protected"))
         // A stop of the user after the earlier writes says that they went.
         let stopped = RoundFailure.stoppedAfterEarlierWrites.message(for: .request)

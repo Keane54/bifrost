@@ -37,6 +37,22 @@ struct PRQueueTests {
         #expect(row.reason.text == "Re-review requested" && row.step == .reReview)
     }
 
+    // A review that waits for your answer isn't being worked on, and says what the panel says.
+    @Test func aReviewThatWaitsForYouSaysSo() throws {
+        let pr = try R.pull("o/r#1")
+        var state = R.turnedOn()
+        var round = ActiveRound(
+            phase: .running, startedAt: R.at(-5), at: R.at(-6), kind: .review)
+        state.prs[pr.key, default: PRState()].round = round
+        let working = try #require(queue(R.answer(toReview: [pr]), state).rows.first)
+        #expect(working.isWorking && working.said.isEmpty)
+        round.askedAt = R.at(-1)
+        state.prs[pr.key]?.round = round
+        let asks = try #require(queue(R.answer(toReview: [pr]), state).rows.first)
+        #expect(asks.group == .forReview && asks.step == .review && !asks.isWorking)
+        #expect(asks.said.map(\.text) == ["Needs you"])
+    }
+
     @Test func aRequestSaysWhatIsBrokenFirst() throws {
         let pr = try R.pull("o/r#1", direct: false, ci: .failing)
         let row = try #require(queue(R.answer(toReview: [pr])).rows.first)
@@ -58,6 +74,36 @@ struct PRQueueTests {
         #expect(row.others.map(\.text) == ["Changes requested", "Checks failed"])
         #expect(row.step == .resolve)
         #expect(row.said.map(\.isBad) == [true, true, false])
+    }
+
+    // Each kind has its own words, and only a change is a fix.
+    @Test func whatTheAgentHasReadySaysWhatItIs() throws {
+        let pr = try R.pull("o/r#2", author: R.viewer, direct: false)
+        var state = R.turnedOn()
+        func reasons(_ asks: [Ask]) throws -> [String] {
+            for (index, ask) in asks.enumerated() {
+                state.prs[pr.key, default: PRState()].questions[try R.node("T\(index)")] =
+                    Question(text: "A", ask: ask, place: "a", at: R.now, seenUntil: R.now)
+            }
+            let row = try #require(queue(R.answer(mine: [pr]), state).rows.first)
+            #expect(row.group == .needsAttention && row.step == .view)
+            return ([row.reason] + row.others).map(\.text)
+        }
+        let edit = Ask.ticket(
+            TicketEdit(key: "A-1", field: .title, change: "say more", reply: "Done."))
+        #expect(try reasons([.reply("No.")]).first == "Reply ready")
+        #expect(try reasons([edit]).first == "Ticket edit ready")
+        let choice = Choice(label: "One", suggested: true)
+        let change = HeldChange(
+            owner: try R.node("T0"), commit: try R.commit("d"), base: try R.commit("c"),
+            message: "fix: a", paths: ["a"], stat: DiffStat(files: 1, added: 1, removed: 0))
+        let all: [Ask] = [
+            .change(change), .reply("No."), .reply("No."), edit, .choices([choice, choice]),
+        ]
+        #expect(
+            try reasons(all).prefix(4) == [
+                "Fix ready to review", "2 replies ready", "Ticket edit ready", "1 question for you",
+            ])
     }
 
     @Test func aResolvedMergeTakesThePlaceOfTheConflict() throws {
@@ -93,14 +139,32 @@ struct PRQueueTests {
     @Test func aDraftOfYoursWaits() throws {
         let pr = try R.pull("o/r#2", author: R.viewer, direct: false, draft: true)
         let row = try #require(queue(R.answer(mine: [pr])).rows.first)
-        #expect(row.group == .waiting && row.reason.text == "Draft" && row.isDraft)
+        #expect(row.group == .drafts && row.isDraft && row.isYours)
         #expect(row.step == nil)
         // With more to say about it, it still knows.
         let thread = try R.thread("t1", by: R.person("user-b"), at: R.at(-50))
         let asked = try R.pull(
             "o/r#2", author: R.viewer, direct: false, threads: [thread], draft: true)
         let asking = try #require(queue(R.answer(mine: [asked])).rows.first)
-        #expect(asking.group == .needsAttention && asking.isDraft)
+        #expect(asking.group == .needsAttention && asking.said.map(\.text).contains("Draft"))
+    }
+
+    // Somebody else's waits for its author, whatever there is to say about it, until it's ready.
+    @Test func aDraftYoureAskedToReviewIsWithTheDrafts() throws {
+        let pr = try R.pull("o/r#1", ci: .failing, draft: true)
+        var state = R.turnedOn()
+        var row = try #require(queue(R.answer(toReview: [pr])).rows.first)
+        #expect(row.group == .drafts && row.isDraft && row.step == nil && !row.isNew)
+        #expect(row.said.map(\.text) == ["Not ready for review yet"])
+        let asked = try #require(row.others.first)
+        #expect(asked.line(now: R.now, zone: .gmt) == "Review requested \u{00b7} 1h ago")
+        #expect(PRQueue([row]).first == nil)
+        // One you've put off stays where you put it.
+        state.pauses[pr.key] = R.at(60)
+        #expect(queue(R.answer(toReview: [pr]), state).rows.first?.group == .snoozed)
+        let ready = try R.pull("o/r#1")
+        row = try #require(queue(R.answer(toReview: [ready])).rows.first)
+        #expect(row.group == .forReview && row.isNew)
     }
 
     // Once you've asked them again, it's their move.
@@ -108,9 +172,57 @@ struct PRQueueTests {
         let change = try R.review("r1", by: R.person("user-b"), .changesRequested)
         var pr = try R.pull("o/r#2", author: R.viewer, direct: false, decisions: [change])
         #expect(queue(R.answer(mine: [pr])).rows.first?.group == .needsAttention)
-        pr.requestedUsers = ["User-B"]
+        (pr.requestedUsers, pr.requestedTeams) = (["User-B"], [])
         let row = try #require(queue(R.answer(mine: [pr])).rows.first)
         #expect(row.group == .waiting && row.reason.text == "Waiting for User-B")
+        #expect(row.wait == .review && row.waitsFor == "User-B")
+        pr.requestedUsers.append("user-c")
+        pr.requestedTeams = ["team-a"]
+        #expect(queue(R.answer(mine: [pr])).rows.first?.waitsFor == "User-B and 2 more")
+    }
+
+    // You asked for changes, and there's something new to look at since.
+    @Test(arguments: [CommitsSince.none, .count(2), .unknown])
+    func requestedChangesComeBackWithNewCommits(_ since: CommitsSince) throws {
+        var state = R.turnedOn()
+        func row(_ verdict: ReviewVerdict) throws -> PRQueueRow {
+            state.reviewed[try R.key("o/r#1")] = ReviewedMark(
+                title: "A", author: "user-a", verdict: verdict, reviewedAt: R.at(-60),
+                updatedAt: R.at(-10), since: since)
+            let made = PRQueue.make(
+                toReview: [], mine: [],
+                reviewed: ReviewRows.reviewed(state, ReviewsConfig(), excluding: [], now: R.now),
+                closed: [], answer: nil, state: state)
+            return try #require(made.rows.first)
+        }
+        let asked = try row(.requestChanges)
+        #expect(asked.since == R.at(-60) && asked.actions == [.clear])
+        if since == .none {
+            #expect(asked.group == .waiting && asked.wait == .changes && !asked.isNew)
+        } else {
+            #expect(asked.group == .forReview && asked.step == .reReview && asked.isNew)
+            #expect(asked.said.map(\.short) == ["New commits"] && asked.wait == nil)
+            state.noteOpened(asked.id, now: R.at(-5))
+            #expect(try row(.requestChanges).isNew == false)
+        }
+        #expect(try row(.approve).group == .reviewed && row(.comment).group == .reviewed)
+    }
+
+    // The number is of all of the checks, so it's only there when they all are.
+    @Test func runningChecksAreCountedWhenTheyAreAllThere() throws {
+        func waitsFor(_ outcomes: [CheckOutcome], cut: Bool = false) throws -> String? {
+            var pr = try R.pull("o/r#2", author: R.viewer, direct: false, ci: .running)
+            pr.checks = HeadChecks(
+                rollup: .running,
+                checks: outcomes.map { HeadCheck(name: "a", outcome: $0, source: .status) },
+                cut: cut, onHead: true)
+            let row = try #require(queue(R.answer(mine: [pr])).rows.first)
+            #expect(row.wait == .checks)
+            return row.waitsFor
+        }
+        #expect(try waitsFor([.running, .passed, .running]) == "2 of 3 running")
+        #expect(try waitsFor([.running, .passed], cut: true) == nil)
+        #expect(try waitsFor([]) == nil)
     }
 
     // The poll has the newest comments of a long conversation, so it knows who spoke last.
@@ -140,7 +252,7 @@ struct PRQueueTests {
         #expect(try row(pr).group == .waiting)
         pr.mergeStatus = .clean
         pr.isDraft = true
-        #expect(try row(pr).group == .waiting)
+        #expect(try row(pr).group == .drafts)
         pr.isDraft = false
         pr.decisions = []
         pr.requestedUsers = ["user-c"]
@@ -174,9 +286,12 @@ struct PRQueueTests {
         #expect(try row(ci: .running).reason.text == "Checks running")
         #expect(try row(decision: .reviewRequired).reason.text == "Waiting for review")
         #expect(try row(decision: nil, reviewers: ["user-c"]).reason.text == "Waiting for user-c")
-        #expect(try row(draft: true).group == .waiting)
+        #expect(try row(draft: true).group == .drafts)
+        #expect(try row(ci: .running, draft: true).group == .drafts)
+        #expect(try row(ci: .failing, draft: true).group == .needsAttention)
         // GitHub hasn't said yet whether it conflicts.
-        #expect(try row(.unknown).reason.text == "Waiting for GitHub")
+        #expect(try row(.unknown).reason.text == "Checking for conflicts")
+        #expect(try row(.unknown).wait == .conflicts && row(.blocked).wait == .blocked)
         #expect(try row(.unknown).group == .waiting)
         let blocked = try row(.blocked)
         #expect(blocked.group == .waiting && blocked.reason.text == "Blocked on GitHub")
@@ -292,10 +407,31 @@ struct PRQueueTests {
         #expect(count(queue(R.answer(toReview: [pr]))) == "1")
         #expect(count(queue(R.answer(toReview: [pr], cut: true))) == "1+")
         let failed = queue(R.answer(toReview: [pr], errors: ["no"]))
-        #expect(count(failed) == "1+" && failed.count(failed.groups[6]) == "0")
+        #expect(count(failed) == "1+" && failed.count(failed.groups[7]) == "0")
     }
 
     // MARK: - The queue by itself
+
+    // Each kind is together and in its place, whatever the times are.
+    @Test func whatWaitsIsInSmallGroups() throws {
+        let kinds: [PRWait] = [.blocked, .review, .checks, .changes, .review, .conflicts]
+        let rows = try kinds.enumerated().map { number, wait in
+            var row = try row(number + 1, .waiting)
+            (row.wait, row.reason) = (wait, PRReason("Why", at: R.at(Double(number))))
+            return row
+        }
+        let queue = PRQueue(rows, isPart: true)
+        #expect(queue.rows.map(\.id.number) == [5, 2, 4, 3, 6, 1])
+        #expect(queue.count(.review) == "2+" && PRQueue(rows).count(.changes) == "1")
+        #expect(PRQueue().count(.review) == "0")
+        // A held row stays under its heading, and the count is the one of now.
+        var moved = rows
+        moved[1].wait = .blocked
+        let held = PRQueue(moved).holding(PRQueue(rows))
+        #expect(held.rows.map(\.wait) == PRQueue(rows).rows.map(\.wait))
+        #expect(held.count(.review) == "1" && held.count(.blocked) == "2")
+        #expect(queue.matching("awaiting review").rows.count == 2)
+    }
 
     private func row(_ number: Int, _ group: PRGroup, _ title: String = "A") throws -> PRQueueRow {
         PRQueueRow(
@@ -313,7 +449,7 @@ struct PRQueueTests {
         #expect(held.groups[3].rows.map(\.id.number) == [2])
         // The words are the new ones, and the counts are the ones of now all the same.
         #expect(held.groups[1].rows[0].title == "B")
-        #expect(held.groups.map(\.count) == [0, 2, 0, 0, 1, 0, 0])
+        #expect(held.groups.map(\.count) == [0, 2, 0, 0, 0, 1, 0, 0])
         // One that's gone keeps its place until you've moved on.
         let fewer = PRQueue([try row(2, .waiting)])
         #expect(fewer.holding(shown).rows.map(\.id.number) == [1, 2])

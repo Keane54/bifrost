@@ -50,6 +50,23 @@ package final class FilesPage {
     // MARK: The list
 
     private var list: FileList?
+    // The last comparisons, for going back to one: what each was asked for, and what came. Your
+    // newest review and the account are in it, as another one of those makes another comparison.
+    private struct Kept {
+        struct Question: Equatable {
+            var pr: PRKey
+            var scope: ReviewScope
+            var review: LastReview
+            var account: String?
+        }
+        var question: Question
+        var now: PRNow
+        var comparison: Comparison
+    }
+    static let mostKept = 5
+    // The one you've seen last is at the end.
+    @ObservationIgnored private var kept: [Kept] = []
+
     // The files since your review while all changes are up, so both numbers are known then too.
     private var since:
         (bases: FullBases, review: LastReview, list: FileList, commits: NewCommits?)?
@@ -91,7 +108,8 @@ package final class FilesPage {
     package private(set) var jump: DiffJump?
     package private(set) var reading = ReadingState()
     // A line to go to once its file is there.
-    @ObservationIgnored private var arriving: (place: FindingPlace, takesFocus: Bool)?
+    @ObservationIgnored private var arriving:
+        (place: FindingPlace, takesFocus: Bool, card: WritingCardID?)?
 
     // MARK: Find
 
@@ -222,7 +240,9 @@ package final class FilesPage {
     // For a page that shows what's left to view and no code. It waits as the copying does, so the
     // arrow keys don't compare every pull request on the way.
     package func loadSoon() {
-        guard changes == .none, pr != nil else { return }
+        guard changes == .none, let pr else { return }
+        // There's nothing to wait for with one that's kept.
+        if last(question(pr)) != nil { return load() }
         counting?.cancel()
         counting = Task { [clock] in
             try? await clock.sleep(for: Self.copyDelay)
@@ -231,8 +251,24 @@ package final class FilesPage {
         }
     }
 
+    private func question(_ pr: PRKey) -> Kept.Question {
+        Kept.Question(
+            pr: pr, scope: asked, review: links.saved(pr).reviewed, account: facts.account)
+    }
+
+    private func last(_ question: Kept.Question) -> Kept? { kept.last { $0.question == question } }
+
+    private func keep(_ new: Kept) {
+        kept.removeAll { $0.question == new.question }
+        // Coming back gives the files Git was too slow for another try.
+        guard new.comparison.unread.isEmpty else { return }
+        kept.append(new)
+        if kept.count > Self.mostKept { kept.removeFirst() }
+    }
+
     // Reads the comparison and puts it up. It's also the Try again when that failed. One that's up
-    // stays until the other is there. latest: with what has been pushed since.
+    // stays until the other is there, and so does a kept one, which is the answer when the pull
+    // request is still at the same commit. latest: with what has been pushed since.
     package func load(
         _ scope: ReviewScope? = nil, latest: Bool = false, toFirstNotViewed: Bool = false
     ) {
@@ -246,19 +282,41 @@ package final class FilesPage {
         if comparison == nil { changes = .loading }
         // Taken here, so one that fails in the meantime isn't started again without you asking.
         let copying = copying ?? startCopy(pr)
+        let question = question(pr)
+        let last = latest || comparison != nil ? nil : last(question)
         loading = Task { [asked] in
             do {
                 try await copying.value
+                guard !Task.isCancelled, self.pr == pr else { return }
+                if let last {
+                    self.now = last.now
+                    show(last.comparison)
+                    if toFirstNotViewed, let next = rows.next(after: nil) { go(to: next) }
+                }
+                var known = self.now
+                if let last {
+                    let head = try await facts.recentHead().read
+                    let isSame = head.head == last.now.head && head.baseRef == last.now.target
+                    guard !Task.isCancelled, self.pr == pr else { return }
+                    if isSame {
+                        keep(last)
+                        isLoading = false
+                        return
+                    }
+                    known = nil
+                }
                 let now =
-                    if let known = self.now { known } else {
-                        try await links.now(pr, facts.freshHead())
+                    if let known { known } else {
+                        try await links.now(
+                            pr, latest ? facts.freshHead() : facts.recentHead())
                     }
                 let comparison = try await links.compare(now, asked)
                 guard !Task.isCancelled, self.pr == pr else { return }
                 self.now = now
                 isLoading = false
+                keep(Kept(question: question, now: now, comparison: comparison))
                 show(comparison)
-                if toFirstNotViewed, let next = rows.next(after: nil) { go(to: next) }
+                if toFirstNotViewed, last == nil, let next = rows.next(after: nil) { go(to: next) }
             } catch {
                 guard !Task.isCancelled, self.pr == pr else { return }
                 isLoading = false
@@ -359,6 +417,14 @@ package final class FilesPage {
             since.review == links.saved(pr).reviewed
         else { return nil }
         return since.commits
+    }
+    // How much they change together, without what came in from the target.
+    package var newSize: DiffStat? {
+        guard newCommits != nil, let since, since.bases == comparison?.bases else { return nil }
+        let rows = since.list.shown(viewed: [:]).rows.filter(\.counts)
+        return DiffStat(
+            files: rows.count, added: rows.reduce(0) { $0 + $1.added },
+            removed: rows.reduce(0) { $0 + $1.removed })
     }
     package var leftLines: [FilesText.Left] { FilesText.left(left, hasReviewed: canChoose) }
     // The number of the comparison you're reading, which is the one every page shows.
@@ -524,9 +590,12 @@ package final class FilesPage {
         return !unloaded.contains(path) && !isLeft
     }
 
-    // The next one you haven't viewed, from the top.
+    // One you haven't viewed, and not only the one you're in.
+    package var hasNext: Bool { rows.next(after: current) != nil }
+
+    // The next one you haven't viewed, and after the last file from the top again.
     package func goToNext() {
-        if let next = rows.next(after: nil) { go(to: next) }
+        if let next = rows.next(after: current) { go(to: next) }
     }
 
     // V: marks the file you're in and goes to the next one you haven't viewed.
@@ -657,7 +726,8 @@ package final class FilesPage {
     }
 
     // Goes to a line, wherever it's hidden. Its file may still have to be loaded.
-    package func go(to place: FindingPlace, takesFocus: Bool) {
+    // card: what you're going to when that's something under the line. All of it is in sight then.
+    package func go(to place: FindingPlace, takesFocus: Bool, card: WritingCardID? = nil) {
         // The lines of the other comparison have other numbers on the left.
         if sinceViewed.contains(place.path) { showSinceViewed(place.path, false) }
         let isOpen = states[place.path]?.opened.contains { $0.contains(place.line) } ?? false
@@ -670,12 +740,12 @@ package final class FilesPage {
         }
         reading.went(to: place.path)
         if states[place.path]?.diff == nil {
-            arriving = (place, takesFocus)
+            arriving = (place, takesFocus, card)
             jump = DiffJump(to: .file(place.path), takesFocus: takesFocus)
             loadDiff(place.path)
         } else {
             arriving = nil
-            jump = DiffJump(to: .lines(place), takesFocus: takesFocus)
+            jump = DiffJump(to: .lines(place), takesFocus: takesFocus, card: card?.text)
         }
     }
 
@@ -710,7 +780,9 @@ package final class FilesPage {
             if let there = arriving, there.place.path == path {
                 arriving = nil
                 if diff != nil {
-                    jump = DiffJump(to: .lines(there.place), takesFocus: there.takesFocus)
+                    jump = DiffJump(
+                        to: .lines(there.place), takesFocus: there.takesFocus,
+                        card: there.card?.text)
                 }
             }
         }

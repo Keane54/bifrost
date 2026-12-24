@@ -3,6 +3,7 @@
 // in the app's plain error text, Bifrost's own work that keeps it back, the hold until a later
 // poll and the Event log line. No test reaches GitHub.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation

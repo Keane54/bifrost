@@ -1,5 +1,6 @@
 import AppKit
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import SwiftUI
@@ -67,23 +68,24 @@ struct UpdateModelTests {
         }
         await model.open()
         github.onRead = nil
-        #expect(
-            model.effects == [
+        expectEqual(
+            model.effects,
+            [
                 "Merges the latest main into this branch with a merge commit",
                 "May dismiss approvals: reviewer-b", "Checks may run again",
             ])
         #expect(model.incomingTitle == "3 commits from main" && model.more == 1)
-        #expect(model.commits.map(\.headline) == ["Newer", "Older"])
+        expectEqual(model.commits.map(\.headline), ["Newer", "Older"])
         #expect(model.canAct && model.status == nil && model.reason == nil && sent.isEmpty)
 
         try answer(took, then: FakeBranch().updated)
         await model.act(.update, click: UserClick())
-        #expect(sent.map(\.hex) == [FakeBranch.hex("a")])
+        expectEqual(sent.map(\.hex), [FakeBranch.hex("a")])
         #expect(model.status == "Updated with main." && model.action == nil && !model.canAct)
         #expect(model.effects.isEmpty && model.incomingTitle == nil && model.reason == nil)
-        #expect(
-            model.comparison?.absoluteString
-                == "https://github.com/Owner/repo/compare/\(FakeBranch.hex("a"))..."
+        expectEqual(
+            model.comparison?.absoluteString,
+            "https://github.com/Owner/repo/compare/\(FakeBranch.hex("a"))..."
                 + FakeBranch.hex("e"))
     }
 
@@ -95,14 +97,14 @@ struct UpdateModelTests {
         await model.open()
         try answer(took, then: FakeBranch(approvers: ["reviewer-b", "reviewer-d"]).updated)
         await model.act(.update, click: UserClick())
-        #expect(model.approvals == ["Approved by reviewer-b, reviewer-d"])
+        expectEqual(model.approvals, ["Approved by reviewer-b, reviewer-d"])
         try show(FakeBranch(approvers: ["reviewer-d"]).updated)
         await model.polled()
-        #expect(
-            model.approvals == ["Approved by reviewer-d", "No longer approved by reviewer-b"])
+        expectEqual(
+            model.approvals, ["Approved by reviewer-d", "No longer approved by reviewer-b"])
         github.answers[BranchQueries.nowName] = .failure(.timedOut)
         await model.polled()
-        #expect(model.approvals == ["Couldn\u{2019}t check the approvals"])
+        expectEqual(model.approvals, ["Couldn\u{2019}t check the approvals"])
         #expect(model.status == "Updated with main." && model.action == nil)
     }
 
@@ -115,11 +117,11 @@ struct UpdateModelTests {
         try show(pushed)
         // A look at GitHub meanwhile doesn't put another commit under your click.
         await model.polled()
-        #expect(model.shown?.head.hex == FakeBranch.hex("a"))
+        expectEqual(model.shown?.head.hex, FakeBranch.hex("a"))
         await model.act(.update, click: UserClick())
         #expect(sent.isEmpty)
-        #expect(
-            model.status == "This branch has a new commit by reviewer-b, so nothing was sent.")
+        expectEqual(
+            model.status, "This branch has a new commit by reviewer-b, so nothing was sent.")
         #expect(model.shown?.head.hex == FakeBranch.hex("b") && model.canAct)
 
         var moved = pushed
@@ -127,7 +129,7 @@ struct UpdateModelTests {
         try show(moved)
         await model.act(.update, click: UserClick())
         #expect(sent.isEmpty && model.effects.first?.contains("latest develop into") == true)
-        #expect(model.status == "This pull request now goes into develop, so nothing was sent.")
+        expectEqual(model.status, "This pull request now goes into develop, so nothing was sent.")
 
         try answer(took, then: moved.with("e", "bd", by: "viewer-a"))
         await model.act(.update, click: UserClick())
@@ -166,9 +168,9 @@ struct UpdateModelTests {
         #expect(model.action == .update && !model.canAct)
         await model.act(.checkAgain, click: UserClick())
         await model.act(.update, click: UserClick())
-        #expect(sent.count == 1)
+        expectEqual(sent.count, 1)
         await model.resultChanged()
-        #expect(model.status == "The branch still hasn't changed. You can try again.")
+        expectEqual(model.status, "The branch still hasn't changed. You can try again.")
         try answer(took, then: FakeBranch().updated)
         await model.act(.update, click: UserClick())
         #expect(sent.count == 2 && model.updated != nil)
@@ -192,12 +194,12 @@ struct UpdateModelTests {
             let model = UpdateModel(pr: pr, flow: flow())
             await model.open()
             #expect(model.reason == hold.message && model.effects.isEmpty)
-            #expect(model.action == action)
+            expectEqual(model.action, action)
         }
         github.answers[BranchQueries.nowName] = .failure(.timedOut)
         let model = UpdateModel(pr: pr, flow: flow())
         await model.open()
-        #expect(model.reason?.hasPrefix("Couldn\u{2019}t load the branch. ") == true)
+        expectEqual(model.reason?.hasPrefix("Couldn\u{2019}t load the branch. "), true)
         #expect(model.action == .tryAgain && model.canAct)
         try show(FakeBranch())
         github.answers[BranchQueries.incomingName] = .failure(.timedOut)
@@ -227,8 +229,8 @@ struct UpdateModelTests {
         await workspace.poll()
         #expect(page.branchOffer == .switchedOff && page.branchNote == nil)
         #expect(!review.menuState.can(.updateBranch))
-        #expect(
-            review.menuState.title(.updateBranch) == "Update Branch (off in this version)")
+        expectEqual(
+            review.menuState.title(.updateBranch), "Update Branch (off in this version)")
         // Bifrost isn't watching GitHub.
         workspace.links.updater = { nil }
         #expect(page.branchOffer == nil && !review.menuState.can(.updateBranch))
@@ -237,24 +239,24 @@ struct UpdateModelTests {
         await workspace.poll()
         #expect(page.branchOffer == .offered && page.branchNote == nil)
         #expect(review.menuState.can(.updateBranch))
-        #expect(review.menuState.title(.updateBranch) == "Update Branch\u{2026}")
+        expectEqual(review.menuState.title(.updateBranch), "Update Branch\u{2026}")
 
         workspace.head.canUpdate = false
         await workspace.poll()
         #expect(!review.menuState.can(.updateBranch))
-        #expect(review.menuState.title(.updateBranch) == "Update Branch (not allowed)")
-        #expect(page.branchNote == "You can't update this branch on GitHub.")
+        expectEqual(review.menuState.title(.updateBranch), "Update Branch (not allowed)")
+        expectEqual(page.branchNote, "You can't update this branch on GitHub.")
         // Up to date, so there's nothing to say about it in Overview.
         workspace.head.status = .clean
         await workspace.poll()
         #expect(page.branchNote == nil)
-        #expect(
-            review.menuState.title(.updateBranch) == "Update Branch (up to date, or not allowed)")
+        expectEqual(
+            review.menuState.title(.updateBranch), "Update Branch (up to date, or not allowed)")
         head(workspace, .behind)
         workspace.source.list.account = "viewer-b"
         await workspace.poll()
-        #expect(page.branchOffer == .held(.notYours))
-        #expect(page.branchNote == UpdateHold.notYours.message)
+        expectEqual(page.branchOffer, .held(.notYours))
+        expectEqual(page.branchNote, UpdateHold.notYours.message)
     }
 
     // After an update the page is from before it until it has read again. "Behind main", the button
@@ -276,14 +278,14 @@ struct UpdateModelTests {
         let landed = github.onWrite
         github.onWrite = {
             await landed?($0)
-            #expect(page.branchNote == "Updating\u{2026}")
+            expectEqual(page.branchNote, "Updating\u{2026}")
             if closesEarly { model.closed() }
         }
         await model.act(.update, click: UserClick())
         if !closesEarly { model.closed() }
         #expect(page.branchOffer == .updated && page.isFromBeforeUpdate)
-        #expect(page.branchNote == "Updated with main.")
-        #expect(review.menuState.title(.updateBranch) == "Update Branch (just updated)")
+        expectEqual(page.branchNote, "Updated with main.")
+        expectEqual(review.menuState.title(.updateBranch), "Update Branch (just updated)")
 
         // The page has caught up.
         workspace.head.read.head = try #require(CommitID(FakeBranch.hex("e")))
@@ -291,11 +293,11 @@ struct UpdateModelTests {
         workspace.head.canUpdate = false
         await workspace.poll()
         #expect(!page.isFromBeforeUpdate && page.branchOffer == .held(.unavailable))
-        #expect(page.branchNote == "Updated with main.")
+        expectEqual(page.branchNote, "Updated with main.")
         // main moves on, first with nothing you could do about it.
         workspace.head.status = .behind
         await workspace.poll()
-        #expect(page.branchNote == UpdateHold.notAllowed.message)
+        expectEqual(page.branchNote, UpdateHold.notAllowed.message)
         workspace.head.canUpdate = true
         await workspace.poll()
         #expect(page.branchOffer == .offered && page.branchNote == nil)

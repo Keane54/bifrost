@@ -53,8 +53,8 @@ private func savedConfigs(_ configs: [String: JSONValue]) -> UIState {
 @Suite("the typed views of the UI state")
 struct UIStateValuesTests {
     @Test func aStateWithNoSavedValuesGivesTheStandardConfigAndTheEmptyHistory() {
-        #expect(UIState().overviewConfig(one) == .standard)
-        #expect(UIState().dialogHistory == .empty)
+        expectEqual(UIState().overviewConfig(one), .standard)
+        expectEqual(UIState().dialogHistory, .empty)
     }
 
     // A config that the parse refuses gives the standard config, and the other configs read as
@@ -67,10 +67,10 @@ struct UIStateValuesTests {
             ],
             "history": "x",
         ])
-        #expect(s.overviewConfig(one) == (try parsedConfig(savedOverviewConfig("A"))))
-        #expect(s.overviewConfig(two) == .standard)
-        #expect(s.overviewConfig(three) == (try parsedConfig(savedOverviewConfig("C"))))
-        #expect(s.dialogHistory == .empty)
+        expectEqual(s.overviewConfig(one), (try parsedConfig(savedOverviewConfig("A"))))
+        expectEqual(s.overviewConfig(two), .standard)
+        expectEqual(s.overviewConfig(three), (try parsedConfig(savedOverviewConfig("C"))))
+        expectEqual(s.dialogHistory, .empty)
     }
 
     @Test func theFirstChangeOfAnOverviewWithNoSavedConfigStartsFromTheStandardConfig() {
@@ -78,8 +78,8 @@ struct UIStateValuesTests {
         s.updateOverview(two) { $0.apply(.addTab) }
         var expected = OverviewConfig.standard
         expected.apply(.addTab)
-        #expect(s.overviews == [two: expected.json])
-        #expect(s.overviewConfig(two) == expected)
+        expectEqual(s.overviews, [two: expected.json])
+        expectEqual(s.overviewConfig(two), expected)
     }
 
     // The configs of the other panels stay as they were saved: a config that the parse refuses,
@@ -92,8 +92,8 @@ struct UIStateValuesTests {
         s.updateOverview(one) { $0.apply(.rename("Changed")) }
         var changed = try parsedConfig(savedOverviewConfig("A"))
         changed.apply(.rename("Changed"))
-        #expect(
-            s.overviews == [one: changed.json, two: unreadableOverviewConfig, three: messyConfig])
+        expectEqual(
+            s.overviews, [one: changed.json, two: unreadableOverviewConfig, three: messyConfig])
     }
 
     // The first change of the Overview of a refused config starts from the standard config and
@@ -103,7 +103,7 @@ struct UIStateValuesTests {
         s.updateOverview(two) { $0.apply(.rename("Mine")) }
         var expected = OverviewConfig.standard
         expected.apply(.rename("Mine"))
-        #expect(s.overviews == [two: expected.json])
+        expectEqual(s.overviews, [two: expected.json])
     }
 
     @Test func aChangeWithNoEffectWritesNothing() {
@@ -116,21 +116,21 @@ struct UIStateValuesTests {
         s.updateOverview(two) { $0.apply(.activate("t1")) }
         s.updateOverview(three) { _ in }
         s.updateOverview(panel("overview:4")) { $0.apply(.rename("Default")) }
-        #expect(s == saved)
+        expectEqual(s, saved)
     }
 
     @Test func anIDThatIsNotAnOverviewChangesNothing() {
         var s = UIState()
         s.updateOverview(panel("settings")) { $0.apply(.addTab) }
         s.updateOverview(panel("overview-settings:1")) { $0.apply(.addTab) }
-        #expect(s == UIState())
+        expectEqual(s, UIState())
     }
 
     @Test func theSetOfTheHistoryWritesItsJSONForm() {
         var s = UIState()
         let history = History.empty.remembering(cwd: "/a", model: .opus, mode: .plan)
         s.dialogHistory = history
-        #expect(s.history == history.json)
-        #expect(s.dialogHistory == history)
+        expectEqual(s.history, history.json)
+        expectEqual(s.dialogHistory, history)
     }
 }

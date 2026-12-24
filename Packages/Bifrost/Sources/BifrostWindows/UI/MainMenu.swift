@@ -5,12 +5,21 @@
 // action in the item. The target validates its items (NSMenuItemValidation) with
 // validate(_:state:), so the View items show the mode and an item that cannot act is grey.
 import AppKit
+import BifrostFoundation
 import BifrostKeyboard
 
 // The target of the Bifrost items. MainMenu.action(of:) gives the action of the item.
 @MainActor
 @objc public protocol MainMenuTarget: AnyObject {
     func runMenuItem(_ sender: NSMenuItem)
+}
+
+// What the Dock icon's menu opens. The Dock sends the choice from its own process, so each item has
+// an action of its own and nothing reads the sender.
+@MainActor
+@objc public protocol DockMenuTarget: AnyObject {
+    func openReviewWindow()
+    func openMainWindow()
 }
 
 // The two actions of the Edit menu that no AppKit class declares for Swift. The protocol only
@@ -72,6 +81,27 @@ public enum MainMenu {
         registerDefaults()
         NSApplication.shared.mainMenu = menu
         NSApplication.shared.helpMenu = menu.item(withTitle: MenuModel.helpTitle)?.submenu
+        // macOS lists the open windows at the end of this one, each with its title.
+        NSApplication.shared.windowsMenu = menu.item(withTitle: MenuModel.windowTitle)?.submenu
+    }
+
+    // The menu of the Dock icon, which macOS puts below the open windows. It's the way to a window
+    // that's behind a full screen one. hasMain: false in the build with only the review window.
+    public static func dock(
+        appName: String, hasMain: Bool, target: any DockMenuTarget
+    ) -> NSMenu {
+        let menu = NSMenu()
+        let review = menu.addItem(
+            withTitle: ReviewWindowText.name,
+            action: #selector((any DockMenuTarget).openReviewWindow), keyEquivalent: "")
+        review.target = target
+        if hasMain {
+            let main = menu.addItem(
+                withTitle: appName, action: #selector((any DockMenuTarget).openMainWindow),
+                keyEquivalent: "")
+            main.target = target
+        }
+        return menu
     }
 
     // The settings of macOS for the menu. The app calls this function before the launch ends

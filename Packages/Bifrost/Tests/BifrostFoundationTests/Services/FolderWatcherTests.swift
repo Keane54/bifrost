@@ -13,9 +13,11 @@ import Testing
 // has to carry a write in place, the poll alone a change nothing else reports, and so on, and
 // FSEvents running minutes late on a busy Mac can't stand in for either. Each watcher gets a poll
 // of its own, so a test can tell when polling runs. A write in place is one write() over a file
-// that's already there, so a look can't land half way through it. Waits for something that must
-// come end as soon as it does, and before a test says nothing more came it lets the reconciler's
-// queue and the main actor run everything already sent.
+// that's already there, so a look can't land half way through it. A look can land in the middle of
+// a rename, and then its name comes twice, so after one a test asks which names were reported and
+// not how often (theSameReportAgainReloadsNothing shows the hub doesn't mind). Waits for something
+// that must come end as soon as it does, and before a test says nothing more came it lets the
+// reconciler's queue and the main actor run everything already sent.
 
 private let quick = Duration.milliseconds(50)
 // Long, as fseventsd and the scheduler can fall well behind on a busy Mac. A wait only gets near it
@@ -178,10 +180,10 @@ struct FolderWatcherTests {
         #expect(reports.all == [Report(folder: dist.path, name: code)])
 
         try safeSave("two()", to: dist.appending("other.js"))
-        #expect(await waitUntil(within: limit) { reports.all.count == 2 })
+        #expect(await waitUntil(within: limit) { reports.count("other.js") > 0 })
         await settle(watcher)
-        #expect(reports.all.last == Report(folder: dist.path, name: "other.js"))
-        #expect(reports.all.count == 2)
+        #expect(reports.count(code) == 1)
+        #expect(reports.all.allSatisfy { $0.folder == dist.path })
     }
 
     @Test func otherNamesAndSubfoldersAreIgnored() async throws {
@@ -298,8 +300,8 @@ struct FolderWatcherTests {
 
     // The SDK's writer (publish.ts) publishing a build that changes the code and the manifest but
     // not the sample data: the in-progress marker, the staged files, each changed file renamed over
-    // its name, the record renamed last, then the marker and the staging folder removed. Each name
-    // the build changed is reported once, and the one it left alone never is.
+    // its name, the record renamed last, then the marker and the staging folder removed. Every name
+    // the build changed is reported, and the one it left alone never is.
     @Test func aPublicationReportsTheNamesItChanged() async throws {
         let dist = try Dist()
         defer { dist.remove() }
@@ -323,11 +325,10 @@ struct FolderWatcherTests {
         try FileManager.default.removeItem(atPath: dist.appending(".bifrost-publishing"))
         try FileManager.default.removeItem(atPath: staging)
 
-        #expect(await waitUntil(within: limit) { reports.count(record) == 1 })
+        #expect(await waitUntil(within: limit) { reports.count(record) > 0 })
         watcher.hint()
         await settle(watcher)
-        #expect(reports.names.sorted() == [manifest, record, code].sorted())
-        #expect(reports.count(sample) == 0)
+        #expect(Set(reports.names) == [manifest, record, code])
     }
 
     // Today's bifrost-module build removes the output folder, makes it again and writes each file
@@ -386,7 +387,8 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
         watcher.hint()
         await settle(watcher)
-        #expect(reports.all == [Report(folder: dist.path, name: sample)])
+        #expect(Set(reports.names) == [sample])
+        #expect(reports.all.allSatisfy { $0.folder == dist.path })
     }
 
     // A safe save gives the name a new inode, and the watch moves to it, so a later write in place
@@ -401,12 +403,17 @@ struct FolderWatcherTests {
         watcher.watch([dist.path], names: watched) { reports.record($0, $1) }
 
         try safeSave("two()", to: dist.appending(code))
-        #expect(await waitUntil(within: limit) { reports.count(code) == 1 })
-        try writeInPlace("three()", to: dist.appending(code))
-        #expect(await waitUntil(within: limit) { reports.count(code) == 2 })
+        #expect(await waitUntil(within: limit) { reports.count(code) > 0 })
+        // The rename is over, so after one more look the next report can only be the write's.
         watcher.hint()
         await settle(watcher)
-        #expect(reports.names == [code, code])
+        let renames = reports.count(code)
+        try writeInPlace("three()", to: dist.appending(code))
+        #expect(await waitUntil(within: limit) { reports.count(code) > renames })
+        watcher.hint()
+        await settle(watcher)
+        #expect(reports.count(code) == renames + 1)
+        #expect(Set(reports.names) == [code])
     }
 
     // A write in place changes no entry of the folder, so only the file's own watch sees it.

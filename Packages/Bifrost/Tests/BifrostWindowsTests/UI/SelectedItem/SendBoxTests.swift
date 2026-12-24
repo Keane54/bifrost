@@ -77,17 +77,17 @@ struct SendBoxTests {
         await p.select(s1)
         p.focus()
         p.type("one")
-        #expect(p.model.draft(s1) == "one")
+        expectEqual(p.model.draft(s1), "one")
         await p.select(s2)
-        #expect(p.field.string == "")
+        expectEqual(p.field.string, "")
         p.focus()
         p.type("two")
         await p.select(s1)
-        #expect(p.field.string == "one")
-        #expect(p.model.draft(s2) == "two")
+        expectEqual(p.field.string, "one")
+        expectEqual(p.model.draft(s2), "two")
         // An empty draft is no draft.
         p.model.setDraft(s2, "")
-        #expect(p.model.draft(s2) == "")
+        expectEqual(p.model.draft(s2), "")
     }
 
     // A failed send keeps the draft, and its text is the failed line of that session until the
@@ -97,21 +97,21 @@ struct SendBoxTests {
         defer { p.close() }
         p.model.setDraft(s1, "/a\nb")
         await p.model.submit(s1)
-        #expect(p.model.draft(s1) == "/a\nb")
+        expectEqual(p.model.draft(s1), "/a\nb")
         let failed = try #require(p.model.line(s1))
-        #expect(failed.text == "A slash command has one line.")
+        expectEqual(failed.text, "A slash command has one line.")
         #expect(failed.failed)
         // Only that session has the failure.
         #expect(p.model.line(s2) == nil)
         p.model.setDraft(s1, "/a")
         let hint = try #require(p.model.line(s1))
-        #expect(hint.text == SendBoxModel.slashHint)
+        expectEqual(hint.text, SendBoxModel.slashHint)
         #expect(!hint.failed)
         p.model.setDraft(s1, "/a\nb")
         await p.model.submit(s1)
-        #expect(p.model.line(s1)?.failed == true)
+        expectEqual(p.model.line(s1)?.failed, true)
         p.h.runner.closeError()
-        #expect(p.model.line(s1)?.failed == false)
+        expectEqual(p.model.line(s1)?.failed, false)
     }
 
     // A good send clears the draft. While it runs, the line is "Sending..." and the field is
@@ -128,12 +128,12 @@ struct SendBoxTests {
         p.model.startSubmit(s1)
         let task = try #require(p.model.lastSubmit)
         await waitUntil { p.model.isSending(s1) }
-        #expect(p.model.line(s1)?.text == SendBoxModel.sendingLine)
+        expectEqual(p.model.line(s1)?.text, SendBoxModel.sendingLine)
         await waitUntil { !p.field.isEditable }
         #expect(p.field.isSelectable)
         await p.h.drive(task)
         #expect(p.h.typed.contains("hello"))
-        #expect(p.model.draft(s1) == "")
+        expectEqual(p.model.draft(s1), "")
         #expect(p.model.line(s1) == nil)
         await waitUntil { p.field.isEditable && p.field.string == "" }
     }
@@ -149,16 +149,16 @@ struct SendBoxTests {
         let active = [Entry.running(s1), Entry.running(s2)]
         let second = try await ActionsHarness(active: active, unsentFile: file)
         let box = SendBoxModel(runner: second.runner)
-        #expect(box.draft(s1) == "hello")
-        #expect(box.draft(s2) == "later")
+        expectEqual(box.draft(s1), "hello")
+        expectEqual(box.draft(s2), "later")
         try await second.quietChat(s1, shortId: short1)
         box.startSubmit(s1)
         await second.drive(try #require(box.lastSubmit))
         #expect(second.typed.contains("hello"))
         await second.unsent.saveNow()
         let third = try await ActionsHarness(active: active, unsentFile: file)
-        #expect(third.unsent.message(s1) == "")
-        #expect(third.unsent.message(s2) == "later")
+        expectEqual(third.unsent.message(s1), "")
+        expectEqual(third.unsent.message(s2), "later")
     }
 
     // Enter sends the draft, Shift+Enter adds a line, and Enter during a composition does not
@@ -172,7 +172,7 @@ struct SendBoxTests {
         p.type("hi")
         p.key("Enter", [.shift])
         p.type("there")
-        #expect(p.model.draft(s1) == "hi\nthere")
+        expectEqual(p.model.draft(s1), "hi\nthere")
         #expect(p.model.lastSubmit == nil)
         p.field.setMarkedText(
             "k", selectedRange: NSRange(location: 1, length: 0),
@@ -188,7 +188,7 @@ struct SendBoxTests {
         await p.h.drive(task)
         #expect(p.h.typed.contains("hi"))
         #expect(p.h.typed.contains("there"))
-        #expect(p.model.draft(s1) == "")
+        expectEqual(p.model.draft(s1), "")
     }
 
     // The rule of the field sends Enter with Cmd, Option or Ctrl too, as in the Electron send box.
@@ -206,9 +206,9 @@ struct SendBoxTests {
             p.key("Enter", [mods])
             let task = try #require(p.model.lastSubmit)
             p.key("Enter", [mods])
-            #expect(p.model.lastSubmit == task)
+            expectEqual(p.model.lastSubmit, task)
             await p.h.drive(task)
-            #expect(p.model.draft(s1) == "")
+            expectEqual(p.model.draft(s1), "")
             #expect(p.h.typed.contains(text))
         }
     }
@@ -226,10 +226,10 @@ struct SendBoxTests {
         p.key("Enter")
         #expect(p.model.lastSubmit == nil)
         #expect(!p.box.hasFocus)
-        #expect(p.box.sessionId == s2)
-        #expect(p.field.string == "two")
-        #expect(p.model.draft(s1) == "one")
-        #expect(p.model.draft(s2) == "two")
+        expectEqual(p.box.sessionId, s2)
+        expectEqual(p.field.string, "two")
+        expectEqual(p.model.draft(s1), "one")
+        expectEqual(p.model.draft(s2), "two")
     }
 
     // A send runs on: the box can show and edit another session meanwhile. The send counts as
@@ -246,16 +246,16 @@ struct SendBoxTests {
         let task = try #require(p.model.lastSubmit)
         #expect(p.model.isSending(s1))
         p.type("x")
-        #expect(p.model.draft(s1) == "hello")
+        expectEqual(p.model.draft(s1), "hello")
         await p.select(s2)
         await waitUntil { p.field.isEditable }
-        #expect(p.field.string == "")
+        expectEqual(p.field.string, "")
         p.focus()
         p.type("two")
         await p.h.drive(task)
-        #expect(p.model.draft(s1) == "")
-        #expect(p.model.draft(s2) == "two")
-        #expect(p.field.string == "two")
+        expectEqual(p.model.draft(s1), "")
+        expectEqual(p.model.draft(s2), "two")
+        expectEqual(p.field.string, "two")
         #expect(p.h.typed.contains("hello"))
         #expect(!p.h.typed.contains("two"))
     }
@@ -269,16 +269,16 @@ struct SendBoxTests {
         await p.select(s1)
         p.focus()
         p.type("abc")
-        #expect(p.field.undoManager?.canUndo == true)
+        expectEqual(p.field.undoManager?.canUndo, true)
         await p.select(s2)
-        #expect(p.field.undoManager?.canUndo == false)
+        expectEqual(p.field.undoManager?.canUndo, false)
         p.focus()
         p.type("de")
-        #expect(p.model.draft(s2) == "de")
+        expectEqual(p.model.draft(s2), "de")
         p.field.undoManager?.undo()
-        #expect(p.field.string == "")
-        #expect(p.model.draft(s2) == "")
-        #expect(p.model.draft(s1) == "abc")
+        expectEqual(p.field.string, "")
+        expectEqual(p.model.draft(s2), "")
+        expectEqual(p.model.draft(s1), "abc")
     }
 
     // A change of the session gives up the focus at once. A key that comes before the box saw
@@ -294,9 +294,9 @@ struct SendBoxTests {
         p.h.selection.selectedId = s2
         p.type("x")
         #expect(!p.box.hasFocus)
-        #expect(p.model.draft(s1) == "")
-        #expect(p.model.draft(s2) == "")
-        #expect(p.box.sessionId == s2)
+        expectEqual(p.model.draft(s1), "")
+        expectEqual(p.model.draft(s2), "")
+        expectEqual(p.box.sessionId, s2)
         // The follow of the selection also gives up the focus.
         await p.select(s1)
         p.focus()
@@ -310,14 +310,14 @@ struct SendBoxTests {
         let p = try await BoxParts()
         defer { p.close() }
         #expect(p.model.prepareFocus(for: s1, slash: false))
-        #expect(p.model.draft(s1) == "")
+        expectEqual(p.model.draft(s1), "")
         #expect(p.model.prepareFocus(for: s1, slash: true))
-        #expect(p.model.draft(s1) == "/")
+        expectEqual(p.model.draft(s1), "/")
         p.model.setDraft(s1, "/re")
         #expect(p.model.prepareFocus(for: s1, slash: true))
-        #expect(p.model.draft(s1) == "/re")
+        expectEqual(p.model.draft(s1), "/re")
         #expect(!p.model.prepareFocus(for: "gone", slash: true))
-        #expect(p.model.draft("gone") == "")
+        expectEqual(p.model.draft("gone"), "")
     }
 
     // Run slash command focuses the box at once, with the "/" and the caret at the end of the
@@ -327,10 +327,10 @@ struct SendBoxTests {
         let p = try await BoxParts()
         defer { p.close() }
         p.h.runner.run(.runSlash, s1)
-        #expect(p.box.sessionId == s1)
-        #expect(p.field.string == "/")
+        expectEqual(p.box.sessionId, s1)
+        expectEqual(p.field.string, "/")
         #expect(p.box.hasFocus)
-        #expect(p.field.selectedRange() == NSRange(location: 1, length: 0))
+        expectEqual(p.field.selectedRange(), NSRange(location: 1, length: 0))
         _ = p.window.makeFirstResponder(nil)
         p.box.takeFocus(for: s2, slash: false)
         #expect(!p.box.hasFocus)
@@ -350,9 +350,9 @@ struct SendBoxTests {
             views += view.subviews
         }
         #expect(!all.contains { $0 is NSTextField })
-        #expect(all.filter { $0 is NSText }.count == 1)
-        #expect(p.box.identifier == FocusMark.sendBox)
-        #expect(p.model.line(s1)?.text == SendBoxModel.slashHint)
+        expectEqual(all.filter { $0 is NSText }.count, 1)
+        expectEqual(p.box.identifier, FocusMark.sendBox)
+        expectEqual(p.model.line(s1)?.text, SendBoxModel.slashHint)
     }
 
     // The box is off while Send message is off: no focus, no edit, at 40 % opacity, and its
@@ -362,21 +362,21 @@ struct SendBoxTests {
         defer { p.close() }
         await p.select(s1)
         #expect(p.field.isEditable)
-        #expect(p.field.placeholder == "Send message...")
-        #expect(p.field.accessibilityLabel() == "Send message...")
+        expectEqual(p.field.placeholder, "Send message...")
+        expectEqual(p.field.accessibilityLabel(), "Send message...")
         p.focus()
         await p.select(s2)
         #expect(!p.box.hasFocus)
         await waitUntil { !p.field.isEditable }
         #expect(!p.field.isSelectable)
-        #expect(p.box.alphaValue == 0.4)
+        expectEqual(p.box.alphaValue, 0.4)
         _ = p.window.makeFirstResponder(p.field)
         #expect(p.window.firstResponder !== p.field)
-        #expect(p.model.line(s2)?.text == "This session is parked. Resume it first.")
+        expectEqual(p.model.line(s2)?.text, "This session is parked. Resume it first.")
         // A submit while the box is off sends nothing and keeps the draft.
         p.model.setDraft(s2, "hello")
         await p.model.submit(s2)
-        #expect(p.model.draft(s2) == "hello")
+        expectEqual(p.model.draft(s2), "hello")
         #expect(!p.model.isSending(s2))
     }
 }

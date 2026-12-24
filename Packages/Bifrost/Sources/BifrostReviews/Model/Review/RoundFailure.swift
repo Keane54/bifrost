@@ -306,7 +306,7 @@ package enum RoundFailure: Error, Sendable, Equatable {
                 + Self.sendsRest(error.next)
         case .writesRefused(let done, let total, let error):
             "GitHub stopped after \(done) of \(total) updates. \(Self.sentence(error.message)) "
-                + "Bifrost dropped the rest. Once that's sorted, choose Handle now to start over."
+                + "Bifrost dropped the rest. Once that's sorted, choose Address now to start over."
         case .ownPending:
             "You have a pending review on this pull request, and Bifrost's replies would go into "
                 + "it. Submit or delete it on GitHub, then choose Try again."
@@ -332,11 +332,11 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .changesNotOnGitHub:
             "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
                 + "the agent didn't start on the new comments. Ask the agent in its session to "
-                + "commit or undo them, then choose Handle now."
+                + "commit or undo them, then choose Address now."
         case .fixHadEdits:
             "A file of the agent's fix changed in Bifrost's copy while it worked, so Bifrost "
                 + "didn't commit the fix. Replies that need no fix went. Ask the agent in its "
-                + "session to commit or undo the changes, then choose Handle now."
+                + "session to commit or undo the changes, then choose Address now."
         case .fixNotCommitted(let refusal):
             "Bifrost couldn't commit the agent's fix, but its files are still in Bifrost's copy. "
                 + "\(refusal?.message ?? ProposalTexts.eventLogDetails) Replies that need no fix "

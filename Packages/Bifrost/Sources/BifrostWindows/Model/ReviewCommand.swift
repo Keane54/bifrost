@@ -9,7 +9,7 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
     case previousPullRequest, nextPullRequest, search, refresh
     case previousFile, nextFile, previousChange, nextChange
     case viewed, toggleViewed, hideViewed
-    case sinceReview, sideBySide
+    case sinceReview, previousCommit, nextCommit, sideBySide
     case find, nextMatch, previousMatch
     case comment, note, explain, reply, submit
     case updateBranch, openOnGitHub, shortcuts
@@ -36,6 +36,8 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         case .toggleViewed: "Viewed"
         case .hideViewed: "Hide Viewed Files"
         case .sinceReview: "Since Your Review"
+        case .previousCommit: "Previous Commit"
+        case .nextCommit: "Next Commit"
         case .sideBySide: "Side by Side"
         case .find: "Find in Changes"
         case .nextMatch: "Find Next"
@@ -71,6 +73,9 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         case .viewed: "v"
         case .hideViewed: "h"
         case .sinceReview: "s"
+        // The keys of the pull requests with Shift.
+        case .previousCommit: "{"
+        case .nextCommit: "}"
         case .sideBySide: "u"
         case .refresh, .previousChange, .nextChange, .toggleViewed, .find, .nextMatch,
             .previousMatch, .submit, .updateBranch:
@@ -109,13 +114,22 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         }
     }
 
-    // It's about the files, so it only acts while they show.
+    // It's about the files, so it only acts while they show. The keys that go from one file to the
+    // next also go through the conversations of Overview.
     package var isOfFiles: Bool {
         switch self {
         case .previousFile, .nextFile, .previousChange, .nextChange, .viewed, .toggleViewed,
-            .hideViewed, .sinceReview, .sideBySide, .find, .nextMatch, .previousMatch, .comment,
-            .note, .explain, .reply:
+            .hideViewed, .sinceReview, .previousCommit, .nextCommit, .sideBySide, .find,
+            .nextMatch, .previousMatch, .comment, .note, .explain, .reply:
             true
+        default: false
+        }
+    }
+
+    // It belongs to the whole comparison, so it does nothing to a commit by itself but say so.
+    package var isOfWhole: Bool {
+        switch self {
+        case .viewed, .toggleViewed, .comment, .note, .explain, .reply: true
         default: false
         }
     }
@@ -166,22 +180,28 @@ public struct ReviewMenuState: Sendable, Equatable {
     package var why: [ReviewCommand: String]
     package var isFullScreen: Bool
     package var hasSheet: Bool
+    // In Overview the keys of the files go through the conversations.
+    package var stepsTalks: Bool
 
     package init(
         on: Set<ReviewCommand> = [], off: Set<ReviewCommand> = [],
-        why: [ReviewCommand: String] = [:], isFullScreen: Bool = false, hasSheet: Bool = false
+        why: [ReviewCommand: String] = [:], isFullScreen: Bool = false, hasSheet: Bool = false,
+        stepsTalks: Bool = false
     ) {
         self.on = on
         self.off = off
         self.why = why
         self.isFullScreen = isFullScreen
         self.hasSheet = hasSheet
+        self.stepsTalks = stepsTalks
     }
 
     package func can(_ command: ReviewCommand) -> Bool { !hasSheet && !off.contains(command) }
 
     // "Update Branch (conflicts with main)" for one that can't act.
     package func title(_ command: ReviewCommand) -> String {
+        if stepsTalks, command == .nextFile { return "Next Conversation" }
+        if stepsTalks, command == .previousFile { return "Previous Conversation" }
         guard off.contains(command), let why = why[command] else { return command.title }
         return command.title.replacing("\u{2026}", with: "") + " (\(why))"
     }

@@ -2,6 +2,7 @@
 // and the links of the other parts, each with the way back to where it was. The window is made here
 // too, once the settings store is open.
 import AppKit
+import BifrostFoundation
 import BifrostLayout
 import BifrostReviews
 import BifrostSettings
@@ -98,8 +99,8 @@ extension Shell {
     func openSettingsFromReview(at target: SettingsTarget? = nil) {
         openSettings(
             target ?? reviewsTarget,
-            from: SettingsOrigin(title: reviewWindow?.window.title ?? "Pull requests") {
-                [weak self] in self?.openReviewWindow()
+            from: SettingsOrigin(title: ReviewWindowText.name) { [weak self] in
+                self?.openReviewWindow()
             })
     }
 

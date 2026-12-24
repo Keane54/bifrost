@@ -2,6 +2,7 @@
 // Reviews store in a temporary folder, and the clicks on them. The links are fakes that record
 // each call and change the store as the rounds would, so no round, git or GitHub call runs.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -31,6 +32,8 @@ private final class ProposalsFixture {
     // Each Apply, each answer or each rework waits at the gate while this is true.
     var holdApply = false
     var holdAnswer = false
+    // No answer gets through.
+    var refuses = false
     // Ask for changes on a held CI fix is turned down, with what CI does on its line.
     var ciWaits: CIHoldReason?
     var holdRework = false
@@ -58,7 +61,8 @@ private final class ProposalsFixture {
         folder = try TemporaryFolder()
         let layout = ReviewsLayout(
             folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
-        store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         pr = try ReviewData.pr()
     }
 
@@ -90,6 +94,7 @@ private final class ProposalsFixture {
             rework: { [self] item, notes in
                 reworked.append(Rework(item: item, notes: notes))
                 if holdRework { await gate.pass() }
+                if refuses { return false }
                 // A held CI fix becomes an answered CI question, as ReviewRounds.reworkCI makes it.
                 if item == CIHold.item {
                     if let ciWaits {
@@ -108,6 +113,7 @@ private final class ProposalsFixture {
                             held.question, change: held.change, answer: notes ?? "",
                             at: Rows.now)
                         state.prs[pr]?.ci = ci
+                        state.queue = [QueueEntry(pr: pr, kind: .ci, at: Rows.now)]
                     }
                     return true
                 }
@@ -118,6 +124,7 @@ private final class ProposalsFixture {
                         state.prs[pr]?.questions[id]?.answer = notes ?? ProposalRules.redoAnswer
                         state.prs[pr]?.questions[id]?.outOfDate = false
                     }
+                    state.queue = [QueueEntry(pr: pr, kind: .request, at: Rows.now)]
                 }
                 return true
             },
@@ -128,6 +135,7 @@ private final class ProposalsFixture {
             answer: { [self] list in
                 answers.append(list)
                 if holdAnswer { await gate.pass() }
+                if refuses { return false }
                 await store.update { [pr] state in
                     for (item, answer) in list {
                         switch answer {
@@ -135,12 +143,13 @@ private final class ProposalsFixture {
                         case .handleMyself: state.prs[pr]?.questions[item] = nil
                         }
                     }
+                    state.queue = [QueueEntry(pr: pr, kind: .request, at: Rows.now)]
                 }
                 return true
             },
             answerCI: { [self] answer in
                 ciAnswers.append(answer)
-                return true
+                return !refuses
             },
             ciQuestion: { [self] in ci }, applying: { [self] in running },
             lacksWorkflowScope: { [self] in lacksScope }, board: { [self] in board },
@@ -151,7 +160,7 @@ private final class ProposalsFixture {
             resolved: { [self] in resolved }, answered: { [self] in answered },
             retryCI: { [self] in
                 ciRetries += 1
-                return true
+                return !refuses
             },
             eventLine: { [self] in lines.append($0) })
         return ProposalsFlow(pr: pr, store: store, links: links)
@@ -537,6 +546,27 @@ struct ProposalsFlowTests {
         await f.end()
     }
 
+    // Notes for a reply that couldn't go stay in the box, and its card says so.
+    @Test func notesForAReplyThatCannotGoStay() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([("PRRT_1", Sample.question(.reply("No."), minutes: 60))])
+        let id = CardID.item(try ReviewData.node("PRRT_1"))
+        let flow = f.flow()
+        flow.askForChanges(id)
+        flow.setDraft(id, "Make it shorter.")
+        f.refuses = true
+        for _ in 0..<2 {
+            await flow.send(id)
+            #expect(flow.card(id)?.phase == .blocked(ProposalTexts.notSent))
+            #expect(flow.draft(id) == "Make it shorter." && flow.asking == [id])
+        }
+        #expect(flow.card(id)?.actions.contains(.apply) == true)
+        f.refuses = false
+        await flow.send(id)
+        #expect(flow.card(id)?.phase == .reworking && flow.asking.isEmpty)
+        await f.end()
+    }
+
     // While a card's Apply runs, or one this panel didn't start, the card takes no click: no
     // second Apply, no Ask for changes or Send of notes typed before, no I'll handle it (which
     // wouldn't stop the push), and Apply all leaves it alone.
@@ -684,6 +714,122 @@ struct ProposalsFlowTests {
         await flow.send(id)
         #expect(f.answers == [[item: .text("Cache only the release workflow.")]])
         #expect(flow.card(id)?.phase == .working && flow.asking.isEmpty)
+        await f.end()
+    }
+
+    // An answer that couldn't go says so on its card, which keeps its buttons, its box and what was
+    // typed. The next try takes that back.
+    @Test func anAnswerThatDidntGoStaysAndSaysSo() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.choices(Sample.choices), minutes: 60)),
+            ("PRRT_2", Sample.question(.question(.asked), minutes: 50)),
+        ])
+        f.ci = try Sample.ci()
+        let choice = CardID.item(try ReviewData.node("PRRT_1"))
+        let question = CardID.item(try ReviewData.node("PRRT_2"))
+        let flow = f.flow()
+        let failed = CardPhase.blocked("Couldn't send this. Try again.")
+        f.refuses = true
+        await flow.pick(choice, index: 0)
+        #expect(flow.card(choice)?.phase == failed)
+        flow.somethingElse(choice)
+        for id in [choice, question, .ci] {
+            flow.setDraft(id, "Leave it as it is.")
+            await flow.send(id)
+            #expect(flow.card(id)?.phase == failed && flow.draft(id) == "Leave it as it is.")
+        }
+        #expect(flow.asking == [choice])
+        #expect(flow.card(choice)?.actions == [.pick, .somethingElse, .handleMyself])
+        await flow.handleMyself(question)
+        #expect(flow.card(question)?.phase == failed)
+
+        (f.refuses, f.holdAnswer) = (false, true)
+        let sending = Task { await flow.send(question) }
+        try #require(await f.gate.waitUntilHolding(1))
+        #expect(flow.card(question)?.phase == .ready && flow.card(question)?.busy == true)
+        f.gate.openAll()
+        await sending.value
+        #expect(flow.card(question)?.phase == .working && flow.draft(question).isEmpty)
+        await f.end()
+    }
+
+    // The Proposals panel and the review window each have a flow, and an answer in the one shows
+    // in the other while the round that takes it waits or runs.
+    @Test func anAnswerFromElsewhereShowsAsWorking() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.choices(Sample.choices), minutes: 60)),
+            ("PRRT_2", Sample.question(.question(.asked), minutes: 50)),
+        ])
+        let ids = try ["PRRT_1", "PRRT_2"].map { CardID.item(try ReviewData.node($0)) }
+        let (here, there) = (f.flow(), f.flow())
+        there.setDraft(ids[0], "Typed there.")
+        await here.pick(ids[0], index: 0)
+        #expect(there.cards.map(\.phase) == [.working, .ready])
+        #expect(there.card(ids[0])?.actions.isEmpty == true)
+        await there.handleMyself(ids[1])
+        #expect(here.cards.map(\.id) == [ids[0]])
+        // Nothing takes it any more, so nothing says it's on its way.
+        await f.store.update { $0.queue = [] }
+        #expect(there.cards.isEmpty)
+
+        let asked = try Sample.ci().question
+        await f.store.update { [pr = f.pr] state in
+            var ci = state.prs[pr]?.ci ?? CIMark(chain: [])
+            ci.question = asked
+            ci.question?.answer = "Retry them."
+            state.prs[pr]?.ci = ci
+            state.queue = [QueueEntry(pr: pr, kind: .ci, at: Rows.now)]
+        }
+        #expect(there.card(.ci)?.phase == .working)
+        await f.end()
+    }
+
+    // A round that ends without a result, or that you call off, leaves the answer for the next one.
+    // Nothing works on it then, so no card says so, in the place you answered it either.
+    @Test func aCardStopsWorkingWithItsRound() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.choices(Sample.choices), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("No."), minutes: 50)),
+        ])
+        let ids = try ["PRRT_1", "PRRT_2"].map { CardID.item(try ReviewData.node($0)) }
+        let flow = f.flow()
+        await flow.pick(ids[0], index: 0)
+        flow.askForChanges(ids[1])
+        flow.setDraft(ids[1], "Shorter.")
+        await flow.send(ids[1])
+        #expect(flow.cards.map(\.phase) == [.working, .reworking])
+        func round(_ kind: PRSessionKind?) async {
+            await f.store.update { [pr = f.pr] state in
+                state.queue = []
+                state.prs[pr]?.round = kind.map {
+                    ActiveRound(phase: .running, startedAt: Rows.now, at: Rows.now, kind: $0)
+                }
+            }
+        }
+        await round(.request)
+        #expect(flow.cards.map(\.phase) == [.working, .reworking])
+        await round(nil)
+        #expect(flow.cards.isEmpty)
+
+        // The same for the failed checks.
+        var asked = try Sample.ci()
+        f.ci = asked
+        flow.setDraft(.ci, "Retry them.")
+        await flow.send(.ci)
+        f.ci = nil
+        asked.question.answer = "Retry them."
+        await f.store.update { [pr = f.pr, question = asked.question] state in
+            var ci = state.prs[pr]?.ci ?? CIMark(chain: [])
+            ci.question = question
+            state.prs[pr]?.ci = ci
+        }
+        await round(.ci)
+        #expect(flow.card(.ci)?.phase == .working && f.flow().card(.ci)?.phase == .working)
+        await round(nil)
+        #expect(flow.cards.isEmpty)
         await f.end()
     }
 

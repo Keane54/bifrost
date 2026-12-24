@@ -8,6 +8,7 @@
 // GitHub, runs claude or reads the real ~/.claude or ~/.claude.json, and each test removes its
 // folder at its end.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -110,7 +111,8 @@ private final class ConflictFixture {
         }
         base = made.base
         head = made.head
-        store = try await ReviewsStore.open(layout: repos.layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: repos.layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         // Claude Code trusts the clone (the .claude.json of the temporary home).
         let clone = String(repos.clone(repo).dropLast())
         try "{\"projects\": {\"\(clone)\": {\"hasTrustDialogAccepted\": true}}}".write(
@@ -557,6 +559,8 @@ private final class ConflictFixture {
     // The source refuses each push, as GitHub does for a protected branch.
     func protectBranch() throws {
         let hook = bare + "/hooks/pre-receive"
+        try FileManager.default.createDirectory(
+            atPath: (hook as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n".write(
             toFile: hook, atomically: false, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)

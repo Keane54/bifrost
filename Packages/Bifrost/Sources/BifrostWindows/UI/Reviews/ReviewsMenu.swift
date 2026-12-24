@@ -1,9 +1,9 @@
 // The row menu of the Reviews panel (docs/behaviour/reviews.md, "The panel") on the Bifrost menu:
-// only the items that apply to the row, in the order of the menu of the Electron app. Only Approve
+// only the items that apply to the row, Open in Bifrost and Open on GitHub first. Only Approve
 // and Push merge write to GitHub, and only with the click of the user (a UserClick that the menu
 // makes at the choice): Review starts a round, which writes nothing; Comment, Request changes, View
 // the agent's review and View your text open the review window, which sends with its own click; and
-// Handle now, Handle Copilot comments and Try again on a PR of the user start a request round,
+// Address now, Address Copilot comments and Try again on a PR of the user start a request round,
 // whose result Bifrost checks before it posts. Push merge pushes the resolved merge of the row.
 // Clear on a Reviewed or Closed row only changes what Bifrost keeps.
 //
@@ -11,10 +11,12 @@
 // (FollowingMenu): each change of the rows gives it the items of the row of now, and it closes
 // when the row leaves its tab. A choice acts on the row of now (ReviewsPanelModel.choose).
 import AppKit
+import BifrostFoundation
 import BifrostReviews
 
 // An item of the row menu, or a button of the row. The raw value is the ID of its menu row.
 package enum ReviewsMenuItem: String, Sendable, CaseIterable {
+    case openInBifrost = "open-in-bifrost"
     case openOnGitHub = "open-on-github"
     // Open the Event log at what went wrong last with the PR, while that hasn't worked since.
     case showInLog = "show-in-log"
@@ -52,8 +54,9 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
 
     package var label: String {
         switch self {
+        case .openInBifrost: ReviewWindowText.openRow
         case .openOnGitHub: "Open on GitHub"
-        case .showInLog: "Show in the Event log"
+        case .showInLog: "Show in Event log"
         case .openSession: "Open session"
         case .approve: "Approve"
         case .comment: "Comment"
@@ -68,8 +71,8 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
         case .pause: "Snooze"
         case .endPause: "Unsnooze"
         case .answerClaude: "Review"
-        case .handleNow: "Handle now"
-        case .handleCopilot: "Handle Copilot comments"
+        case .handleNow: "Address now"
+        case .handleCopilot: "Address Copilot comments"
         case .resolveNow: "Resolve now"
         case .pushMerge: "Push merge"
         case .discardMerge: "Discard merge"
@@ -83,15 +86,14 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
 
 @MainActor
 package enum ReviewsMenu {
-    // The items of the row, in their order: Open on GitHub for each row; Open session while the PR
-    // has a session that is not parked; Approve while the row offers it and CI doesn't run; Comment
-    // or Request changes while the row offers Claude's review; View the agent's review while the
-    // row has another result to show; View your text while there's text the user typed and the row
-    // offers no review; Review (Try again on a failed row where that can help) while a round can
-    // start; Remove for a row that others approved; Cancel review for a review that waits; Stop
-    // session; Snooze for a new request and Unsnooze for a paused row. A My PRs row has its own
-    // items (mineItems),
-    // and so do Reviewed and Closed rows (keptItems).
+    // The items of the row, in their order: Open in Bifrost and Open on GitHub for each row; Open
+    // session while the PR has a session that is not parked; Approve while the row offers it and CI
+    // doesn't run; Comment or Request changes while the row offers Claude's review; View the
+    // agent's review while the row has another result to show; View your text while there's text
+    // the user typed and the row offers no review; Review (Try again on a failed row where that can
+    // help) while a round can start; Remove for a row that others approved; Cancel review for a
+    // review that waits; Stop session; Snooze for a new request and Unsnooze for a paused row. A My
+    // PRs row has its own items (mineItems), and so do Reviewed and Closed rows (keptItems).
     package static func items(
         _ row: ReviewRow, hasSession: Bool, hasText: Bool = false
     ) -> [ReviewsMenuItem] {
@@ -101,7 +103,7 @@ package enum ReviewsMenu {
         case .mine: return mineItems(row, hasSession: hasSession)
         case .reviewed, .closed: return keptItems(hasSession: hasSession, hasText: hasText)
         }
-        var items: [ReviewsMenuItem] = [.openOnGitHub]
+        var items: [ReviewsMenuItem] = [.openInBifrost, .openOnGitHub]
         if hasSession { items.append(.openSession) }
         if row.approve == .ready { items.append(.approve) }
         if let draft = row.draft { items.append(draftItem(draft)) }
@@ -136,30 +138,31 @@ package enum ReviewsMenu {
         return items
     }
 
-    // The items of a Reviewed or Closed row: Open on GitHub, Open session while the PR has a
-    // session that is not parked, View your text while there's text the user typed, and Clear.
+    // The items of a Reviewed or Closed row: Open in Bifrost, Open on GitHub, Open session while
+    // the PR has a session that is not parked, View your text while there's text the user typed,
+    // and Clear.
     static func keptItems(hasSession: Bool, hasText: Bool) -> [ReviewsMenuItem] {
-        var items: [ReviewsMenuItem] = [.openOnGitHub]
+        var items: [ReviewsMenuItem] = [.openInBifrost, .openOnGitHub]
         if hasSession { items.append(.openSession) }
         if hasText { items.append(.seeText) }
         return items + [.clear]
     }
 
-    // The items of a My PRs row, in their order: Open on GitHub; then, unless the PR comes from a
-    // fork, Open session while the PR has a session that is not parked; Review while proposals or
-    // questions wait for the user; Handle now while items wait for it and Handle Copilot comments
-    // while later Copilot threads wait (each while Claude waits, needs the user or failed, while
-    // the PR has conflicts and while a re-run of failed jobs waits for its result), and Handle now
-    // on each row whose work waits for the user, so a click clears the reason and the next round
-    // checks again; Resolve now after them while the row is resolvable, or Push merge and Discard
-    // merge while a resolved merge waits; Try again after a failed
-    // round, and while an own request of the user that needs the user waits with its writes; Don't
-    // send the rest while the writes of a stopped round wait for Try again; Discard these changes
-    // on a row whose work waits for the user, or that has proposals or questions, for files that
-    // Bifrost found in its copy, with no writes that wait; Cancel while a round waits in the queue;
-    // Stop session while a request, conflict or CI round runs.
+    // The items of a My PRs row, in their order: Open in Bifrost and Open on GitHub; then, unless
+    // the PR comes from a fork, Open session while the PR has a session that is not parked; Review
+    // while proposals or questions wait for the user; Address now while items wait for it and
+    // Address Copilot comments while later Copilot threads wait (each while Claude waits, needs the
+    // user or failed, while the PR has conflicts and while a re-run of failed jobs waits for its
+    // result), and Address now on each row whose work waits for the user, so a click clears the
+    // reason and the next round checks again; Resolve now after them while the row is resolvable,
+    // or Push merge and Discard merge while a resolved merge waits; Try again after a failed round,
+    // and while an own request of the user that needs the user waits with its writes; Don't send
+    // the rest while the writes of a stopped round wait for Try again; Discard these changes on a
+    // row whose work waits for the user, or that has proposals or questions, for files that Bifrost
+    // found in its copy, with no writes that wait; Cancel while a round waits in the queue; Stop
+    // session while a request, conflict or CI round runs.
     static func mineItems(_ row: ReviewRow, hasSession: Bool) -> [ReviewsMenuItem] {
-        var items: [ReviewsMenuItem] = [.openOnGitHub]
+        var items: [ReviewsMenuItem] = [.openInBifrost, .openOnGitHub]
         guard case .mine(_, let claude) = row.state, claude != .fork else { return items }
         if hasSession { items.append(.openSession) }
         if row.opensProposals { items.append(.answerClaude) }
@@ -172,7 +175,7 @@ package enum ReviewsMenu {
             handles = false
         }
         let waitsForYou = claude.waitsForUser
-        // After a failure that Try again can't help, Handle now is the way back.
+        // After a failure that Try again can't help, Address now is the way back.
         let needsChange = if case .error = claude { !row.next.offersTryAgain } else { false }
         if handles && (row.waiting > 0 || waitsForYou || needsChange) { items.append(.handleNow) }
         if handles && row.laterCopilot > 0 { items.append(.handleCopilot) }
@@ -207,6 +210,33 @@ package enum ReviewsMenu {
         default: break
         }
         return items
+    }
+
+    // What the item asks of the watcher and the rounds for the row, or nil for one that only opens
+    // something. The PR Workspace runs the agent's items through here too. The choice is the click
+    // of the user.
+    package static func command(_ item: ReviewsMenuItem, _ row: ReviewRow) -> ReviewsCommand? {
+        let pr = row.id
+        return switch item {
+        case .review: .review(pr)
+        case .tryAgain: row.tab == .mine ? .tryAgain(pr) : .review(pr)
+        case .remove: .remove(pr)
+        case .cancelReview: .cancelReview(pr)
+        case .stopSession: .stopSession(pr)
+        case .pause: .pause(pr)
+        case .endPause: .endPause(pr)
+        case .handleNow: .handleNow(pr)
+        case .handleCopilot: .handleCopilot(pr)
+        case .resolveNow: .resolveNow(pr)
+        case .pushMerge: row.merge.map { .pushMerge(pr, $0.commit, click: UserClick()) }
+        case .discardMerge: row.merge.map { .discardMerge(pr, $0.commit) }
+        case .cancel: .cancelRequest(pr)
+        case .dropUpdates: .dropUpdates(pr, click: UserClick())
+        case .clear: .clear([pr])
+        case .openInBifrost, .openOnGitHub, .showInLog, .openSession, .approve, .comment,
+            .requestChanges, .seeReview, .seeText, .answerClaude, .discardChanges:
+            nil
+        }
     }
 
     // The buttons of a For review row, in their order: Approve while the row offers it (it waits

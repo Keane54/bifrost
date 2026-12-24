@@ -3,6 +3,7 @@
 // address that the test gives. The app gives only GitHub addresses. HOME is the temporary folder,
 // and git reads no config of the user and no config of the system.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Synchronization
@@ -48,7 +49,7 @@ struct RepoFixture {
         root = folder.realPath
         env = [
             "PATH": "/usr/bin:/bin", "HOME": root, "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_GLOBAL": testGitConfig,
         ]
         layout = ReviewsLayout(
             folder: URL(filePath: root + "/reviews", directoryHint: .isDirectory))

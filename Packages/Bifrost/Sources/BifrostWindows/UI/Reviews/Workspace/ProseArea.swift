@@ -34,12 +34,18 @@ struct Prose: View {
     var body: some View {
         let start = isAll ? nil : ProseMarkdown.start(text)
         VStack(alignment: .leading, spacing: WritingLook.space) {
-            ProseText(
-                blocks: shown(start ?? text), isQuiet: isQuiet, label: label,
-                most: most)
+            let blocks = shown(start ?? text, isStart: start != nil)
+            if let most {
+                // It scrolls in itself, so all of it is in there.
+                ProseText(
+                    blocks: ProseMarkdown.unfolded(blocks), isQuiet: isQuiet, label: label,
+                    most: most)
+            } else {
+                ProseParts(blocks: blocks, isQuiet: isQuiet, label: label)
+            }
             if start != nil, lines == nil {
                 Button("Show all") {
-                    let one = ProseMemory.One(text: text, hidesHints: hidesHints)
+                    let one = ProseMemory.One(text: text, hidesHints: hidesHints, isStart: false)
                     Task {
                         let blocks = await Task.detached { one.read() }.value
                         ProseMemory.keep(blocks, of: one)
@@ -53,12 +59,14 @@ struct Prose: View {
 
     static func isLong(_ text: String, lines: Int, hidesHints: Bool = false) -> Bool {
         guard ProseMarkdown.start(text) == nil else { return true }
-        let all = ProseMemory.blocks(ProseMemory.One(text: text, hidesHints: hidesHints))
+        let all = ProseMemory.blocks(
+            ProseMemory.One(text: text, hidesHints: hidesHints, isStart: false))
         return ProseMarkdown.short(all, lines: lines) != nil
     }
 
-    private func shown(_ text: String) -> [ProseBlock] {
-        let all = ProseMemory.blocks(ProseMemory.One(text: text, hidesHints: hidesHints))
+    private func shown(_ text: String, isStart: Bool) -> [ProseBlock] {
+        let all = ProseMemory.blocks(
+            ProseMemory.One(text: text, hidesHints: hidesHints, isStart: isStart))
         return lines.flatMap { ProseMarkdown.short(all, lines: $0) } ?? all
     }
 }
@@ -69,9 +77,10 @@ private enum ProseMemory {
     struct One: Hashable, Sendable {
         let text: String
         let hidesHints: Bool
+        let isStart: Bool
 
         nonisolated func read() -> [ProseBlock] {
-            ProseMarkdown.blocks(text, hidesHints: hidesHints)
+            ProseMarkdown.blocks(text, hidesHints: hidesHints, isStart: isStart)
         }
     }
 
@@ -88,6 +97,134 @@ private enum ProseMemory {
     static func keep(_ blocks: [ProseBlock], of one: One) {
         if known.count >= most { known.removeAll() }
         known[one] = blocks
+    }
+}
+
+// The blocks with their folds between them. Each fold opens by itself and is a view of its own, so
+// the text before one and the text after it are each selected on their own.
+private struct ProseParts: View {
+    let blocks: [ProseBlock]
+    let isQuiet: Bool
+    var label: String?
+
+    private enum Part {
+        case text([ProseBlock])
+        case fold(ProseBlock)
+    }
+
+    var body: some View {
+        let parts = parts
+        VStack(alignment: .leading, spacing: WritingLook.space) {
+            ForEach(parts.indices, id: \.self) { at in
+                switch parts[at] {
+                case .text(let blocks):
+                    ProseText(blocks: blocks, isQuiet: isQuiet, label: label, most: nil)
+                case .fold(let fold): ProseFold(fold: fold, isQuiet: isQuiet)
+                }
+            }
+        }
+    }
+
+    private var parts: [Part] {
+        var (all, text) = ([Part](), [ProseBlock]())
+        for block in blocks {
+            guard block.kind == .fold else {
+                text.append(block)
+                continue
+            }
+            if !text.isEmpty { all.append(.text(text)) }
+            text = []
+            all.append(.fold(block))
+        }
+        if !text.isEmpty || all.isEmpty { all.append(.text(text)) }
+        return all
+    }
+}
+
+// What <details> is on GitHub: a line that opens. It always starts closed.
+struct ProseFold: View {
+    let fold: ProseBlock
+    let isQuiet: Bool
+    @State var isOpen = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let marker = fold.marker {
+                Text(verbatim: marker).foregroundStyle(WritingLook.dim)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                line
+                if isOpen {
+                    HairLine()
+                    ProseParts(blocks: inside, isQuiet: isQuiet)
+                        .padding(EdgeInsets(top: 8, leading: 12, bottom: 9, trailing: 12))
+                }
+            }
+            .overlay { Rectangle().strokeBorder(Look.hairline.color, lineWidth: 1) }
+        }
+        .font(Font(WritingLook.proseFont))
+        .padding(.leading, ProseLetters.indent(fold))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // What's further in is moved in from here and not from the edge of the page.
+    private var inside: [ProseBlock] { fold.inside.map { Self.from(fold, $0) } }
+
+    private static func from(_ fold: ProseBlock, _ block: ProseBlock) -> ProseBlock {
+        var block = block
+        block.depth = max(0, block.depth - fold.depth)
+        block.quotes = Array(block.quotes.dropFirst(fold.quotes.count))
+        block.inside = block.inside.map { from(fold, $0) }
+        return block
+    }
+
+    private var line: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Button {
+                isOpen.toggle()
+            } label: {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(WritingLook.dim)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .frame(width: 12)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(fold.text)
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            // Beside the button, so a link in it still opens.
+            Text(words).fontWeight(.medium)
+                .foregroundStyle((isQuiet ? Look.second : Look.text).color)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(fold.pieces.compactMap(\.link?.absoluteString).joined(separator: "\n"))
+                .accessibilityHidden(!fold.pieces.contains { $0.link != nil })
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .contentShape(.rect)
+        .onTapGesture { isOpen.toggle() }
+    }
+
+    private var words: AttributedString {
+        fold.pieces.reduce(into: AttributedString()) { all, piece in
+            var own = AttributedString(piece.text)
+            if piece.styles.contains(.code) {
+                own.font = WritingLook.code
+                own.backgroundColor = Look.raised.color
+            }
+            var intent: InlinePresentationIntent = []
+            if piece.styles.contains(.bold) { intent.insert(.stronglyEmphasized) }
+            if piece.styles.contains(.italic) { intent.insert(.emphasized) }
+            if piece.styles.contains(.struck) { intent.insert(.strikethrough) }
+            if !intent.isEmpty { own.inlinePresentationIntent = intent }
+            if let link = piece.link {
+                own.link = link
+                own.foregroundColor = Look.accent.color
+                own.underlineStyle = .single
+            }
+            all += own
+        }
     }
 }
 
@@ -194,6 +331,13 @@ struct ProseLetters {
         }
     }
 
+    // How far in a fold starts, which is where its text would.
+    static func indent(_ block: ProseBlock) -> Double {
+        let depth = min(block.depth, ProseMarkdown.maxDepth) - (block.marker == nil ? 0 : 1)
+        let quotes = min(block.quotes.count, ProseMarkdown.maxDepth)
+        return Double(max(0, depth)) * Size.step + Double(quotes) * Size.quote
+    }
+
     private mutating func add(_ block: ProseBlock, next: ProseBlock?) {
         let around = (page.map { [$0] } ?? []) + quotes(block)
         let indent = Double(min(block.depth, ProseMarkdown.maxDepth)) * Size.step
@@ -206,7 +350,7 @@ struct ProseLetters {
         let isInList = block.depth > 0 && next?.marker != nil
         let after = next == nil ? 0 : isInList ? 3 : Size.after
         switch block.kind {
-        case .text, .raw:
+        case .text, .raw, .fold:
             var pieces = block.pieces
             if let marker = block.marker {
                 style.firstLineHeadIndent = max(0, indent - Size.step)
@@ -257,7 +401,7 @@ struct ProseLetters {
         switch block.kind {
         case .code, .rule: space(after, around)
         case .table: space(after, [])
-        case .text, .raw, .heading: break
+        case .text, .raw, .fold, .heading: break
         }
     }
 
@@ -341,7 +485,8 @@ struct ProseLetters {
                     cell.setWidth(
                         Size.cell.height, type: .absoluteValueType, for: .padding, edge: edge)
                 }
-                if row == 0 { cell.backgroundColor = Look.band.nsColor }
+                let isHeading = row == 0 && block.hasHeading
+                if isHeading { cell.backgroundColor = Look.band.nsColor }
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = WritingLook.leading
                 style.baseWritingDirection = Self.direction(pieces.map(\.text).joined())
@@ -355,7 +500,7 @@ struct ProseLetters {
                 // A cell with nothing in it would be gone at the end of the text.
                 paragraphs(
                     pieces.isEmpty ? [ProseBlock.Piece(text: " ")] : pieces, style, after: 0,
-                    font: row == 0
+                    font: isHeading
                         ? Fonts.look(.prose, weight: .semibold) : WritingLook.proseFont,
                     colour(block))
                 made.cells[column].append(cell)

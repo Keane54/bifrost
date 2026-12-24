@@ -101,19 +101,19 @@ struct FrameMenuTests {
         #expect(p.menu.isOpen)
         let root = try p.driver.root
         let lock = MenuRow.checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: false)
-        #expect(root.list.state.rows == [lock])
-        #expect(root.frame.width == 208)
+        expectEqual(root.list.state.rows, [lock])
+        expectEqual(root.frame.width, 208)
         // Lock locks the frame, and the menu stays open with the check on.
         try p.driver.click(p.driver.row(0))
-        #expect(p.fixture.frame(p.frame)?.locked == true)
+        expectEqual(p.fixture.frame(p.frame)?.locked, true)
         #expect(p.menu.isOpen)
-        #expect(try p.driver.row(0).accessibilityValue() as? NSNumber == 1)
+        try expectEqual(p.driver.row(0).accessibilityValue() as? NSNumber, 1)
         // The keys change it too.
         try p.driver.key("Down")
         try p.driver.key("Space")
-        #expect(p.fixture.frame(p.frame)?.locked == false)
+        expectEqual(p.fixture.frame(p.frame)?.locked, false)
         #expect(p.menu.isOpen)
-        #expect(try p.driver.row(0).accessibilityValue() as? NSNumber == 0)
+        try expectEqual(p.driver.row(0).accessibilityValue() as? NSNumber, 0)
     }
 
     @Test func anOverviewMenuHasOverviewSettingsAndTheSetName() async throws {
@@ -123,29 +123,29 @@ struct FrameMenuTests {
         let overviewFrame = try #require(p.overviewFrame)
         try p.showOverviewMenu()
         let rows = try p.driver.root.list.state.rows
-        #expect(rows.map(\.id) == ["overview-settings", "lock", "set-name"])
+        expectEqual(rows.map(\.id), ["overview-settings", "lock", "set-name"])
         let settings = MenuItemSpec(id: "overview-settings", label: "Overview settings…")
-        #expect(rows[0] == .item(settings))
-        #expect(rows[1] == .checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: false))
+        expectEqual(rows[0], .item(settings))
+        expectEqual(rows[1], .checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: false))
         let field = MenuRow.field(
             id: "set-name", label: "Tab set name", text: "Default", maxLength: 40)
-        #expect(rows[2] == field)
-        #expect(try p.nameField().stringValue == "Default")
-        #expect(try p.nameField().accessibilityLabel() == "Tab set name")
+        expectEqual(rows[2], field)
+        try expectEqual(p.nameField().stringValue, "Default")
+        try expectEqual(p.nameField().accessibilityLabel(), "Tab set name")
         // The field is the menu child of its row.
         let children = try #require(try p.driver.root.list.accessibilityChildren())
         #expect(children.last as? MenuTextField === (try p.nameField()))
         // Lock still locks the frame.
         try p.driver.click(p.driver.row(1))
-        #expect(p.fixture.frame(overviewFrame)?.locked == true)
+        expectEqual(p.fixture.frame(overviewFrame)?.locked, true)
         // Overview settings… opens the Overview Settings panel of this Overview and closes the
         // menu.
         try p.driver.click(p.driver.row(0))
-        #expect(p.fixture.model.layout.topFrame?.active == panel("overview-settings:1"))
+        expectEqual(p.fixture.model.layout.topFrame?.active, panel("overview-settings:1"))
         #expect(!p.menu.isOpen)
         // The menu of another panel has only Lock.
         p.button.performClick(nil)
-        #expect(try p.driver.root.list.state.rows.map(\.id) == ["lock"])
+        try expectEqual(p.driver.root.list.state.rows.map(\.id), ["lock"])
     }
 
     @Test func theSetNameFieldRenamesTheTabSet() async throws {
@@ -162,22 +162,22 @@ struct FrameMenuTests {
         let root = try p.driver.root
         try p.type("  Mine  ")
         try p.driver.key("Return", in: root)
-        #expect(try p.setName() == "Mine")
+        try expectEqual(p.setName(), "Mine")
         // The field shows the saved name, and the menu stays open.
-        #expect(field.stringValue == "Mine")
+        expectEqual(field.stringValue, "Mine")
         #expect(field.hasFocus)
         #expect(p.menu.isOpen)
         // An empty name changes nothing, and the field shows the saved name again.
         try p.type("   ")
         try p.driver.key("Return", in: root)
-        #expect(try p.setName() == "Mine")
-        #expect(field.stringValue == "Mine")
+        try expectEqual(p.setName(), "Mine")
+        expectEqual(field.stringValue, "Mine")
         // A name of 40 Characters is the longest (row OV6): 40 emoji fit, and a 41st does not.
         let emoji = String(repeating: "👍🏽", count: 40)
         try p.type(emoji + "👍🏽")
-        #expect(field.stringValue == emoji)
+        expectEqual(field.stringValue, emoji)
         try p.driver.key("Return", in: root)
-        #expect(try p.setName() == emoji)
+        try expectEqual(p.setName(), emoji)
         // Up leaves the field: the parent window has the keys again, and Esc closes the menu.
         try p.driver.key("Up", in: root)
         #expect(!field.hasFocus)
@@ -185,7 +185,7 @@ struct FrameMenuTests {
         #expect(!p.menu.isOpen)
         // The next menu shows the new name.
         try p.showOverviewMenu()
-        #expect(try p.nameField().stringValue == emoji)
+        try expectEqual(p.nameField().stringValue, emoji)
     }
 
     @Test func aPressOutsideOrEscClosesThePanelMenu() throws {
@@ -225,12 +225,12 @@ struct FrameMenuTests {
         p.button.mouseUp(with: up)
         #expect(!p.button.isHighlighted)
         #expect(p.menu.isOpen)
-        #expect(p.fixture.frame(p.frame)?.locked == false)
+        expectEqual(p.fixture.frame(p.frame)?.locked, false)
         // The window is at the origin of the screen, so a screen point is a point of the window.
         let lock = try p.driver.screenCentre(of: p.driver.row(0))
         _ = p.menu.handleMouse(try MenuDriver.mouse(.leftMouseDragged, at: lock, in: window))
         _ = p.menu.handleMouse(try MenuDriver.mouse(.leftMouseUp, at: lock, in: window))
-        #expect(p.fixture.frame(p.frame)?.locked == true)
+        expectEqual(p.fixture.frame(p.frame)?.locked, true)
         #expect(p.menu.isOpen)
     }
 
@@ -243,7 +243,7 @@ struct FrameMenuTests {
         p.button.performClick(nil)
         let frame = try p.driver.root.frame
         let button = p.buttonRect
-        #expect(frame.width == 312)
+        expectEqual(frame.width, 312)
         #expect(abs(frame.maxX - button.maxX) <= 0.5)
         #expect(abs(frame.maxY - (button.minY - 6)) <= 0.5)
     }

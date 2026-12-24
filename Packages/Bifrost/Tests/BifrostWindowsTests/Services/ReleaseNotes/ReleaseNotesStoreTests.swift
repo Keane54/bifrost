@@ -21,7 +21,7 @@ struct ReleaseNotesStoreTests {
         defer { folder.remove() }
         let store = await ReleaseNotesStore.open(
             file: folder.url.appending(path: "release-notes.json"), log: Recorder<StoreEvent>())
-        #expect(store.state == ReleaseNotesState())
+        expectEqual(store.state, ReleaseNotesState())
     }
 
     @Test func aFileOfTheElectronAppKeepsItsVersionAndItsOtherFields() async throws {
@@ -30,7 +30,7 @@ struct ReleaseNotesStoreTests {
         let file = folder.url.appending(path: "release-notes.json")
         try Data(#"{"lastSeenVersion":"1.1.0","later":[1,2]}"#.utf8).write(to: file)
         let store = await ReleaseNotesStore.open(file: file, log: Recorder<StoreEvent>())
-        #expect(store.state.lastSeenVersion == "1.1.0")
+        expectEqual(store.state.lastSeenVersion, "1.1.0")
         _ = await store.takeWhatsNew(current: "1.2.0", setupDone: true)
         let text = try String(contentsOf: file, encoding: .utf8)
         #expect(text.contains("\"lastSeenVersion\" : \"1.2.0\""))
@@ -65,8 +65,8 @@ struct ReleaseNotesStoreTests {
         #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
         gate.open()
         await task.value
-        #expect(range.value == WhatsNewRange(since: nil, version: version("1.3.0")))
-        #expect(try stored(file) == "1.3.0")
+        expectEqual(range.value, WhatsNewRange(since: nil, version: version("1.3.0")))
+        try expectEqual(stored(file), "1.3.0")
     }
 
     @Test func aFreshInstallStoresTheVersionAndOpensNothing() async throws {
@@ -75,7 +75,7 @@ struct ReleaseNotesStoreTests {
         let file = folder.url.appending(path: "release-notes.json")
         let store = await ReleaseNotesStore.open(file: file, log: Recorder<StoreEvent>())
         #expect(await store.takeWhatsNew(current: "1.0.0", setupDone: false) == nil)
-        #expect(try stored(file) == "1.0.0")
+        try expectEqual(stored(file), "1.0.0")
     }
 
     @Test func onlyTheFirstCallOfTheProcessDecides() async throws {
@@ -87,7 +87,7 @@ struct ReleaseNotesStoreTests {
         #expect(await store.takeWhatsNew(current: "1.1.0", setupDone: true) != nil)
         #expect(await store.takeWhatsNew(current: "1.1.0", setupDone: true) == nil)
         #expect(await store.takeWhatsNew(current: "1.2.0", setupDone: true) == nil)
-        #expect(try stored(file) == "1.1.0")
+        try expectEqual(stored(file), "1.1.0")
     }
 
     @Test func theSameVersionWritesNothing() async throws {
@@ -98,7 +98,7 @@ struct ReleaseNotesStoreTests {
         try original.write(to: file)
         let store = await ReleaseNotesStore.open(file: file, log: Recorder<StoreEvent>())
         #expect(await store.takeWhatsNew(current: "1.1.0", setupDone: true) == nil)
-        #expect(try Data(contentsOf: file) == original)
+        try expectEqual(Data(contentsOf: file), original)
     }
 
     // A file that cannot be read gives no stored version, and the store does not write over it.
@@ -111,7 +111,7 @@ struct ReleaseNotesStoreTests {
         let store = await ReleaseNotesStore.open(file: file, log: Recorder<StoreEvent>())
         let range = await store.takeWhatsNew(current: "1.0.0", setupDone: true)
         // The rule still decides, and the folder stays a folder.
-        #expect(range == WhatsNewRange(since: nil, version: version("1.0.0")))
+        expectEqual(range, WhatsNewRange(since: nil, version: version("1.0.0")))
         var isFolder: ObjCBool = false
         let path = file.path(percentEncoded: false)
         #expect(FileManager.default.fileExists(atPath: path, isDirectory: &isFolder))

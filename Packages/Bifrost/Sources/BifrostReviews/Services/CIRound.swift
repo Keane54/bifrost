@@ -34,13 +34,13 @@
 // 9. fix: the work of a person stops the fix (an own request file, or an edit of a listed file
 //    that no round made), then the commit of the fix (RoundWrites.commit, with its checks of the
 //    listed paths), a fresh read and the gate again, which say whether the fix is still needed
-//    (FixNeed), and the rule that holds a fix for the user (CIFixRule) on the paths and the patch
-//    git gives for the commit. A fix that goes has one save of the fix (posting), the gate again,
-//    and the push (RoundWrites.push: Pusher with BranchMoved.stop, or SignedPusher, never force).
-//    A fix that waits, for the rule or because nothing says it's still needed, goes under a held
-//    ref, and one save adds its question (CIHold), counts it and ends the round, before the
-//    worktree goes back to the head. So does a fix whose head passed or moved, also when only the
-//    push finds the move, but its question is out of date from the start.
+//    (CIRoundRule.need), and the rule that holds a fix for the user (CIFixRule) on the paths and
+//    the patch git gives for the commit. A fix that goes has one save of the fix (posting), the
+//    gate again, and the push (RoundWrites.push: Pusher with BranchMoved.stop, or SignedPusher,
+//    never force). A fix that waits, for the rule or because nothing says it's still needed, goes
+//    under a held ref, and one save adds its question (CIHold), counts it and ends the round,
+//    before the worktree goes back to the head. So does a fix whose head passed or moved, also
+//    when only the push finds the move, but its question is out of date from the start.
 // From step 5 on, each failure resets the worktree to the head while nobody uses the session, and
 // only when the worktree has no change that no round made (RepoStore.resetIfKnown). A round whose
 // session ran when Bifrost started goes on at step 6 (resume). One that was posting its fix looks
@@ -121,41 +121,6 @@ final class CIRound {
         var startedAt: Duration
         // The row of the session when the turn began, or nil after a restart.
         var begun: SessionRow?
-    }
-
-    // Whether a finished fix is still needed, by a fresh read of the head (need).
-    private enum FixNeed {
-        case needed(HeadRead)
-        // GitHub doesn't say, so the fix waits for the user.
-        case unclear(CIHoldReason)
-        // The head passed or moved, or the PR closed.
-        case over(CIUnused)
-    }
-
-    // How a finished fix is kept rather than pushed.
-    private enum Kept {
-        // It waits for the user, for why and for what CI does now.
-        case waiting(CIHoldReason, and: CIHoldReason? = nil)
-        // It's out of date from the start.
-        case unused(CIUnused)
-        // It may be on the branch already, so it joins the chain too. question: the text of the CI
-        // question when the read of the PR failed.
-        case maybePushed(question: String?)
-    }
-
-    // A finished fix, with what its card shows. counted: the save before the push counted it in
-    // the chain already, so a hold after it doesn't.
-    private struct MadeFix {
-        var commit: CommitID
-        var head: CommitID
-        var message: String
-        var paths: [String]
-        var summary: String
-        // What the agent reported of its checks, which a restart forgets, and what the outgoing
-        // check found in it.
-        var checks: ChecksState?
-        var mayHold: OutgoingCheck.Hit?
-        var counted = false
     }
 
     private static let logger = Logger(bifrost: "reviews")
@@ -257,23 +222,26 @@ final class CIRound {
         try checkHalt()
         let read = try await readHead()
         head = read.head
-        let listed = read.checks.failedJobs
-        if !listed.isEmpty { jobNames = listed.map(\.name) }
-        guard read.state == .open, read.author.lowercased() == viewer.lowercased(), !read.isFork,
-            read.mergeable != .conflicting, case .failing(let failed) = read.checks.verdict,
-            !failed.isEmpty, consent() != nil
-        else { throw .quiet }
-        let mark = CIRule.chainMark(store.state.prs[pr]?.ci, head: read.head)
-        self.mark = mark
+        let failed = read.checks.failedJobs
+        if !failed.isEmpty { jobNames = failed.map(\.name) }
         key = read.checks.jobKey
         takenNames = Set(failed.map(\.name))
-        answered = Self.isAnswered(mark, head: read.head)
-        if !answered, CIRule.takenOff(mark, head: read.head) { return .takenOff }
+        let mark: CIMark
         let allowed: Set<CIAction>
-        switch CIRule.step(mark, answered: answered) {
-        case .limits: return .limits
-        case .round(let actions): allowed = actions
+        switch CIRoundRule.opening(
+            read, mark: store.state.prs[pr]?.ci, viewer: viewer, allowed: consent() != nil)
+        {
+        case .quiet: throw .quiet
+        case .takenOff(let taken):
+            self.mark = taken
+            return .takenOff
+        case .limits(let spent):
+            self.mark = spent
+            return .limits
+        case .turn(let chain, let actions, let answers):
+            (mark, allowed, answered) = (chain, actions, answers)
         }
+        self.mark = mark
         try await saveKey(mark, head: read.head)
         let logs = await CILogs.read(failed, repo: pr.repo, client: parts.github)
         try checkHalt()
@@ -344,7 +312,7 @@ final class CIRound {
             // did not try the failure clears the key, so the failure can start a round again.
             saved = (head, mark.handled, (nil, []))
         }
-        answered = Self.isAnswered(mark, head: head)
+        answered = CIRoundRule.isAnswered(mark, head: head)
         let base = round.baseSHA ?? head
         let files = RoundFiles(
             folder: repos.layout.inputFolder(pr.repo, number: pr.number), token: token)
@@ -394,25 +362,14 @@ final class CIRound {
         let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
         let found = await pusher.look(for: fix, on: head, read: read, pr: pr, signed: true)
         if case .yes = found {} else { try checkHalt() }
-        switch found {
-        case .yes(let commit): return .pushed(commit)
-        case .branchGone where read.state == .merged:
-            throw await drop(.branchGone, head: head)
-        case .branchGone:
-            let posted = try await postedFix(fix, head: head)
-            return try await hold(posted, as: .unused(.closed))
-        case .unknown:
-            let posted = try await postedFix(fix, head: head)
-            return try await hold(posted, as: .maybePushed(question: nil))
-        case .no: break
+        let kept: CIRoundRule.Kept
+        switch CIRoundRule.posted(found, state: read.state) {
+        case .landed(let commit): return .pushed(commit)
+        case .drop(let why): throw await drop(why, head: head)
+        case .keep(let why): kept = why
+        case .missing: kept = CIRoundRule.missing(try await need(read, head: head))
         }
-        let need = try await need(read, head: head)
-        let posted = try await postedFix(fix, head: head)
-        switch need {
-        case .needed: return try await hold(posted, as: .waiting(.notOnBranch))
-        case .unclear(let why): return try await hold(posted, as: .waiting(.notOnBranch, and: why))
-        case .over(let why): return try await hold(posted, as: .unused(why))
-        }
+        return try await hold(try await postedFix(fix, head: head), as: kept)
     }
 
     // Step 5: the turn in the one session of the PR. A failure after the preparation moved the
@@ -598,8 +555,10 @@ final class CIRound {
     // a re-run. The spent re-run stays spent.
     private func retry(_ turn: Turn) async throws(Stop) -> Ended {
         let read = try await readHead()
-        guard read.state == .open, read.head == turn.head,
-            case .failing = read.checks.verdict, read.checks.jobKey == key, consent() != nil
+        guard
+            let runs = CIRoundRule.reruns(
+                read, for: .init(head: turn.head, key: key, names: takenNames),
+                allowed: consent() != nil)
         else { throw .quiet }
         let (pr, head) = (pr, turn.head)
         let saved = await store.update { state in
@@ -618,11 +577,6 @@ final class CIRound {
             throw .failed(.session(.notSaved))
         }
         unsentRetry = head
-        let runs = Set(
-            read.checks.failedJobs.compactMap { check -> RunID? in
-                if case .actions(_, let run) = check.source { run } else { nil }
-            }
-        ).sorted()
         for (index, run) in runs.enumerated() {
             if index > 0 { await parts.writes.waitBetweenWrites() }
             try checkHalt()
@@ -694,17 +648,13 @@ final class CIRound {
         let message = parts.writes.commitMessage(plan.message)
         let (choice, paths, hit) = try await route(
             fix, message: message, head: head, changesBehaviour: changesBehaviour)
-        var ready = MadeFix(
+        var ready = CIRoundRule.MadeFix(
             commit: fix, head: head, message: message, paths: paths, summary: summary,
             checks: checks, mayHold: hit)
         let read: HeadRead
-        switch (need, choice) {
-        case (.needed(let fresh), .push): read = fresh
-        case (.needed, .hold(let why)): return try await hold(ready, as: .waiting(why))
-        case (.unclear(let ci), .push): return try await hold(ready, as: .waiting(ci))
-        case (.unclear(let ci), .hold(let why)):
-            return try await hold(ready, as: .waiting(why, and: ci))
-        case (.over(let why), _): return try await hold(ready, as: .unused(why))
+        switch CIRoundRule.way(need, choice) {
+        case .push(let fresh): read = fresh
+        case .keep(let kept): return try await hold(ready, as: kept)
         }
         let pr = pr
         let saved = await store.update { state in
@@ -736,10 +686,8 @@ final class CIRound {
         }
     }
 
-    // Whether the finished fix is still needed (CIRule.need), by a fresh read of the head. A read
-    // that fails can't say, so the fix waits. A PR that merged or isn't the user's, and a gate that
-    // closed, drop it. One that closed can open again, so its fix is kept as out of date.
-    private func need(of head: CommitID) async throws(Stop) -> FixNeed {
+    // Whether the finished fix is still needed (CIRoundRule.need), by a fresh read of the head.
+    private func need(of head: CommitID) async throws(Stop) -> CIRoundRule.FixNeed {
         var read: HeadRead?
         do throws(Stop) {
             read = try await readHead()
@@ -750,24 +698,13 @@ final class CIRound {
         return try await self.need(read, head: head)
     }
 
-    private func need(_ read: HeadRead?, head: CommitID) async throws(Stop) -> FixNeed {
-        guard consent() != nil else { throw await drop(.turnedOff, head: head) }
-        guard let read, let viewer = hooks.viewer() else { return .unclear(.cantTell) }
-        guard read.state != .merged else { throw await drop(.merged, head: head) }
-        guard read.author.lowercased() == viewer.lowercased(), !read.isFork else {
-            throw await drop(.notYours, head: head)
-        }
-        guard read.state == .open else { return .over(.closed) }
-        guard read.head == head else { return .over(.moved) }
-        switch CIRule.need(read.checks, for: key) {
-        case .needed: return .needed(read)
-        case .over: return .over(.passed)
-        case .otherFailure:
-            guard let takenNames else { return .unclear(.cantTell) }
-            let again = read.checks.failedJobs.contains { takenNames.contains($0.name) }
-            return .unclear(again ? .ranAgain : .otherFailure)
-        case .unsettled: return .unclear(.running)
-        case .unknown: return .unclear(.cantTell)
+    private func need(_ read: HeadRead?, head: CommitID) async throws(Stop) -> CIRoundRule.FixNeed {
+        do throws(CIDropped) {
+            return try CIRoundRule.need(
+                read, for: .init(head: head, key: key, names: takenNames), viewer: hooks.viewer(),
+                allowed: consent() != nil)
+        } catch {
+            throw await drop(error, head: head)
         }
     }
 
@@ -816,7 +753,9 @@ final class CIRound {
     // in that save, and so does an unused one whose push had begun, as somebody may have taken it
     // off (CIRule.takenOff). Then the worktree goes back to the head, and the ref of a held fix it
     // replaced goes. A fix Bifrost couldn't hold stops as a commit that didn't go.
-    private func hold(_ fix: MadeFix, as kept: Kept) async throws(Stop) -> Ended {
+    private func hold(_ fix: CIRoundRule.MadeFix, as kept: CIRoundRule.Kept)
+        async throws(Stop) -> Ended
+    {
         let head = fix.head
         let plan = HeldPlan(owner: CIHold.item, message: fix.message, paths: fix.paths)
         let keeper = HeldChanges(git: repos.git)
@@ -832,59 +771,16 @@ final class CIRound {
             case .git(let line): throw .failed(.commit(.git(line)))
             }
         }
-        let pr = pr
-        var (question, end): (Question, Ended) =
-            switch kept {
-            case .waiting(let why, let ci):
-                (
-                    CIHold.question(
-                        held, why: why, and: ci, summary: fix.summary, at: parts.now()), .held
-                )
-            case .unused(let why):
-                (CIHold.unused(held, summary: fix.summary, at: parts.now()), .unused(why))
-            case .maybePushed:
-                (
-                    CIHold.question(
-                        held, why: .maybePushed, summary: fix.summary, at: parts.now()), .held
-                )
-            }
-        question.checks = fix.checks
-        question.mayHold = fix.mayHold
-        let (names, time, taken) = (jobNames, parts.now(), saved)
+        let (pr, names, time, taken) = (pr, jobNames, parts.now(), saved)
         var replaced: CommitID?
         var done = false
         await store.update { state in
-            guard var prState = state.prs[pr], prState.round?.kind == .ci, var ci = prState.ci
-            else { return }
-            if let old = CIHold.waiting(in: prState)?.change.commit, old != held.commit {
-                replaced = old
-                question.line = ProposalTexts.replacingUnused(question.line)
-                    .cut(utf16: Question.maxLine)
-            }
-            if !fix.counted { ci.fixes += 1 }
-            if ci.question?.answer != nil || ci.question?.fix == fix.commit { ci.question = nil }
-            let (reached, text): (Bool, String?) =
-                switch kept {
-                case .maybePushed(let text): (true, text)
-                case .waiting(.notOnBranch, _): (true, nil)
-                case .waiting, .unused: (fix.counted, nil)
-                }
-            if reached {
-                if !ci.chain.contains(fix.commit) { ci.chain.append(fix.commit) }
-                if let text {
-                    ci.question = CIQuestion(
-                        text: text, head: head, jobs: names, at: time, byClaude: false)
-                }
-            }
-            // A PR that opens again with the same failure gets a round for it, or the question
-            // about a fix that was taken off.
-            if case .unused(.closed) = kept { ci = ReviewRounds.keyBack(ci, taken) ?? ci }
-            prState.ci = ci
-            prState.questions[CIHold.item] = question
-            prState.waiting = nil
-            prState.round = nil
+            guard var prState = state.prs[pr] else { return }
+            let old = CIHold.waiting(in: prState)?.change.commit
+            done = prState.keepCIFix(held, fix, as: kept, jobs: names, taken: taken, at: time)
+            guard done else { return }
             state.prs[pr] = prState
-            done = true
+            if old != held.commit { replaced = old }
         }
         hooks.changed()
         guard done else {
@@ -896,14 +792,14 @@ final class CIRound {
         }
         await resetWorktree(to: head)
         if let replaced { await keeper.drop([replaced], of: pr) }
-        return end
+        return if case .unused(let why) = kept { .unused(why) } else { .held }
     }
 
     // The push of the fix to the head branch of the fresh read, with the gate checked again just
     // before it. A cancel (a quit) keeps the posting round for the next start. A push that did
     // not go puts the worktree back at the head, and one that finds a newer commit on the branch
     // keeps the fix as out of date.
-    private func push(_ fix: MadeFix, read: HeadRead) async throws(Stop) -> Ended {
+    private func push(_ fix: CIRoundRule.MadeFix, read: HeadRead) async throws(Stop) -> Ended {
         let head = fix.head
         guard let target = PushTarget(read) else {
             await resetWorktree(to: head)
@@ -918,13 +814,13 @@ final class CIRound {
                 onMove: .stop)
         } catch {
             if Task.isCancelled { throw .halted }
-            // The fix can be on GitHub. Only an unsigned push knows the commit that it sent.
-            if case .unknown = error, !signed { unknownFix = fix.commit }
-            if error == .moved || error == .rewritten {
-                return try await hold(fix, as: .unused(.moved))
+            switch CIRoundRule.refused(error, signed: signed) {
+            case .keep(let kept): return try await hold(fix, as: kept)
+            case .fail(let mayBeThere):
+                if mayBeThere { unknownFix = fix.commit }
+                await resetWorktree(to: head)
+                throw .failed(.push(error))
             }
-            await resetWorktree(to: head)
-            throw .failed(.push(error))
         }
         return .pushed(result.commit)
     }
@@ -957,7 +853,9 @@ final class CIRound {
     // message stands for it. The commit is saved before the outgoing check looks at it, so that
     // check runs here for the card. The save before the push counted it. When git can't read it,
     // the fix stays for the next poll (unread), unless its commit is gone.
-    private func postedFix(_ fix: CommitID, head: CommitID) async throws(Stop) -> MadeFix {
+    private func postedFix(_ fix: CommitID, head: CommitID)
+        async throws(Stop) -> CIRoundRule.MadeFix
+    {
         let listed = await repos.git.run(.changedPaths(head, fix), in: .clone(pr.repo))
         let read = await repos.git.run(.catFile(fix.hex), in: .clone(pr.repo))
         guard listed.succeeded, read.succeeded, let object = CommitObject(read.stdout) else {
@@ -973,7 +871,7 @@ final class CIRound {
         let paths = listed.stdout.split(separator: "\0").map(String.init)
         let check = shared.outgoing()
         let patch = try? await repos.diff(pr.repo, from: head, to: fix, paths: paths)
-        return MadeFix(
+        return CIRoundRule.MadeFix(
             commit: fix, head: head, message: message, paths: paths,
             summary: String(message.prefix { $0 != "\n" }),
             mayHold: check.hit(message) ?? check.hit(read: patch), counted: true)
@@ -992,12 +890,6 @@ final class CIRound {
         WaitsForYou(
             reason: RoundFailure.changesNotOnGitHub.message(for: .ci), files: files,
             kind: .unpushedCI)
-    }
-
-    // True when the mark has a question on the head with an answer of the user.
-    private static func isAnswered(_ mark: CIMark, head: CommitID) -> Bool {
-        guard let question = mark.question else { return false }
-        return question.head == head && question.answer != nil
     }
 
     // The fresh read of the head of the PR.

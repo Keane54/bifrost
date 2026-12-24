@@ -24,7 +24,7 @@ private func five(_ usedPercent: Double, resetsAt: Int = now + hour) -> RateLimi
 }
 
 private func view(_ snapshot: UsageSnapshot?, account: AccountUsage? = nil)
-    -> (bars: [UsageBar], source: String)
+    -> (bars: [UsageBar], source: UsageSourceLine)
 {
     UsageView.of(snapshot, now: now, account: account, zone: utc)
 }
@@ -38,7 +38,8 @@ struct UsageViewTests {
                 UsageBar(label: "5-hour limit", percent: nil, level: .normal, detail: "No data"),
                 UsageBar(label: "7-day limit", percent: nil, level: .normal, detail: "No data"),
             ])
-        #expect(v.source == "No usage data yet.")
+        let none = "No usage data yet."
+        #expect(v.source == UsageSourceLine(name: none, sentence: none))
     }
 
     @Test func aPlanWithNoFiveHourWindowShowsOnlyTheSevenDayBar() {
@@ -131,7 +132,11 @@ struct UsageViewTests {
     }
 
     @Test func theSourceNamesTheSessionAndTheAge() {
-        #expect(view(snap(five(5))).source == "From bifrost-test-a, 2 min ago.")
+        #expect(
+            view(snap(five(5))).source
+                == UsageSourceLine(
+                    name: "From bifrost-test-a", age: "2 min ago",
+                    sentence: "From bifrost-test-a, 2 min ago."))
     }
 
     @Test func aSessionWithNoWindowKeepsBothBarsWithTheReasons() {
@@ -172,13 +177,17 @@ struct UsageViewAccountTests {
                     label: "7-day limit", percent: 36, level: .normal,
                     detail: "Resets in 3 d 0 h (Sun 12:00)")
             ])
-        #expect(v.source == "From your Anthropic account, updated 3 min ago.")
+        #expect(
+            v.source
+                == UsageSourceLine(
+                    name: "Anthropic account", age: "3 min ago",
+                    sentence: "From your Anthropic account, updated 3 min ago."))
     }
 
     @Test func aPlanWithNoFiveHourWindowShowsOnlyTheSevenDayBar() {
         let v = view(session, account: account(age: 0, sevenOnly))
         #expect(v.bars.map(\.label) == ["7-day limit"] && v.bars[0].percent == 36)
-        #expect(v.source == "From your Anthropic account, updated 0 s ago.")
+        #expect(v.source.age == "0 s ago")
     }
 
     @Test func accountValuesWithNoWindowKeepBothBarsWithTheReasons() {
@@ -204,24 +213,24 @@ struct UsageViewAccountTests {
 
     @Test func accountValuesOfExactly15MinutesStillWin() {
         let v = view(session, account: account(age: 15 * minute, sevenOnly))
-        #expect(v.source == "From your Anthropic account, updated 15 min ago.")
+        #expect(v.source.sentence == "From your Anthropic account, updated 15 min ago.")
     }
 
     @Test func accountValuesOlderThan15MinutesFallBackToTheSessionValues() {
         let v = view(session, account: account(age: 15 * minute + 1, sevenOnly))
         #expect(v.bars[0].percent == 91)
-        #expect(v.source == "From bifrost-test-a, 2 min ago.")
+        #expect(v.source.name == "From bifrost-test-a")
     }
 
     @Test func oldAccountValuesWithNoSessionValuesSayWhenTheyCame() {
         let v = view(nil, account: account(age: 20 * minute, sevenOnly))
         #expect(v.bars.map(\.detail) == ["No data", "No data"])
-        #expect(v.source == "No usage data since 11:40.")
+        #expect(v.source.name == "No usage data since 11:40." && v.source.age == nil)
     }
 
     @Test func noAccountValuesGiveTheSessionValues() {
         let withNone = view(session, account: nil)
         #expect(withNone.bars == view(session).bars && withNone.source == view(session).source)
-        #expect(withNone.source == "From bifrost-test-a, 2 min ago.")
+        #expect(withNone.source.name == "From bifrost-test-a")
     }
 }

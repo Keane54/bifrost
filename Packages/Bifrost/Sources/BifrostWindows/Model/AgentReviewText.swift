@@ -4,38 +4,10 @@ import BifrostFoundation
 import BifrostReviews
 import Foundation
 
-// What the agent is doing about the pull request you have open.
-package enum AgentReview: Sendable, Equatable {
-    // Nothing now. There can be a review from before.
-    case idle
-    case waiting
-    case working
-    // It waits until you trust the repository.
-    case notTrusted
-    case failed(String)
-
-    // row: the pull request among the ones to review, or nil when it isn't there.
-    package init(_ row: ReviewRow?) {
-        guard case .toReview(let state)? = row?.state else {
-            self = .idle
-            return
-        }
-        self =
-            switch state {
-            case .queued: .waiting
-            case .reviewing: .working
-            case .trustNeeded: .notTrusted
-            case .failed(let reason): .failed(reason)
-            default: .idle
-            }
-    }
-}
-
 package enum AgentReviewText {
     package static let isPrivate = "Private"
     package static let isAboutAll = "About the whole pull request"
     package static let agentsWords = "Written by the agent, not changed by you"
-    package static let isInSummary = "In your draft\u{2019}s summary"
     package static let isSubmitting =
         "Your last review isn\u{2019}t fully sent, so its summary can\u{2019}t change."
 
@@ -51,6 +23,14 @@ package enum AgentReviewText {
     package static func verdict(_ run: ReviewRun) -> String {
         "The agent suggests: \(RowText.recommendation(run.verdict))"
             + RowText.sentenceEnd(run.reason)
+    }
+
+    // Why it suggests that, for under the suggestion.
+    package static func reason(_ run: ReviewRun) -> String? {
+        let reason = run.reason.trimmed()
+        guard let first = reason.first else { return nil }
+        let isEnded = [".", "!", "?"].contains { reason.hasSuffix($0) }
+        return first.uppercased() + reason.dropFirst() + (isEnded ? "" : ".")
     }
 
     // The summary with the text after what's in it, and what was put in for that.
@@ -91,21 +71,16 @@ package enum AgentReviewText {
         return first.isEmpty || first.count > 120 ? (nil, body) : (first, rest)
     }
 
+    // "FilesPage.swift:12". nil: it's about no line.
+    package static func place(_ place: FindingPlace?) -> String {
+        place.map(WritingText.place) ?? isAboutAll
+    }
+
     package static func kind(_ kind: FindingKind) -> String {
         switch kind {
         case .bug: "Bug"
         case .minor: "Minor"
         case .nit: "Nit"
-        }
-    }
-
-    package static func status(_ agent: AgentReview) -> String? {
-        switch agent {
-        case .idle: nil
-        case .waiting: "The agent\u{2019}s review is waiting for its turn."
-        case .working: "The agent is reviewing this pull request."
-        case .notTrusted: "The agent can\u{2019}t review this until you trust the repository."
-        case .failed(let reason): "The agent\u{2019}s review failed. \(reason)"
         }
     }
 

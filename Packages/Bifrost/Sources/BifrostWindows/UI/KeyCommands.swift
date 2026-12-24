@@ -6,10 +6,10 @@ import BifrostSessions
 // The commands of the Bifrost keys. The window key filter gives each slot that acts.
 //
 // Each slot has its command here: the window commands, the Overview commands, the row commands,
-// the session keys, the Settings key (settings:mod, Cmd+,) and the keys of the Event log and the
-// Usage HUD. Esc and the dictation key have their own paths: the key layer gives Esc as an intent
-// (escape(_:in:)), and the chat input reads the dictation key. docs/behaviour/keys.md lists the
-// slots.
+// the session keys, the Settings key (settings:mod, Cmd+,) and the keys of the Event log, the
+// Usage HUD and the review window. Esc and the dictation key have their own paths: the key layer
+// gives Esc as an intent (escape(_:in:)), and the chat input reads the dictation key.
+// docs/behaviour/keys.md lists the slots.
 //
 // The session keys run their action through the action runner (runner): on the selected row, on
 // the clicked row of a hold click, or with no row (New session and Resume all). A focus in a chat
@@ -33,7 +33,7 @@ public final class KeyCommands {
     package var fixedSessions: FixedSessionsModel?
 
     // openChat opens the chat of a session ID, or brings its frame to the front. menu runs an
-    // action of the menu (the key of toggle-fullscreen).
+    // action of the menu (the keys of toggle-fullscreen and of the review window).
     package init(
         layout: WindowLayoutModel, sideBar: SideBarModel, selection: SelectionModel,
         overviews: OverviewPanels, openChat: @escaping (String) -> Void,
@@ -85,6 +85,7 @@ public final class KeyCommands {
         // The panel keys open their panel, or bring it to the front.
         case .eventLog: layout.apply(.open(.eventLog))
         case .usageHud: layout.apply(.open(.usageHud))
+        case .openReviewWindow: menu(.openReviewWindow)
         // The Settings key opens Settings, or brings it to the front.
         case .settings: openSettings()
         // The key layer gives Esc as an intent (escape(_:in:)).
@@ -129,8 +130,8 @@ public final class KeyCommands {
             true
         case .newSession, .open, .sendMessage, .runSlash, .interrupt, .rename, .showInfo, .copyId,
             .openProject, .openInTerminal, .takeControl, .resume, .resumeAll, .setPriority,
-            .closePanel, .stop, .delete, .eventLog, .usageHud, .settings, .toggleFullscreen,
-            .escape, .dictation:
+            .closePanel, .stop, .delete, .eventLog, .usageHud, .openReviewWindow, .settings,
+            .toggleFullscreen, .escape, .dictation:
             false
         }
     }
@@ -274,8 +275,8 @@ public final class KeyCommands {
             return defaultApp().map { KeyAction(id: .openProject, arg: .app($0)) }
         case .newSession, .selectRow, .selectPrev, .selectNext, .focusOverview, .open,
             .resumeAll, .closePanel, .prevStackTab, .nextStackTab, .nextOverviewTab,
-            .prevOverviewTab, .loadLayout, .saveLayout, .eventLog, .usageHud, .settings,
-            .toggleFullscreen, .escape, .dictation:
+            .prevOverviewTab, .loadLayout, .saveLayout, .eventLog, .usageHud, .openReviewWindow,
+            .settings, .toggleFullscreen, .escape, .dictation:
             return nil
         }
         return KeyAction(id: id, arg: nil)

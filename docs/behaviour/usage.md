@@ -23,7 +23,7 @@ time zone changes a text, and each one uses the Mac's zone. The texts are in `Ti
 | `clockMs` | `09:07:03.045` | The Event log |
 | `when` | `09:07` on the same day, else `Wed 4 Nov 14:03` | Show Info and the update rows of Settings |
 | `duration` | `less than 1 min`, `59 min`, `1 h 02 min`, `1 d 1 h` | Reset times and session lengths |
-| `age` | `59 s`, `1 min`, `1 h`, `1 d` | The Overview's Activity column and the source line of the Usage HUD |
+| `age` | `59 s`, `1 min`, `1 h`, `1 d` | The Overview's Activity column and the source at the top of the Usage HUD |
 
 - "The same day" means the same date as now in the time zone, so 23:30 UTC on 4 November already
   counts as 5 November in Tokyo.
@@ -231,31 +231,44 @@ can't say which sessions run on an API key or a cloud provider, as nothing it re
 
 ### What you see
 
-- **The notice** sits at the top of the Usage HUD while a rise is recent, with an amber sign beside
-  it: "Extra credits used since 14:05", and under it "On your account, from any device.".
-- **The spend** is under the bars, as "Extra credits" with "$12.34 of $50.00" at its right and
-  "$37.66 left this billing period" under it. It has the plain look, as it may be from weeks ago.
-  With no spending limit in the answer it shows only the first amount, with "Spent this billing
-  period", and it never says "unlimited". With nothing spent it isn't there.
-- **The status** is always there, in the quiet text just above the source line: "Extra usage
-  enabled", "Extra usage disabled or used up" or "Extra usage unavailable". The account says off
-  both when it's turned off and when the credits can't pay for more, so that line covers both.
-  "Unavailable" means that Bifrost doesn't know, such as with Account usage off. Without fresh
-  account values beside it the status says when it's from, as in "Extra usage disabled or used up,
-  as of 14:05". That's after 15 minutes, and at once after an expired login, as the next one can be
-  another account's. Bifrost asks for nothing extra to get it.
-- **When the spend isn't known** and extra usage is on, the status says that too, because a missing
-  notice would otherwise read as if nothing was spent. With old values it's "Extra usage enabled, as
-  of 14:05. Newer spend unknown.", and when the answer has no amount it's "Extra usage enabled,
-  spend unknown".
-- **"Manage usage"** is next to the status once Bifrost knows it, and opens the provider's usage
-  page in your browser. With Keyboard navigation on in macOS, Tab reaches it and Space opens the
-  page.
+- **The notice** sits above the bars in the Usage HUD while a rise is recent, with an amber sign
+  beside it: "Extra credits used since 14:05", and under it "On your account, from any device.".
+- **"Extra usage"** has the bottom of the HUD to itself and is always there, with a value on its
+  right and a detail under it. It has the plain look, as what was spent may be from weeks ago.
+- **"Manage usage"** is beside the detail once Bifrost knows something about extra usage, and opens
+  the provider's usage page in your browser. With Keyboard navigation on in macOS, Tab reaches it
+  and Space opens the page.
 - **The Usage HUD button** in the side bar has an amber dot while a rise is recent, and its tooltip
   says "Usage HUD - extra credits used recently". The dot goes at the end of a poll, so after a rate
   limit it can stay a few minutes longer than the notice. The Fixed layout has no side bar, but its
   right column shows the Usage HUD, and while that column is hidden the button that shows it has the
   same dot and tooltip.
+
+The value and the detail depend on what the account said:
+
+| What Bifrost knows | Value | Detail |
+| --- | --- | --- |
+| Something was spent, and there's a limit | $12.34 of $50.00 | $37.66 left this billing period |
+| Something was spent, and the answer gives no limit | $12.34 | Spent this billing period |
+| Something was spent, and extra usage is off | The same amount | Disabled or used up |
+| It's on, and the account says nothing was spent | On | Nothing spent this billing period |
+| It's on, and there's no spend that Bifrost can show | On | Spend unknown |
+| It's off | Off | Disabled or used up |
+| It was on in an old answer | On | As of 14:05, newer spend unknown |
+| It was off in an old answer | Off | Disabled or used up, as of 14:05 |
+| Nothing, such as with Account usage off | - | Unavailable |
+
+- The account says off both when extra usage is turned off and when the credits can't pay for more,
+  so "Disabled or used up" covers both.
+- A missing limit doesn't mean there isn't one, so the HUD never says "unlimited".
+- "Nothing spent" needs an answer that gives a spend of zero. When the answer has no spend, or one
+  that Bifrost can't write as money ("The amounts" below), it says "Spend unknown", because a
+  missing notice would otherwise read as if nothing was spent.
+- An answer counts as old after 15 minutes, and at once after an expired login, as the next one can
+  be another account's. The time in the text is when the answer came. Bifrost asks for nothing extra
+  to get it.
+- Should an answer give a spend but not say whether extra usage is on, the amount shows with "Spent
+  this billing period", as nothing says that what's left can be used.
 
 ### The amounts
 
@@ -304,16 +317,16 @@ whatever the limits say:
 
 ## The Usage HUD
 
-The HUD shows a bar for each window and, under them, a line that says where the values came from.
-`UsageView.of` works out the bars and that line. The lines about extra usage are in "Extra usage"
-above.
+The HUD opens with a thin strip that says where the values came from and how old they are. Under it
+is a bar for each window, and extra usage has the bottom to itself. `UsageView.of` works out the
+strip and the bars, and "Extra usage" above has the rest.
 
 - There are normally two bars, "5-hour limit" then "7-day limit". Some plans have no 5-hour
   window, so a source with a 7-day window and no 5-hour window shows only the 7-day bar, and the
   5-hour bar comes back as soon as its window does. A source with neither window keeps both bars.
 - A bar with no window says "No data for this limit yet.", except for a missing 5-hour window in
   the account values, which says "No 5-hour limit right now.".
-- With no source at all, both bars say "No data" and the source line says "No usage data yet.", or
+- With no source at all, both bars say "No data" and the strip says only "No usage data yet.", or
   "No usage data since 14:05." when the account values have only become too old.
 - A bar's percent is the used percent rounded to a whole number and kept between 0 and 100, and
   the bar is raised from 71 and high from 90 (`UsageLevel`). Both bars follow the same levels. A
@@ -323,40 +336,46 @@ above.
 - Once the reset time has passed, including the exact moment of the reset, the old percent is
   wrong and the new one isn't known until the next message. The bar then shows "-" and the time
   of the reset, such as "Reset at 11:00." or "Reset at Wed 12:00.", as Show Info does.
-- The source line names the account and the age of its values, as in "From your Anthropic
-  account, updated 3 min ago.", or the session and the age of its usage line, as in
-  "From bifrost-test-a, 2 min ago.".
+- The strip has the source on the left and the age of its values on the right: "Anthropic account"
+  and "3 min ago", or the session and the age of its usage line, as in "From storefront" and
+  "2 min ago". A session name that's too long for the strip is cut with "…", so the age always
+  shows.
 
 ### The panel
 
 You open the HUD from its button in the side bar, with its key (Cmd+U by default), or by clicking a
-usage notification, which brings the window forward first. It's an ordinary panel, 360 by 243 units
+usage notification, which brings the window forward first. It's an ordinary panel, 360 by 286 units
 when it first opens, which is high enough for the notice too. "Manage usage" is its only control and
 can take the keyboard focus, but the panel itself never does. When the frame is too low for
-everything, the limits stay on top and the rest scrolls under them, starting with the notice. In a
-frame so low that the limits would leave no room for the notice, such as the smallest one of 200 by
-120, everything scrolls together and the notice comes first. In the Fixed layout the box is high
-enough for both limits and the two lines under them, and with a notice for both limits and the
-notice. In a narrow frame the amounts go under "Extra credits". The panel lives in
-`BifrostSessions/UI/Usage/`: `UsageHUDPanels` makes its body and keeps its values, and
-`UsageHUDPanel` lays them out.
+everything, the strip and the limits stay on top and the rest scrolls under them, starting with the
+notice. In a frame so low that the limits would leave no room for the notice, such as the smallest
+one of 200 by 120, everything under the strip scrolls together and the notice comes first. In the
+Fixed layout the box is high enough for all of it without a notice, and with one the notice shows
+and extra usage needs a scroll. Bifrost's lowest windows leave that box less room, so extra usage
+scrolls there too. In a narrow frame the detail wraps and the amount goes under "Extra usage", so
+the amount and the link always stay whole. The panel lives in `BifrostSessions/UI/Usage/`:
+`UsageHUDPanels` makes its body and keeps its values, and `UsageHUDPanel` lays them out.
 
 - Each bar has its label and percent on one line, the bar itself under them, and the reset text
   under that. The bar is teal (`#5fb3c9`) up to 70 percent, amber (`#d4730a`) above 70 and red
   (`#dc2626`) from 90, on a track in the hairline colour. Those three only say how full a limit is.
   Everything else has the colours and the type of the rebuilt panels (`look.md`), so the sign of the
-  notice and the dot are in `needsYou`. The status of extra usage and the source line sit at the
-  bottom in `second`, and the age at the end of the source line never breaks over two lines.
+  notice and the dot are in `needsYou`.
+- The strip is in `second` on a slightly darker ground, with a hairline under it. Another hairline
+  runs over the full width above extra usage, whose value is in `strong` and whose detail is in
+  `second`.
 - A limit always keeps its distance from what scrolls under it.
 - New values show as soon as they arrive, whether that's a usage line from a session or an answer
   from the account. The clock the texts are worked out from moves on every 30 seconds while the
-  panel is open, so an age like "updated 3 min ago" keeps up without a new value.
+  panel is open, so an age like "3 min ago" keeps up without a new value.
 - Each time the HUD shows, it asks the poller for fresh account values: when it opens, when its
   minimised frame comes back from the side bar, when its tab becomes the active tab again, and
   when you reopen the window while the HUD is showing in a frame. The poller still polls at most
   once a minute, so flicking between tabs doesn't hammer the endpoint, and with account usage off
   there's no poll at all.
-- VoiceOver reads each bar as one element, with its label, percent and reset text together.
+- VoiceOver reads each bar as one element, with its label, percent and reset text together. The
+  strip is one element too, read as a sentence such as "From your Anthropic account, updated 3 min
+  ago.", and so is extra usage, with "Manage usage" as a link of its own.
 
 ## The usage notification
 

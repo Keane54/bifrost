@@ -545,25 +545,33 @@ without dropping the PR.
 
 A For review PR reads no reviews, threads or comments. It reads the latest opinion of each reviewer,
 which gives your own last review (for the Approve button) and the count of other approvals, and the
-commit its target is on. A My PRs PR reads the whole conversation, and its latest opinions give the
-decisions. It also reads its merge state (`mergeable`: mergeable, conflicting or unknown while
-GitHub works it out) and the commit its base branch is on (`baseRefOid`), which the conflict rounds
-need, and it reads up to 50 checks rather than 20, because the CI rounds only act on a full list.
-On top of that it reads what the Merge button needs (see "Merging"): GitHub's merge state
-(`mergeStateStatus`) and the merge settings of its base repository as you see them
-(`viewerDefaultMergeMethod`, `squashMergeAllowed`, `mergeCommitAllowed` and `rebaseMergeAllowed`).
-They're plain fields, so they don't make the query cost any more. The settings come through
-`baseRepository`, which GitHub can give as null, so an error in one of them only takes that object
-with it rather than the whole PR. When GitHub leaves one of these out, or gives null, the button
-just doesn't show and the log names the field. A PR of yours whose draft flag is missing counts as
-a draft for the same reason, and the log names that too.
+commit its target is on.
+
+GitHub only says whether a check is required together with the number of its PR, which a search
+can't give. So when a check of a For review PR has failed, the poll asks for that in one more call
+for all of them (`FailedChecksQuery`), and keeps the answer until the head, the target or the failed
+checks change, or you refresh. A PR with more checks than the poll lists is asked for each time, as
+a new failure could be one it doesn't see. That's about one point of GitHub's hourly limit, and
+there's no call while nothing has failed.
+
+A My PRs PR reads the whole conversation, and its latest opinions give the decisions. It also reads
+its merge state (`mergeable`: mergeable, conflicting or unknown while GitHub works it out) and the
+commit its base branch is on (`baseRefOid`), which the conflict rounds need, and it reads up to 50
+checks rather than 20, because the CI rounds only act on a full list. On top of that it reads what
+the Merge button needs (see "Merging"): GitHub's merge state (`mergeStateStatus`) and the merge
+settings of its base repository as you see them (`viewerDefaultMergeMethod`, `squashMergeAllowed`,
+`mergeCommitAllowed` and `rebaseMergeAllowed`). They're plain fields, so they don't make the query
+cost any more. The settings come through `baseRepository`, which GitHub can give as null, so an
+error in one of them only takes that object with it rather than the whole PR. When GitHub leaves one
+of these out, or gives null, the button just doesn't show and the log names the field. A PR of yours
+whose draft flag is missing counts as a draft for the same reason, and the log names that too.
 
 The newest comments and reviews are the ones that say what's new, so a reply counts however long the
 thread is. In a thread with more than 10 comments the poll doesn't know who opened it. Bifrost goes
 on as usual with one it has dealt with before, and shows any other as an older comment, which waits
-for Handle now. It starts nothing by itself, though the whole pull request is read after an update,
+for Address now. It starts nothing by itself, though the whole pull request is read after an update,
 as with every cut list of threads, and that read knows. With more than 30 reviews and no first
-Copilot review saved, each Copilot thread waits for Handle Copilot comments, since the first review
+Copilot review saved, each Copilot thread waits for Address Copilot comments, since the first review
 may be one the poll didn't get.
 
 A PR you've reviewed reads only what its Reviewed or Closed row needs (`ReviewedPR`): the title, the
@@ -700,7 +708,7 @@ comments Bifrost posted, the draft comments that an older Bifrost left on GitHub
 each PR: its sessions, the round that's running, the items it has handled (each with the time of its
 last reply, so a newer trusted comment makes it work again), the items held back by a failed round,
 Claude's open questions, the writes of the last request round (the outbox), the reviewers it asked
-for a new review, and a Handle now or Handle Copilot comments click that's waiting for its round.
+for a new review, and a Address now or Address Copilot comments click that's waiting for its round.
 The record also keeps Bifrost's attempt at the merge conflicts of the last head and base
 (`conflict`, with the finished merge that waits for you as `kept`, the files that had conflicts as
 `files` and the branch it merged as `target`), the CI budget of the current chain of commits with
@@ -711,16 +719,17 @@ types are in `BifrostReviews/Model/State/`, and the store in `Services/ReviewsSt
 is the shared `FileLock` of BifrostFoundation, which the Daily update store uses too.
 
 Bifrost adds a few fields of its own. A review request has `noticeWaitsForCI` while its notification
-waits for its CI to stop failing (see "What each poll records"). A PR's record has `reworkOnly`
-while an Revise or Redo click waits for its round, so a restart still gives that round only the
-proposals you sent back. A round only clears it when it took every item you've answered, so a rework
-you asked for while another round ran or posted keeps it through that round's start, failure or end.
-The file has these fields only while they're true, so every other record keeps the Electron form. A
-PR's record also keeps `keptSentFrom`, the `sentFrom` mark of an item whose question went while an
-earlier Apply's reply may still be on GitHub: a held item whose new held change the round couldn't
-keep, a sharer a rework dropped because its thread resolved, or an item you handle yourself. The
-item's next question takes the mark back, so its Apply still looks on GitHub before it posts. A held
-item keeps its mark while it's held, and any other item for a day after its question went.
+waits for a failed check (see "What each poll records"), with `knowsOptional` unless the wait is
+from 2.0.0 or before. A PR's record has `reworkOnly` while an Revise or Redo click waits for its
+round, so a restart still gives that round only the proposals you sent back. A round only clears it
+when it took every item you've answered, so a rework you asked for while another round ran or posted
+keeps it through that round's start, failure or end. The file has these fields only while they're
+true, so every other record keeps the Electron form. A PR's record also keeps `keptSentFrom`, the
+`sentFrom` mark of an item whose question went while an earlier Apply's reply may still be on
+GitHub: a held item whose new held change the round couldn't keep, a sharer a rework dropped because
+its thread resolved, or an item you handle yourself. The item's next question takes the mark back,
+so its Apply still looks on GitHub before it posts. A held item keeps its mark while it's held, and
+any other item for a day after its question went.
 
 Three more fields keep the PRs you've reviewed for the Reviewed and Closed tabs
 (`ReviewedMarks.swift`). `reviewed` holds a mark for each of those PRs: its title and author, your
@@ -748,13 +757,15 @@ field, a short description of the edit and the reply to post once it's done, and
 whole text now and after the edit, or `prepareFailed` when Bifrost couldn't work that out with the
 board (with `tooLong` when the text is over the limit), and `doubtful` after a write that Bifrost
 couldn't confirm. A held reply keeps its text, and choices keep two to four labels with exactly one
-suggested. For a proposal, the question's text is its summary and `proposal` is the one line that
-says what's ready and why, while `outOfDate` is only there once the PR has moved on and the proposal
-no longer applies as it is. `thread` is only there once something has happened to the question's
-conversation on GitHub (see "Finished on GitHub"): `resolved`, `reopened`, or `broughtBack` when you
-want to use the proposal anyway. An older Bifrost drops the field and shows the question as pending,
-as it always did. A CI fix that Bifrost held for you is one of these questions too, a held change
-under the fixed item `bifrost-ci-fix` rather than a GitHub ID (see "CI").
+suggested, each with its detail when it has one (2.0 and older skip that and show the label alone).
+A detail that can't be read goes by itself. For a proposal, the question's text is its summary and
+`proposal` is the one line that says what's ready and why, while `outOfDate` is only there once the
+PR has moved on and the proposal no longer applies as it is. `thread` is only there once something
+has happened to the question's conversation on GitHub (see "Finished on GitHub"): `resolved`,
+`reopened`, or `broughtBack` when you want to use the proposal anyway. An older Bifrost drops the
+field and shows the question as pending, as it always did. A CI fix that Bifrost held for you is one
+of these questions too, a held change under the fixed item `bifrost-ci-fix` rather than a GitHub ID
+(see "CI").
 
 A plain question has a reason instead: `off-limits` for a comment that asked the session to break
 its rules, and `unrelated-ticket` for a ticket edit whose key isn't one of the PR's. A question
@@ -850,8 +861,8 @@ and Remove all copies leaves them alone.
 | `messages` | The message you're writing for the commit of a fix, by the fix, until you save it (see "Your draft") |
 | `viewed` | The files you've marked as viewed, by path, each as it was at that moment: the blobs of its two sides (`old` and `new`), their modes (`oldMode` and `newMode`) and the path it was moved from (`oldPath`). The mark holds while the file still has all five |
 | `place` | The line you left: its `path`, `side` and `line` |
-| `runs` | The result of each review round, oldest first: its `id`, the `commit` it looked at, the `base` at that moment (its `branch` and all the `mergeBases`), the time, the verdict with its reason, the private note, the summary with your version of it (`editedSummary`), the findings, and whether you've `sent` a review of it |
-| `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed`, `submitted`, or `drafted` once it's in your draft, as a comment or in the summary. That one only goes with the draft, so it doesn't go twice, and it's `open` again when you delete the comment or the draft |
+| `runs` | The result of each review round, oldest first: its `id`, the `commit` it looked at, the `base` at that moment (its `branch` and all the `mergeBases`), the time, the verdict with its reason, the private note, the summary with your version of it (`editedSummary`) and its state (`summaryState`: `drafted` once it's in your draft, `submitted` once that went), the findings, whether you've `sent` a review of it, and when its findings were last updated (`updatedAt`) |
+| `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed`, `submitted`, or `drafted` once it's in your draft, as a comment or in the summary. That one only goes with the draft, so it doesn't go twice, and it's `open` again when you delete the comment or the draft. One in the summary is `submitted` once that went. One whose tick didn't start as its kind has it, after an update, says what it started as (`start`: `open` or `included`), so Bifrost can tell what you changed |
 | `earlier` | Texts an earlier build kept without the review they belong to, until you delete them |
 | `submission` | What one click sent, or is still sending: when you clicked, the account, the commit, and a list of `operations`, each with its `state`, exactly what goes, what you already had there before its first try (`before`), and the ID GitHub gave it. The state `differs` without that ID means only you can settle it. A submission of your draft has several (see "A submission") |
 | `lastReview` | The newest review of yours that GitHub has confirmed: its `commit`, GitHub's time and its `base`, as a run has them. Without the `base` nobody can compare with it, but it's still your last review (see [Since your review](review-diff.md#since-your-review)) |
@@ -859,7 +870,9 @@ and Remove all copies leaves them alone.
 | `tried` | For each reply or review that went without an answer and that you then took out of its submission: what you already had there before its first try. A reply goes by its `id` in the draft, a review by its commit, and both by the account that sent them, so an old review by somebody else who signs in is never taken for yours (see "A submission") |
 | `goneSince` | When a poll first said that the PR has closed or left every list |
 
-A new round adds its result beside the earlier ones, so nothing you edited or ticked is replaced.
+A new round adds its result beside the earlier ones, so nothing you edited or ticked is replaced. An
+update of the findings goes into the run it's about and leaves those as they are too (see "Review
+rounds").
 What you type is saved within a second, and at once when Reviews closes or Bifrost quits. Each save
 is a whole new file that takes the old one's place, so a crash in the middle leaves the text from
 before. A save that fails is tried again by itself, but a round whose result can't be saved fails
@@ -1115,16 +1128,16 @@ changes the state and saves straight away:
 
 - It turns automatic request rounds off until you agree again. The consent becomes false and new
   work starts now, so no request round starts on its own, and nothing gets pushed, until you turn
-  on "Handle comments on my PRs automatically" in this app and confirm, whatever the Electron app's
+  on "Address comments on my PRs automatically" in this app and confirm, whatever the Electron app's
   setting said.
 - Each outbox goes. An item whose writes all went to GitHub counts as handled, and every other item
   is held. Each request round stops and its items are held too. The PR keeps the reason "Bifrost
   stopped this before it finished. Choose Try again." for its row, so a round the Electron app
   started never posts or pushes by itself.
-- The request entries of the queue go, and so does every Handle now and Handle Copilot comments
+- The request entries of the queue go, and so does every Address now and Address Copilot comments
   click, including one the Electron app kept after a round failed without a queue entry.
 - Each question you'd already answered is held, since the round for your answer was queued or
-  running, so it waits for Handle now or Try again like the other held items.
+  running, so it waits for Address now or Try again like the other held items.
 - Everything else stays as it was: review rounds, review entries in the queue, handled items,
   open questions, the clones and the hidden rows.
 
@@ -1171,15 +1184,19 @@ poll. It keeps the last good answer and gives the four tabs their rows.
 - A new direct request shows one notification, only while Notifications is on and the main window
   has no focus. Draft ready, Needs you and a repository that needs trust use the same rules. A
   click opens the Reviews panel.
-- A new request whose CI fails sends no notification yet, because you can't review it. Its
-  notification waits for the first poll where its row flashes, and then it shows one time. If the
-  row stops being a new request first (you review it, start a review or pause it, or others
-  approve it), or the request ends, no notification comes. The wait is in the state, so it lasts
-  over a restart.
+- A new request where a failed check stops a review sends no notification yet. One where only
+  optional checks failed does, as you or an agent can review it. While Bifrost can't tell which it
+  is, it waits. Its notification waits for the first poll where its row flashes, and then it shows
+  one time. If the row stops being a new request first (you review it, start a review or pause it,
+  or others approve it), or the request ends, no notification comes. The wait is in the state, so it
+  lasts over a restart.
+- Somebody else's draft waits in the same way until it's ready for review, and then it's a new
+  request like any other, also when you've already looked at it.
 - When the store can't open (another copy of Bifrost runs Reviews, or `state.json` has another
   version), the watcher doesn't poll, and the panel shows the message of the store.
-- The attention dot is on while a row flashes, a review is ready for you to check, or Claude has a
-  question on one of your PRs. Reviewed and Closed never light it and never send a notification.
+- The attention dot is on while a row flashes, a review is ready for you to check, or the agent has
+  a question, in a review or on one of your PRs. Somebody else's draft, Reviewed and Closed never
+  light it and never send a notification.
 
 ## The rows
 
@@ -1233,7 +1250,7 @@ first.
 | 5 | Review failed | "Review failed", with the reason as its tip | The last review round failed |
 | 6 | Waiting for you | "Waiting for you" | A direct request that was open at the first turn-on, or that you acted on (a Review click or a round) since Bifrost first saw it |
 | 7 | Trust needed | "Trust needed" | The review waits in the queue for you to trust the clone of its repository |
-| 8 | Reviewing | "Reviewing" | A review round runs |
+| 8 | Reviewing | "Reviewing", or "Needs you" in red while the agent waits for your answer | A review round runs |
 | 9 | Queued | "Queued" | The review waits for a free session |
 | 10 | Snoozed | "Snoozed 42m", the minutes left and at least 1 | You snoozed the request |
 | 11 | You approved | "You approved", in soft green | Your latest opinion approves the head commit |
@@ -1265,12 +1282,14 @@ Bifrost (with Approve or in the review window) counts as soon as GitHub confirms
 poll lists it, and it stops counting once you start a new review round on the PR; see "Approve".
 Only a new request flashes, and the panel also stops the flash when the Row flash setting is off.
 
-A new request whose CI fails doesn't flash either, and it doesn't turn the For review count red or
-light the attention dot. Bifrost won't review or approve it while CI fails, so it doesn't need you
-yet. The row stays a new request: it keeps its place at the top and the "Checks failed" text, but it
-has no Snooze, since there's no flash to stop. At the first poll where CI no longer fails (it runs,
-it passed, or the PR has no checks), and you still haven't acted on the request, it flashes, turns
-the count red and notifies, as any new request does (see "The watcher").
+A new request where a failed check stops a review (`PullRequest.checksStopReview`) doesn't flash
+either, and it doesn't turn the For review count red or light the attention dot, as it doesn't need
+you yet. When only optional checks failed it's a new request like any other. The held back row stays
+a new request: it keeps its place at the top and the "Checks failed" text, but it has no Snooze,
+since there's no flash to stop. At the first poll where no failed check stops a review (they run,
+they passed, only optional ones fail, or the PR has no checks), and you still haven't acted on the
+request, it flashes, turns the count red and notifies, as any new request does (see "The watcher").
+A draft you're asked to review is held back the same way until it's ready for review.
 
 New commits replaces Claude's result when the head commit has moved on since Claude's review. The
 row shows no verdict and no Approve button, because Bifrost offers Approve only for the exact commit
@@ -1313,7 +1332,8 @@ line keeps Claude's result. The other states keep their own text.
 | CI | Right side | Colour | Tip |
 | --- | --- | --- | --- |
 | Failing | "Checks failed" | Red | "Checks failed on this pull request, so Bifrost won't review or approve it. It can be reviewed again when they pass." |
-| Running | "Checks running" | Grey | "The checks are still running. The agent can review now, but you can approve only when they've passed." |
+| Failing, and only optional checks | "Checks failed" | Red | "Only optional checks failed. An agent can review now, but you can approve only when they've passed." |
+| Running | "Checks running" | Grey | "The checks are still running. An agent can review now, but you can approve only when they've passed." |
 
 A failed review keeps its reason as the tip, also under CI. The other tips:
 
@@ -1327,7 +1347,7 @@ A failed review keeps its reason as the tip, also under CI. The other tips:
 | Draft deleted | "You deleted the agent's draft. Click Approve to approve this pull request." |
 | Trust needed | "Bifrost needs you to trust this repository first. Click Trust at the top of the panel." |
 | Queued | "Waiting for a free review slot." or what holds this pull request up (see My PRs) |
-| Reviewing | "The agent is reviewing this pull request." |
+| Reviewing | "The agent is reviewing this pull request.", or "The agent is waiting for your answer in the session." while it says Needs you |
 | You approved | "You approved this pull request on GitHub." |
 | You requested changes | "You requested changes on this pull request on GitHub." |
 | You commented | "You commented on this pull request on GitHub." |
@@ -1348,9 +1368,11 @@ gives back the requests that arrived with that poll (`ReviewRows.isNewRequest` s
 PR):
 
 - The first poll after the first turn-on records the turn-on: its time, every open request as one
-  that doesn't flash, the open items of your PRs, which then wait for Handle now, and the start of
+  that doesn't flash, the open items of your PRs, which then wait for Address now, and the start of
   new request work (`fixFrom`) when the state has none. No request
   arrives with that poll.
+- A direct request on a draft gets `noticeWaitsForCI` at every poll and is never one that doesn't
+  flash, so it's new from the moment it's ready for review.
 - A request that arrived after the turn-on is new. One from before the turn-on that only shows up
   later, because GitHub gives the first 50, isn't.
 - A direct request made again after Bifrost first saw it is new again: it flashes, loses its pause,
@@ -1369,8 +1391,13 @@ a slow clock can't make a request new at every poll.
 After the rows, `ReviewsState.recordNotices` decides which new requests notify. A request notifies
 one time, at the first poll where its row flashes:
 
-- A request that arrives while its CI fails gets `noticeWaitsForCI`, and it keeps that mark over the
-  polls where CI still fails.
+- A request that arrives while a failed check stops a review gets `noticeWaitsForCI`, and it keeps
+  that mark over the polls where that's still so. A poll only counts once GitHub has said which
+  checks have to pass, or couldn't, so nothing goes out before that.
+- 2.0.0 also waited for optional checks. A wait from then, without `knowsOptional`, stays quiet
+  while only optional checks fail, so an update doesn't notify of all the old requests at once. It
+  goes out when the checks run or pass, and once GitHub says that a required one fails it's a wait
+  like any other.
 - The first poll where its row flashes sends the notification and clears the mark. A later fail and
   pass of CI sends nothing.
 - The mark goes with no notification when the row stops being a new request: you acted on it,
@@ -1422,20 +1449,20 @@ and the older comments on the left, and what Claude is doing on the right.
 The rules start from the open items of the PR (`OpenItems`). Only a trusted author who isn't a bot
 gives an item: an unresolved thread, the body of a review that requests changes or comments, or a
 top-level comment. Copilot only counts through its threads: the threads of its first review are
-treated like a person's, and those of a later review wait for Handle Copilot comments. Each item
+treated like a person's, and those of a later review wait for Address Copilot comments. Each item
 sits in one list:
 
 | List | Holds |
 | --- | --- |
 | Work | New items, for the next request round |
-| Older | Items open at the first turn-on or from before the start of new work (`fixFrom`), and the items held by a failed round; Handle now makes them work |
+| Older | Items open at the first turn-on or from before the start of new work (`fixFrom`), and the items held by a failed round; Address now makes them work |
 | Later Copilot | Threads of a later Copilot review |
 | Questions | Items with an open question of Claude |
 | Posting | Items that a write of the unsent outbox names |
 
 A handled item stays out of every list until a trusted person comments after Bifrost's last reply.
 An open question waits until you answer it or a trusted person comments after it, and a held item
-becomes work after Handle now or a trusted comment after the read of the failed round.
+becomes work after Address now or a trusted comment after the read of the failed round.
 
 The review status comes from the first rule that holds:
 
@@ -1471,7 +1498,7 @@ comment doesn't change it:
 | Needs you, for your change | "Needs you" | Red | Why your own request didn't go, or why the round didn't start (see "Your own requests") |
 | Unpushed changes | "Unpushed changes" | Amber | "Bifrost won't merge the base branch over changes that aren't on GitHub. Ask the agent to commit them, or discard them." Buttons: Open session, Discard changes |
 | Unpushed changes, for a CI round | "Unpushed changes" | Amber | "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask the agent to commit them, or discard them." Buttons: Open session, Discard changes |
-| Unpushed changes, for a comment round | "Unpushed changes" | Amber | "Bifrost won't handle new comments over changes that aren't on GitHub. Ask the agent to commit them, or discard them." Buttons: Open session, Discard changes |
+| Unpushed changes, for a comment round | "Unpushed changes" | Amber | "Bifrost won't address new comments over changes that aren't on GitHub. Ask the agent to commit them, or discard them." Buttons: Open session, Discard changes |
 | Ask again | "Ask again" | Amber | "Bifrost didn't apply your change, because the agent was busy resolving conflicts. Discard the edits the agent made for your request so the merge can be resolved first, then ask again." Button: Discard edits |
 | Fixing | "Fixing 3", the items of the round | Plain | "The agent is working on 3 comments." |
 | Resolving conflicts | "Resolving conflicts" | Plain | "The agent is resolving the merge conflicts with the base branch." |
@@ -1522,10 +1549,10 @@ it's about the PR's current head, which hasn't passed since. Has conflicts and R
 count as needing you, so those rows keep their place in their status group.
 
 The notes are "Copilot: 3 more" for the threads of later Copilot reviews, "2 older comments" for the
-items that wait for Handle now, "1 unused fix" for a CI fix that Bifrost kept and nobody needs any
+items that wait for Address now, "1 unused fix" for a CI fix that Bifrost kept and nobody needs any
 more, and "2 unused proposals" for the quiet ones, with the tip "Their conversations were resolved
 on GitHub." Neither kind holds back the Merge button or makes the row need you, and a click on the
-row, or Review in its menu, still opens the panel to read them. While "Handle comments on my PRs
+row, or Review in its menu, still opens the panel to read them. While "Address comments on my PRs
 automatically" is off, or you haven't yet turned it on and confirmed it in this app, the new work
 waits too, so it counts as older.
 
@@ -1824,19 +1851,21 @@ name starts with `bifrost-test-`. Bifrost tells the registry to expect the name 
 and marks the row once it shows, so a PR session never gets the yellow box or Resume all.
 
 At most "Maximum PR sessions" rounds (three by default) run at once. What you asked for starts
-first (a review, Handle now, an answer, Resolve now), then the rounds Bifrost queued by itself, and
+first (a review, Address now, an answer, Resolve now), then the rounds Bifrost queued by itself, and
 the oldest goes first in each. An answer to a question about a PR whose automatic round is waiting
 moves that round up. After a restart, a round whose session was running always goes on straight
 away, even when you've lowered the limit since, because its session is working and somebody has to
 see it end. It still counts, so nothing new starts until there's a free slot. A round whose
 repository is waiting for your trust step keeps its place without holding up the others. A slot
 belongs to a round, not to a session: once a round ends, its slot is free even though the session
-stays around.
+stays around. A review whose agent waits for your answer has no slot either, and once you've
+answered it goes on straight away, also when that's one over the limit for a while.
 
 A review round always starts a fresh session, and the previous review session of that PR is deleted
 first, unless you've made it your own: the input file carries everything the new one needs to know,
 and independent reviews are the point. The session stays after its round so you can read its chat,
-Bifrost stops it after 10 minutes idle with nothing open on it, and it goes for good when the
+Bifrost stops it after 10 minutes idle with nothing open on it, or a day after you last talked with
+it while the findings don't have that yet (see "Updating the findings"). It goes for good when the
 review request goes.
 
 A request session works the other way. Each of your own PRs has one, and it carries on from round
@@ -1876,10 +1905,11 @@ removes the old session with its chat and its own requests, unless you've made i
 request session stays after each round so you can read its chat, and Bifrost stops it after 10
 minutes idle with nothing open on it. Nothing open means no round, and no proposal or question from
 the PR's comments waiting for you, and a CI fix Bifrost held counts as one, so a held change keeps
-the session up until you've dealt with it, whichever round held it. Between rounds you can also ask
-it for a change yourself, and Bifrost commits and pushes that change for you (see "Your own
-requests"). It goes for good when the PR merges, a day after it closes (see "Request rounds"), or
-when you use Remove all copies.
+the session up until you've dealt with it, whichever round held it. A session of either kind that's
+up in the PR Workspace is open too, and its 10 minutes start once it's gone from there, also when
+you've taken it to the main window. Between rounds you can also ask it for a change yourself, and
+Bifrost commits and pushes that change for you (see "Your own requests"). It goes for good when the
+PR merges, a day after it closes (see "Request rounds"), or when you use Remove all copies.
 
 ### Sessions you've made your own
 
@@ -1920,7 +1950,7 @@ last check isn't read again. The first rule that holds decides:
 
 | What Bifrost sees | Outcome |
 | --- | --- |
-| The row shows a prompt (a red box) | The round ends straight away as blocked, because a round's session must never ask, and Bifrost stops the session |
+| The row shows a prompt (a red box) | The round ends straight away as blocked, because a round's session must never ask, and Bifrost stops the session. A review waits for your answer instead (see "A question during a review") |
 | More than 30 minutes since the session started | A good result wins at an idle row (or once a missing row has been gone for 60 seconds); a missing row with no result went, as after a restart of the Mac, and so did a session that's stopped by then; otherwise the round times out |
 | No row for 60 seconds | The session went |
 | The row is working | Keep waiting |
@@ -1942,6 +1972,23 @@ longer to run `claude agents` at all, so the 10 seconds can pass without a singl
 session. That's why an end with no result also needs a session list that started after the 10 (or
 120) seconds were up and still shows the row idle. A list that shows it working again simply carries
 on with the turn, and until a list comes, only the 30-minute limit can end it.
+
+**A question during a review.** The agent can ask you something in two ways: with a prompt, or by
+ending its turn on a question, which Claude Code then lists as blocked. Neither ends a review. The
+round waits for your answer in the session, and the row says "Needs you". That time counts for none
+of the limits above, and the round has no slot while it lasts.
+
+- It goes on as soon as the session works again, with what was left of its 30 minutes.
+- When the session ends or goes while it waits, the round ends as well, as nobody can answer it.
+- After a day without an answer Bifrost stops the session, and the round fails with the reason that
+  the agent needed an answer.
+- The open question is in the state (`round.askedAt`), so after a restart the round still waits, for
+  what's left of that day.
+- A prompt alerts you as in any other session. For a question in the text Reviews sends its own
+  notification, "The agent needs you", and a click on it opens the pull request.
+
+Only a review waits like this. A round on a PR of your own ends as the table says, and what it needs
+from you is on its row.
 
 **One correction.** When a turn ends with a result file that breaks a rule of its form, such as a
 missing field, Bifrost types one more prompt into the session that names the rule ("the why field is
@@ -1970,9 +2017,11 @@ scripted session rows and a manual clock.
 
 A review round is Claude reviewing someone else's PR and leaving the result on your Mac for you to
 check. It writes nothing to GitHub, whatever it finds. It starts only when you click Review on a To
-review row (or Try again on one that failed), never by itself, and a PR whose CI is failing gets no
-review at all. The row says "Queued" while it waits for a slot, "Trust needed" while its repository
-waits for your trust step, and "Reviewing" while it runs.
+review row (or Try again on one that failed), never by itself. A PR with a failed check that has to
+pass gets no review, while a failed optional one doesn't stop it. When Bifrost can't tell which it
+is, it counts as required (`PullRequest.checksStopReview`). The buttons, the menus and the start of
+the round all go by that one answer. The row says "Queued" while it waits for a slot, "Trust needed"
+while its repository waits for your trust step, and "Reviewing" while it runs.
 
 A round goes like this:
 
@@ -2045,6 +2094,32 @@ Whatever Claude recommends, the summary, the note and every finding stay on your
 with the commit, path, line and side it's about. You read them in the review window, and one only
 goes to GitHub as part of a draft you added it to and submit there (see [The agent's
 findings](review-window.md#the-agents-findings)).
+
+**Updating the findings.** After a review you can go on talking with its session, and the findings
+then lag behind what you've said. Update findings asks the same session for its whole result again:
+
+- It's a round without a slot, as the session is running already. The message has a new token and
+  the path of a result file of its own, and that file goes through the same check as the first one,
+  with the same single correction.
+- The result goes into the review it's about (`runs[]`), which keeps its ID and its time. A finding
+  you've edited, dismissed, ticked, unticked, sent or added to your draft stays exactly as you have
+  it, also when the agent leaves it out, and the same words at the same place aren't added again.
+  One you left alone becomes what the agent says about it now and keeps its tick, or goes when the
+  agent drops it. It's the same one when it has the same words or is at the same place. Anything
+  else the agent says is added without a tick, also when it's a new wording of one of yours, so you
+  see it and it never goes along by itself. The verdict, the note and the summary are the agent's
+  new ones. Your own summary, your draft and your notes aren't touched.
+- It's still about the commit that review read, whatever has been pushed since, so the lines are
+  checked against that one and the row says "New commits" as before.
+- It's on offer once the session has worked again since the last result (`ReviewRun.hasTalked`), and
+  only while it's idle. Bifrost knows that from the session list, so after a restart it's there once
+  you've said something new.
+- While there's talk the findings don't have yet the session isn't stopped after 10 minutes idle, as
+  a review session can't be resumed and the talk would be gone. It gets a day from the last of it,
+  like a review that waits for an answer, and after an update it's 10 minutes again.
+- When it fails, or you stop it, the findings stay as they were and so does the row. The Event log
+  has the reason, and you can ask again. The same goes for one that hadn't sent its message when
+  Bifrost quit. One that had goes on waiting for its result at the next start.
 
 A round that was getting ready when Bifrost quit goes back to the queue at the next start, and one
 whose session was still running carries on waiting for it. Older versions of Bifrost, Electron
@@ -2137,12 +2212,12 @@ card all go by it, so the text never names a button that isn't there:
 | --- | --- | --- |
 | Again | The same again can work now: the session ended early or gave no usable result, the network dropped, GitHub didn't answer | Try again, "Choose Try again." |
 | Later | It can work once some time has passed: one of GitHub's limits, or a session that's still busy in the copy | Try again, "Choose Try again in a while." |
-| After a change | It fails until something changes: a sign-in, access to the repository, a full disk, Claude Code that isn't there, a protected branch | No Try again. Review (or Handle now), "Choose Review once that's sorted." |
+| After a change | It fails until something changes: a sign-in, access to the repository, a full disk, Claude Code that isn't there, a protected branch | No Try again. Review (or Address now), "Choose Review once that's sorted." |
 | On GitHub | Bifrost can't tell or can't do it: the branch has gone, or the pull request is too big | No Try again. "Look at the pull request on GitHub.", or the reason says so itself |
 | By hand | It'd fail the same way each time: a file Bifrost never commits, a repository with a submodule | No Try again, and the reason says it's yours to do |
 
 Bifrost can't see when you've put something right somewhere else, so the ordinary way to start stays
-in the menu: Review on a For review row, Handle now on a My PRs row and Resolve now on one with
+in the menu: Review on a For review row, Address now on a My PRs row and Resolve now on one with
 conflicts. A row with writes that didn't go keeps Try again, since it looks for each one on GitHub
 before it sends the rest.
 
@@ -2173,35 +2248,35 @@ A round starts from the open items of the PR (see "My PRs") and takes the ones t
 - an unresolved thread or a top-level comment from a trusted person (an owner, member or
   collaborator of the repository who isn't a bot and isn't you), and the body of their review when
   it requests changes or comments;
-- the threads of the first Copilot review. Threads of later Copilot reviews wait for Handle Copilot
+- the threads of the first Copilot review. Threads of later Copilot reviews wait for Address Copilot
   comments, and the Copilot summary is never work;
 - never anything from another bot or from an outsider, which still shows on GitHub as usual.
 
 An item Bifrost has already handled only becomes work again when a trusted person comments after
 Bifrost's last reply. Items from before the start of new work (`fixFrom`: the first turn-on, the
-take-over of the Electron state, or the moment you confirmed "Handle comments on my PRs
-automatically") wait for Handle now. When a round fails it holds its items, and nothing starts on
-them again until you choose Try again or Handle now, or a trusted person adds a comment, so a
+take-over of the Electron state, or the moment you confirmed "Address comments on my PRs
+automatically") wait for Address now. When a round fails it holds its items, and nothing starts on
+them again until you choose Try again or Address now, or a trusted person adds a comment, so a
 failure can't burn through tokens round after round. That comment has to come after the start of new
 work too: a newer comment from before it, on an item that's held, handled or waiting for your
-answer, puts the item with the ones waiting for Handle now. That way an item the take-over held, or
+answer, puts the item with the ones waiting for Address now. That way an item the take-over held, or
 one the Electron app already handled, never starts a round on its own because of an old comment once
-you confirm the automatic rounds. A thread where you've had the last word on GitHub waits for Handle
-now too, so no round answers it a second time; a reply that Bifrost posted doesn't count, nor one a
-reviewer has answered since. A question or proposal you've answered is work straight away, whatever
-its age, since your answer is what the next round needs. The exception is one whose conversation was
-resolved and then reopened, which waits for Handle now, since your answer was about something that
-was finished once. A round takes at most 30 items, oldest first, and a PR from a fork never gets
-one, since Bifrost can only push to the repository of its clone.
+you confirm the automatic rounds. A thread where you've had the last word on GitHub waits for
+Address now too, so no round answers it a second time; a reply that Bifrost posted doesn't count,
+nor one a reviewer has answered since. A question or proposal you've answered is work straight away,
+whatever its age, since your answer is what the next round needs. The exception is one whose
+conversation was resolved and then reopened, which waits for Address now, since your answer was
+about something that was finished once. A round takes at most 30 items, oldest first, and a PR from
+a fork never gets one, since Bifrost can only push to the repository of its clone.
 
 ### When a round starts
 
 | What starts it | Which items it takes |
 | --- | --- |
-| A poll that shows new work, while "Handle comments on my PRs automatically" is on and you confirmed it in this app | All the work. A PR whose thread list GitHub cut also gets a round when it changed since the last full read, since the full read may find work the poll can't see |
-| Handle now | All the work, the older and the held items too |
-| Handle Copilot comments | The threads of later Copilot reviews |
-| Try again, after a failed round it can help with | All the work, the older and the held items too, just like Handle now |
+| A poll that shows new work, while "Address comments on my PRs automatically" is on and you confirmed it in this app | All the work. A PR whose thread list GitHub cut also gets a round when it changed since the last full read, since the full read may find work the poll can't see |
+| Address now | All the work, the older and the held items too |
+| Address Copilot comments | The threads of later Copilot reviews |
+| Try again, after a failed round it can help with | All the work, the older and the held items too, just like Address now |
 | An answer or a pick in the Proposals panel | The questions you answered |
 | Revise or Redo on a proposal | Only the proposals you sent back, even with the automatic rounds on |
 
@@ -2223,7 +2298,7 @@ no other card or kept Apply needs it. Nothing marks it handled, so a round takes
 its thread reopens, and its `sentFrom` mark waits a day for that. Apply never pushes a commit that a
 card you sent back holds, from any card. Other new comments wait for a round of their own: a request
 round that's already waiting for an automatic round or an answer becomes the rework round, and only
-one that waits for Handle now, Handle Copilot comments or Try again keeps its shape and takes the
+one that waits for Address now, Address Copilot comments or Try again keeps its shape and takes the
 item along. Whatever starts the round, an item whose proposal you answered (notes, Redo, a pick or
 your own option) has to come back as a new proposal: a result that makes it Fixed, No fix or No
 action is refused with "item <n> answers a proposal, so its outcome is needs-you", because you still
@@ -2247,8 +2322,8 @@ A round whose clone or full read fails hasn't chosen any items yet, so nothing i
 poll would simply queue it again. Instead, while that error shows on the row, the polls leave the PR
 alone for 15 minutes (`WorkRule.readRetry`) before they queue it again, or until you click when the
 same again can't work, such as after a missing sign-in. A read that keeps failing then costs one
-read every 15 minutes, a short GitHub outage still ends in a good round, and Try again or Handle now
-never waits. The wait isn't saved, so a new start of Bifrost tries once.
+read every 15 minutes, a short GitHub outage still ends in a good round, and Try again or Address
+now never waits. The wait isn't saved, so a new start of Bifrost tries once.
 
 ### Finished on GitHub
 
@@ -2330,10 +2405,10 @@ counts as open on the row.
 
 **A push that was cut off** may have reached GitHub, so Bifrost looks for it on the branch first. If
 it's there, that's recorded and the rest goes on. If it isn't, only a click of yours after that
-sends it again: Apply on its card, Try again or Handle now. A round that starts for any other
-reason, one that waited in the queue at the quit or while the push stopped, Handle Copilot comments,
-which is about other conversations, or your answer on another card, sends the PR's earlier writes
-first and leaves such a push alone. An Apply's change goes back
+sends it again: Apply on its card, Try again or Address now. A round that starts for any other
+reason, one that waited in the queue at the quit or while the push stopped, Address Copilot
+comments, which is about other conversations, or your answer on another card, sends the PR's earlier
+writes first and leaves such a push alone. An Apply's change goes back
 to its card, which says that it isn't on the branch, and the round goes on without it. A round's or
 your own request's waits for Try again. After a poll, an Apply that was cut off goes on before any
 round of the PR starts.
@@ -2665,11 +2740,12 @@ exactly one kind:
   `title`, `change` describes the edit in up to 300 characters, and `reply` follows the rules of a
   reply.
 - `reply`: a reply held for you to check before it's posted, with the rules of a No fix reply.
-- `choices`: two to four options `{label, suggested}`, each label up to 100 characters, with
-  exactly one `"suggested": true`.
+- `choices`: two to four options `{label, detail, suggested}`, each label up to 100 characters, with
+  exactly one `"suggested": true`. `detail` is optional, a line of up to 160 characters on what the
+  option means.
 
-The summary, the proposal line, a ticket's change and a choice's label each show on one line, so
-none of them can hold a line break of any form, a tab or another control character. Any other mix
+The summary, the proposal line, a ticket's change and a choice's label and detail are each one line,
+so none of them can hold a line break of any form, a tab or another control character. Any other mix
 of fields refuses the file, with a reason that names the field.
 
 The ticket's key gets one more check, and that one never refuses the file. Bifrost reads the PR's
@@ -2892,12 +2968,12 @@ version left unfinished doesn't say whether you'd confirmed names, so it asks no
 | GitHub refused a read or a write in a way that would come back on every try (anything but its rate limits, such as a comment "submitted too quickly") | Goes. Items whose writes all went are handled, and the rest wait in held | "GitHub stopped after 2 of 5 updates." with GitHub's reason, and "Bifrost dropped the rest, so choose Try again to start over." |
 | A conflict, a rewritten branch, a branch that kept moving or is gone, a push target that's refused, a branch that GitHub turned down (a protected one, for example), or a signed fix that can't go (too large, a link, or GitHub refused it) | Goes after the other writes, and the fix goes on a card | The proposal, as for any other card. The round didn't fail |
 | A listed file breaks a rule, or git couldn't commit | Goes after the other writes. The "Fixed by" writes drop, and their items wait in held | "Needs you" with the reason and the files, which stay in the copy |
-| A listed file has an edit that no round made (see "Your edits never ride in a fix") | Goes after the other writes. The "Fixed by" writes drop, and their items wait in held | "Needs you", with the files, and Handle now starts a new round once you dealt with them |
+| A listed file has an edit that no round made (see "Your edits never ride in a fix") | Goes after the other writes. The "Fixed by" writes drop, and their items wait in held | "Needs you", with the files, and Address now starts a new round once you dealt with them |
 | A read or a write failed on the network, hit one of GitHub's rate limits or found gh logged out, a draft review of yours is in the way, git couldn't reach GitHub for the push, or Bifrost can't tell whether a write or the push landed | Stays, with the writes that are left | "GitHub stopped after 2 of 5 updates." with the reason, and Try again sends the rest before a new round |
 
 A write that GitHub may have made is never sent again by itself. Only Try again goes on with it,
 and it looks on GitHub first. A thread that stays open because someone wrote in it after the round
-read it waits in held, however the writes end, so Handle now or the next round picks up the new
+read it waits in held, however the writes end, so Address now or the next round picks up the new
 comment.
 
 An outbox that stays goes first in every later round of the PR and keeps the automatic rounds away
@@ -2926,7 +3002,7 @@ push hadn't gone yet, because that commit lived in a clone that's gone, and its 
 
 **Applying a proposal.** Apply on a card sends exactly what the card showed, through these same
 writes, in an outbox of its own that's marked `applying`. The click is your consent, so it needs
-Reviews on but not "Handle comments on my PRs automatically", which only covers the rounds that
+Reviews on but not "Address comments on my PRs automatically", which only covers the rounds that
 start by themselves. Apply runs apart from the queue, one at a time for each PR, and only while
 nothing else of that PR is running: no round (right up to the end of its job, after it has moved and
 pruned its held changes), own request, drop, discard or Remove all copies. Nothing else of the PR
@@ -3111,7 +3187,7 @@ you a click when you did type something during a round.
 Bifrost then makes the commit in its copy but doesn't push it, and the row shows "Needs you" with
 the reason, also after a restart. Open the session to look at the change. Try again pushes that
 commit as it is, and Don't send the rest puts it back as plain changes, so you can ask the agent to
-change it or discard it. Handle now doesn't push it, and no round starts by itself on the PR while
+change it or discard it. Address now doesn't push it, and no round starts by itself on the PR while
 it waits. A commit that needs a change has to go back first, since Try again never picks up later
 edits.
 
@@ -3179,10 +3255,10 @@ away. If Bifrost had already made the commit, it moves the worktree back to the 
 files, so the change is there as plain changes again, ready for you to ask Claude to try again once
 you've dealt with the reason. When the branch on GitHub moved in the way (a conflict, or a rewrite),
 the worktree can only follow it once your change is out of it, so the tip says to ask Claude to undo
-it, choose Handle now, then ask for it again. When Bifrost can't tell whether the push landed, or
+it, choose Address now, then ask for it again. When Bifrost can't tell whether the push landed, or
 couldn't reach GitHub, the outbox stays instead: Try again pushes it again through the same steps,
 with the same texts and Event log lines, and Don't send the rest drops it and keeps the change in
-the worktree. Neither shows while the push is still running. Handle now shows on every row that
+the worktree. Neither shows while the push is still running. Address now shows on every row that
 needs you for your change, and it clears the reason until the next round looks again.
 
 **While the copy holds a merge.** During a conflict round the worktree sits on Bifrost's merge with
@@ -3199,8 +3275,8 @@ the merge, so the next request works on the real branch.
 worktree yourself, could otherwise end up in the next round's fix. So before a round uses the
 worktree, Bifrost compares what's there with what it knows about: the files the last round's result
 listed, as they were at the end of its turn. Anything else counts as yours. The round then doesn't
-start, its items wait for Handle now, and the row shows "Needs you". Once you've asked Claude in the
-session to commit the changes (it writes the file) or to undo them, Handle now starts the round
+start, its items wait for Address now, and the row shows "Needs you". Once you've asked Claude in
+the session to commit the changes (it writes the file) or to undo them, Address now starts the round
 again. A round checks again before it sends its prompt a second time, for example after a box at the
 send that you answered, and nothing is put back after a round's turn or its fix commit in a worktree
 that holds a change of yours.
@@ -3233,7 +3309,7 @@ the copy again and asks in its own dialog, which names the files ("Discard the c
 that git ignores stay.", with up to five names and then "and 2 more"), and only Discard goes ahead:
 Bifrost puts back or deletes the files the question was about, removes any own request file, clears
 the reason and writes a line to the Event log. A file that changed or came after the question stays,
-and so does the reason then. Cancel changes nothing. Handle now then starts the round. If the
+and so does the reason then. Cancel changes nothing. Address now then starts the round. If the
 changes are already gone, nothing is asked: the panel's error line says "There's nothing to discard:
 Bifrost's copy of this pull request has no changes now." and the reason clears. While a round, an
 own request or a drop runs, while updates wait to be sent, or while someone's using the session, the
@@ -3243,7 +3319,7 @@ says so.
 
 | Case | Row tip |
 | --- | --- |
-| Changes no round made | "Unpushed changes" in amber, with the tip "Bifrost won't handle new comments over changes that aren't on GitHub. Ask the agent to commit them, or discard them." and the buttons Open session and Discard changes. The Event log keeps the long text: "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so the agent didn't start on the new comments ..." |
+| Changes no round made | "Unpushed changes" in amber, with the tip "Bifrost won't address new comments over changes that aren't on GitHub. Ask the agent to commit them, or discard them." and the buttons Open session and Discard changes. The Event log keeps the long text: "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so the agent didn't start on the new comments ..." |
 | Discard these changes (the dialog) | Title "Discard the changes in `<n>` files?" ("1 file" for one), body "They aren't on GitHub, and you can't get them back: `<names>`. Files that git ignores stay.", button "Discard" |
 | Discard these changes (the error line) | "There's nothing to discard: Bifrost's copy of this pull request has no changes now." / "Bifrost can't discard the changes now, because the agent is using this pull request's copy. Try again when it's finished." / "Bifrost couldn't discard the changes, so they're still there. The Event log has the details." A discard that git can't do leaves every file and the reason of the row as they are |
 | A refused file | "The agent wrote a commit request Bifrost couldn't use (`<reason>`), so Bifrost didn't commit your change." + K + " Ask the agent in its session to try again." |
@@ -3264,7 +3340,7 @@ says so.
 | The push may have landed | "Bifrost can't tell if your change reached GitHub. Check the pull request on GitHub, then choose Try again." |
 
 K is " Your change is still in Bifrost's copy of this pull request.", A is " Ask the agent in its
-session to undo it, choose Handle now, then ask for it again.", and L is " Open the session to look
+session to undo it, choose Address now, then ask for it again.", and L is " Open the session to look
 at it, then choose Try again to push it as it is, or Don't send the rest to keep it in Bifrost's
 copy."
 
@@ -3732,10 +3808,10 @@ round's clone, never from what the session says it changed (`CIFixRule`):
   declarations are the test cases and groups of the tools we know (`it(`, `test(`, `describe(` and
   their forms, RSpec's, XCTest's `func test…`, Swift Testing's and JUnit's `@Test`, pytest's
   `def test…` and `class Test…`, Go's `func Test…` and subtests in a Go file, Rust's `#[test]`, C#'s
-  attributes), and the assertions are `expect(`, `assert` in its forms (`assert(`, `assertEqual(`,
-  `assert_eq!(`, a bare `assert`), XCTest's `XCTAssert…`, Swift Testing's `#expect(` and
-  `#require(`, C#'s `Assert.`, testify's `require.`, `should`, Go's `t.Error` and `t.Fatal`, and
-  `pytest.raises`.
+  attributes), and the assertions are `expect(` and helpers such as `expectEqual(`, `assert` in its
+  forms (`assert(`, `assertEqual(`, `assert_eq!(`, a bare `assert`), XCTest's `XCTAssert…`, Swift
+  Testing's `#expect(` and `#require(`, C#'s `Assert.`, testify's `require.`, `should`, Go's
+  `t.Error` and `t.Fatal`, and `pytest.raises`.
 - It also waits when the added code lines hold more skip, focus or known-issue markers than the
   removed ones (`.skip(`, `.only(`, `.todo(`, `.fixme(`, `.fails(`, `.failing(`, `xit(`, `fit(`,
   `pending(`, `self.skipTest(`, `pytest.xfail(`, `pytestmark = pytest.mark.skip`, `@unittest.skip…`,
@@ -3977,22 +4053,28 @@ shows one re-run.
 
 The Reviews button sits in the side bar after Service status, and it shows a small dot while
 something waits for you: a request that flashes, a review to check, or a question from Claude or a
-change of yours that needs you on one of your PRs. It opens the Reviews panel, which has the four
-tabs, For review, My PRs, Reviewed and Closed, each with its count. The For review count turns red
-while a row flashes, and the My PRs count while a row of yours needs you, with proposals or
-questions pending or your own change waiting. Reviewed and Closed stay quiet: their counts never
-turn red and their rows never flash. To the right of the tabs, "Last checked 09:07" says when the
-last good poll was (with the day too once that's another day), and Refresh polls straight away. Its
-icon turns, once a second and with no end, from your click until the poll that the click asked for
-ends, also when that poll fails. A click during a poll of the timer asks for one more poll, so the
-icon turns until that one ends. A poll of the timer and the first poll never turn it, and with
-Reduce Motion on it stays still (`ReviewsWatcher.refreshing`).
+change of yours that needs you on one of your PRs. It opens the PR Workspace, which is the review
+window (`review-window.md`), or brings it to the front. With Open Reviews in PR Workspace off in
+Settings it opens the Reviews panel instead, and it also does while Watch GitHub is off, as the
+panel is what says how to turn that on. A right-click on the button offers the other one, Open as
+panel or Open in PR Workspace.
+
+The Reviews panel has four tabs, For review, My PRs, Reviewed and Closed, each with its count. The
+For review count turns red while a row flashes, and the My PRs count while a row of yours needs you,
+with proposals or questions pending or your own change waiting. Reviewed and Closed stay quiet:
+their counts never turn red and their rows never flash. To the right of the tabs, "Last checked
+09:07" says when the last good poll was (with the day too once that's another day), and Refresh
+polls straight away. Its icon turns, once a second and with no end, from your click until the poll
+that the click asked for ends, also when that poll fails. A click during a poll of the timer asks
+for one more poll, so the icon turns until that one ends. A poll of the timer and the first poll
+never turn it, and with Reduce Motion on it stays still (`ReviewsWatcher.refreshing`). The button
+after it opens the PR Workspace at the pull request you left last, and its tip has the shortcut.
 
 When the panel is too narrow for all of that, as in the 300-unit right column of the Fixed layout,
 the bar gives way one step at a time. "Last checked" drops to just the time, then the time goes
 and Refresh's tip says it instead ("Refresh. Last checked 09:07."), then the tabs close up their
-padding, and last the tabs scroll sideways, with Refresh staying where it is and the open tab
-scrolled into view. While the bar still shows the time, Refresh's tip is just "Refresh".
+padding, and last the tabs scroll sideways, with the two buttons staying where they are and the
+open tab scrolled into view. While the bar still shows the time, Refresh's tip is just "Refresh".
 
 The rows give way too. While both ends of a row's second line fit in full they share it, and when
 they don't, the status and the buttons move to a third line of their own, at the right. Nothing on
@@ -4040,54 +4122,57 @@ a chevron. A click on the header folds the group or opens it again, and a folded
 counts in the tab. Bifrost remembers the folds in ui-state.json, so a restart keeps Approved
 folded (`docs/behaviour/stores.md`).
 
-Each row has the two lines described in "The rows". A new request flashes, unless its CI fails (see
-"For review"): a red layer behind the row fades from full to a quarter and back once a second, the
-same rhythm as the Overview's red box, and turning Row flash off in Settings stops it (the tab count
-stays red). The red box before the text of a My PRs row that needs you flashes the same way. With
-Reduce Motion on, the red layer and the box show without flashing. The buttons on the right depend
-on the row: Approve in soft green where Claude suggests approval (see "Approve"), Comment in amber
-or Request changes in red where Claude suggests that instead (see "Opening a review"), Review on a
-request that waits for you (a new request, one you've already seen, a team request, or one Claude
-found nothing to flag on and that has no Approve), Try again on a failed review where that can help
-(Review where something has to change first), Snooze on a new request, and Remove on a row that
-others approved, which hides it in Bifrost and changes nothing on GitHub. A PR with failing CI gets
-no Review button. On a My PRs row where proposals or questions are pending, Review in soft green
-opens the panel of that PR's proposals and questions instead, a row whose resolved merge waits has
-Push merge (see "Pushing a resolved merge"), and a My PRs row that GitHub says can merge now has
-Merge in soft green in place of Waiting (see "Merging"). While a round runs or waits in the queue,
-the row shows that state with no Review button, but Review stays in the menu and a click on the row
-still opens the panel.
+Each row has the two lines described in "The rows". A new request flashes, unless a failed check
+stops a review (see "For review"): a red layer behind the row fades from full to a quarter and back
+once a second, the same rhythm as the Overview's red box, and turning Row flash off in Settings
+stops it (the tab count stays red). The red box before the text of a My PRs row that needs you
+flashes the same way. With Reduce Motion on, the red layer and the box show without flashing. The
+buttons on the right depend on the row: Approve in soft green where Claude suggests approval (see
+"Approve"), Comment in amber or Request changes in red where Claude suggests that instead (see
+"Opening a review"), Review on a request that waits for you (a new request, one you've already seen,
+a team request, or one Claude found nothing to flag on and that has no Approve), Try again on a
+failed review where that can help (Review where something has to change first), Snooze on a new
+request, and Remove on a row that others approved, which hides it in Bifrost and changes nothing on
+GitHub. A PR that a failed check stops gets no Review button. On a My PRs row where proposals or
+questions are pending, Review in soft green opens the panel of that PR's proposals and questions
+instead, a row whose resolved merge waits has Push merge (see "Pushing a resolved merge"), and a My
+PRs row that GitHub says can merge now has Merge in soft green in place of Waiting (see "Merging").
+While a round runs or waits in the queue, the row shows that state with no Review button, but Review
+stays in the menu and a click on the row still opens the panel.
 
 - A click on a My PRs row where proposals or questions are pending opens the Proposals panel (see
   "The Proposals panel"). A click on any other row opens the chat of its PR session while that
-  session is working or needs you, and otherwise does nothing.
+  session is working or needs you, and otherwise does nothing. It acts a moment after the click,
+  once it's clear that no second one is coming.
+- A double-click on a row opens its PR in the PR Workspace.
 - Cmd+click on a row, or a click on its PR number, opens the PR on GitHub, and only ever its https
   address on github.com.
 - A right-click or a Control-click shows the Bifrost menu with only the items that apply to the row.
-  On a For review row they come in this order: Open on GitHub; Open session while the PR has a
-  session that isn't parked; Approve while the row offers it, CI isn't running and nothing is being
-  written to the PR; Comment or Request changes while Claude suggests it and nothing is being
-  written to the PR; View the agent's review while the row has another result to show, such as an
-  approval with a note or findings, and nothing is being written to the PR; View your text while the
-  row offers no review and there's text you typed on an earlier one; Review (Try again on a failed
-  row where that can help) whenever a round can start; Remove on a row that others approved; Cancel
-  review while a review waits in the queue or for trust; Stop session; Snooze on a new request that
-  can flash (not while its CI fails); and Unsnooze on a snoozed row. On a My PRs row: Open on
-  GitHub; Open session; Review while proposals or questions are pending, also while a round runs or
-  waits; Handle now and Handle Copilot comments while their items wait and Claude is waiting, needs
-  you or failed, and Handle now also after a failure that Try again can't help; Resolve now while
-  the PR has conflicts that a round can resolve (no round, no queued round, no unsent updates), or
-  Push merge and Discard merge while a resolved merge waits; Try again after a failed round where it
-  can help; Don't send the rest while the writes of a stopped round wait for Try again; Cancel while
-  a round waits in the queue; and Stop session while a round runs. A PR from a fork has Open on
-  GitHub only. On a Reviewed or Closed row: Open on GitHub; Open session, as on For review; View
-  your text, as on For review; and Clear. While the menu is open it follows the row, and it closes
-  if the row goes. While something about the PR went wrong and hasn't worked since, Show in the
-  Event log comes after Open on GitHub on any row, and opens the log at it. Only Approve and Push
-  merge write to GitHub, and only because you chose them: a review round writes nothing, Comment,
-  Request changes, View the agent's review and View your text just open the review window, Don't
-  send the rest sends nothing, Clear only changes what Bifrost keeps, and a request round's result
-  is checked before Bifrost posts anything.
+  On a For review row they come in this order: Open in Bifrost, which opens the PR in the PR
+  Workspace; Open on GitHub; Open session while the PR has a session that isn't parked; Approve
+  while the row offers it, CI isn't running and nothing is being written to the PR; Comment or
+  Request changes while Claude suggests it and nothing is being written to the PR; View the agent's
+  review while the row has another result to show, such as an approval with a note or findings, and
+  nothing is being written to the PR; View your text while the row offers no review and there's text
+  you typed on an earlier one; Review (Try again on a failed row where that can help) whenever a
+  round can start; Remove on a row that others approved; Cancel review while a review waits in the
+  queue or for trust; Stop session; Snooze on a new request that can flash (not while a failed check
+  stops a review); and Unsnooze on a snoozed row. On a My PRs row: Open in Bifrost; Open on GitHub;
+  Open session; Review while proposals or questions are pending, also while a round runs or waits;
+  Address now and Address Copilot comments while their items wait and Claude is waiting, needs you
+  or failed, and Address now also after a failure that Try again can't help; Resolve now while the
+  PR has conflicts that a round can resolve (no round, no queued round, no unsent updates), or Push
+  merge and Discard merge while a resolved merge waits; Try again after a failed round where it can
+  help; Don't send the rest while the writes of a stopped round wait for Try again; Cancel while a
+  round waits in the queue; and Stop session while a round runs. A PR from a fork has Open in
+  Bifrost and Open on GitHub only. On a Reviewed or Closed row: Open in Bifrost; Open on GitHub;
+  Open session, as on For review; View your text, as on For review; and Clear. While the menu is
+  open it follows the row, and it closes if the row goes. While something about the PR went wrong
+  and hasn't worked since, Show in Event log comes after Open on GitHub on any row, and opens the
+  log at it. Only Approve and Push merge write to GitHub, and only because you chose them: a review
+  round writes nothing, Comment, Request changes, View the agent's review and View your text just
+  open the review window, Don't send the rest sends nothing, Clear only changes what Bifrost keeps,
+  and a request round's result is checked before Bifrost posts anything.
 - The rows never take the keyboard focus, and neither does the panel.
 
 The ages on line 2 and "Snoozed 42m" are worked out when the rows are built, so the panel keeps them
@@ -4095,15 +4180,18 @@ current with a display clock of its own: every 30 seconds while the panel is in 
 watcher to build the rows again at the current time (`ReviewsWatcher.refreshTimes`), which costs no
 call to GitHub.
 
-Until you turn on "Handle comments on my PRs automatically" in this app and confirm it, the My PRs
-tab shows "Want the agent to fix and answer new review comments for you? Turn on Handle comments on
+Until you turn on "Address comments on my PRs automatically" in this app and confirm it, the My PRs
+tab shows "Want the agent to fix and answer new review comments for you? Turn on Address comments on
 my PRs automatically in Settings." with an Open Settings button above the rows. While a resolved
 merge waits and you haven't said yet whether Bifrost goes on pushing those by itself, the tab asks
 that above the rows as well (see "Pushing a resolved merge").
 
-A click on a Reviews notification shows the window and opens the panel. Notifications only show
-while the window doesn't have the focus, as with the box alerts, and one that macOS refuses leaves
-a line in the Event log.
+A click on a Reviews notification opens the PR Workspace at the pull request it's about, or at the
+one you left when it's about several. With Open Reviews in PR Workspace or Watch GitHub off it shows
+the main window with the panel instead. "Comments need you" and "The agent needs your trust" always
+do, as the agent's questions and the trust of a folder are only answered there. Notifications only
+show while the main window doesn't have the focus, as with the box alerts, and one that macOS
+refuses leaves a line in the Event log.
 
 ### Approve
 
@@ -4411,6 +4499,7 @@ to GitHub:
 
 | What you click | What opens |
 | --- | --- |
+| A double-click on a row, or Open in Bifrost in its menu | The review window on that PR |
 | Comment or Request changes on a row, or Approve when the agent found something above a nit | The review window on that PR, at the findings |
 | View the agent's review in the row menu | The same |
 | Comment, Request changes or Approve on a row whose review is a pending one on GitHub, left there by an older Bifrost | The PR on GitHub, where you finish that review or delete it |
@@ -4516,17 +4605,17 @@ later check gets through (see "Reading the texts after a round"). When a read fa
 Discard, and a text that's too long says "That text in <ticket> is too long for Bifrost to edit, so
 you'll need to handle this one yourself." with only Discard. After a write Bifrost couldn't confirm,
 Apply and resolve becomes Reply and resolve (see "Applying a ticket edit"). A choice card lists its
-options as buttons, with "Suggested" on the one the session suggests, then Something else and I'll
-handle it, and the line "Picking one gets the change made or the reply written, ready for you to
-check." Discard and I'll handle it do the same, and leave the comment to you. A choice and a
-question have nothing to discard, so theirs is I'll handle it. A question card and the CI card have
-a box for "Your answer" (up to 2,000 characters) with Send and I'll handle it. Revise opens a box
-for "What should change?" and Something else one for "What would you like instead?", each with
-Cancel and Send, and Send only goes once the box has some text. A card only shows the buttons that
-work right now: none while a click on it is on its way, and only Apply while an Apply or the PR's
-running round has it (see "When a round starts"). A held change's Apply only goes once its diff has
-loaded and can show, so what gets pushed is always there to open, and it works the same whether the
-change is collapsed or shown.
+options as buttons, each with the line on what it means under it when it has one, and with
+"Suggested" on the one the session suggests, then Something else and I'll handle it, and the line
+"Picking one gets the change made or the reply written, ready for you to check." Discard and I'll
+handle it do the same, and leave the comment to you. A choice and a question have nothing to
+discard, so theirs is I'll handle it. A question card and the CI card have a box for "Your answer"
+(up to 2,000 characters) with Send and I'll handle it. Revise opens a box for "What should change?"
+and Something else one for "What would you like instead?", each with Cancel and Send, and Send only
+goes once the box has some text. A card only shows the buttons that work right now: none while a
+click on it is on its way, and only Apply while an Apply or the PR's running round has it (see "When
+a round starts"). A held change's Apply only goes once its diff has loaded and can show, so what
+gets pushed is always there to open, and it works the same whether the change is collapsed or shown.
 
 After a click the card's state takes the place of its body, so the other cards stay where they are.
 Apply shows "Applying - pushing changes and resolving..." with a turning loader, then "Pushed
@@ -4534,21 +4623,25 @@ Apply shows "Applying - pushing changes and resolving..." with a turning loader,
 <ticket>, replied and resolved the thread." or "Replied and resolved the thread.") with a tick, and
 that card stays until you close the panel. Revise and Redo show "Reworking this one with your notes,
 it shouldn't take long.", and a pick, your own option or a typed answer shows "Working on it,
-shouldn't take long...". These cards live only in the panel, so if you close it and open it again,
-an item you answered stays hidden until its round ends and brings the next proposal. A card that's
-out of date says "Someone pushed to the PR and this change doesn't apply cleanly any more." (or
-"Someone changed <ticket> since this was written." for a ticket, and the CI text for a held CI fix)
-with Redo and Discard, or only Discard on a held CI fix. A card that can't apply as it is keeps its
-body, so you still see what it would send, and the reason takes the place of the line under its
-buttons in amber, such as the workflow scope text (see "The workflow scope"), "This change is too
-large for Bifrost to read, so it can't be applied from here." for a diff past git's 16 MiB output
-limit, "Bifrost couldn't read this change just now, so it's trying again." when git failed to hand
-it over (the panel reads it again every few seconds), or "Turn on ticket edits in Settings to apply
-this from here." An Apply that didn't go shows its reason there in the same way and keeps the
-buttons (see "Applying a proposal" for the texts), until you click again or the card's proposal
-changes. An Apply that ends out of date has already marked the card's question, so the card offers
-Redo from the state, or only Discard on a held CI fix. A ticket write that Bifrost couldn't confirm
-is kept in the same way.
+shouldn't take long...", for as long as the round waits or runs. When it fails or you cancel it the
+card goes, as nothing works on it any more. The row says why with Try again, which takes your answer
+along, and a CI card is back with your answer kept. An answer to a question shows that in the
+panel and in the review window alike, wherever you gave it. The reworking cards live only in the
+panel, so if you close it and open it again, an item you sent back stays hidden until its round ends
+and brings the next proposal. An answer that couldn't go says "Couldn't send this. Try
+again." and keeps its buttons and what you typed. A card that's out of date says "Someone pushed to
+the PR and this change doesn't apply cleanly any more." (or "Someone changed <ticket> since this was
+written." for a ticket, and the CI text for a held CI fix) with Redo and Discard, or only Discard on
+a held CI fix. A card that can't apply as it is keeps its body, so you still see what it would send,
+and the reason takes the place of the line under its buttons in amber, such as the workflow scope
+text (see "The workflow scope"), "This change is too large for Bifrost to read, so it can't be
+applied from here." for a diff past git's 16 MiB output limit, "Bifrost couldn't read this change
+just now, so it's trying again." when git failed to hand it over (the panel reads it again every few
+seconds), or "Turn on ticket edits in Settings to apply this from here." An Apply that didn't go
+shows its reason there in the same way and keeps the buttons (see "Applying a proposal" for the
+texts), until you click again or the card's proposal changes. An Apply that ends out of date has
+already marked the card's question, so the card offers Redo from the state, or only Discard on a
+held CI fix. A ticket write that Bifrost couldn't confirm is kept in the same way.
 
 A round or a poll can take a card's proposal away while the panel still shows it, just as you click
 Apply. That card says "This proposal has changed, so it can't be applied." in place of its body,
@@ -4608,7 +4701,8 @@ Settings > Pull requests has one row for each Reviews setting (`ReviewsSettingsR
 | Row | Control | Default |
 | --- | --- | --- |
 | Watch GitHub | Switch; each turn-on asks first | Off |
-| Handle comments on my PRs automatically | Switch; each turn-on asks first | Off. A settings file from before 2.0 that doesn't name it still reads as on, see the consent below |
+| Open Reviews in PR Workspace | Switch. When it's off, the Reviews button in the side bar and a click on a notification open the panel | On |
+| Address comments on my PRs automatically | Switch; each turn-on asks first | Off. A settings file from before 2.0 that doesn't name it still reads as on, see the consent below |
 | Resolve merge conflicts automatically | Switch; each turn-on asks first | Off |
 | Push resolved merges automatically | Switch; each turn-on asks first | Off |
 | Fix failing CI automatically | Switch; each turn-on asks first | Off |
@@ -4641,10 +4735,10 @@ needs no confirm.
 > requests, Bifrost does nothing by itself unless you've turned that on and agreed to it, each kind
 > of work on its own. Bifrost sends a review or an approval only when you click to send it.
 
-> **Handle comments automatically?** When someone reviews one of your pull requests, the agent fixes
-> or answers each new comment. Bifrost then pushes the fixes to your branch, replies to each comment
-> and resolves its conversation. It never force-pushes, merges or approves. Comments from before now
-> wait until you choose Handle now.
+> **Address comments automatically?** When someone reviews one of your pull requests, the agent
+> fixes or answers each new comment. Bifrost then pushes the fixes to your branch, replies to each
+> comment and resolves its conversation. It never force-pushes, merges or approves. Comments from
+> before now wait until you choose Address now.
 
 > **Resolve merge conflicts automatically?** When GitHub says one of your pull requests has
 > conflicts, Bifrost merges the base branch into your branch in its own copy of the repository, and

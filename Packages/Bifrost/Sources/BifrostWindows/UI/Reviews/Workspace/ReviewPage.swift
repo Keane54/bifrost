@@ -58,10 +58,14 @@ package final class ReviewPageLinks {
     package var opened: @MainActor (PRKey) -> Void = { _ in }
     // nil: there's nothing to open it with, and the menus show that.
     package var openOnGitHub: (@MainActor (PRKey) -> Void)?
-    // The agent's questions, which the main window has a panel for. nil: there's no main window.
-    package var openQuestions: (@MainActor (PRKey) -> Void)?
     // What opens the agent's session in the main window. nil: it has none.
     package var openSession: @MainActor (PRKey) -> (@MainActor () -> Void)? = { _ in nil }
+    // The session of the agent's work on it, and what brings that into this window. seat is nil:
+    // it only opens in the main one.
+    package var session: @MainActor (PRKey) -> PageSession? = { _ in nil }
+    package var seat: SessionSeat?
+    // What opens the Event log there at what went wrong with the pull request. nil: nothing did.
+    package var showInLog: @MainActor (PRKey) -> (@MainActor () -> Void)? = { _ in nil }
     package var openSettings: @MainActor () -> Void = {}
     // Whether an agent could fix the failing CI of the pull request if you turned that on, the way
     // to that setting, and what ran on its newest commits, oldest first.
@@ -100,6 +104,13 @@ package final class ReviewPageLinks {
     package var diff: @MainActor (PRKey, ChangedFile, Comparison) async throws -> FileDiff = {
         _, _, _ in throw CancellationError()
     }
+    // One commit of it by itself, and how much that changes.
+    package var compareCommit: @MainActor (PRKey, NewCommit) async throws -> Comparison = {
+        _, _ in throw CancellationError()
+    }
+    package var commitSize: @MainActor (PRKey, NewCommit) async throws -> DiffStat = { _, _ in
+        throw CancellationError()
+    }
     // What changed in the file since you viewed it, and every place a text is at.
     package var diffSince:
         @MainActor (PRKey, ChangedFile, ViewedMark) async throws -> ViewedDiff = { _, _, _ in
@@ -136,7 +147,7 @@ package final class ReviewPageLinks {
     // What's wrong with the draft of the pull request, if anything is.
     package var draftTrouble: @MainActor (PRKey) -> DraftTrouble? = { _ in nil }
     // What the agent is doing about the pull request. nil: there's no agent to ask.
-    package var agentReview: @MainActor (PRKey) -> AgentReview? = { _ in nil }
+    package var agent: @MainActor (PRKey) -> AgentFacts? = { _ in nil }
     // The sheet that submits the draft. nil: there's nothing to submit it with.
     package var submission:
         (@MainActor (PRKey, SubmitFacts, ComparisonShown?) -> SubmitModel?)?
@@ -174,11 +185,17 @@ package final class ReviewPage {
     }
     // Whether the files can be seen. Everything that depends on it asks here.
     package var showsFiles: Bool { section == .files && !isPageOpen && !showsTable }
-    // The page of a fix or of a resolved merge covers whichever of the three you came from.
-    package var isPageOpen: Bool { fixes.isOpen || merge.isOpen }
+    // The page of a fix or of a resolved merge covers whichever of the three you came from, and one
+    // commit covers Files.
+    package var isPageOpen: Bool { fixes.isOpen || merge.isOpen || steps.isOpen }
     package func closePage() {
         fixes.close()
         merge.close()
+        steps.close()
+    }
+    package func show(commit: NewCommit) {
+        section = .files
+        steps.show(commit)
     }
     package var search = ""
     // Only the ones of a repository, or only the new ones.
@@ -200,9 +217,12 @@ package final class ReviewPage {
     package let findings: ReviewFindings
     package let notes: ReviewNotes
     package let fixes: ReviewFixes
+    package let questions: ReviewQuestions
     package let sent: SentComments
     package let ready: ReadyForReview
     package let merge: ReviewMerge
+    package let steps: CommitSteps
+    let talkFolds = TalkFolds()
     package let suggestion: CISuggestion
     // Which list the panel at the right shows, and what a line of it wants from Overview.
     package var panelTab = PanelTab.conversations
@@ -219,6 +239,21 @@ package final class ReviewPage {
     @ObservationIgnored package var focusCode: () -> Void = {}
     // Opens the sheet of Update branch.
     @ObservationIgnored package var updateBranch: () -> Void = {}
+
+    // The session you've opened here for each pull request. The agent's next one doesn't come up
+    // by itself.
+    package internal(set) var openSessions: [PRKey: SessionID] = [:]
+    // Where it sits now, and whether there's room for it at the side.
+    var sessionPlace = SessionPlace()
+    // It's taking in what you say.
+    package var sessionListens = false
+    // Why Discuss couldn't put the finding in the session.
+    var sessionTrouble: String?
+    // Draws the session at once, and gives it the keys.
+    @ObservationIgnored package var showSession: () -> Void = {}
+    @ObservationIgnored package var focusSession: () -> Void = {}
+    // A test waits for it.
+    @ObservationIgnored package var putting: Task<Void, Never>?
 
     // The row of the open pull request when it was opened, for when it leaves the list.
     private var openedRow: PRQueueRow?
@@ -240,15 +275,17 @@ package final class ReviewPage {
         wallNow = now
         self.now = now()
         self.zone = zone
-        facts = PRFacts(links: links, now: now)
+        facts = PRFacts(links: links, clock: clock, now: now)
         files = FilesPage(links: links, facts: facts, clock: clock)
         writing = ReviewWriting(links: links, files: files, facts: facts)
         findings = ReviewFindings(links: links, files: files, facts: facts, writing: writing)
         notes = ReviewNotes(links: links, files: files, writing: writing, findings: findings)
         fixes = ReviewFixes(links: links, files: files, facts: facts, writing: writing)
+        questions = ReviewQuestions(links: links, fixes: fixes, facts: facts)
         sent = SentComments(links: links, files: files, facts: facts, writing: writing)
         ready = ReadyForReview(links: links, files: files, facts: facts)
         merge = ReviewMerge(links: links, files: files, facts: facts)
+        steps = CommitSteps(links: links, files: files)
         suggestion = CISuggestion(links: links, files: files, facts: facts, fixes: fixes)
         timer = TimerSlot(clock: clock)
         holdTimer = TimerSlot(clock: clock)
@@ -339,7 +376,14 @@ package final class ReviewPage {
         holdTimer.start(after: Self.holdTime) { [weak self] in self?.held = nil }
     }
 
-    // Snoozed and Closed start folded, unless the open pull request is in there. A search shows
+    // The row under the pointer, or none. One it rests on is read ahead.
+    package func pointer(isOn row: String?) {
+        facts.point(at: row.flatMap { id in
+            queue.rows.first { PRListController.id($0.id) == id }?.id
+        })
+    }
+
+    // The quiet groups start folded, unless the open pull request is in there. A search shows
     // what it finds.
     package func isFolded(_ group: PRGroup) -> Bool {
         guard search.isEmpty else { return false }
@@ -406,6 +450,7 @@ package final class ReviewPage {
         writing.left()
         notes.left()
         sent.left()
+        sessionTrouble = nil
         pr = new
         openedRow = links.list().queue[new] ?? queue[new]
         facts.open(new)
@@ -416,6 +461,8 @@ package final class ReviewPage {
         sent.opened()
         ready.opened()
         fixes.opened()
+        questions.opened()
+        steps.opened()
         if showsFiles { files.load() }
     }
 

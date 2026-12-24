@@ -1,0 +1,8 @@
+[
+  {
+    "id": "bifrost-live@bifrost-local",
+    "enabled": true,
+    "scope": "user",
+    "readFromFolder": "/work/live-mod"
+  }
+]

@@ -13,7 +13,7 @@ extension ReviewPage {
     // Without it there's no button, no key and no menu item that acts.
     var canExplain: Bool { explain?.isOffered ?? false }
 
-    // E, or the bar at the selection.
+    // E, or a menu of the selection.
     func explainLines() {
         guard canExplain, let explain, let pr else { return }
         // Out of sight, the first press only shows where you are, as with a comment.
@@ -69,7 +69,7 @@ extension ReviewPage {
         explainCards.first?.under == nil ? nil : explain?.card?.place
     }
 
-    // The bar would be over the card.
+    // The menu of the selection would be over the card.
     func isExplained(_ place: FindingPlace) -> Bool { explainedPlace == place }
 
     private func lines(of path: String) -> ExplainModel.Seen? {

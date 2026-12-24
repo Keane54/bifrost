@@ -2,6 +2,7 @@
 // the middle of one, a damaged file, a file of a later Bifrost and the clean-up do
 // (docs/behaviour/reviews.md, "What's saved of your review").
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Synchronization
@@ -367,6 +368,26 @@ struct ReviewFilesTests {
         #expect(sent.isSpent && sent.sent && ReviewRun(sent.json) == sent)
         sent.editedSummary = "One more thing."
         #expect(!sent.isSpent)
+    }
+
+    // Your draft has the summary then, and once it went the agent's doesn't come back.
+    @Test func aSummaryInYourDraftIsNotLeftInTheRun() throws {
+        var run = try run("Mine.")
+        #expect(!run.isSpent && run.typedTexts == ["Mine."])
+        run.markSummary(.drafted)
+        #expect(run.isSpent && run.typedTexts.isEmpty && ReviewRun(run.json) == run)
+        var review = SavedReview()
+        review.keep(run)
+        review.draft.summary = "Mine."
+        review.changeDraft { $0.summary = "Mine, changed." }
+        #expect(review.runs[0].summaryState == .drafted)
+        review.changeDraft { $0.summary = "" }
+        #expect(review.runs[0].summaryState == .open)
+        review.change(run: run.id) { $0.markSummary(.drafted) }
+        review.summaryWent()
+        review.changeDraft { $0.summary = "Another." }
+        review.changeDraft { $0.summary = "" }
+        #expect(review.runs[0].summaryState == .submitted)
     }
 
     // A finding you edited and then added to your draft is a text of the draft from then on.

@@ -57,13 +57,13 @@ struct WorkRuleTests {
                 try Rows.comment("IC_m", by: member, at: Rows.at(-60)),
             ])
         #expect(items(pr) == ["PRRT_m", "IC_m"])
-        // Handle now and Handle Copilot comments change nothing for them.
+        // Address now and Address Copilot comments change nothing for them.
         #expect(items(pr, trigger: .handleNow) == ["PRRT_m", "IC_m"])
         #expect(items(pr, trigger: .copilot) == ["PRRT_m", "IC_m"])
     }
 
     // The threads of the first Copilot review are work; the threads of a later Copilot review
-    // wait for Handle Copilot comments. The first review that the state saved stays the first,
+    // wait for Address Copilot comments. The first review that the state saved stays the first,
     // also when GitHub no longer has it.
     @Test func onlyTheFirstCopilotReviewIsWork() throws {
         let reviews = [
@@ -80,7 +80,7 @@ struct WorkRuleTests {
         var saved = PRState()
         saved.firstCopilotReview = try Rows.node("PRR_later")
         #expect(items(pr, saved) == ["PRRT_2"])
-        // With the automatic rounds off, Handle Copilot comments takes only the later threads.
+        // With the automatic rounds off, Address Copilot comments takes only the later threads.
         #expect(items(pr, trigger: .copilot, autoFix: false) == ["PRRT_2"])
     }
 
@@ -108,7 +108,7 @@ struct WorkRuleTests {
         #expect(items(try full(threads: [try thread("PRRT_2", [newer])]), state).isEmpty)
     }
 
-    // An item from before fixFrom waits for Handle now (or Try again); an item after it is new
+    // An item from before fixFrom waits for Address now (or Try again); an item after it is new
     // work.
     @Test func itemsBeforeFixFromWaitForHandleNow() throws {
         let pr = try full(
@@ -119,7 +119,7 @@ struct WorkRuleTests {
         #expect(items(pr, trigger: .tryAgain) == ["PRRT_old", "IC_new"])
     }
 
-    // A click counts only through the trigger of its round. A saved Handle now or Handle Copilot
+    // A click counts only through the trigger of its round. A saved Address now or Address Copilot
     // comments mark with no click (one that the Electron app kept, or one that a stopped round
     // left) never makes an old, held or later Copilot item work, and a poll starts no round for
     // it. The click itself still takes them.
@@ -149,7 +149,7 @@ struct WorkRuleTests {
         #expect(items(pr, stale, trigger: .copilot) == ["PRRT_cop"])
     }
 
-    // A held item of a failed round waits for Try again or Handle now. A trusted comment after
+    // A held item of a failed round waits for Try again or Address now. A trusted comment after
     // the full read of the failed round makes it work again; an earlier one does not.
     @Test func aHeldItemWaitsForTryAgain() throws {
         var state = PRState()
@@ -171,7 +171,7 @@ struct WorkRuleTests {
 
     // A trusted comment from before fixFrom never makes work by itself, also when it is after the
     // read of the failed round, the last reply or the question: a held item stays held, and a
-    // handled item or an open question waits for Handle now. A comment from fixFrom on is work.
+    // handled item or an open question waits for Address now. A comment from fixFrom on is work.
     // This is the case of an item that the take-over held, or that the Electron app handled.
     @Test func aCommentFromBeforeFixFromNeverMakesWork() throws {
         let mark = fixFrom.addingTimeInterval(-24 * 60 * 60)
@@ -199,7 +199,7 @@ struct WorkRuleTests {
                 try Rows.pull(
                     "Owner-A/Repo-A#7", author: Rows.viewer, threads: old.prThreads),
                 state, fixFrom: fixFrom, viewer: Rows.viewer))
-        // The rows show them as waiting for Handle now.
+        // The rows show them as waiting for Address now.
         let open = OpenItems(
             threads: old.prThreads, reviews: [], comments: [], viewer: Rows.viewer, state: state,
             baseline: [], since: fixFrom)
@@ -236,7 +236,7 @@ struct WorkRuleTests {
     }
 
     // With the automatic rounds off, a round takes only the items of its click or of an answer:
-    // new work waits, an answered question goes, and Handle now takes all the work.
+    // new work waits, an answered question goes, and Address now takes all the work.
     @Test func withTheGateClosedOnlyTheClickedItemsGo() throws {
         var state = PRState()
         state.questions[try Rows.node("PRRT_q")] = Question(
@@ -277,9 +277,9 @@ struct WorkRuleTests {
         #expect(items(pr, state, trigger: .newWork) == ["PRRT_sent", "PRRT_new"])
     }
 
-    // A thread where the user has the last word on GitHub waits for Handle now, so no round answers
-    // it a second time. A reply that Bifrost posted doesn't count, and neither does one that a
-    // reviewer answered since.
+    // A thread where the user has the last word on GitHub waits for Address now, so no round
+    // answers it a second time. A reply that Bifrost posted doesn't count, and neither does one
+    // that a reviewer answered since.
     @Test func aThreadTheUserAnsweredWaitsForHandleNow() throws {
         func reply(_ id: String, _ author: Author = viewer, _ minutes: Double = -60) throws
             -> PRComment
@@ -323,7 +323,7 @@ struct WorkRuleTests {
     }
 
     // Notes the user sent before the conversation was resolved don't start a round once it's
-    // reopened, since they were about something that was finished. Handle now takes them.
+    // reopened, since they were about something that was finished. Address now takes them.
     @Test func anOldAnswerDoesNotRunAfterAReopen() throws {
         var state = PRState()
         let id = try Rows.node("PRRT_1")

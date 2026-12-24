@@ -40,12 +40,12 @@ struct TitleBarTests {
         bar.update(panels: panels, active: panels[1], titles: titles, locked: false)
         bar.layoutSubtreeIfNeeded()
         let wide = bar.tabViews.map { place($0, in: bar) }
-        #expect(wide.map(\.minX) == [4, wide[0].maxX])
+        expectEqual(wide.map(\.minX), [4, wide[0].maxX])
         let natural = wide.map(\.width)
         #expect(natural.allSatisfy { $0 > 16 })
         // The menu button starts 4 after the space of the tabs.
         let menuEnd: CGFloat = 500 - 12 - 24 * 2 - 4 * 2
-        #expect(place(bar.menuButton, in: bar).maxX == menuEnd)
+        expectEqual(place(bar.menuButton, in: bar).maxX, menuEnd)
         // A title bar with room for 60 points of tabs.
         let room: CGFloat = 60
         let buttons: CGFloat = 24 * 3 + 4 * 2
@@ -55,9 +55,9 @@ struct TitleBarTests {
         #expect(abs(narrow.map(\.width).reduce(0, +) - room) <= 0.5)
         let share = natural[0] / natural.reduce(0, +)
         #expect(abs(narrow[0].width - room * share) <= 0.5)
-        #expect(narrow[1].minX == narrow[0].maxX)
+        expectEqual(narrow[1].minX, narrow[0].maxX)
         let menuStart: CGFloat = 4 + room + 4
-        #expect(place(bar.menuButton, in: bar).minX == menuStart)
+        expectEqual(place(bar.menuButton, in: bar).minX, menuStart)
     }
 
     // A new title gives its tab the width of the new title: while the tabs fit, the tab has
@@ -75,7 +75,7 @@ struct TitleBarTests {
         bar.layoutSubtreeIfNeeded()
         let fit = bar.tabViews.map { place($0, in: bar).width }
         #expect(fit[0] > before[0] * 2)
-        #expect(fit[1] == before[1])
+        expectEqual(fit[1], before[1])
         #expect(abs(fit[0] - bar.tabViews[0].intrinsicContentSize.width) <= 0.5)
         // Room for 60 points of tabs: the shares follow the widths of the titles.
         let room: CGFloat = 60
@@ -104,14 +104,14 @@ struct TitleBarTests {
         bar.update(panels: settings, active: settings[0], titles: titles, locked: true)
         bar.layoutSubtreeIfNeeded()
         let lockStart: CGFloat = 400 - 12 - 24 * 3 - 4 * 3 - 12
-        #expect(place(bar.lockView, in: bar) == CGRect(x: lockStart, y: 8, width: 12, height: 12))
+        expectEqual(place(bar.lockView, in: bar), CGRect(x: lockStart, y: 8, width: 12, height: 12))
         let locked = bar.titleLabel.map { place($0, in: bar) }
         bar.update(panels: settings, active: settings[0], titles: titles, locked: false)
         bar.layoutSubtreeIfNeeded()
         let open = bar.titleLabel.map { place($0, in: bar) }
         // The title gets the space of the lock and its gap.
         let gained: CGFloat = 12 + 4
-        #expect(open?.width == locked.map { $0.width + gained })
+        expectEqual(open?.width, locked.map { $0.width + gained })
     }
 
     // While the meter shows, the title still takes all the room between the meter and the
@@ -146,10 +146,10 @@ struct TitleBarTests {
         bar.update(panels: [module], active: module, titles: [module: title], locked: false)
         bar.layoutSubtreeIfNeeded()
         let label = try #require(bar.titleLabel)
-        #expect(label.stringValue == title)
+        expectEqual(label.stringValue, title)
         let view = try #require(label.superview)
         #expect(view.clipsToBounds)
-        #expect(place(view, in: bar).height == bar.bounds.height)
+        expectEqual(place(view, in: bar).height, bar.bounds.height)
     }
 
     // A stack's tab shows a module's panel title too, so its label clips to the tab and
@@ -172,7 +172,7 @@ struct TitleBarTests {
             tab.frame = spot
             let drawn = try ink(of: tab, inside: spot)
             #expect(drawn.inside > 0, "\(marks) marks")
-            #expect(drawn.outside == 0, "\(marks) marks")
+            expectEqual(drawn.outside, 0, "\(marks) marks")
             #expect(!tab.clipsToBounds && tab.focusRingType == .exterior)
         }
     }
@@ -195,7 +195,7 @@ struct TitleBarTests {
         var renamed = titles
         renamed[panel("settings")] = "Preferences"
         bar.update(panels: panels, active: panels[1], titles: renamed, locked: false)
-        #expect(bar.tabViews.map(\.title) == ["Watchlist", "Preferences"])
+        expectEqual(bar.tabViews.map(\.title), ["Watchlist", "Preferences"])
     }
 
     // A press of a title bar button gives the cyan tint, and the release takes it away. The
@@ -210,7 +210,7 @@ struct TitleBarTests {
         #expect(button.layer?.backgroundColor == nil)
         button.highlight(true)
         button.displayIfNeeded()
-        #expect(button.layer?.backgroundColor == TitleButton.pressColour)
+        expectEqual(button.layer?.backgroundColor, TitleButton.pressColour)
         button.highlight(false)
         button.displayIfNeeded()
         #expect(button.layer?.backgroundColor == nil)

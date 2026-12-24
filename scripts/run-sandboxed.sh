@@ -36,10 +36,18 @@
 # The profile refuses the network, so resolve the packages before the tests, outside this profile
 # (the step resolve of scripts/check.sh).
 #
-# A test removes its temporary folder with a rename to <folder>.gone-<UUID>, and removes the
-# content in the background (TemporaryFolder in BifrostTestSupport). When the command ends, the
-# script removes each renamed folder of this user that is left: only /tmp/bk-<8 characters>.gone-*
-# and <temp folder of the user>/bifrost-test-*.gone-*, and only a folder, not a link.
+# Each run has a folder of its own for what its tests write, bifrost-run-<pid of this script>-<6
+# characters>, in TMPDIR when that's a folder and in the user's temp folder otherwise. The command
+# gets its path in BIFROST_RUN_FOLDER, and TemporaryFolder and SharedScript in BifrostTestSupport
+# work in it. When the command ends the script removes that folder and no other run's, as another
+# worktree's tests may still be using theirs. A run that was killed can't remove its own, so the
+# next one does, once its script is gone and the folder hasn't changed for a day.
+#
+# Swift Testing starts every test of a bundle at the same time, over a thousand in Reviews, and a
+# test's time limit runs while the others have the processor, so on a busy Mac tests that are fine
+# ran out of time. Here at most 12 run at once, in check.sh, on GitHub and in a run by hand alike.
+# Set SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH yourself to try another number. The name is
+# Swift Testing's own and may change with a new Xcode, and then the tests run without a limit.
 #
 # Exit: the exit code of the command. Exit 125: the script cannot make the profile. No script
 # that the wrapper runs uses exit 125 (smoke.sh uses exit 2 for a Release app).
@@ -117,7 +125,8 @@ fi
 
 mkdir -p "$folder" || refuse "cannot make $folder"
 profile=$(mktemp "$folder/test-sandbox-XXXXXX") || refuse "cannot make a file in $folder"
-trap 'rm -f "$profile"' EXIT
+run_folder=""
+trap 'rm -f "$profile"; [ -z "$run_folder" ] || rm -rf "$run_folder" 2>/dev/null' EXIT
 trap 'exit 1' HUP INT TERM
 
 # Writes the concrete profile. A comment line stays as it is. Each parameter is in a rule line
@@ -141,28 +150,38 @@ write_profile() {
 }
 write_profile >"$profile" || refuse "cannot write $profile"
 
-# Removes the renamed temporary folders of the tests that are left (see above). find does not
-# follow a link, and -maxdepth 1 keeps it in the one folder.
-sweep() {
-    uid=$(id -u) || return 0
-    find /tmp/ -maxdepth 1 -type d -user "$uid" -name 'bk-????????.gone-*' \
-        -exec rm -rf {} + 2>/dev/null
-    for temp in "${TMPDIR:-}" "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; do
-        case "$temp" in
-            /?*) ;;
-            *) continue ;;
-        esac
-        find "${temp%/}/" -maxdepth 1 -type d -user "$uid" -name 'bifrost-test-*.gone-*' \
-            -exec rm -rf {} + 2>/dev/null
-    done
-    return 0
-}
+# Where the run's folder goes (see above).
+temp=${TMPDIR:-}
+case "$temp" in
+    /*) [ -d "$temp" ] || temp="" ;;
+    *) temp="" ;;
+esac
+[ -n "$temp" ] || temp=$(getconf DARWIN_USER_TEMP_DIR) || refuse "cannot find the temp folder"
+temp=${temp%/}
 
+# Removes the folders in $1 of runs that were killed. A pid that's in use again keeps its folder a
+# while longer, which does no harm. find follows no link, and -maxdepth 1 keeps it in that folder.
+sweep_killed_runs() {
+    find "$1/" -maxdepth 1 -type d -user "$user" -name 'bifrost-run-*-??????' -mmin +1440 \
+        2>/dev/null | while IFS= read -r left; do
+        pid=${left##*/bifrost-run-}
+        pid=${pid%-*}
+        case "$pid" in
+            "" | *[!0-9]*) continue ;;
+        esac
+        /bin/ps -p "$pid" >/dev/null 2>&1 || rm -rf "$left" 2>/dev/null
+    done
+}
+sweep_killed_runs "$temp"
+run_folder=$(mktemp -d "$temp/bifrost-run-$$-XXXXXX") || refuse "cannot make a folder in $temp"
+
+: "${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:=12}"
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH
+BIFROST_RUN_FOLDER=$run_folder
 BIFROST_SANDBOX_PROFILE=$profile
 BIFROST_SANDBOX_PID=$$
-export BIFROST_SANDBOX_PROFILE BIFROST_SANDBOX_PID
-# Not exec: this script waits for the command, then sweeps, then the trap removes the profile.
+export BIFROST_RUN_FOLDER BIFROST_SANDBOX_PROFILE BIFROST_SANDBOX_PID
+# Not exec: this script waits for the command, then the trap removes the run's folder and the
+# profile.
 /usr/bin/sandbox-exec -f "$profile" "$@"
-status=$?
-sweep
-exit "$status"
+exit "$?"

@@ -1,6 +1,6 @@
-// The code of a commit of Bifrost's own on its page: a fix (ReviewFixes) or a resolved merge
-// (ReviewMerge). It has the files as they're drawn, and loads the diff of each one that comes into
-// sight.
+// The code of one commit on its page: a fix (ReviewFixes), a resolved merge (ReviewMerge) or one of
+// the pull request's own (CommitSteps). It has the files as they're drawn, and loads the diff of
+// each one that comes into sight.
 import BifrostFoundation
 import BifrostReviews
 import Foundation
@@ -17,6 +17,8 @@ package final class CommitCode {
     // Another one when the lines on the screen aren't the ones from before any more.
     package private(set) var comparisonID = UUID()
     package private(set) var unloaded: Set<String> = []
+    package private(set) var jump: DiffJump?
+    private var reading = ReadingState()
     // The work that runs. A test waits for it.
     @ObservationIgnored package private(set) var diffs: [String: Task<Void, Never>] = [:]
 
@@ -33,6 +35,8 @@ package final class CommitCode {
         comparison = nil
         shown = []
         unloaded = []
+        jump = nil
+        reading = ReadingState()
     }
 
     // The same lines on another head or with another message are drawn already.
@@ -47,13 +51,29 @@ package final class CommitCode {
                 path: $0.path, oldPath: $0.file.shownOldPath,
                 folded: $0.added + $0.removed > FilesPage.manyLines)
         }
+        reading.order = shown.map(\.path)
+    }
+
+    // The file you're reading.
+    package var current: String? { reading.fileInView ?? shown.first?.path }
+
+    package func nextFile(_ step: Int) {
+        guard let here = shown.firstIndex(where: { $0.path == current }),
+            shown.indices.contains(here + step)
+        else { return }
+        let path = shown[here + step].path
+        jump = DiffJump(to: .file(path), takesFocus: false)
+        reading.went(to: path)
     }
 
     package func heard(_ event: DiffEvent) {
         switch event {
         case .needs(let path): loadDiff(path)
         case .open(let path, let lines): update(path) { $0.opened.append(lines) }
-        case .inSight, .moved, .pressed, .drawn: break
+        case .inSight(let sight): reading.scrolled(sight)
+        case .moved(let caret, let selection):
+            reading.moved(caret: caret, selection: selection)
+        case .pressed, .drawn: break
         }
     }
 

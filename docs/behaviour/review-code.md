@@ -68,6 +68,9 @@ pane you're in, and Option+Cmd with Left or Right goes to the other one.
   more to read in the direction it's going. If you scroll away it stays where it was and nothing
   jumps back. The next arrow key does.
 - A jump takes it along: to the first line of a file, to the line, or to what Find is at.
+- When you go to a conversation, a finding or a comment, all of it is in sight afterwards, with the
+  lines it's about above it. When there isn't room for both, the last of the lines stay, and one
+  that's higher than the view shows from its start.
 - When a new version of the pull request is up, it stays if its line still reads the same and you
   can see it. Otherwise it's on the first line you can see.
 
@@ -89,8 +92,19 @@ left out aren't copied. With nothing selected it does nothing, so what you'd cop
 there. Select All selects the file you're in, as the others may not even be loaded.
 
 A click on a line's number, or on the + that's there when the pointer is over the line, is about
-that line, and a drag along the numbers is about all of them. That's where a comment starts. The bar
-with what you can do about a selection is under its last line, and above it when there's no room.
+that line, and a drag along the numbers is about all of them. That's where a comment starts.
+
+When you let go of a selection you made with the mouse, a menu opens under its last line, or above
+it when there's no room: Comment, Private note, Explain when there's an agent on this Mac, and Copy,
+each with its key. It closes when you choose something, press Escape, select something else or open
+a box at those lines, and it's gone while the selection is out of sight. It doesn't open while you
+select with the keyboard, as it would be over the lines you're about to select, and the keys do the
+same.
+
+The right button has the same menu on any line, about what's selected or else about the word under
+the pointer. On the numbers, a header or lines that are left out it only has Copy, as the rest would
+be about other lines. Both menus are made from `ReviewPage.codeActions`, and code that takes no
+comments, such as that of a fix, only has Copy.
 
 ## Find
 

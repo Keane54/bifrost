@@ -1,6 +1,7 @@
 // The rules of the draft form of the Review panel (docs/behaviour/reviews.md, "The Review panel"):
 // the read of a draft page, the comments of the panel, the checks and the guard of the delete.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

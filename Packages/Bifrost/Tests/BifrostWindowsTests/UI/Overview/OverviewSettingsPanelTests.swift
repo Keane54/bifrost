@@ -53,26 +53,26 @@ struct OverviewSettingsPanelTests {
         let p = s.parts
         let view = try s.view
         #expect(view.isOpen)
-        #expect(view.columnRows.map(\.column) == OverviewColumn.allCases)
-        #expect(view.columnRows.map(\.label).prefix(3) == ["Kind", "Name", "Priority"])
-        #expect(view.columnRows.filter(\.visible).map(\.column) == OverviewColumn.defaultVisible)
+        expectEqual(view.columnRows.map(\.column), OverviewColumn.allCases)
+        expectEqual(view.columnRows.map(\.label).prefix(3), ["Kind", "Name", "Priority"])
+        expectEqual(view.columnRows.filter(\.visible).map(\.column), OverviewColumn.defaultVisible)
         // A move from the header of the table moves the row too.
         p.update(.moveColumn("t1", .activity, before: .name))
-        #expect(view.columnRows.map(\.column).prefix(3) == [.kind, .activity, .name])
+        expectEqual(view.columnRows.map(\.column).prefix(3), [.kind, .activity, .name])
         // A check box turns its column on and off, at its place in the order.
         view.setColumn(.branch, visible: true)
-        #expect(p.tab.columns == [.kind, .activity, .name, .state, .project, .branch])
+        expectEqual(p.tab.columns, [.kind, .activity, .name, .state, .project, .branch])
         view.setColumn(.branch, visible: false)
-        #expect(p.tab.columns == [.kind, .activity, .name, .state, .project])
+        expectEqual(p.tab.columns, [.kind, .activity, .name, .state, .project])
         // The Tab picker shows each tab with its colour, and a choice activates the tab in the
         // Overview. The rows of the panel are the rows of that tab.
-        #expect(view.tabChoices.map(\.name) == p.config.tabs.map(\.name))
-        #expect(view.tabChoices.filter(\.chosen).map(\.id) == ["t1"])
+        expectEqual(view.tabChoices.map(\.name), p.config.tabs.map(\.name))
+        expectEqual(view.tabChoices.filter(\.chosen).map(\.id), ["t1"])
         view.choose(tab: "t3")
-        #expect(p.config.active == "t3")
-        #expect(view.columnRows.map(\.column) == OverviewColumn.allCases)
+        expectEqual(p.config.active, "t3")
+        expectEqual(view.columnRows.map(\.column), OverviewColumn.allCases)
         await p.settle()
-        #expect(p.rows.input?.tab == "t3")
+        expectEqual(p.rows.input?.tab, "t3")
     }
 
     @Test func aDragOfARowMovesTheColumn() async throws {
@@ -84,14 +84,14 @@ struct OverviewSettingsPanelTests {
         // The upper half of the Name row (the second row of 22 units) puts State before Name.
         let drop = try #require(
             ColumnDrop(column: .state, at: LayoutPoint(x: 100, y: 27), rows: list, order: order))
-        #expect(drop.before == .name)
+        expectEqual(drop.before, .name)
         #expect(drop.inside)
         #expect(view.moves(drop))
         view.release(drop)
-        #expect(p.tab.order.prefix(4) == [.kind, .state, .name, .priority])
-        #expect(view.columnRows.map(\.column).prefix(4) == [.kind, .state, .name, .priority])
+        expectEqual(p.tab.order.prefix(4), [.kind, .state, .name, .priority])
+        expectEqual(view.columnRows.map(\.column).prefix(4), [.kind, .state, .name, .priority])
         await p.settle()
-        #expect(p.rows.input?.columns == [.kind, .state, .name, .project, .activity])
+        expectEqual(p.rows.input?.columns, [.kind, .state, .name, .project, .activity])
         // A point below the list is on the lower half of the last row: the end.
         let end = try #require(
             ColumnDrop(
@@ -99,14 +99,14 @@ struct OverviewSettingsPanelTests {
                 order: view.columnRows.map(\.column)))
         #expect(end.before == nil)
         view.release(end)
-        #expect(p.tab.order.last == .name)
+        expectEqual(p.tab.order.last, .name)
         // A point above the list is on the upper half of the first row: just after kind.
         let top = try #require(
             ColumnDrop(
                 column: .name, at: LayoutPoint(x: 10, y: -10), rows: list,
                 order: view.columnRows.map(\.column)))
         view.release(top)
-        #expect(p.tab.order.prefix(3) == [.kind, .name, .state])
+        expectEqual(p.tab.order.prefix(3), [.kind, .name, .state])
         // A drop on the dragged row moves nothing, and shows no line.
         let same = try #require(
             ColumnDrop(
@@ -126,13 +126,13 @@ struct OverviewSettingsPanelTests {
         #expect(!far.inside)
         #expect(!view.moves(far))
         view.release(far)
-        #expect(p.tab.order == OverviewColumn.allCases)
+        expectEqual(p.tab.order, OverviewColumn.allCases)
         // 24 units outside the list is still in the drop area.
         let near = try #require(
             ColumnDrop(column: .state, at: LayoutPoint(x: 364, y: 27), rows: list, order: order))
         #expect(near.inside)
         view.release(near)
-        #expect(p.tab.order.prefix(3) == [.kind, .state, .name])
+        expectEqual(p.tab.order.prefix(3), [.kind, .state, .name])
         // The list has 4 units of padding above and below the rows, and the margin of 24 units
         // starts at its edge: 220 + 4 + 24 = 248.
         let order2 = view.columnRows.map(\.column)
@@ -152,12 +152,12 @@ struct OverviewSettingsPanelTests {
         let p = s.parts
         let view = try s.view
         let kind = try #require(view.columnRows.first)
-        #expect(kind == ColumnRow(column: .kind, label: "Kind", visible: true, locked: true))
-        #expect(view.tip(for: kind) == "The kind column always stays first and on.")
+        expectEqual(kind, ColumnRow(column: .kind, label: "Kind", visible: true, locked: true))
+        expectEqual(view.tip(for: kind), "The kind column always stays first and on.")
         #expect(view.columnRows.dropFirst().allSatisfy { view.tip(for: $0) == nil })
         // Its box does not turn it off, and the row cannot move.
         view.setColumn(.kind, visible: false)
-        #expect(p.tab.columns.first == .kind)
+        expectEqual(p.tab.columns.first, .kind)
         let order = view.columnRows.map(\.column)
         #expect(
             ColumnDrop(
@@ -169,7 +169,7 @@ struct OverviewSettingsPanelTests {
                 column: .cost, at: LayoutPoint(x: 10, y: 2),
                 rows: LayoutSize(w: 340, h: 220), order: order))
         view.release(first)
-        #expect(p.tab.order.prefix(2) == [.kind, .cost])
+        expectEqual(p.tab.order.prefix(2), [.kind, .cost])
     }
 
     @Test func theColourArrowKeysWrap() async throws {
@@ -177,10 +177,10 @@ struct OverviewSettingsPanelTests {
         let p = s.parts
         let view = try s.view
         let names = OverviewSettingsPanel.colourNames
-        #expect(names.count == 12)
-        #expect(names.first == "Cyan")
-        #expect(names.last == "Sky blue")
-        #expect(view.tabChoices.first(where: \.chosen)?.colour == 0)
+        expectEqual(names.count, 12)
+        expectEqual(names.first, "Cyan")
+        expectEqual(names.last, "Sky blue")
+        expectEqual(view.tabChoices.first(where: \.chosen)?.colour, 0)
         var found: [NSView] = [s.host]
         var picker: TabColourPicker?
         while let next = found.popLast() {
@@ -188,22 +188,22 @@ struct OverviewSettingsPanelTests {
             found += next.subviews
         }
         let colours = try #require(picker)
-        #expect(colours.selected == 0)
+        expectEqual(colours.selected, 0)
         // The group is a control: the Bifrost keys leave its arrow keys to it.
         #expect(p.window.makeFirstResponder(colours))
-        #expect(KeyFocus(colours, in: p.window).zone == .control)
+        expectEqual(KeyFocus(colours, in: p.window).zone, .control)
         p.send("ArrowLeft")
-        #expect(p.tab.colour == 11)
+        expectEqual(p.tab.colour, 11)
         p.send("ArrowRight")
-        #expect(p.tab.colour == 0)
+        expectEqual(p.tab.colour, 0)
         p.send("ArrowRight")
-        #expect(p.tab.colour == 1)
+        expectEqual(p.tab.colour, 1)
         // Each other key leaves the colour as it is.
         p.send("ArrowUp")
-        #expect(p.tab.colour == 1)
+        expectEqual(p.tab.colour, 1)
         // A click on a swatch chooses its colour.
         colours.choose(7)
-        #expect(p.tab.colour == 7)
+        expectEqual(p.tab.colour, 7)
         await waitUntil { colours.selected == 7 }
     }
 
@@ -211,14 +211,14 @@ struct OverviewSettingsPanelTests {
         let s = try await shown()
         let p = s.parts
         let view = try s.view
-        #expect(view.reset.title == "Reset to default")
+        expectEqual(view.reset.title, "Reset to default")
         #expect(!view.reset.enabled)
-        #expect(view.reset.tip == "This tab already has the default columns and filter.")
+        expectEqual(view.reset.tip, "This tab already has the default columns and filter.")
         view.setFilter(.state(.parked), on: true)
         #expect(view.reset.enabled)
         #expect(view.reset.tip == nil)
         view.reset.action()
-        #expect(p.tab.filter == OverviewConfig.standard.tabs[0].filter)
+        expectEqual(p.tab.filter, OverviewConfig.standard.tabs[0].filter)
         #expect(!view.reset.enabled)
         // A move of a column turns it on too. Reset keeps the name and the colour.
         p.update(.moveColumn("t1", .cost, before: .name))
@@ -226,9 +226,9 @@ struct OverviewSettingsPanelTests {
         p.update(.renameTab("t1", name: "Mine"))
         #expect(view.reset.enabled)
         view.reset.action()
-        #expect(p.tab.order == OverviewColumn.allCases)
-        #expect(p.tab.colour == 9)
-        #expect(p.tab.name == "Mine")
+        expectEqual(p.tab.order, OverviewColumn.allCases)
+        expectEqual(p.tab.colour, 9)
+        expectEqual(p.tab.name, "Mine")
     }
 
     @Test func theFiltersChangeTheRowsOfTheTab() async throws {
@@ -240,34 +240,36 @@ struct OverviewSettingsPanelTests {
         let s = try await shown(rows: rows)
         let p = s.parts
         let view = try s.view
-        #expect(view.filterGroups.map(\.title) == ["States", "Kinds", "Boxes", "Watchlist"])
-        #expect(
-            view.filterGroups.map { $0.items.map(\.label) } == [
+        expectEqual(view.filterGroups.map(\.title), ["States", "Kinds", "Boxes", "Watchlist"])
+        expectEqual(
+            view.filterGroups.map { $0.items.map(\.label) },
+            [
                 ["Working", "Alert", "Error", "Idle", "Parked"], ["Owned", "External"],
                 ["Only rows with a box"], ["Only watched sessions"],
             ])
-        #expect(
-            view.filterGroups.map { $0.items.map(\.on) } == [
+        expectEqual(
+            view.filterGroups.map { $0.items.map(\.on) },
+            [
                 [true, true, true, true, false], [true, true], [false], [false],
             ])
         func ids(_ list: [SessionRow]) -> Set<String> { Set(list.map(\.sessionId)) }
         let viewIDs = { ids(p.model.viewRows(OverviewParts.panelID)) }
-        #expect(viewIDs() == ids(rows).subtracting([Self.parked.sessionId]))
+        expectEqual(viewIDs(), ids(rows).subtracting([Self.parked.sessionId]))
         view.setFilter(.state(.parked), on: true)
-        #expect(viewIDs() == ids(rows))
+        expectEqual(viewIDs(), ids(rows))
         view.setFilter(.kind(.owned), on: false)
-        #expect(viewIDs() == [Self.external.sessionId])
+        expectEqual(viewIDs(), [Self.external.sessionId])
         view.setFilter(.kind(.owned), on: true)
         view.setFilter(.boxOnly, on: true)
-        #expect(viewIDs() == [boxed.sessionId])
+        expectEqual(viewIDs(), [boxed.sessionId])
         view.setFilter(.boxOnly, on: false)
         view.setFilter(.watchedOnly, on: true)
-        #expect(viewIDs() == [watched.sessionId])
-        #expect(view.filterGroups.map { $0.items.map(\.on) }.last == [true])
+        expectEqual(viewIDs(), [watched.sessionId])
+        expectEqual(view.filterGroups.map { $0.items.map(\.on) }.last, [true])
         await p.settle()
-        #expect(p.shownIDs == [watched.sessionId])
+        expectEqual(p.shownIDs, [watched.sessionId])
         // The states keep their order, whatever order the changes came in.
-        #expect(p.tab.filter.states == [.working, .needsYou, .error, .idle, .parked])
+        expectEqual(p.tab.filter.states, [.working, .needsYou, .error, .idle, .parked])
     }
 
     // A closed Overview shows no rows, so the panel shows only its text. A minimised Overview is
@@ -281,7 +283,7 @@ struct OverviewSettingsPanelTests {
         #expect(view.isOpen)
         p.layout.apply(.close(OverviewParts.panelID))
         #expect(!view.isOpen)
-        #expect(OverviewSettingsPanel.closedText == "This Overview is closed.")
+        expectEqual(OverviewSettingsPanel.closedText, "This Overview is closed.")
         s.host.setFrameSize(NSSize(width: 360, height: 48))
         await waitUntil { !view.isOpen }
         Snapshot(bundle: .module, target: "BifrostWindowsTests").check(

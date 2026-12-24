@@ -60,7 +60,8 @@ struct FilesView: View {
                 header: { AnyView(FileHeader(path: $0, files: files)) },
                 card: { AnyView(WritingCard(id: $0, page: page)) },
                 picked: page.writing.picked + (page.explainedPlace.map { [$0] } ?? []),
-                bar: page.writing.hidesBar ? nil : AnyView(SelectionBar(page: page)),
+                agents: page.findings.lines,
+                actions: page.codeActions,
                 foot: AnyView(FilesFoot(page: page))),
             jump: files.jump, tell: { files.heard($0) }
         )
@@ -99,13 +100,9 @@ private struct FilesBar: View {
                 BarButton("Find in changes", "magnifyingglass", key: "\u{2318}F") {
                     files.openFind()
                 }
+                if !page.steps.list.isEmpty { CommitArrows(page: page) }
                 LayoutPicker(files: files)
-                BarButton(
-                    "Only the code",
-                    page.showsOnlyCode
-                        ? "arrow.down.right.and.arrow.up.left"
-                        : "arrow.up.left.and.arrow.down.right",
-                    key: ".", isOn: page.showsOnlyCode, run: page.toggleOnlyCode)
+                OnlyCodeButton(page: page)
             }
         }
         .lineLimit(1)
@@ -199,8 +196,20 @@ private struct FilesBar: View {
     }
 }
 
+struct OnlyCodeButton: View {
+    let page: ReviewPage
+
+    var body: some View {
+        BarButton(
+            "Only the code",
+            page.showsOnlyCode
+                ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+            key: ".", isOn: page.showsOnlyCode, run: page.toggleOnlyCode)
+    }
+}
+
 // One column or side by side.
-private struct LayoutPicker: View {
+struct LayoutPicker: View {
     let files: FilesPage
 
     var body: some View {
@@ -447,6 +456,7 @@ private struct FilesFoot: View {
                 Text(left.full).help(files.leftTip)
                 if !left.isDone {
                     Button("Next file") { files.goToNext() }.help("Next file to view")
+                        .keepsPlace(isShown: files.hasNext)
                 } else {
                     Button("Submit review\u{2026}") { page.submitReview() }
                         .disabled(!page.canSubmit)

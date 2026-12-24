@@ -37,6 +37,8 @@ can't attach.
 - Closing a window sends SIGHUP to the attach child only, so the session keeps running.
 - A good Stop session closes the window of its session in the same way. A failed Stop keeps the
   window. A session that ends by itself keeps its window, with the closing line below.
+- The agent's session on a pull request can be in the PR Workspace instead of a chat window, with
+  the same terminal and the same attach (`review-window.md`, "The session").
 
 While a window can't attach, it shows one of these reasons:
 

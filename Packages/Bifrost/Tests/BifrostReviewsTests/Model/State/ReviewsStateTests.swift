@@ -154,7 +154,15 @@ struct ReviewsStateTests {
         #expect(plain.stored == ["firstSeen": .time(at), "baseline": false])
         #expect(
             waits.stored == ["firstSeen": .time(at), "baseline": false, "noticeWaitsForCI": true])
+        var now = plain
+        now.wait()
+        #expect(
+            now.stored == [
+                "firstSeen": .time(at), "baseline": false, "noticeWaitsForCI": true,
+                "knowsOptional": true,
+            ])
         var state = ReviewsState()
+        state.requests[try key("owner-a/repo-a#3")] = now
         state.requests[try key("owner-a/repo-a#1")] = waits
         state.requests[try key("owner-a/repo-a#2")] = plain
         let read = try stored(JSONFile.encode(state))

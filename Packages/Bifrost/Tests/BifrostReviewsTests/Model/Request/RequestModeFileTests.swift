@@ -105,7 +105,8 @@ struct RequestModeFileTests {
         let mode = try requestModeFile()
         let names = [
             "summary", "proposal", "change", "sameAs", "ticket", "key", "field", "criteria",
-            "description", "title", "reply", "choices", "label", "suggested",
+            "description", "title", "reply", "choices", "label", "detail",
+            "suggested",
         ]
         for name in names {
             #expect(mode.contains("`\(name)`"), "\(name)")

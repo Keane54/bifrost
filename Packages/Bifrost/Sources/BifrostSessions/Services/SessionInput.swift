@@ -106,6 +106,13 @@ public final class SessionInput {
         }
     }
 
+    // Put the text in the prompt, for the user to finish and send. It goes as a send does, and
+    // it doesn't need a session that's idle: a paste while Claude works stays in the prompt.
+    package func put(_ session: String, _ text: String) async throws(InputRefusal) {
+        let job = Job(.send, session, [InputPlan.quote(text)], waitsForQuiet: false)
+        if let refusal = await run(job) { throw refusal }
+    }
+
     // Send one Esc. A red box does not block it. A second Interrupt while one waits or runs has
     // no effect. The Interrupt first cancels each send of the session that did not write yet,
     // then it runs after the jobs before it, so one attach at a time stays open.
@@ -381,7 +388,12 @@ public final class SessionInput {
             switch job.kind {
             case .send:
                 if watch.isQuiet(at: now) { return }
-                await job.wake.wait(until: min(watch.quietAt ?? limit, limit), on: timeline)
+                var until = watch.quietAt ?? limit
+                if !job.waitsForQuiet, let first = watch.firstAt {
+                    until = first + Self.quietTime
+                    if now >= until { return }
+                }
+                await job.wake.wait(until: min(until, limit), on: timeline)
             case .interrupt:
                 guard let first = watch.firstAt else {
                     await job.wake.wait(until: limit, on: timeline)
@@ -461,6 +473,8 @@ private final class Job {
     let kind: Kind
     let session: String
     let steps: [InputStep]
+    // False for text that nothing sends yet: the first output of the attach is enough then.
+    let waitsForQuiet: Bool
     let wake = Wake()
     var task: Task<InputRefusal?, Never>?
     // True after the first write. An Interrupt cancels only a send that did not write yet.
@@ -468,10 +482,13 @@ private final class Job {
     // True once the text of a send is in the prompt of the session.
     var typed = false
 
-    init(_ kind: Kind, _ session: String, _ steps: [InputStep]) {
+    init(
+        _ kind: Kind, _ session: String, _ steps: [InputStep], waitsForQuiet: Bool = true
+    ) {
         self.kind = kind
         self.session = session
         self.steps = steps
+        self.waitsForQuiet = waitsForQuiet
     }
 
     // An Interrupt cancelled this send before its first write.

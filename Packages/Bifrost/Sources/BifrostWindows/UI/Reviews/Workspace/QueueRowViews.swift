@@ -12,12 +12,14 @@ import SwiftUI
 enum QueueLook {
     static let style = PanelStyle(metrics: CanvasMetrics(interfaceScale: 100), transparency: 0)
     static let heading: CGFloat = 32
+    static let smallHeading: CGFloat = 30
     static let above: CGFloat = 7
     static let below: CGFloat = 8
     static let left: CGFloat = 18
     static let right: CGFloat = 10
     static let step: CGFloat = 67
     static let gap: CGFloat = 8
+    static let badge: CGFloat = 14
     static let titleLine: CGFloat = 17
     static let whyLine: CGFloat = 16
     static let lastLine: CGFloat = 15
@@ -93,10 +95,12 @@ struct QueueRowShape: Hashable {
     @MainActor
     init(_ row: QueueRow, width: CGFloat) {
         self.row = row
-        let room =
-            width - QueueLook.left - QueueLook.right
-            - (row.isCalm ? 0 : QueueLook.step + QueueLook.gap)
-        let isLong = !row.isCalm && TextWidth.of(row.title, isMedium: row.isNew) > room
+        let front =
+            row.step != nil
+            ? QueueLook.step + QueueLook.gap
+            : row.wait == nil ? QueueLook.badge + QueueLook.gap : 0
+        let room = width - QueueLook.left - QueueLook.right - front
+        let isLong = TextWidth.of(row.title, isMedium: row.isNew) > room
         titleLines = isLong ? 2 : 1
         reasons = QueueRow.fitting(
             row.reasons.map { TextWidth.of($0.inQueue) }, gap: TextWidth.separator,
@@ -118,6 +122,8 @@ struct QueueRowView: View {
             if let step = row.step {
                 StepWord(step: step, row: row)
                     .frame(width: QueueLook.step, alignment: .leading)
+            } else if row.wait == nil {
+                PRBadgeIcon(badge: row.badge).frame(height: QueueLook.titleLine)
             }
             VStack(alignment: .leading, spacing: QueueLook.between) {
                 Text(row.title)
@@ -189,8 +195,7 @@ struct StepWord: View {
 @MainActor
 enum RowTitle {
     static func colour(_ row: QueueRow) -> Color {
-        if row.isNew || row.isOpen { return Look.strong.color }
-        return (row.isCalm ? Look.second : Look.text).color
+        (row.isNew || row.isOpen ? Look.strong : Look.text).color
     }
 }
 
@@ -266,6 +271,7 @@ enum ReasonText {
     private static func colour(_ tone: QueueRow.Reason.Tone) -> TokenColour {
         switch tone {
         case .plain: Look.second
+        case .strong: Look.text
         case .new: Look.new
         case .bad: Look.failed
         }
@@ -316,11 +322,14 @@ struct AllRowView: View {
         HStack(alignment: .top, spacing: TableColumns.gap) {
             StepWord(step: row.step ?? "", row: row)
                 .frame(width: TableColumns.step, alignment: .leading)
-            Text(row.title)
-                .font(QueueLook.font(.name, row.isNew ? .medium : nil))
-                .foregroundStyle(RowTitle.colour(row))
-                .lineLimit(shape.lines)
-                .frame(width: columns.title, alignment: .leading)
+            HStack(alignment: .top, spacing: TableColumns.badge - QueueLook.badge) {
+                PRBadgeIcon(badge: row.badge).frame(height: QueueLook.tableLine)
+                Text(row.title)
+                    .font(QueueLook.font(.name, row.isNew ? .medium : nil))
+                    .foregroundStyle(RowTitle.colour(row))
+                    .lineLimit(shape.lines)
+                    .frame(width: columns.title, alignment: .leading)
+            }
             Text(
                 ReasonText.make(row.reasons, shown: shape.reasons) {
                     ReasonText.unbroken($0, in: CGFloat(columns.reasons) - 2)
@@ -404,12 +413,18 @@ struct QueueHeadingView: View {
     var body: some View {
         Button(action: fold) {
             HStack(spacing: 8) {
-                Image(systemName: heading.group.symbol).fontWeight(.medium)
-                    .foregroundStyle(heading.group.colour.color)
-                    .frame(width: 16)
+                Group {
+                    if let symbol = heading.group.symbol {
+                        Image(systemName: symbol).fontWeight(.medium)
+                            .foregroundStyle(heading.group.colour.color)
+                    } else {
+                        PRBadgeIcon(badge: .draft)
+                    }
+                }
+                .frame(width: 16)
                 Text(heading.group.title).font(QueueLook.font(.name, .semibold))
-                    .foregroundStyle((heading.group.isYourMove ? Look.strong : Look.second).color)
-                Text(heading.count).foregroundStyle(Look.second.color)
+                    .foregroundStyle(Look.strong.color)
+                Text("(\(heading.count))").foregroundStyle(Look.second.color)
                 if isWide { new.padding(.leading, 4) }
                 Spacer(minLength: 0)
                 if !isWide { new }
@@ -437,13 +452,54 @@ struct QueueHeadingView: View {
     }
 }
 
+// A small heading in Waiting, for what all the rows under it wait for. It doesn't fold.
+struct WaitHeading: Hashable {
+    var wait: PRWait
+    var count: String
+}
+
+struct WaitHeadingView: View {
+    let heading: WaitHeading
+    var isWide = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            mark.frame(width: 16)
+            Text(heading.wait.title).foregroundStyle(Look.text.color)
+            Text("(\(heading.count))").foregroundStyle(Look.second.color).monospacedDigit()
+            Spacer(minLength: 0)
+        }
+        .font(QueueLook.font(.name))
+        .tracking(QueueLook.tracking)
+        .lineLimit(1)
+        .padding(.top, 6)
+        .padding(.leading, isWide ? 18 : 14)
+        .padding(.trailing, isWide ? 20 : 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var mark: some View {
+        switch heading.wait {
+        case .review: StateIcon(state: .approval, size: 13)
+        case .changes: StateIcon(state: .failed, size: 13)
+        case .checks: StateIcon(state: .running, size: 13)
+        case .conflicts: StateIcon(state: .running, size: 13)
+        case .blocked: StateIcon(state: .warning, size: 13)
+        }
+    }
+}
+
 extension PRGroup {
-    var symbol: String {
+    // nil: it has the shape of a draft.
+    var symbol: String? {
         switch self {
         case .forReview: "eye"
         case .needsAttention: "wrench"
         case .readyToMerge: "arrow.triangle.merge"
         case .waiting: "clock"
+        case .drafts: nil
         case .reviewed: "checkmark"
         case .snoozed: "moon"
         case .closed: "archivebox"
@@ -455,7 +511,7 @@ extension PRGroup {
         case .forReview: Look.asked
         case .needsAttention: Look.needsYou
         case .readyToMerge: Look.passed
-        case .waiting, .reviewed, .snoozed, .closed: Look.second
+        case .waiting, .drafts, .reviewed, .snoozed, .closed: Look.second
         }
     }
 }
@@ -512,7 +568,7 @@ struct QueueFoot: View {
             HStack(spacing: 5) {
                 Text(heading.group.title).font(QueueLook.font(.second, .semibold))
                     .foregroundStyle((heading.group.isYourMove ? Look.text : Look.second).color)
-                Text(heading.count).monospacedDigit()
+                Text("(\(heading.count))").monospacedDigit()
                 if heading.new > 0 { NewSquare() }
             }
             .lineLimit(1)

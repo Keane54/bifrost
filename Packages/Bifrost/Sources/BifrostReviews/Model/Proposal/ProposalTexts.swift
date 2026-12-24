@@ -163,6 +163,8 @@ package enum ProposalTexts {
     package static let applying = "Applying - pushing changes and resolving..."
     package static let reworking = "Reworking this one with your notes, it shouldn't take long."
     package static let working = "Working on it, shouldn't take long..."
+    // An answer to a question that couldn't go. What was typed is still there.
+    package static let notSent = "Couldn't send this. Try again."
 
     package static func pushed(_ commit: CommitID) -> String {
         "Pushed \(commit.short), replied and resolved the thread."

@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostWindows
@@ -19,25 +20,26 @@ struct SavedWindowPlaceEdgeTests {
     func visible(x: Double, y: Double, width: Double, stays: Bool) {
         let saved = WindowBounds(x: x, y: y, width: width, height: 600)
         let place = WindowPlacement.restore(saved, workAreas: [screen])
-        #expect((place == .at(saved)) == stays)
-        if !stays { #expect(place == .centred(width: 1440, height: 900)) }
+        expectEqual((place == .at(saved)), stays)
+        if !stays { expectEqual(place, .centred(width: 1440, height: 900)) }
     }
 
     @Test("no saved bounds or no screen opens the window in the centre")
     func noBounds() {
-        #expect(
-            WindowPlacement.restore(nil, workAreas: [screen]) == .centred(width: 1440, height: 900))
+        expectEqual(
+            WindowPlacement.restore(nil, workAreas: [screen]), .centred(width: 1440, height: 900))
         let saved = WindowBounds(x: 0, y: 0, width: 800, height: 600)
-        #expect(WindowPlacement.restore(saved, workAreas: []) == .centred(width: 1440, height: 900))
+        expectEqual(
+            WindowPlacement.restore(saved, workAreas: []), .centred(width: 1440, height: 900))
     }
 
     @Test("a saved window on a second screen stays while that screen is there")
     func secondScreen() {
         let second = WindowBounds(x: 1440, y: 0, width: 1920, height: 1080)
         let saved = WindowBounds(x: 1600, y: 100, width: 800, height: 600)
-        #expect(WindowPlacement.restore(saved, workAreas: [screen, second]) == .at(saved))
-        #expect(
-            WindowPlacement.restore(saved, workAreas: [screen])
-                == .centred(width: 1440, height: 900))
+        expectEqual(WindowPlacement.restore(saved, workAreas: [screen, second]), .at(saved))
+        expectEqual(
+            WindowPlacement.restore(saved, workAreas: [screen]),
+            .centred(width: 1440, height: 900))
     }
 }

@@ -2,6 +2,7 @@
 // (docs/behaviour/review-window.md, "Writing"). Every size and colour is in WritingLook. Each view
 // reads what it shows itself, as the code doesn't make it again when only its words change.
 import AppKit
+import BifrostFoundation
 import BifrostLook
 import BifrostReviews
 import SwiftUI
@@ -128,6 +129,16 @@ struct WritingCard: View {
         .background(WritingLook.card)
         .overlay(alignment: .top) { if spot.hasTop { HairLine() } }
         .overlay(alignment: .bottom) { if spot.hasBottom { HairLine() } }
+        // The purple line comes down from the lines above without a break. Side by side those can
+        // be further to the right, so it goes along the top to get here.
+        .overlay(alignment: .topLeading) {
+            if case .finding = id {
+                let end = spot.stripe ?? spot.column
+                Look.agent.color
+                    .frame(width: end + Look.stripe - spot.column, height: Look.stripe)
+                    .offset(x: spot.column).accessibilityHidden(true)
+            }
+        }
     }
 
     private func stripe(_ id: WritingCardID?) -> TokenColour {
@@ -165,29 +176,6 @@ struct CardLine<What: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { isPointedAt = $0 }
-    }
-}
-
-// By the end of what's selected.
-struct SelectionBar: View {
-    let page: ReviewPage
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Button("Comment") { page.writing.comment() }
-                .help("Comment on the selected lines (C)")
-            Button("Note") { page.notes.write() }
-                .help("Write a private note on the selected lines (N)")
-            if page.canExplain {
-                Button("Explain") { page.explainLines() }
-                    .help("Explain the selected lines (E)")
-            }
-        }
-        .padding(4)
-        .writingLook()
-        .background(Look.sideBar.color)
-        .border(Look.controlEdge.color)
-        .fixedSize()
     }
 }
 
@@ -291,6 +279,8 @@ struct AnswerView: View {
     let conversation: NodeID
     let page: ReviewPage
     let section: ReviewSection
+    // At the foot of a card of its own, where Reply is as wide as the box it opens.
+    var isFoot = false
     private var writing: ReviewWriting { page.writing }
 
     var body: some View {
@@ -307,9 +297,23 @@ struct AnswerView: View {
                 FixRow(item: conversation, page: page)
                 HStack(spacing: WritingLook.padding) {
                     if reply == nil, thread.viewerCanReply {
-                        Button("Reply") { writing.reply(to: conversation) }.help("Reply (R)")
+                        if isFoot {
+                            Button("Reply\u{2026}") { writing.reply(to: conversation) }
+                                .buttonStyle(BoxButtonStyle())
+                        } else {
+                            Button("Reply") { writing.reply(to: conversation) }.help("Reply (R)")
+                        }
                     }
-                    if writing.canResolve(conversation) || isTicked {
+                    if isFoot, writing.canResolve(conversation) || isTicked {
+                        Button(isTicked ? "Keep open" : "Resolve") {
+                            writing.resolve(conversation, !isTicked)
+                        }
+                        .disabled(writing.isLocked(conversation))
+                        .help(
+                            isTicked
+                                ? "Leaves the conversation open"
+                                : "Resolves the conversation when you submit")
+                    } else if writing.canResolve(conversation) || isTicked {
                         Toggle(
                             "Resolve",
                             isOn: Binding(
@@ -338,6 +342,28 @@ struct AnswerView: View {
     }
 }
 
+// Looks like the box it opens.
+private struct BoxButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @State private var isPointedAt = false
+
+        var body: some View {
+            configuration.label.foregroundStyle(Look.second.color)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                .background(WritingLook.box)
+                .border((isPointedAt ? Look.accentQuiet : Look.controlEdge).color)
+                .contentShape(.rect)
+                .onHover { isPointedAt = $0 }
+        }
+    }
+}
+
 // MARK: - A comment of yours
 
 struct NoteView: View {
@@ -351,8 +377,20 @@ struct NoteView: View {
         if let note = writing.note(id) {
             let place = note.anchor.place
             let isPlaced = writing.isPlaced(note)
+            // It was a finding, and it still looks like one there, only quieter.
+            let isFinding = isInOverview && note.finding != nil
+            let view: (() -> Void)? =
+                isInOverview && isPlaced && page.files.row(place.path) != nil
+                ? { _ = page.showInCode(place, .note(id)) } : nil
             VStack(alignment: .leading, spacing: WritingLook.space) {
-                if !isInOverview, writing.isOpen(id) {
+                if isFinding {
+                    AgentBoxHead(
+                        title: WritingText.place(place),
+                        kind: note.finding.flatMap(page.findings.finding)?.finding.kind,
+                        isQuiet: true
+                    )
+                    .help(place.path)
+                } else if !isInOverview, writing.isOpen(id) {
                     HStack(spacing: WritingLook.space) {
                         Text("Comment").font(WritingLook.text(.name, .semibold))
                         Text(WritingText.place(place)).foregroundStyle(WritingLook.dim)
@@ -365,30 +403,39 @@ struct NoteView: View {
                     HStack(spacing: WritingLook.space) {
                         Text(WritingText.place(place)).foregroundStyle(WritingLook.dim)
                             .help(place.path)
-                        if isInOverview, isPlaced, page.files.row(place.path) != nil {
-                            Button("View") {
-                                page.section = .files
-                                page.files.go(to: place, takesFocus: true)
-                            }
-                        }
+                        if let view { Button("View", action: view) }
                     }
                 }
-                if !isPlaced {
-                    Text(
-                        writing.hasMoved
-                            ? "Outdated" : "Written on \(note.anchor.commit.short)")
-                    Text(verbatim: note.anchor.text).font(WritingLook.code)
-                        .foregroundStyle(WritingLook.dim).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: WritingLook.space) {
+                    if !isPlaced {
+                        Text(
+                            writing.hasMoved
+                                ? "Outdated" : "Written on \(note.anchor.commit.short)")
+                        Text(verbatim: note.anchor.text).font(WritingLook.code)
+                            .foregroundStyle(WritingLook.dim).textSelection(.enabled)
+                    }
+                    if page.findings.isAgentsWords(note) {
+                        SmallText(AgentReviewText.agentsWords)
+                    }
+                    DraftTextBody(
+                        id: id, text: note.text, isFinished: note.finished, page: page,
+                        section: isInOverview ? .overview : .files, label: "Comment",
+                        suggests: place.side == .right, moves: !isPlaced && !isInOverview,
+                        view: isFinding ? view : nil)
                 }
-                if page.findings.isAgentsWords(note) { SmallText(AgentReviewText.agentsWords) }
-                DraftTextBody(
-                    id: id, text: note.text, isFinished: note.finished, page: page,
-                    section: isInOverview ? .overview : .files, label: "Comment",
-                    suggests: place.side == .right,
-                    moves: !isPlaced && !isInOverview)
+                .padding(.leading, isFinding ? FindingLook.indent : 0)
             }
+            .modifier(QuietBox(isOn: isFinding))
             .writingLook()
         }
+    }
+}
+
+private struct QuietBox: ViewModifier {
+    let isOn: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if isOn { content.agentBox(isQuiet: true) } else { content }
     }
 }
 
@@ -405,6 +452,8 @@ private struct DraftTextBody: View {
     let label: String
     var suggests = false
     var moves = false
+    // To its lines, for one that has the button here.
+    var view: (() -> Void)?
     private var writing: ReviewWriting { page.writing }
 
     var body: some View {
@@ -419,15 +468,22 @@ private struct DraftTextBody: View {
         WritingField(
             text: { writing.text(id) ?? "" }, wantsFocus: { writing.focus == id }, label: label,
             type: { writing.type(id, $0) }, finish: { writing.finish(id) },
-            close: { writing.close(id) }, tookFocus: { writing.tookFocus(id) }
+            close: { writing.isChanging(id) ? writing.cancel(id) : writing.close(id) },
+            tookFocus: { writing.tookFocus(id) }
         )
         .background(WritingLook.box)
         HStack(spacing: 7) {
-            Button("Add to draft") { writing.finish(id) }
+            let isChanging = writing.isChanging(id)
+            let finish = isChanging ? "Save" : "Add to draft"
+            Button(finish) { writing.finish(id) }
                 .buttonStyle(WritingLook.mainButton)
                 .disabled(text.allSatisfy(\.isWhitespace))
-                .help("Add to draft (\u{2318}\u{21a9})")
-            Button("Close") { writing.close(id) }.help("Close and keep the text (Esc)")
+                .help("\(finish) (\u{2318}\u{21a9})")
+            if isChanging {
+                Button("Cancel") { writing.cancel(id) }.help("Undo your changes (Esc)")
+            } else {
+                Button("Close") { writing.close(id) }.help("Close and keep the text (Esc)")
+            }
             if suggests {
                 Button("Suggest a change") { writing.suggest(id) }
                     .help("Put the lines in the box for you to change")
@@ -450,6 +506,7 @@ private struct DraftTextBody: View {
             Text("Not fully sent").foregroundStyle(WritingLook.dim)
         } else {
             HStack(spacing: 7) {
+                if let view { Button("View", action: view) }
                 Button("Edit") { writing.edit(id) }
                 if moves {
                     Button("Move to current line") { writing.moveHere(id) }
@@ -463,6 +520,38 @@ private struct DraftTextBody: View {
 
 // MARK: - In Overview
 
+// What your draft says about the whole pull request. It looks like a comment of yours, or like a
+// finding you've added once there's one in it.
+private struct DraftSummaryView: View {
+    let page: ReviewPage
+
+    var body: some View {
+        let findings = page.findings
+        let added = findings.inSummary
+        let hasAgents = findings.hasAgentsSummary
+        let isFinding = !added.isEmpty || hasAgents
+        VStack(alignment: .leading, spacing: WritingLook.space) {
+            if isFinding {
+                AgentBoxHead(
+                    title: AgentReviewText.isAboutAll,
+                    // Of several there's no one answer.
+                    kind: added.count == 1 && !hasAgents ? added[0].finding.kind : nil,
+                    isQuiet: true)
+            } else {
+                Text(AgentReviewText.isAboutAll).foregroundStyle(WritingLook.dim)
+            }
+            VStack(alignment: .leading, spacing: WritingLook.space) {
+                if findings.isSummaryAgentsWords { SmallText(AgentReviewText.agentsWords) }
+                DraftTextBody(
+                    id: ReviewWriting.summary, text: page.writing.draft.summary, isFinished: true,
+                    page: page, section: .overview, label: "Comment")
+            }
+            .padding(.leading, isFinding ? FindingLook.indent : 0)
+        }
+        .modifier(QuietBox(isOn: isFinding))
+    }
+}
+
 // Your comments, wherever they are, so none is out of reach when its file isn't in the list. The
 // replies are with their conversations, apart from the ones whose conversation has gone.
 struct DraftView: View {
@@ -471,10 +560,14 @@ struct DraftView: View {
     var body: some View {
         let (notes, lost) = (page.writing.draft.comments, page.writing.lostReplies)
         let edits = page.sent.lost
+        let hasSummary =
+            !page.writing.draft.summary.trimmed().isEmpty
+            || page.writing.isOpen(ReviewWriting.summary)
         if let trouble = page.writing.trouble { Text(trouble.message) }
-        if !notes.isEmpty || !lost.isEmpty || !edits.isEmpty {
-            VStack(alignment: .leading, spacing: WritingLook.padding) {
+        if hasSummary || !notes.isEmpty || !lost.isEmpty || !edits.isEmpty {
+            VStack(alignment: .leading, spacing: FindingLook.gap) {
                 PartTitle("Your draft")
+                if hasSummary { DraftSummaryView(page: page) }
                 ForEach(notes) { NoteView(id: $0.id, page: page, isInOverview: true) }
                 ForEach(lost) { reply in
                     VStack(alignment: .leading, spacing: WritingLook.space) {

@@ -2,6 +2,7 @@
 // and "The Review panel") on FakeGitHub: each is a read, and the draft read pages through the
 // comments up to its limit. No test reaches GitHub.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

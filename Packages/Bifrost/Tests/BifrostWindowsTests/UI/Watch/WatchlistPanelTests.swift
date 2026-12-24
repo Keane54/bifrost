@@ -138,21 +138,21 @@ final class WatchlistParts {
 struct WatchlistPanelTests {
     @Test func theWatchedRowsShowInWatchOrder() async throws {
         let p = try await WatchlistParts(watch: [WatchEntry(s3, .red), WatchEntry(s1, .green)])
-        #expect(p.shownIDs == [s3, s1])
-        #expect(p.table.numberOfRows == 2)
-        #expect(p.table.rowHeight == 26)
-        #expect(p.cell(row: 0)?.name.stringValue == "gamma")
-        #expect(p.cell(row: 0)?.state.stringValue == OverviewFormat.stateLabel(.idle))
+        expectEqual(p.shownIDs, [s3, s1])
+        expectEqual(p.table.numberOfRows, 2)
+        expectEqual(p.table.rowHeight, 26)
+        expectEqual(p.cell(row: 0)?.name.stringValue, "gamma")
+        expectEqual(p.cell(row: 0)?.state.stringValue, OverviewFormat.stateLabel(.idle))
         #expect(p.cell(row: 0)?.icon.look != nil)
-        #expect(p.look(row: 0) == WatchRowLook(watch: ThemeTokens.watchRed))
-        #expect(p.look(row: 1) == WatchRowLook(watch: ThemeTokens.watchGreen))
+        expectEqual(p.look(row: 0), WatchRowLook(watch: ThemeTokens.watchRed))
+        expectEqual(p.look(row: 1), WatchRowLook(watch: ThemeTokens.watchGreen))
         #expect(p.body.emptyText.isHidden)
         // A new colour and a move from elsewhere show at once.
         #expect(p.h.deps.registry.watchColour(s1, .amber))
         #expect(p.h.deps.registry.watchMove(s1, before: s3))
         await p.settle()
-        #expect(p.shownIDs == [s1, s3])
-        #expect(p.look(row: 0)?.watch == ThemeTokens.watchAmber)
+        expectEqual(p.shownIDs, [s1, s3])
+        expectEqual(p.look(row: 0)?.watch, ThemeTokens.watchAmber)
     }
 
     // The state shows in full in a wide panel, in the 298 units a Fixed column would leave and in
@@ -178,22 +178,22 @@ struct WatchlistPanelTests {
     @Test func aClickSelectsAndADoubleClickOpens() async throws {
         let p = try await WatchlistParts()
         p.click(row: 1)
-        #expect(p.h.selection.selectedId == s2)
+        expectEqual(p.h.selection.selectedId, s2)
         await p.settle()
-        #expect(p.look(row: 1)?.selected == true)
-        #expect(p.look(row: 0)?.selected == false)
+        expectEqual(p.look(row: 1)?.selected, true)
+        expectEqual(p.look(row: 0)?.selected, false)
         // The selection of the table follows SelectionModel, so VoiceOver tells the selected row.
-        #expect(p.table.selectedRowIndexes == IndexSet(integer: 1))
+        expectEqual(p.table.selectedRowIndexes, IndexSet(integer: 1))
         // A move of less than 4 units is still a click, and moves nothing.
         let start = p.point(row: 2)
         p.table.send(.leftMouseDown, at: start)
         p.table.send(.leftMouseDragged, at: NSPoint(x: start.x + 3, y: start.y))
         p.table.send(.leftMouseUp, at: NSPoint(x: start.x + 3, y: start.y))
-        #expect(p.h.selection.selectedId == s3)
-        #expect(p.registryOrder == [s1, s2, s3])
+        expectEqual(p.h.selection.selectedId, s3)
+        expectEqual(p.registryOrder, [s1, s2, s3])
         // A double-click runs Open of the action runner: the chat of the owned row opens.
         p.table.doubleClick(at: p.point(row: 0))
-        #expect(p.h.selection.selectedId == s1)
+        expectEqual(p.h.selection.selectedId, s1)
         #expect(p.h.chatOpen(s1))
     }
 
@@ -203,7 +203,7 @@ struct WatchlistPanelTests {
         #expect(p.driver.menu.isOpen)
         let row = try #require(p.h.row(s2))
         let rows = try p.driver.root.list.state.rows
-        #expect(rows == RowMenu.rows(row, runner: p.h.runner))
+        expectEqual(rows, RowMenu.rows(row, runner: p.h.runner))
         #expect(rows.contains { $0.id == "watch-colour" })
         #expect(rows.contains { $0.id == "watch-remove" })
         // A right-click does not change the selection.
@@ -218,7 +218,7 @@ struct WatchlistPanelTests {
         let view = try #require(p.table.rowView(atRow: 1, makeIfNecessary: false))
         #expect(view.accessibilityPerformShowMenu())
         #expect(p.driver.menu.isOpen)
-        #expect(try p.driver.root.list.state.rows == RowMenu.rows(row, runner: p.h.runner))
+        try expectEqual(p.driver.root.list.state.rows, RowMenu.rows(row, runner: p.h.runner))
         #expect(p.h.selection.selectedId == nil)
     }
 
@@ -231,28 +231,28 @@ struct WatchlistPanelTests {
         #expect(p.startedDrags.isEmpty)
         // A move past it starts the drag session of the row, and the row fades.
         p.table.send(.leftMouseDragged, at: p.point(row: 1))
-        #expect(p.startedDrags == [s1])
-        #expect(p.look(row: 0)?.dragged == true)
-        #expect(p.rowView(0)?.alphaValue == 0.4)
-        #expect(p.rowView(1)?.alphaValue == 1)
+        expectEqual(p.startedDrags, [s1])
+        expectEqual(p.look(row: 0)?.dragged, true)
+        expectEqual(p.rowView(0)?.alphaValue, 0.4)
+        expectEqual(p.rowView(1)?.alphaValue, 1)
         // A drop at the place that the row has now shows no line and is no drop.
         #expect(!p.body.dropProposed(s1, aboveRow: 0))
         #expect(!p.body.dropProposed(s1, aboveRow: 1))
         #expect((0..<3).allSatisfy { p.look(row: $0)?.line == nil })
         // Above the last row the line is above it, and at the end it is below it.
         #expect(p.body.dropProposed(s1, aboveRow: 2))
-        #expect(p.look(row: 2)?.line == .above)
+        expectEqual(p.look(row: 2)?.line, .above)
         #expect(p.body.dropProposed(s1, aboveRow: 3))
-        #expect(p.look(row: 2)?.line == .below)
+        expectEqual(p.look(row: 2)?.line, .below)
         // Out of the table, no line shows.
         p.body.dropLeft()
         #expect((0..<3).allSatisfy { p.look(row: $0)?.line == nil })
         #expect(p.body.dropProposed(s1, aboveRow: 3))
         #expect(p.body.drop(s1, aboveRow: 3))
         p.body.dragEnded()
-        #expect(p.registryOrder == [s2, s3, s1])
+        expectEqual(p.registryOrder, [s2, s3, s1])
         await p.settle()
-        #expect(p.shownIDs == [s2, s3, s1])
+        expectEqual(p.shownIDs, [s2, s3, s1])
         #expect((0..<3).allSatisfy { p.look(row: $0)?.dragged == false })
         #expect((0..<3).allSatisfy { p.rowView($0)?.alphaValue == 1 })
         // A drag is never a click: the session had the pointer, and a late release does nothing.
@@ -267,17 +267,17 @@ struct WatchlistPanelTests {
         let p = try await WatchlistParts()
         p.drag(row: 0)
         #expect(p.body.dropProposed(s1, aboveRow: 3))
-        #expect(p.look(row: 2)?.line == .below)
+        expectEqual(p.look(row: 2)?.line, .below)
         p.body.dragEnded()
-        #expect(p.look(row: 0)?.dragged == false)
+        expectEqual(p.look(row: 0)?.dragged, false)
         #expect(p.look(row: 2)?.line == nil)
-        #expect(p.registryOrder == [s1, s2, s3])
+        expectEqual(p.registryOrder, [s1, s2, s3])
         #expect(p.h.selection.selectedId == nil)
         // A drop place after the end of the drag is no drop place.
         #expect(!p.body.dropProposed(s1, aboveRow: 3))
         // A press with no drag is still a click.
         p.click(row: 1)
-        #expect(p.h.selection.selectedId == s2)
+        expectEqual(p.h.selection.selectedId, s2)
     }
 
     @Test func aFailedMoveShowsItsReasonUntilTheClose() async throws {
@@ -286,14 +286,14 @@ struct WatchlistPanelTests {
         p.drag(row: 0)
         #expect(!p.body.drop(s1, aboveRow: 3))
         p.body.dragEnded()
-        #expect(p.registryOrder == [s1, s2, s3])
-        #expect(p.body.error == ActionReasons.gone)
+        expectEqual(p.registryOrder, [s1, s2, s3])
+        expectEqual(p.body.error, ActionReasons.gone)
         #expect(!p.body.errorLine.isHidden)
-        #expect(p.body.errorLine.label.stringValue == ActionReasons.gone)
+        expectEqual(p.body.errorLine.label.stringValue, ActionReasons.gone)
         #expect(!p.body.errorLine.closeButton.isHidden)
         p.body.layoutSubtreeIfNeeded()
-        #expect(p.body.errorLine.frame.maxY == p.body.bounds.maxY)
-        #expect(p.body.scrollView.frame.maxY == p.body.errorLine.frame.minY)
+        expectEqual(p.body.errorLine.frame.maxY, p.body.bounds.maxY)
+        expectEqual(p.body.scrollView.frame.maxY, p.body.errorLine.frame.minY)
         p.body.errorLine.closeButton.performClick(nil)
         #expect(p.body.error == nil)
         #expect(p.body.errorLine.isHidden)
@@ -302,7 +302,7 @@ struct WatchlistPanelTests {
         p.drag(row: 2)
         #expect(p.body.drop(s3, aboveRow: 0))
         p.body.dragEnded()
-        #expect(p.registryOrder == [s3, s1, s2])
+        expectEqual(p.registryOrder, [s3, s1, s2])
         #expect(p.body.error == nil)
     }
 
@@ -310,15 +310,15 @@ struct WatchlistPanelTests {
         let p = try await WatchlistParts(watch: [])
         #expect(p.shownIDs.isEmpty)
         #expect(!p.body.emptyText.isHidden)
-        #expect(
-            p.body.emptyText.stringValue
-                == "Nothing on your watchlist yet. Right-click a session and choose Add to "
+        expectEqual(
+            p.body.emptyText.stringValue,
+            "Nothing on your watchlist yet. Right-click a session and choose Add to "
                 + "watchlist.")
         // A watched row hides the text.
         #expect(p.h.deps.registry.watchAdd(s2, .white))
         await p.settle()
         #expect(p.body.emptyText.isHidden)
-        #expect(p.shownIDs == [s2])
+        expectEqual(p.shownIDs, [s2])
     }
 
     @Test func theRowsAreNotFocusable() async throws {
@@ -334,7 +334,7 @@ struct WatchlistPanelTests {
         let before = p.window.firstResponder
         p.click(row: 1)
         #expect(p.window.firstResponder === before)
-        #expect(p.h.selection.selectedId == s2)
+        expectEqual(p.h.selection.selectedId, s2)
     }
 
     @Test func aClickDuringAHoldRunsTheHoldCommand() async throws {
@@ -346,7 +346,7 @@ struct WatchlistPanelTests {
         p.table.doubleClick(at: p.point(row: 2))
         p.send("o", down: false)
         #expect(p.holdOpened.contains(s3))
-        #expect(p.h.selection.selectedId == s1)
+        expectEqual(p.h.selection.selectedId, s1)
         #expect(!p.h.chatOpen(s3))
         // A single click during the hold runs the hold command too.
         p.holdOpened = []
@@ -354,8 +354,8 @@ struct WatchlistPanelTests {
         p.table.send(.leftMouseDown, at: p.point(row: 1))
         p.table.send(.leftMouseUp, at: p.point(row: 1))
         p.send("o", down: false)
-        #expect(p.holdOpened == [s2])
-        #expect(p.h.selection.selectedId == s1)
+        expectEqual(p.holdOpened, [s2])
+        expectEqual(p.h.selection.selectedId, s1)
         #expect(!p.h.chatOpen(s2))
     }
 
@@ -364,11 +364,11 @@ struct WatchlistPanelTests {
         let p = try await WatchlistParts()
         p.drag(row: 0)
         #expect(p.body.dropProposed(s1, aboveRow: 3))
-        #expect(p.rowView(0)?.alphaValue == 0.4)
+        expectEqual(p.rowView(0)?.alphaValue, 0.4)
         p.body.removeFromSuperview()
         #expect(p.look(row: 0)?.dragged != true)
         #expect(!p.body.dropProposed(s1, aboveRow: 3))
-        #expect(p.registryOrder == [s1, s2, s3])
+        expectEqual(p.registryOrder, [s1, s2, s3])
     }
 
     // The table shows a row until its next update. A row that left the session list in the
@@ -377,14 +377,14 @@ struct WatchlistPanelTests {
         let p = try await WatchlistParts()
         p.h.deps.registry.forget(s2)
         #expect(!p.h.list.rows.contains { $0.sessionId == s2 })
-        #expect(p.shownIDs == [s1, s2, s3])
+        expectEqual(p.shownIDs, [s1, s2, s3])
         p.table.doubleClick(at: p.point(row: 1))
         p.table.send(.rightMouseDown, at: p.point(row: 1))
         #expect(p.h.selection.selectedId == nil)
         #expect(!p.h.chatOpen(s2))
         #expect(!p.driver.menu.isOpen)
         await p.settle()
-        #expect(p.shownIDs == [s1, s3])
+        expectEqual(p.shownIDs, [s1, s3])
     }
 
     // A press during a hold claims the hold key for its row. On a row that left the list, the
@@ -402,7 +402,7 @@ struct WatchlistPanelTests {
         p.table.send(.leftMouseDown, at: p.point(row: 2))
         p.table.send(.leftMouseUp, at: p.point(row: 2))
         #expect(p.holdOpened.isEmpty)
-        #expect(p.h.selection.selectedId == s3)
+        expectEqual(p.h.selection.selectedId, s3)
         #expect(!p.h.chatOpen(s2))
     }
 }

@@ -138,13 +138,22 @@ let package = Package(
                 "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostHealth",
                 "BifrostDailyUpdate", "Heimdall", .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]),
-        // The shared fakes and helpers of the tests. The app never links it.
+        // The shared fakes and helpers of the tests, which the app never links. Every test bundle
+        // waits for all that its support uses to compile, so what needs a module higher up goes in
+        // a target of its own below, and only the bundles that use that one wait for it.
         module(
             "BifrostTestSupport",
+            ["BifrostFoundation", "BifrostLayout", "BifrostKeyboard", "BifrostSessions"]),
+        // The fake GitHub, ticket board and answers for the parts that use Reviews.
+        module(
+            "BifrostReviewsTestSupport",
+            ["BifrostFoundation", "BifrostReviews", "BifrostTestSupport"]),
+        // A chat in a real canvas, with a fake attach.
+        module(
+            "BifrostChatTestSupport",
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostKeyboard", "BifrostSessions",
-                "BifrostReviews", "BifrostDictation", "BifrostChat", "BifrostWindows",
-                "BifrostHealth", "BifrostDailyUpdate",
+                "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostTestSupport",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]),
         // The tests of a module test that module. A test can also use another module when it joins
@@ -157,10 +166,17 @@ let package = Package(
         tests(
             "BifrostSessions", ["BifrostFoundation", "BifrostLayout", "BifrostLook"],
             resources: [.copy("Services/Fixtures")]),
-        tests("BifrostLive", ["BifrostFoundation", "BifrostSessions"]),
+        // A made-up day of events for the rule of the alerts, which scripts/test-live-mod.ts reads.
+        tests(
+            "BifrostLive", ["BifrostFoundation", "BifrostSessions"],
+            resources: [.copy("Fixtures")]),
         // The sample answers of GitHub for the tests of Reviews.
         tests(
-            "BifrostReviews", ["BifrostFoundation", "BifrostLayout", "BifrostSessions"],
+            "BifrostReviews",
+            [
+                "BifrostReviewsTestSupport", "BifrostFoundation", "BifrostLayout",
+                "BifrostSessions",
+            ],
             resources: [.copy("Fixtures")]),
         // The sample answers of the status pages for the tests of Service status.
         tests(
@@ -188,6 +204,7 @@ let package = Package(
         tests(
             "BifrostSettings",
             [
+                "BifrostReviewsTestSupport",
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostLive", "BifrostReviews", "BifrostWindows",
                 "BifrostDailyUpdate",
@@ -201,6 +218,7 @@ let package = Package(
         tests(
             "BifrostChat",
             [
+                "BifrostChatTestSupport",
                 "BifrostLayout", "BifrostLook", "BifrostKeyboard", "BifrostSessions",
                 "BifrostSettings", "BifrostDictation", "BifrostWindows",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
@@ -209,22 +227,25 @@ let package = Package(
         tests(
             "BifrostWindows",
             [
+                "BifrostReviewsTestSupport", "BifrostChatTestSupport",
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostReviews", "BifrostSettings", "BifrostDictation",
                 "BifrostChat", "BifrostDailyUpdate",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
             resources: [.copy("UI/Scenarios"), .copy("Fixtures/Snapshots")]),
-        // The files of the stores of the Electron app for the tests of the one-time import.
+        // The files of the stores of the Electron app for the tests of the one-time import, and
+        // what Claude Code, gh and Slack answer.
         tests(
             "BifrostApp",
             [
+                "BifrostReviewsTestSupport", "BifrostChatTestSupport",
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostLive", "BifrostReviews", "BifrostSettings",
                 "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostHealth",
                 "BifrostDailyUpdate", "Heimdall",
             ],
-            resources: [.copy("Services/Import/Fixtures")]),
+            resources: [.copy("Services/Import/Fixtures"), .copy("Fixtures/Answers")]),
         tests("BifrostModuleHostCore", []),
     ],
     swiftLanguageModes: [.v6]

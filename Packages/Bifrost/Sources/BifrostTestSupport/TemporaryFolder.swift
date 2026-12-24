@@ -7,10 +7,9 @@ import Testing
 // the test sandbox, the init records an issue and throws (TestSandbox), so no test writes a
 // real file outside the sandbox.
 //
-// The default folder goes in TMPDIR whenever that's an absolute path to a folder, so a run can be
-// given a temp folder of its own, wherever it is, and in the user's temp folder otherwise, as
-// Foundation's temporaryDirectory always gives that one whatever TMPDIR says. A short folder is
-// /tmp/bk-<8 hex characters>: a socket path in it stays below the limit of 103 bytes.
+// The default folder goes in the run's own, which scripts/run-sandboxed.sh makes and removes, so
+// nothing a test leaves there outlives the run and no other run's end takes it away. A short folder
+// is /tmp/bk-<8 hex characters>: a socket path in it stays below the limit of 103 bytes.
 package struct TemporaryFolder: Sendable {
     package struct Failure: Error {
         package var code: Int32
@@ -40,19 +39,23 @@ package struct TemporaryFolder: Sendable {
         }
     }
 
-    // Where a folder that isn't short goes: TMPDIR, and the user's temp folder otherwise.
-    // SharedScript puts its one copy here too, as a hard link to it has to be on the same disk as
-    // the test's folder.
+    // The variable scripts/run-sandboxed.sh gives the path of the run's folder in.
+    package static let runVariable = "BIFROST_RUN_FOLDER"
+
+    // Where a folder that isn't short goes: the run's folder, and the user's temp folder when
+    // there isn't one. SharedScript puts its one copy here too, as a hard link to it has to be on
+    // the same disk as the test's folder.
     package static var parent: String {
-        parent(for: ProcessInfo.processInfo.environment["TMPDIR"])
+        parent(for: ProcessInfo.processInfo.environment[runVariable])
     }
 
-    // Where a folder that isn't short goes for a TMPDIR of given, nil for none: given itself when
-    // it's an absolute path to a folder, and the user's temp folder otherwise. It's spelt as
+    // Where a folder that isn't short goes for a run's folder of given, nil for none: given itself
+    // when it's an absolute path to a folder, and the user's temp folder otherwise. It's spelt as
     // Bifrost standardises a path, /tmp/... for /private/tmp/..., which is the same folder, as
-    // tests compare a path Bifrost has standardised with the folder's own. TMPDIR can have no
-    // link in it at all, so a test that needs its folder reached through a link, as the user's
-    // temp folder is (/var/folders/... behind /private/var), makes the link itself.
+    // tests compare a path Bifrost has standardised with the folder's own. The run's folder is in
+    // TMPDIR, which can have no link in it at all, so a test that needs its folder reached through
+    // a link, as the user's temp folder is (/var/folders/... behind /private/var), makes the link
+    // itself.
     package static func parent(for given: String?) -> String {
         if let given, given.hasPrefix("/") {
             let standard = (given as NSString).standardizingPath
@@ -79,22 +82,27 @@ package struct TemporaryFolder: Sendable {
     // The path of a file or folder in the folder.
     package func appending(_ name: String) -> String { "\(path)/\(name)" }
 
-    // The mark in the name of a folder that remove() renamed: <path>.gone-<UUID>. After the
-    // tests, scripts/run-sandboxed.sh removes each such folder that is left.
+    // The mark in the name of a folder that remove() renamed: <name>.gone-<UUID>.
     package static let goneMark = ".gone-"
 
     // Remove the folder and its content. One rename takes the folder off its path at once, on
     // the thread of the caller, so the path is free and no later write can make a file in it.
     // The removal of the content runs on a queue of its own, so it never holds the thread of
-    // the caller (often the main actor). A folder that the rename cannot move is removed in
-    // place, at once.
+    // the caller (often the main actor). The rename moves it into the run's folder, so what the
+    // process doesn't get to before it ends goes with that. A folder that can't move there, from
+    // another disk for example, is renamed where it is, and one that can't be renamed at all is
+    // removed in place, at once.
     package func remove() {
-        let gone = "\(path)\(Self.goneMark)\(UUID().uuidString)"
-        guard Darwin.rename(path, gone) == 0 else {
-            if errno != ENOENT { Self.removeContent(path) }
-            return
+        let gone = "\(url.lastPathComponent)\(Self.goneMark)\(UUID().uuidString)"
+        for place in [Self.parent, (path as NSString).deletingLastPathComponent] {
+            let target = (place as NSString).appendingPathComponent(gone)
+            if Darwin.rename(path, target) == 0 {
+                Self.removals.async { Self.removeContent(target) }
+                return
+            }
+            if errno == ENOENT { return }
         }
-        Self.removals.async { Self.removeContent(gone) }
+        Self.removeContent(path)
     }
 
     // Removes the folder as remove() does, but only once the test's body has ended and wait has

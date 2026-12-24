@@ -24,7 +24,7 @@ struct QuitWaitTests {
         // The end of the work stops the timer, so the time limit gives no second reply.
         await clock.waitUntilNoSleepers()
         clock.advance(by: .seconds(2))
-        #expect(replies.values.count == 1)
+        expectEqual(replies.values.count, 1)
     }
 
     @Test func theQuitRepliesAfter2sWhenTheWriteDoesNotEnd() async {
@@ -43,14 +43,14 @@ struct QuitWaitTests {
         await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(1999))
         // The time limit still sleeps, so no reply went.
-        #expect(clock.sleeperCount == 1)
+        expectEqual(clock.sleeperCount, 1)
         #expect(replies.values.isEmpty)
         clock.advance(by: .milliseconds(1))
         await waitUntil { replies.values.count == 1 }
         // A write that ends after the time limit gives no second reply.
         gate.open()
         await waitUntil { ended.values.count == 1 }
-        #expect(replies.values.count == 1)
+        expectEqual(replies.values.count, 1)
     }
 
     // The quit of the test port calls terminate inside a block of the main queue, and
@@ -97,6 +97,6 @@ struct QuitWaitTests {
         await gate.waitUntilHolding()
         gate.open()
         await waitUntil { ended.values.count == 1 }
-        #expect(replies == 1)
+        expectEqual(replies, 1)
     }
 }

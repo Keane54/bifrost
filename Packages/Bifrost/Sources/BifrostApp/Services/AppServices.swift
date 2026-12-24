@@ -147,7 +147,7 @@ public final class AppServices {
     // notifications, and the action of a click on one of them, before start().
     package private(set) var reviews: ReviewsParts?
     @ObservationIgnored package var reviewsFocused: @MainActor () -> Bool = { false }
-    @ObservationIgnored package var onReviewsClick: @MainActor () -> Void = {}
+    @ObservationIgnored package var onReviewsClick: @MainActor (ReviewsNotice) -> Void = { _ in }
     // Reviews stopped: the shell closes the trust panel (its claude ends) and the Proposals
     // panel.
     @ObservationIgnored package var onReviewsClose: @MainActor () -> Void = {}
@@ -775,7 +775,7 @@ public final class AppServices {
             log: RecordingReviewsLog(log: eventLog.writer), clock: clock, now: now,
             focused: { [weak self] in self?.reviewsFocused() ?? false },
             refused: { [weak self] in self?.notificationRefused() },
-            openPanel: { [weak self] in self?.onReviewsClick() },
+            clicked: { [weak self] in self?.onReviewsClick($0) },
             repos: makeRepoStore(claude, layout: layout), readsOnly: plan.readsOnly,
             isTrial: plan.trial != nil, ptys: ptys,
             // With no home for the trust read, nothing gets cloned ahead of you opening it.

@@ -18,12 +18,12 @@ hold key belongs to the chat input, in `BifrostDictation/Services/ChatInput.swif
 ## Slots and bindings
 
 Each shortcut that Bifrost knows is called a slot, and each slot has one binding: the key and
-modifiers that trigger it, or Off. There are 84 slots in four groups, which are also the sections
+modifiers that trigger it, or Off. There are 85 slots in four groups, which are also the sections
 of the key editor in Settings:
 
 | Group | Slots | What they are |
 | --- | --- | --- |
-| Always | 49 | Shortcuts with Cmd that work at all times, such as Cmd+N for a new session or Cmd+. to interrupt |
+| Always | 50 | Shortcuts with Cmd that work at all times, such as Cmd+N for a new session or Cmd+. to interrupt |
 | Single | 24 | Plain keys, such as O to open or the arrow keys to move between rows, that work outside a chat window or a text box |
 | Hold | 10 | Keys you hold while you click a session row, to run an action on that row: O, M, I, J, X and 1 to 5 |
 | Dictation | 1 | The key you hold in a chat window to dictate, Space by default |
@@ -233,7 +233,10 @@ Shift+Enter), and only then lets the views have the event. A key that acts as a 
 reaches a view, and a key down acts again on each key repeat.
 
 Two slots, Close Panel and Toggle Fullscreen, live in the menu bar. macOS offers a key to the menu
-before the window, so the menu gets those two keys first.
+before the window, so the menu gets those two keys first. The Window menu shows the key of Open PR
+Workspace too while it has Cmd in it, which is how it works from every window of Bifrost. Without
+Cmd it only works in the main window. If you'd given Cmd+P to something else in the same group
+before this one existed, it stays there and Open PR Workspace is Off until you pick a key for it.
 
 ### Hold keys
 
@@ -303,6 +306,8 @@ Every slot runs a command now:
   row, but Send message then selects it, because its send box belongs to the selected row.
 - The Event log and Usage HUD keys, Cmd+L and Cmd+U by default, which open their panel, or bring
   it to the front and restore it if it's minimised.
+- Open PR Workspace, on Cmd+P by default, which opens the review window or brings it to the front.
+  It works from a chat too, as a terminal never gets a key with Cmd.
 - Settings, on Cmd and the comma key, which opens Settings or brings it to the front, and Esc,
   which follows the Esc rule above.
 - The dictation key.

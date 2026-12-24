@@ -11,7 +11,7 @@
 // - The settings effects of Reviews stay no-ops: the part follows the settings itself, and gives
 //   each new value to the watcher.
 // - The consents of the automatic work on the PRs of the user: one for each of the settings
-//   "Handle comments on my PRs automatically" (the request rounds), "Resolve merge conflicts
+//   "Address comments on my PRs automatically" (the request rounds), "Resolve merge conflicts
 //   automatically" (the conflict rounds), "Push resolved merges automatically" (the push of what
 //   they made, which a yes to the question in My PRs turns on too, answerPushes) and "Fix failing
 //   CI automatically" (the CI rounds). At each open, the part turns off each of these settings that
@@ -146,6 +146,10 @@ package final class ReviewsParts {
     // The text input of the sessions. The shell owns it and sets it when it makes it. A turn of
     // a request round types its prompt through it (PRSessions.beginTurn).
     @ObservationIgnored package weak var input: (any PromptInput)?
+    // The session that's up in the PR Workspace, which the idle stop leaves alone.
+    @ObservationIgnored package var shownSession: SessionID? {
+        didSet { rounds?.sessions.show(shownSession?.text) }
+    }
 
     // The parts of Reviews while the store is open.
     private struct OpenParts {
@@ -184,7 +188,7 @@ package final class ReviewsParts {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let focused: @MainActor () -> Bool
     @ObservationIgnored private let refused: @MainActor () -> Void
-    @ObservationIgnored private let openPanel: @MainActor () -> Void
+    @ObservationIgnored private let clicked: @MainActor (ReviewsNotice) -> Void
     // Reviews stopped (a turn-off, a stop or the quit): the trust panel (its claude ends)
     // and the Proposals panel close.
     @ObservationIgnored private let closed: @MainActor () -> Void
@@ -242,7 +246,7 @@ package final class ReviewsParts {
         notifier: any Notifier, health: HealthReporter, storeLog: any StoreLog,
         log: any ReviewsLog, clock: any Clock<Duration>, now: @escaping () -> Date,
         focused: @escaping @MainActor () -> Bool, refused: @escaping @MainActor () -> Void,
-        openPanel: @escaping @MainActor () -> Void, steps: WriteSteps = .system,
+        clicked: @escaping @MainActor (ReviewsNotice) -> Void, steps: WriteSteps = .system,
         repos: RepoStore? = nil, readsOnly: Bool = false, isTrial: Bool = false,
         ptys: PTYManager? = nil, trustHome: URL? = nil,
         sessions: SessionParts? = nil, closed: @escaping @MainActor () -> Void = {},
@@ -262,7 +266,7 @@ package final class ReviewsParts {
         self.now = now
         self.focused = focused
         self.refused = refused
-        self.openPanel = openPanel
+        self.clicked = clicked
         self.steps = steps
         self.repos = repos
         sends = !readsOnly || isTrial
@@ -341,6 +345,7 @@ package final class ReviewsParts {
         case .remove(let pr): watcher.remove(pr)
         case .review(let pr): roundCommand { await $0.review(pr) }
         case .cancelReview(let pr): roundCommand { await $0.cancel(pr) }
+        case .updateFindings(let pr): roundCommand { await $0.updateFindings(pr) }
         case .stopSession(let pr): roundCommand { await $0.stopSession(pr) }
         case .handleNow(let pr): roundCommand { await $0.handle(pr, copilot: false) }
         case .handleCopilot(let pr): roundCommand { await $0.handle(pr, copilot: true) }
@@ -535,7 +540,7 @@ package final class ReviewsParts {
         await watcher?.readScopesNow()
     }
 
-    // The user confirmed a turn-on of "Handle comments on my PRs automatically" in Settings, and
+    // The user confirmed a turn-on of "Address comments on my PRs automatically" in Settings, and
     // the setting saved (ReviewsLinks.confirmAutoFix). The open store records the consent. With
     // no open store, the next open of this run records it.
     package func autoFixConfirmed() {
@@ -679,7 +684,7 @@ package final class ReviewsParts {
         }
         let watcher = ReviewsWatcher(
             github: client, store: result, notifier: notifier, health: health, log: log,
-            clock: clock, now: now, openPanel: openPanel)
+            clock: clock, now: now, clicked: clicked)
         watcher.focused = focused
         watcher.refused = refused
         watcher.events = records
@@ -869,6 +874,7 @@ package final class ReviewsParts {
             store: store, registry: parts.registry, actions: parts.actions, claude: parts.claude,
             clock: clock, now: now, testPrefix: parts.testPrefix,
             input: { [weak self] in self?.input })
+        sessions.show(shownSession?.text)
         let rounds = ReviewRounds(
             store: store, github: client, repos: repos, setup: setup, sessions: sessions,
             skills: parts.skills, userHome: parts.userHome,
@@ -944,7 +950,7 @@ package final class ReviewsParts {
 // The automatic work on the PRs of the user that needs a consent: the setting, its value in the
 // config, the consent in the state and the record of the consent.
 private enum Consent: CaseIterable {
-    // "Handle comments on my PRs automatically": the request rounds.
+    // "Address comments on my PRs automatically": the request rounds.
     case autoFix
     // "Resolve merge conflicts automatically": the conflict rounds.
     case conflicts

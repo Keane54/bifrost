@@ -82,7 +82,7 @@ struct SubmitView: View {
         let place = page.writing.draft.comments.first { $0.id == box }?.anchor.place
         if let place, page.files.row(place.path) != nil {
             page.section = .files
-            page.files.go(to: place, takesFocus: false)
+            page.files.go(to: place, takesFocus: false, card: .note(box))
         } else {
             page.section = .overview
         }

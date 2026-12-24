@@ -317,6 +317,10 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // For review: the CI state of the PR, or nil when the PR has no checks. Failing CI stops the
     // flash of a new request (flash).
     package var ci: CIState?
+    // For review: failed checks are why no review can start (PullRequest.checksStopReview).
+    package var isStoppedByChecks = false
+    // For review: PullRequest.failsOnlyOptional.
+    package var failsOnlyOptional: Bool?
     // My PRs: the start of the commit that the mark of the checks is about, for its tip once the
     // mark is old (ReviewsPanelModel.markTip).
     package var head: String?
@@ -324,12 +328,20 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // (RowText.oldTarget), or nil when none did. It shows with the checks, by Approve and in the
     // confirm of a merge, and stops nothing.
     package var checksNote: String?
-    // My PRs: the items that wait for Handle now, the threads of the later Copilot reviews, and
+    // My PRs: the items that wait for Address now, the threads of the later Copilot reviews, and
     // the proposals and questions that wait for the user, where a CI question the row shows
     // counts as one. The row menu reads them.
     package var waiting: Int
+    // Who said the ones that wait for Address now, the newest first, and when the last of them was.
+    package var waitingFrom: [String] = []
+    package var waitingAt: Date?
     package var laterCopilot: Int
     package var questions: Int
+    // My PRs: how many of the proposals only ask the user to pick one, which the review window
+    // counts as questions, and how many are a reply or a ticket edit. The rest are fixes.
+    package var choices = 0
+    package var replies = 0
+    package var ticketEdits = 0
     // My PRs: the CI fixes that Bifrost kept and nobody needs any more (CIHold.hasUnused). They
     // don't wait for the user, so they're a quiet note and never part of questions.
     package var unusedFixes: Int
@@ -345,6 +357,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var unsavedFiles: Int
     // What can help after the failure that the row shows (PRState.next).
     package var next: NextStep
+    // For review: the agent asked something during its review and waits for you.
+    package var asks = false
     // My PRs: true when the reason of the row is the one of changes that wait in the copy, and no
     // round or Apply failed. A new round would stop at once on the same changes.
     package var copyWaits: Bool
@@ -355,6 +369,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // My PRs: the resolved merge that waits for Push merge or Discard. It's there next to
     // proposals too, while the row's text is about those.
     package var merge: WaitingMerge?
+    // For review: the author hasn't made it ready for review yet.
+    package var isDraft: Bool
 
     package init(
         id: PRKey, state: RowState, repo: String, title: String, dot: RowTone? = nil,
@@ -367,7 +383,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         unusedFixes: Int = 0, unusedProposals: Int = 0, unsentUpdates: Bool = false,
         unsavedFiles: Int = 0, next: NextStep = .again, copyWaits: Bool = false,
         resolvable: Bool = false,
-        merge: WaitingMerge? = nil
+        merge: WaitingMerge? = nil, isDraft: Bool = false
     ) {
         self.id = id
         self.state = state
@@ -402,6 +418,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.copyWaits = copyWaits
         self.resolvable = resolvable
         self.merge = merge
+        self.isDraft = isDraft
     }
 
     package var tab: ReviewsTab {
@@ -413,12 +430,14 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         }
     }
 
-    // Only a new request flashes, and only while its CI does not fail (user decision,
-    // 2026-11-19): the user cannot review a PR with failing CI, so it does not need the user now.
+    // Only a new request flashes, and only while no failed check stops a review (user decisions,
+    // 2026-11-19 and 2026-12-24): until then it doesn't need the user. A failed check that doesn't
+    // have to pass stops nothing.
+    // Nor does a draft (user decision, 2026-12-24), which is a new request once it's ready.
     // The flash also makes the For review count red and sets the attention dot, and the notice of
     // the request waits for it (ReviewsState.recordNotices). The panel stops the flash when the
     // Row flash setting is off.
-    package var flash: Bool { state == .toReview(.newRequest) && ci != .failing }
+    package var flash: Bool { state == .toReview(.newRequest) && !isStoppedByChecks && !isDraft }
 
     // True when the Proposals panel has a card of the PR to show, also one that needs nothing.
     package var opensProposals: Bool { questions + unusedFixes + unusedProposals > 0 }

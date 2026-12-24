@@ -97,6 +97,8 @@ struct SettingsEffectsTests {
         #expect(effects { $0.keys = ["toggle-fullscreen:mod": .null] } == [.menu])
         // The menu shows the key of Settings too.
         #expect(effects { $0.keys = ["settings:mod": "Mod+Shift+,"] } == [.menu])
+        #expect(effects { $0.keys = ["open-review-window:mod": "Mod+Shift+P"] } == [.menu])
+        #expect(effects { $0.keys = ["event-log:mod": "Mod+P"] } == [.menu])
         #expect(effects { $0.keys = ["close-panel:mod": "Mod+W"] }.isEmpty)
         #expect(effects { $0.keys = ["future:mod": "Mod+J"] }.isEmpty)
         // A key back to its default changes the menu again.

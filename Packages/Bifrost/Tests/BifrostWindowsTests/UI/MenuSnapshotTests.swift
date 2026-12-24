@@ -38,7 +38,7 @@ struct MenuSnapshotTests {
         d.show(rows, in: window)
         try d.key("End")
         let list = try d.root.list
-        #expect(list.state.highlighted == 8)
+        expectEqual(list.state.highlighted, 8)
         snapshot.check(list, named: "menu-row-kinds", background: ThemeTokens.bg.nsColor)
     }
 }

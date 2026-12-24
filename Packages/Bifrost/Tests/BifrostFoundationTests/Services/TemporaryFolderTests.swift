@@ -16,18 +16,6 @@ private func parentPath(of path: String) -> String {
     (path as NSString).deletingLastPathComponent
 }
 
-// The user's temp folder as macOS gives it, the one a folder goes in without a usable TMPDIR.
-private func userTempFolder() -> String {
-    var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
-    let length = buffer.withUnsafeMutableBufferPointer { bytes in
-        bytes.withMemoryRebound(to: CChar.self) {
-            confstr(_CS_DARWIN_USER_TEMP_DIR, $0.baseAddress, $0.count)
-        }
-    }
-    guard length > 0 else { return "" }
-    return String(decoding: buffer.prefix(length - 1), as: UTF8.self)
-}
-
 @Suite("the temporary folder of a test", .testTimeLimit)
 struct TemporaryFolderTests {
     @Test func removeFreesThePathAtOnceAndThenRemovesTheContent() async throws {
@@ -48,28 +36,45 @@ struct TemporaryFolderTests {
             })
     }
 
-    // A run can give its tests a folder of its own with TMPDIR, and each folder goes in it, however
-    // it's written and whether or not a link leads to it. With no TMPDIR, or one that isn't a
-    // folder, it's the user's temp folder. The real paths are compared, as finding nothing left in
-    // TMPDIR after a run can't tell a run that cleaned up there from one that wrote somewhere else.
-    @Test func aFolderGoesInTheRunsTMPDIR() throws {
+    // Each folder goes in the run's own, which scripts/run-sandboxed.sh removes when the run ends,
+    // so another run's end can't take it away. The real paths are compared, as finding nothing
+    // left in there after a run can't tell a run that cleaned up from one that wrote somewhere
+    // else.
+    @Test func aFolderGoesInTheRunsFolder() throws {
+        let run = try #require(
+            ProcessInfo.processInfo.environment[TemporaryFolder.runVariable])
         let folder = try TemporaryFolder()
         defer { folder.remove() }
-        var isFolder: ObjCBool = false
-        let expected =
-            if let given = ProcessInfo.processInfo.environment["TMPDIR"], given.hasPrefix("/"),
-                FileManager.default.fileExists(atPath: given, isDirectory: &isFolder),
-                isFolder.boolValue
-            {
-                given
-            } else {
-                userTempFolder()
-            }
-        #expect(realPath(of: parentPath(of: folder.path)) == realPath(of: expected))
+        #expect(realPath(of: parentPath(of: folder.path)) == realPath(of: run))
     }
 
-    // Whatever the run's own TMPDIR, a TMPDIR of a folder in /tmp spelt either way gets the
-    // folder it names, spelt /tmp/..., the way Bifrost standardises a path.
+    // The one copy of a fake program's script is in the run's folder too, and not under a name that
+    // anything sweeps while tests still link to it.
+    @Test func aSharedScriptGoesInTheRunsFolder() throws {
+        let run = try #require(
+            ProcessInfo.processInfo.environment[TemporaryFolder.runVariable])
+        let script = try SharedScript("script", text: "#!/bin/sh\nexit 0\n", warm: [])
+        let folder = parentPath(of: script.path)
+        #expect(realPath(of: parentPath(of: folder)) == realPath(of: run))
+        #expect(!folder.contains(TemporaryFolder.goneMark))
+    }
+
+    // A short folder is in /tmp, which no run sweeps, so it's moved into the run's folder. Renamed
+    // beside itself, it would stay for good when the process ends early.
+    @Test func aShortFolderLeavesTmpWhenItIsRemoved() throws {
+        let folder = try TemporaryFolder(short: true)
+        let name = (folder.path as NSString).lastPathComponent
+        // Enough content that a folder renamed in /tmp would still be there to see.
+        for index in 0..<500 {
+            try Data().write(to: URL(fileURLWithPath: folder.appending("\(index)")))
+        }
+        folder.remove()
+        let left = try FileManager.default.contentsOfDirectory(atPath: "/tmp")
+        #expect(!left.contains { $0.hasPrefix(name) })
+    }
+
+    // Whatever the run's own folder, one in /tmp spelt either way gets the folder it names,
+    // spelt /tmp/..., the way Bifrost standardises a path.
     @Test(arguments: ["/tmp", "/private/tmp"])
     func eachSpellingOfTmpGetsTheFolderItNames(_ spelling: String) throws {
         let base = try TemporaryFolder(short: true)
@@ -80,12 +85,12 @@ struct TemporaryFolderTests {
         #expect(parentPath(of: folder.path) == "/tmp/\(name)")
     }
 
-    // A TMPDIR with no link anywhere in its path, outside /private, so no other spelling stands in
+    // A folder with no link anywhere in its path, outside /private, so no other spelling stands in
     // for it, is taken as it is: /usr, which needs no write, and a folder made in the package's
-    // own .build. TMPDIR was once only taken when it sat behind a link, and these got the user's
-    // temp folder instead, while a folder in the run's own TMPDIR can't show it, as its real path
+    // own .build. One was once only taken when it sat behind a link, and these got the user's
+    // temp folder instead, while a folder in the run's own can't show it, as its real path
     // is under /private and standardises back to /tmp/... or /var/....
-    @Test func aTMPDIRWithNoLinkInItIsTakenAsItIs() throws {
+    @Test func aFolderWithNoLinkInItsPathIsTakenAsItIs() throws {
         #expect(TemporaryFolder.parent(for: "/usr") == "/usr")
         let package = URL(filePath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

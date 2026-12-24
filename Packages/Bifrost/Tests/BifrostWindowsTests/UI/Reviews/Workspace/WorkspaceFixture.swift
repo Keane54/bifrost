@@ -18,12 +18,12 @@ final class Workspace {
         var reviews: [PRKey: SavedReview] = [:]
         var trouble: DraftTrouble?
         // No agent, as most of these tests are without one.
-        var agent: AgentReview?
+        var agent: AgentFacts?
     }
 
     struct NotThere: Error {}
 
-    static let now = Date(timeIntervalSince1970: 1_794_312_000)
+    nonisolated static let now = Date(timeIntervalSince1970: 1_794_312_000)
 
     let source = Source()
     let links = ReviewPageLinks()
@@ -97,7 +97,7 @@ final class Workspace {
         links.saved = { [source] in source.reviews[$0] ?? SavedReview() }
         links.type = { [source] in $1(&source.reviews[$0, default: SavedReview()]) }
         links.draftTrouble = { [source] _ in source.trouble }
-        links.agentReview = { [source] _ in source.agent }
+        links.agent = { [source] _ in source.agent }
         links.keep = { [weak self] in self?.kept.append($0) }
     }
 
@@ -136,6 +136,21 @@ final class Workspace {
             }, says: .all, target: .same, unread: unread)
     }
 
+    // Commits that came after your review, each on top of the one before it.
+    nonisolated static func newCommits(
+        _ titles: [String], isReplaced: Bool = false
+    ) throws -> NewCommits {
+        let ids = try (0...titles.count).map {
+            try #require(CommitID(String(repeating: "\($0)", count: 40)))
+        }
+        return NewCommits(
+            titles.enumerated().map { at, title in
+                NewCommit(
+                    id: ids[at + 1], parent: ids[at], title: title, author: "user-a",
+                    at: now.addingTimeInterval(-7200))
+            }, from: ids[0], to: ids[titles.count], isReplaced: isReplaced)
+    }
+
     // A file that's all new.
     static func diff(_ lines: Int) throws -> FileDiff {
         try #require(
@@ -145,9 +160,10 @@ final class Workspace {
     }
 
     // The next look at GitHub, and the reads that come after it.
-    func poll() async {
+    func poll(waits: Bool = true) async {
         source.list.lastPoll = source.list.lastPoll?.addingTimeInterval(60)
         page.facts.follow()
+        guard waits else { return }
         _ = try? await page.facts.headRead?.value
         await page.facts.talkRead?.value
     }

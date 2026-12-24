@@ -1,0 +1,100 @@
+{"note": "A working day with seven sessions, one event a line. It's made up, in the shapes Claude Code 2.1.332 to 2.1.357 uses. hook and event are what Claude Code tells the Live details mod, and sends is what the mod tells Bifrost, which scripts/test-live-mod.ts checks against the mod itself. list is what claude agents --json changes to. expect is what the user should hear and see, by the rule in docs/behaviour/alerts.md, and nothing else may sound or show all day."}
+{"at": "09:00:00", "say": "Bifrost starts. old has waited at a prompt since yesterday, which is no news.", "list": {"old": {"status": "waiting", "waitingFor": "permission prompt"}, "api": {"status": "idle"}, "docs": {"status": "idle"}, "web": {"status": "idle"}, "one": {"status": "idle"}, "two": {"status": "idle"}, "three": {"status": "idle"}}}
+{"at": "09:00:05", "from": "api", "hook": "session.start", "event": {}, "sends": [{"kind": "session.start"}]}
+{"at": "09:00:06", "from": "docs", "hook": "session.start", "event": {}, "sends": [{"kind": "session.start"}]}
+{"at": "09:00:07", "from": "web", "hook": "session.start", "event": {}, "sends": [{"kind": "session.start"}]}
+
+{"at": "09:01:00", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "09:01:00", "from": "api", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"api": {"status": "busy"}}}
+{"at": "09:02:00", "from": "api", "hook": "tool.call", "event": {"tool": "Read"}, "sends": [{"kind": "tool.done", "tool": "Read"}]}
+{"at": "09:03:00", "from": "api", "hook": "classic.PermissionRequest", "event": {"tool_name": "Bash"}, "sends": [{"kind": "permission", "tool": "Bash"}], "expect": ["Claude needs you.", "sound"]}
+{"at": "09:03:02", "list": {"api": {"status": "waiting", "waitingFor": "permission prompt"}}}
+{"at": "09:03:10", "say": "The next page of the same prompt.", "from": "api", "hook": "classic.PermissionRequest", "event": {"tool_name": "Bash"}, "sends": [{"kind": "permission", "tool": "Bash"}]}
+{"at": "09:03:20", "say": "A background agent works on while the prompt is open.", "from": "api", "hook": "tool.call", "event": {"tool": "Grep", "agentId": "agent-1"}, "sends": []}
+{"at": "09:03:25", "list": {"api": {"status": "busy", "waitingFor": null}}}
+{"at": "09:03:40", "list": {"api": {"status": "waiting", "waitingFor": "permission prompt"}}}
+{"at": "09:04:00", "say": "The user allows it.", "from": "api", "hook": "tool.call", "event": {"tool": "Bash"}, "sends": [{"kind": "tool.done", "tool": "Bash"}], "list": {"api": {"status": "busy", "waitingFor": null}}}
+{"at": "09:05:00", "say": "The turn ends, and the list shows api busy until half past ten, as its background agents run.", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "expect": ["Claude finished its turn."]}
+{"at": "09:15:00", "say": "Nobody answered for ten minutes.", "from": "api", "expect": ["sound"]}
+
+{"at": "09:40:00", "say": "A background agent reports back, which wakes the session.", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "task-notification"}}, "sends": [{"kind": "prompt", "person": false}]}
+{"at": "09:40:00", "from": "api", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}]}
+{"at": "09:41:00", "say": "Nobody waits for this answer, so it stays quiet, and at 09:51 too.", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Noted."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Noted."}]}
+{"at": "09:55:00", "say": "Claude Code goes on by itself after a usage limit.", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "auto-continuation"}}, "sends": [{"kind": "prompt", "person": false}]}
+{"at": "09:55:00", "from": "api", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}]}
+{"at": "09:56:00", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Noted."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Noted."}]}
+{"at": "10:00:00", "say": "A background agent stops at a prompt after the quiet turn. That does need the user.", "from": "api", "hook": "classic.PermissionRequest", "event": {"tool_name": "Bash"}, "sends": [{"kind": "permission", "tool": "Bash"}], "expect": ["Claude needs you.", "sound"]}
+{"at": "10:00:30", "list": {"api": {"status": "waiting", "waitingFor": "permission prompt"}}}
+{"at": "10:02:00", "say": "The user allows it, and the agent goes on.", "from": "api", "hook": "tool.call", "event": {"tool": "Bash", "agentId": "agent-1"}, "sends": [], "list": {"api": {"status": "idle", "waitingFor": null}}}
+{"at": "10:03:00", "list": {"api": {"status": "busy"}}}
+
+{"at": "10:10:00", "from": "docs", "hook": "prompt.submit", "event": {"origin": {"kind": "bridge"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "10:10:00", "from": "docs", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"docs": {"status": "busy"}}}
+{"at": "10:12:00", "say": "A question, which the user answers two minutes later.", "from": "docs", "hook": "tool.call", "event": {"tool": "AskUserQuestion"}, "sends": [{"kind": "ask"}, {"kind": "tool.done", "tool": "AskUserQuestion", "at": "10:14:00"}], "expect": ["Claude needs you.", "sound"]}
+{"at": "10:15:00", "say": "Claude Code tells of one error twice.", "from": "docs", "hook": "turn.complete", "event": {"reason": "error", "answer": ""}, "sends": [{"kind": "turn.complete", "reason": "error", "answer": ""}], "expect": ["The session stopped with an error.", "sound"]}
+{"at": "10:15:00", "from": "docs", "hook": "classic.StopFailure", "event": {"error": "overloaded"}, "sends": [{"kind": "stop.failure", "error": "overloaded"}], "list": {"docs": {"status": "idle"}}}
+{"at": "10:16:00", "from": "docs", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "10:16:00", "from": "docs", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"docs": {"status": "busy"}}}
+{"at": "10:17:00", "say": "The user stops the turn, so they know.", "from": "docs", "hook": "turn.complete", "event": {"reason": "aborted", "answer": "I was"}, "sends": [{"kind": "turn.complete", "reason": "aborted", "answer": "I was"}], "list": {"docs": {"status": "idle"}}}
+
+{"at": "10:29:00", "from": "web", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "10:29:00", "from": "web", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"web": {"status": "busy"}}}
+{"at": "10:29:10", "from": "docs", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "10:29:10", "from": "docs", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"docs": {"status": "busy"}}}
+{"at": "10:30:00", "from": "web", "hook": "classic.PermissionRequest", "event": {"tool_name": "Edit"}, "sends": [{"kind": "permission", "tool": "Edit"}], "expect": ["Claude needs you.", "sound"]}
+{"at": "10:30:01", "say": "Two at once make one sound.", "from": "docs", "hook": "classic.PermissionRequest", "event": {"tool_name": "Edit"}, "sends": [{"kind": "permission", "tool": "Edit"}], "expect": ["Claude needs you."]}
+{"at": "10:31:00", "from": "web", "hook": "tool.call", "event": {"tool": "Edit"}, "sends": [{"kind": "tool.done", "tool": "Edit"}]}
+{"at": "10:31:05", "from": "docs", "hook": "tool.call", "event": {"tool": "Edit"}, "sends": [{"kind": "tool.done", "tool": "Edit"}]}
+{"at": "10:32:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"web": {"status": "idle"}}, "expect": ["Claude finished its turn."]}
+{"at": "10:32:05", "from": "docs", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"docs": {"status": "idle"}, "api": {"status": "idle"}}, "expect": ["Claude finished its turn."]}
+{"at": "10:33:00", "say": "The user answers docs, and it's done in a minute. web waits.", "from": "docs", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "10:33:00", "from": "docs", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}]}
+{"at": "10:34:00", "from": "docs", "hook": "turn.complete", "event": {"reason": "aborted", "answer": ""}, "sends": [{"kind": "turn.complete", "reason": "aborted", "answer": ""}]}
+{"at": "10:42:00", "from": "web", "expect": ["sound"]}
+
+{"at": "11:00:00", "say": "Four sessions without Live details, which only the list tells about.", "list": {"old": {"status": "busy", "waitingFor": null}, "one": {"status": "busy"}, "two": {"status": "busy"}, "three": {"status": "busy"}}}
+{"at": "11:05:00", "list": {"old": {"status": "waiting", "waitingFor": "permission prompt"}, "one": {"status": "waiting", "waitingFor": "permission prompt"}, "two": {"status": "waiting", "waitingFor": "permission prompt"}, "three": {"status": "waiting", "waitingFor": "permission prompt"}}, "expect": ["4 sessions need you.", "sound"]}
+{"at": "11:06:00", "list": {"old": {"status": "busy", "waitingFor": null}, "one": {"status": "busy", "waitingFor": null}, "two": {"status": "busy", "waitingFor": null}, "three": {"status": "busy", "waitingFor": null}}}
+{"at": "11:20:00", "list": {"old": {"status": "idle"}, "one": {"status": "idle"}, "two": {"status": "idle"}, "three": {"status": "idle"}}, "expect": ["4 sessions need you."]}
+{"at": "11:30:00", "expect": ["sound"]}
+{"at": "11:40:00", "say": "A long turn of a session without Live details counts once.", "list": {"one": {"status": "busy"}}}
+{"at": "12:30:00", "from": "one", "list": {"one": {"status": "idle"}}, "expect": ["Claude finished its turn."]}
+{"at": "12:40:00", "from": "one", "expect": ["sound"]}
+
+{"at": "13:00:00", "say": "The user looks at Bifrost, so the box is enough, with its sound.", "window": "front"}
+{"at": "13:01:00", "from": "web", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "13:01:00", "from": "web", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"web": {"status": "busy"}}}
+{"at": "13:02:00", "from": "web", "hook": "classic.PermissionRequest", "event": {"tool_name": "Bash"}, "sends": [{"kind": "permission", "tool": "Bash"}], "expect": ["sound"]}
+{"at": "13:03:00", "from": "web", "hook": "tool.call", "event": {"tool": "Bash"}, "sends": [{"kind": "tool.done", "tool": "Bash"}]}
+{"at": "13:05:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"web": {"status": "idle"}}}
+{"at": "13:10:00", "window": "away"}
+{"at": "13:15:00", "from": "web", "expect": ["sound"]}
+
+{"at": "13:58:00", "from": "docs", "hook": "prompt.submit", "event": {"origin": {"kind": "slack-ping"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "13:58:00", "from": "docs", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"docs": {"status": "busy"}}}
+{"at": "14:00:00", "from": "docs", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"docs": {"status": "idle"}}, "expect": ["Claude finished its turn."]}
+{"at": "14:05:00", "say": "The user ends docs, so nothing comes at 14:10.", "from": "docs", "hook": "session.end", "event": {"reason": "prompt_input_exit"}, "sends": [{"kind": "session.end", "reason": "prompt_input_exit"}], "list": {"docs": null}}
+
+{"at": "15:30:00", "say": "The user types while a woken turn runs, so its end is theirs.", "from": "web", "hook": "prompt.submit", "event": {"origin": {"kind": "peer"}}, "sends": [{"kind": "prompt", "person": false}]}
+{"at": "15:30:00", "from": "web", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"web": {"status": "busy"}}}
+{"at": "15:31:00", "from": "web", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "15:33:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"web": {"status": "idle"}}, "expect": ["Claude finished its turn."]}
+{"at": "15:43:00", "from": "web", "expect": ["sound"]}
+
+{"at": "16:10:00", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
+{"at": "16:10:00", "from": "api", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"api": {"status": "busy"}}}
+{"at": "16:11:00", "from": "api", "hook": "classic.PermissionRequest", "event": {"tool_name": "Bash"}, "sends": [{"kind": "permission", "tool": "Bash"}], "expect": ["Claude needs you.", "sound"]}
+{"at": "16:12:00", "from": "api", "hook": "tool.call", "event": {"tool": "Bash"}, "sends": [{"kind": "tool.done", "tool": "Bash"}]}
+{"at": "16:13:00", "say": "Another prompt after more work is another time.", "from": "api", "hook": "classic.PermissionRequest", "event": {"tool_name": "Bash"}, "sends": [{"kind": "permission", "tool": "Bash"}], "expect": ["Claude needs you.", "sound"]}
+{"at": "16:14:00", "from": "api", "hook": "tool.call", "event": {"tool": "Bash"}, "sends": [{"kind": "tool.done", "tool": "Bash"}]}
+{"at": "16:15:00", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"api": {"status": "idle"}}, "expect": ["Claude finished its turn."]}
+{"at": "16:20:00", "say": "An hour of a schedule and other agents waking api, all quiet. The answer of 16:15 still waits, but nobody hears of it twice.", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "scheduled-trigger"}}, "sends": [{"kind": "prompt", "person": false}]}
+{"at": "16:20:00", "from": "api", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"api": {"status": "busy"}}}
+{"at": "16:21:00", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Nothing new."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Nothing new."}], "list": {"api": {"status": "idle"}}}
+{"at": "16:30:00", "say": "A teammate's reply, which Claude Code can't name the sender of.", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "unclassified"}}, "sends": [{"kind": "prompt", "person": false}]}
+{"at": "16:30:00", "from": "api", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"api": {"status": "busy"}}}
+{"at": "16:31:00", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Noted."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Noted."}], "list": {"api": {"status": "idle"}}}
+{"at": "16:40:00", "say": "A mod that says it speaks for the user, which proves nothing.", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "plugin", "name": "some-mod", "asUser": true}}, "sends": [{"kind": "prompt", "person": false}]}
+{"at": "16:40:00", "from": "api", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"api": {"status": "busy"}}}
+{"at": "16:41:00", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Noted."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Noted."}], "list": {"api": {"status": "idle"}}}
+{"at": "17:00:00", "say": "The day ends."}

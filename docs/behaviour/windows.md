@@ -132,7 +132,9 @@ has saved.
   log, the Usage HUD, Service status, Reviews, the Daily update and Performance. Each opens its
   panel, or brings it to the front and restores it if it's minimised. The Usage HUD, Reviews, the
   Daily update and Performance also show a small dot on their button while something there needs
-  you; their own pages (`usage.md`, `reviews.md`, `daily-update.md` and `health.md`) say when.
+  you. Reviews opens the PR Workspace instead of its panel unless Settings says otherwise, and has a
+  right-click for the other one. Their own pages (`usage.md`, `reviews.md`, `daily-update.md` and
+  `health.md`) say when.
 - After a separator come the module buttons, one for each panel of each module Bifrost can run:
   the installed modules first, then the dev modules while Developer mode is on, with a small gap
   between the two, and each module's panels in its manifest's order. A button shows the panel's

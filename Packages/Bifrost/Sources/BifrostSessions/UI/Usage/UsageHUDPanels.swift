@@ -19,8 +19,8 @@ import BifrostLook
 import Observation
 import SwiftUI
 
-// The values of the Usage HUD: the bars and the source line of UsageView.of at the time of the
-// HUD, and the metrics of the interface scale.
+// The values of the Usage HUD: the bars and the source of UsageView.of at the time of the HUD, its
+// extra usage, and the metrics of the interface scale.
 @MainActor
 @Observable
 package final class UsageHUD {
@@ -58,12 +58,12 @@ package final class UsageHUD {
         self.now = now().millisecondsSince1970
     }
 
-    // The bars and the source line.
-    package var content: (bars: [UsageBar], source: String) {
+    // The bars and the source.
+    package var content: (bars: [UsageBar], source: UsageSourceLine) {
         UsageView.of(usage(), now: now, account: poller()?.value, zone: zone)
     }
 
-    // The extra usage lines.
+    // The notice and the block of extra usage.
     package var extraUsage: ExtraUsageView {
         let poller = poller()
         return ExtraUsageView.of(

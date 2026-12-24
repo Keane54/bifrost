@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostReviews
 import BifrostSessions
 import Observation
 import Synchronization
@@ -93,6 +92,3 @@ extension Recorder: NotifierLog where Value == NotifierEvent {}
 
 // The log of the integration (the settings edit and the old hook data) in a test.
 extension Recorder: IntegrationLog where Value == IntegrationLogEvent {}
-
-// The log of the Reviews watcher in a test.
-extension Recorder: ReviewsLog where Value == ReviewsLogEvent {}

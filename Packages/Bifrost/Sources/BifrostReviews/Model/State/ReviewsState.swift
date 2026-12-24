@@ -41,9 +41,9 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     package var repos: [RepoName: RepoMark] = [:]
     // The end of the trust set-up. nil until the set-up ran.
     package var setUpAt: Date?
-    // An item from before this time is older: it waits for Handle now.
+    // An item from before this time is older: it waits for Address now.
     package var fixFrom: Date?
-    // true: the user turned on "Handle comments on my PRs automatically" in this app and
+    // true: the user turned on "Address comments on my PRs automatically" in this app and
     // confirmed it. false: the take-over asks for that confirm. nil: nothing asked for it. Only
     // true lets an automatic request round start (allowsAutoFix).
     package var autoFixConsent: Bool?
@@ -178,15 +178,15 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     }
 
     // True when new work on a PR of the user can start a request round by itself: the setting
-    // "Handle comments on my PRs automatically" is on (autoFix), and the user confirmed it in this
+    // "Address comments on my PRs automatically" is on (autoFix), and the user confirmed it in this
     // app (autoFixConsent is true). No consent (nil) waits as a refusal (false) does.
     package func allowsAutoFix(_ autoFix: Bool) -> Bool {
         autoFix && autoFixConsent == true
     }
 
-    // The user turned on "Handle comments on my PRs automatically" in this app and confirmed it.
+    // The user turned on "Address comments on my PRs automatically" in this app and confirmed it.
     // The automatic request rounds can start, and only the work from now on is new: an item from
-    // before now waits for Handle now.
+    // before now waits for Address now.
     package mutating func consentToAutoFix(now: Date) {
         autoFixConsent = true
         fixFrom = now
@@ -265,13 +265,13 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
 
     // The take-over of the Electron state at the first open (docs/behaviour/reviews.md, "The
     // take-over"). No round of the Electron app writes to GitHub or pushes by itself after it:
-    // - No automatic request round starts until the user turns on "Handle comments on my PRs
+    // - No automatic request round starts until the user turns on "Address comments on my PRs
     //   automatically" in this app and confirms: the consent is false, and the new work starts
     //   now.
     // - Each outbox goes: the items whose writes all went are handled, and the other items are
     //   held. Each request round stops, and its items are held. A PR with an unsent write or a
     //   stopped round gets the reason, so its row offers Try again.
-    // - The request entries of the queue go. Each Handle now and Handle Copilot comments click
+    // - The request entries of the queue go. Each Address now and Address Copilot comments click
     //   goes too, also one with no entry (the Electron app kept a click after some failures).
     // - Each answered question is held: the round of its answer was in the queue or ran.
     // - The review rounds, the review entries, the clones and the hidden rows stay as they are.

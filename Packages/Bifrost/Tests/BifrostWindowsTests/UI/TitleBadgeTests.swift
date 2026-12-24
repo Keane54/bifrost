@@ -106,16 +106,16 @@ struct TitleBadgeTests {
     @Test func aPartsTitleWinsOverTheFallback() throws {
         let f = Canvas()
         defer { f.close() }
-        #expect(f.hub.title(for: Self.cards) == "Cards")
-        #expect(f.hub.title(for: Self.notes) == "Module")
-        #expect(f.hub.title(for: panel("settings")) == "Settings")
+        expectEqual(f.hub.title(for: Self.cards), "Cards")
+        expectEqual(f.hub.title(for: Self.notes), "Module")
+        expectEqual(f.hub.title(for: panel("settings")), "Settings")
         let bar = try f.view(f.open(Self.cards)).titleBar
-        #expect(bar.titleLabel?.stringValue == "Cards")
+        expectEqual(bar.titleLabel?.stringValue, "Cards")
         let joined = PanelBodiesHub(
             parts: [ModulePart(), NamingPart()], look: PanelLook(), rows: { [] })
-        #expect(joined.title(for: Self.cards) == "Cards")
-        #expect(joined.titleBadges(for: Self.cards) == ["Dev"])
-        #expect(joined.title(for: panel("settings")) == "Named later")
+        expectEqual(joined.title(for: Self.cards), "Cards")
+        expectEqual(joined.titleBadges(for: Self.cards), ["Dev"])
+        expectEqual(joined.title(for: panel("settings")), "Named later")
     }
 
     // The badge sits one gap after the title's own width, and the space after it takes the rest
@@ -127,27 +127,27 @@ struct TitleBadgeTests {
         let id = try f.open(Self.cards)
         f.model.apply(.lock(id, true))
         let bar = try f.view(id).titleBar
-        #expect(f.hub.titleBadges(for: Self.cards) == ["Dev"])
-        #expect(bar.badgeViews.map(\.text) == ["Dev"])
+        expectEqual(f.hub.titleBadges(for: Self.cards), ["Dev"])
+        expectEqual(bar.badgeViews.map(\.text), ["Dev"])
         let badge = try #require(bar.badgeViews.first)
         let shown = place(badge, in: bar)
         let textEnd = try text(of: bar).maxX
         #expect(abs(shown.minX - (textEnd + TitleBarView.textInset + TitleBarView.spacing)) <= 0.5)
         #expect(shown.maxX + TitleBarView.spacing < place(bar.lockView, in: bar).minX)
         #expect(abs(shown.midY - TitleBarView.height / 2) <= 0.5)
-        #expect(badge.font.pointSize == 10)
-        #expect(badge.attributes[.foregroundColor] as? NSColor == ThemeTokens.text.nsColor)
-        #expect(badge.layer?.backgroundColor == ThemeTokens.hover.cgColor)
-        #expect(badge.layer?.cornerRadius == 3)
-        #expect(badge.bounds.height == 16)
-        #expect(badge.textOrigin.x == 5)
+        expectEqual(badge.font.pointSize, 10)
+        expectEqual(badge.attributes[.foregroundColor] as? NSColor, ThemeTokens.text.nsColor)
+        expectEqual(badge.layer?.backgroundColor, ThemeTokens.hover.cgColor)
+        expectEqual(badge.layer?.cornerRadius, 3)
+        expectEqual(badge.bounds.height, 16)
+        expectEqual(badge.textOrigin.x, 5)
         // At the scale 150, each size is half as big again.
         bar.apply(metrics: CanvasMetrics(interfaceScale: 150), transparency: 15)
         bar.layoutSubtreeIfNeeded()
-        #expect(badge.font.pointSize == 15)
-        #expect(badge.layer?.cornerRadius == 4.5)
-        #expect(badge.bounds.height == 24)
-        #expect(badge.textOrigin.x == 7.5)
+        expectEqual(badge.font.pointSize, 15)
+        expectEqual(badge.layer?.cornerRadius, 4.5)
+        expectEqual(badge.bounds.height, 24)
+        expectEqual(badge.textOrigin.x, 7.5)
     }
 
     // The capitals of the badge's text sit in the middle of its height as drawn, within half a
@@ -166,7 +166,7 @@ struct TitleBadgeTests {
         defer { window.close() }
         window.contentView = badge
         badge.layoutSubtreeIfNeeded()
-        #expect(badge.bounds.height == metrics.points(16))
+        expectEqual(badge.bounds.height, metrics.points(16))
         let rep = try #require(badge.bitmapImageRepForCachingDisplay(in: badge.bounds))
         badge.cacheDisplay(in: badge.bounds, to: rep)
         let inked = (0..<rep.pixelsHigh).filter { y in
@@ -205,7 +205,7 @@ struct TitleBadgeTests {
         f.model.apply(.setRect(stack, rect(100, 100, 220, 300)))
         f.model.apply(.lock(stack, true))
         let tabs = try f.view(stack).titleBar
-        #expect(tabs.tabViews.count == 2)
+        expectEqual(tabs.tabViews.count, 2)
         let tabBadge = try #require(tabs.badgeViews.first)
         let tabLock = place(tabs.lockView, in: tabs)
         #expect(place(tabBadge, in: tabs).maxX + TitleBarView.spacing <= tabLock.minX + 0.5)
@@ -225,7 +225,7 @@ struct TitleBadgeTests {
         let id = try f.open(Self.cards)
         f.model.apply(.setRect(id, rect(100, 100, width, 300)))
         f.model.apply(.lock(id, true))
-        #expect(f.model.layout.frame(of: Self.cards)?.rect.w == width)
+        expectEqual(f.model.layout.frame(of: Self.cards)?.rect.w, width)
         let bar = try f.view(id).titleBar
         let title = try #require(bar.titleLabel?.superview)
         expectWholeBadge(in: bar, after: place(title, in: bar))
@@ -284,9 +284,9 @@ struct TitleBadgeTests {
         let id = try #require(f.model.layout.frame(of: Self.cards)).id
         f.model.apply(.activate(Self.cards))
         let bar = try f.view(id).titleBar
-        #expect(bar.tabViews.count == 2)
+        expectEqual(bar.tabViews.count, 2)
         let badge = try #require(bar.badgeViews.first)
-        #expect(badge.text == "Dev")
+        expectEqual(badge.text, "Dev")
         let last = try #require(bar.tabViews.last)
         let after = place(last, in: bar).maxX + TitleBarView.spacing
         #expect(abs(place(badge, in: bar).minX - after) <= 0.5)
@@ -296,7 +296,7 @@ struct TitleBadgeTests {
         let end = place(bar.menuButton, in: bar).minX - TitleBarView.spacing
         #expect(abs(place(bar.tabStrip, in: bar).maxX - end) <= 0.5)
         f.model.apply(.activate(Self.cards))
-        #expect(bar.badgeViews.map(\.text) == ["Dev"])
+        expectEqual(bar.badgeViews.map(\.text), ["Dev"])
     }
 
     // VoiceOver reads the badge after the title and before the lock, as static text, and the
@@ -311,10 +311,10 @@ struct TitleBadgeTests {
         let badge = try #require(bar.badgeViews.first)
         let title = try #require(bar.titleLabel)
         let expected: [NSView] = [title, badge, bar.lockView] + bar.buttons
-        #expect(bar.accessibilityParts == expected)
+        expectEqual(bar.accessibilityParts, expected)
         #expect(badge.isAccessibilityElement())
-        #expect(badge.accessibilityRole() == .staticText)
-        #expect(badge.accessibilityValue() as? String == "Dev")
+        expectEqual(badge.accessibilityRole(), .staticText)
+        expectEqual(badge.accessibilityValue() as? String, "Dev")
         let children = view.accessibilityChildren() ?? []
         #expect(children.contains { ($0 as AnyObject) === badge })
     }

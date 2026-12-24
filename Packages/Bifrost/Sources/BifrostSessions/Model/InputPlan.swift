@@ -117,6 +117,12 @@ package enum InputPlan: Sendable, Equatable {
             ])
     }
 
+    // Text for the prompt that the user finishes and sends. It has no CR, and it's one line, so it
+    // can't send anything by itself.
+    package static func quote(_ text: String) -> InputStep {
+        InputStep(data: pasteStart + clean(text).replacing("\n", with: " ") + pasteEnd)
+    }
+
     // Change CRLF and a lone CR to LF. Then remove the control characters: C0 without tab and
     // LF, DEL and C1. Keep tab and LF. The text cannot hold ESC, so it cannot end the paste early
     // or press a key.

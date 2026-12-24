@@ -134,7 +134,9 @@ struct PushPlanTests {
                 "a b.txt": TreeEntry(mode: "100644", object: one),
                 "link": TreeEntry(mode: "120000", object: two),
             ])
+        // A line git never gives makes the whole listing bad, so no file goes unchecked.
         #expect(TreeEntry.listing("100644 blob \(one) no tab\0") == nil)
+        #expect(TreeEntry.listing("100644 blob \(one)\ta.txt\0120000 blob\tlink\0") == nil)
         // A listing with sizes (ls-tree -l): spaces before the size, and "-" for a submodule.
         let sized = "100644 blob \(one)      12\ta.txt\0160000 commit \(two)       -\tsub\0"
         #expect(

@@ -115,7 +115,7 @@ struct OwnRequestTests {
             OwnRequestStop.wrote(.pushFailed(.conflict)).message
                 == "Someone pushed to this branch, and your change doesn't merge cleanly, so "
                 + "Bifrost didn't push it. \(kept) Ask the agent in its session to undo it, choose "
-                + "Handle now, then ask for it again.")
+                + "Address now, then ask for it again.")
         #expect(
             OwnRequestStop.wrote(.commitRefused(.workflow)).message
                 == "Bifrost didn't commit your change. Bifrost won't commit a GitHub workflow or "

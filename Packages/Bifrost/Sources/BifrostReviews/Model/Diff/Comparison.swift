@@ -188,19 +188,54 @@ package struct ViewedDiff: Sendable, Equatable {
     package let whole: WholeReason?
 }
 
-// The commits that came after the one you reviewed.
-package struct NewCommits: Sendable, Equatable {
-    // nil: there are new ones, but that commit isn't in the branch any more, or there are too many.
-    package var count: Int?
-    // Of the newest three, the oldest first.
-    package var titles: [String]
+// One commit of the pull request, for reading it by itself.
+package struct NewCommit: Sendable, Equatable, Identifiable {
+    package let id: CommitID
+    // What it's compared with. For a merge that's the branch as it was, so it shows everything the
+    // merge brought in.
+    package let parent: CommitID
+    package var isMerge: Bool
+    package var title: String
+    package var author: String
     package var at: Date?
 
-    package init(count: Int? = nil, titles: [String] = [], at: Date? = nil) {
-        self.count = count
-        self.titles = titles
+    package init(
+        id: CommitID, parent: CommitID, isMerge: Bool = false, title: String, author: String,
+        at: Date? = nil
+    ) {
+        self.id = id
+        self.parent = parent
+        self.isMerge = isMerge
+        self.title = title
+        self.author = author
         self.at = at
     }
+}
+
+// The commits that came after the one you reviewed.
+package struct NewCommits: Sendable, Equatable {
+    // The oldest first. Empty: there are new ones, but there are too many to list, or the commit
+    // you reviewed is gone.
+    package var list: [NewCommit]
+    // The one you reviewed and the newest one.
+    package var from: CommitID?
+    package var to: CommitID?
+    // The branch was force-pushed, so these took the place of what you reviewed.
+    package var isReplaced: Bool
+
+    package init(
+        _ list: [NewCommit] = [], from: CommitID? = nil, to: CommitID? = nil,
+        isReplaced: Bool = false
+    ) {
+        self.list = list
+        self.from = from
+        self.to = to
+        self.isReplaced = isReplaced
+    }
+
+    // How many came on top. nil: that isn't known, or none did as they replaced the others.
+    package var count: Int? { isReplaced || list.isEmpty ? nil : list.count }
+    package var at: Date? { list.last?.at }
 }
 
 package struct Comparison: Sendable, Equatable {

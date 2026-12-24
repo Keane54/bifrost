@@ -2,6 +2,7 @@
 // Bifrost can tell what one was about, and that the newest one counts when it can't. The real git
 // runs on a made-up repository.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -69,7 +70,8 @@ struct OutsideReviewsTests {
             main = try await repo.commit()
             if clone { try await repo.fetch() }
             store = try await ReviewsStore.open(
-                layout: repo.git.layout, log: Recorder<StoreEvent>(), clock: ManualClock())
+                layout: repo.git.layout, log: Recorder<StoreEvent>(), steps: .unflushed,
+                clock: ManualClock())
             seen = SeenCommits(git: repo.git)
             outside = OutsideReviews(
                 git: repo.git, files: store.files, seen: seen,

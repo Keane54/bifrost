@@ -9,17 +9,22 @@ import Foundation
 
 package struct OverviewPoint: Sendable, Equatable, Identifiable {
     package enum Icon: Sendable, Equatable {
-        case failed, running, passed, talk, eye, fix, agent, merge, branch, conflict, clock, commit
+        case failed, running, passed, talk, eye, fix, reply, edit, agent, merge, branch, conflict
+        case clock, commit
     }
 
     // Where its button and each of its lines take you.
     package enum Goal: Sendable, Equatable {
         case review, sinceReview
+        // One of the new ones, by itself.
+        case commit(CommitID)
         case conversation(NodeID)
         case answer(NodeID)
         // A comment that isn't in a conversation, which Overview shows itself.
         case comment(String)
         case fix(CardID)
+        // A reply or a ticket edit of the agent's that waits for you.
+        case held(CardID)
         case finding(String)
         case findings
         // A comment of yours that isn't sent.
@@ -39,6 +44,23 @@ package struct OverviewPoint: Sendable, Equatable, Identifiable {
         package var goal: Goal
     }
 
+    // Something somebody said, in a list of several.
+    package struct Said: Sendable, Equatable, Identifiable {
+        package var id: String
+        package var author: String
+        // You'd said something there before.
+        package var isAnswer: Bool
+        package var at: Date
+        package var isNew: Bool
+        // nil: about the whole pull request.
+        package var place: String?
+        package var text: String
+        package var goal: Goal
+        // The findings on the same lines.
+        package var lines: [Line] = []
+        package var name: String { "\(author) \(isAnswer ? "replied" : "commented")" }
+    }
+
     package var id: String
     package var icon: Icon
     package var name: String
@@ -52,6 +74,16 @@ package struct OverviewPoint: Sendable, Equatable, Identifiable {
     package var goal: Goal?
     // What belongs to it.
     package var lines: [Line] = []
+    // The ones it lists once you open it.
+    package var commits: NewCommits?
+    // The same for what was said. With only one of those the point is about that itself.
+    package var said: [Said] = []
+
+    // It's one line until you open it.
+    var fold: TalkFolds.Part? {
+        if !said.isEmpty { return .said }
+        return commits?.list.isEmpty == false ? .commits : nil
+    }
 }
 
 // What's known about it, for the points.
@@ -76,6 +108,17 @@ package struct OverviewFacts: Sendable, Equatable {
         package var state: String
         package var title: String
         var key: String { "fix-\(item.text)" }
+    }
+
+    // A reply or a ticket edit the agent has ready.
+    package struct Held: Sendable, Equatable {
+        package var id: CardID
+        package var item: NodeID
+        package var isReply: Bool
+        // "Reply ready", with the start of it.
+        package var state: String
+        package var text: String
+        var key: String { "held-\(item.text)" }
     }
 
     package struct Finding: Sendable, Equatable {
@@ -107,6 +150,7 @@ package struct OverviewFacts: Sendable, Equatable {
     // The ones of them that don't have to pass.
     package var optional: Set<String> = []
     package var fixes: [Fix] = []
+    package var held: [Held] = []
     package var findings: [Finding] = []
     package var hasMerge = false
     // "9 of 11 files remaining since your review".
@@ -118,20 +162,83 @@ package struct OverviewFacts: Sendable, Equatable {
     // Whether there's a main window to answer in, and a session to open there.
     package var canAnswer = false
     package var hasSession = false
+    // What the agent's strip over the points says already. nil: there's no strip.
+    package var agent: Set<AgentWork.Said>?
 
     package init(row: PRQueueRow) { self.row = row }
 }
 
 package enum OverviewPoints {
+    // The reasons of the row that are only about how the agent stands, which its strip always says.
+    static let agentsReasons: Set<String> = [
+        "New commits since agent review", "Agent review failed", "Repository not trusted",
+        "Unpushed changes", "Change not applied", "Agent couldn\u{2019}t finish",
+    ]
+
     private enum Node: Hashable {
-        case checks, talk(NodeID), fix(CardID), finding(String)
+        case checks, talk(NodeID), fix(CardID), held(CardID), finding(String)
     }
 
     package static func all(_ facts: OverviewFacts) -> [OverviewPoint] {
         var maker = Maker(facts: facts)
-        for reason in [facts.row.reason] + facts.row.others { maker.add(reason) }
+        for reason in [facts.row.reason] + facts.row.others where !isSaid(reason, facts) {
+            maker.add(reason)
+        }
         maker.addRest()
-        return maker.points
+        return folded(maker.points)
+    }
+
+    // Two or more things people said are one point, where the first of them would be. One with a
+    // fix or a failed check, and one you've started to answer, stays by itself.
+    private static func folded(_ points: [OverviewPoint]) -> [OverviewPoint] {
+        let said = points.flatMap(\.said).sorted { $0.at > $1.at }
+        guard said.count > 1, let first = points.firstIndex(where: { !$0.said.isEmpty }) else {
+            return points.map { point in
+                var point = point
+                point.said = []
+                return point
+            }
+        }
+        let what = said.allSatisfy(\.isAnswer) ? "replies" : "comments"
+        let all = OverviewPoint(
+            id: "said", icon: .talk, name: "\(said.count) new \(what)", at: said[0].at,
+            isNew: said.contains(where: \.isNew), text: from(said.map(\.author)), button: "View",
+            goal: said[0].goal, said: said)
+        var points = points
+        points[first] = all
+        return points.filter { $0.said.isEmpty || $0.id == all.id }
+    }
+
+    // "From a", "From a and b", "From a and 2 others".
+    private static func from(_ authors: [String]) -> String {
+        var seen: Set<String> = []
+        let names = authors.filter { seen.insert($0).inserted }
+        let rest =
+            switch names.count {
+            case ...1: ""
+            case 2: " and \(names[1])"
+            default: " and \(names.count - 1) others"
+            }
+        return "From \(names.first ?? "")\(rest)"
+    }
+
+    private static func isSaid(_ reason: PRReason, _ facts: OverviewFacts) -> Bool {
+        guard let agent = facts.agent else { return false }
+        if agentsReasons.contains(reason.text) { return true }
+        switch reason.about {
+        case .questions, .input: return true
+        case .findings: return agent.contains(.findings)
+        // The ones that belong to a comment stay with that, so only the row's own words go.
+        case .fixes: return agent.contains(.fixes)
+        case .replies: return agent.contains(.replies)
+        case .ticketEdits: return agent.contains(.ticketEdits)
+        default: break
+        }
+        return switch reason.step {
+        case .resolve: agent.contains(.conflicts)
+        case .push: agent.contains(.merge)
+        default: false
+        }
     }
 
     private struct Maker {
@@ -166,6 +273,12 @@ package enum OverviewPoints {
             case .fixes:
                 guard !facts.fixes.isEmpty else { return points.append(plain(reason)) }
                 addFixes()
+            case .replies, .ticketEdits:
+                let isReply = reason.about == .replies
+                guard facts.held.contains(where: { $0.isReply == isReply }) else {
+                    return points.append(plain(reason))
+                }
+                addHeld(isReply: isReply)
             case .findings:
                 guard !facts.findings.isEmpty else { return points.append(plain(reason)) }
                 addFindings()
@@ -191,14 +304,34 @@ package enum OverviewPoints {
             }
             for talk in facts.talks ?? [] { add(.talk(talk.id), nil) }
             addFixes()
+            addHeld(isReply: true)
+            addHeld(isReply: false)
             addFindings()
-            if facts.hasMerge, !points.contains(where: { $0.goal == .merge }) {
+            if facts.hasMerge, facts.agent?.contains(.merge) != true,
+                !points.contains(where: { $0.goal == .merge })
+            {
                 points.append(plain(PRReason("Conflicts resolved, not pushed", step: .push)))
             }
         }
 
         private mutating func addFixes() {
-            for fix in facts.fixes { add(.fix(fix.id), nil) }
+            let isSaid = facts.agent?.contains(.fixes) == true
+            for fix in facts.fixes {
+                let isAlone = groups.first { $0.contains(.fix(fix.id)) }?.allSatisfy {
+                    if case .fix = $0 { true } else { false }
+                }
+                if isSaid, isAlone == true { continue }
+                add(.fix(fix.id), nil)
+            }
+        }
+
+        // The same for a reply or an edit whose conversation isn't a point.
+        private mutating func addHeld(isReply: Bool) {
+            let isSaid = facts.agent?.contains(isReply ? .replies : .ticketEdits) == true
+            for held in facts.held where held.isReply == isReply {
+                if isSaid, groups.contains([.held(held.id)]) { continue }
+                add(.held(held.id), nil)
+            }
         }
 
         // The ones that are on their own are one point, however many there are.
@@ -209,6 +342,7 @@ package enum OverviewPoints {
             }
             let findings = alone.flatMap { groups[$0] }.compactMap(finding)
             done.formUnion(alone)
+            guard facts.agent?.contains(.findings) != true else { return }
             guard let first = findings.first else { return }
             let isOne = findings.count == 1
             points.append(
@@ -234,6 +368,7 @@ package enum OverviewPoints {
             var commits: Set<CommitID> = []
             let fixes = group.compactMap(fix).filter { commits.insert($0.commit).inserted }
             let findings = group.compactMap(finding)
+            let held = group.compactMap(held)
             var point: OverviewPoint
             var lines: [OverviewPoint.Line] = []
             if group.contains(.checks) {
@@ -248,6 +383,10 @@ package enum OverviewPoints {
             } else if let first = talks.first {
                 point = said(first, reason)
                 lines += talks.dropFirst().map(line)
+            } else if let one = held.first {
+                // A comment has one thing ready for it at most, so there's nothing else here.
+                point = OverviewPoint(
+                    id: one.key, icon: icon(one), name: one.state, text: one.text)
             } else {
                 // Only fixes that are one commit.
                 point = OverviewPoint(
@@ -264,12 +403,30 @@ package enum OverviewPoints {
                 OverviewPoint.Line(
                     id: $0.key, icon: .fix, name: $0.state, text: $0.title, goal: .fix($0.id))
             }
+            if !talks.isEmpty || group.contains(.checks) {
+                lines += held.map {
+                    OverviewPoint.Line(
+                        id: $0.key, icon: icon($0), name: $0.state, text: $0.text,
+                        goal: .held($0.id))
+                }
+            }
             if let fix = fixes.first {
                 point.button = "View fix"
                 point.goal = .fix(fix.id)
+            } else if let one = held.first, !talks.contains(where: \.isDrafted) {
+                point.button = one.isReply ? "View reply" : "View ticket edit"
+                point.goal = .held(one.id)
             }
             point.lines = lines
+            if talks.count + findings.count == group.count, !talks.contains(where: \.isDrafted) {
+                point.said = talks.compactMap { said($0, seen: reason?.seen) }
+                if !point.said.isEmpty { point.said[0].lines = lines.filter { $0.icon == .agent } }
+            }
             return point
+        }
+
+        private func icon(_ held: OverviewFacts.Held) -> OverviewPoint.Icon {
+            held.isReply ? .reply : .edit
         }
 
         // It takes you to what they said, or else to the first thing they said about the code.
@@ -287,10 +444,9 @@ package enum OverviewPoints {
 
         private func pushed(_ commits: NewCommits) -> OverviewPoint {
             OverviewPoint(
-                id: "commits", icon: .commit, name: OverviewPoints.name(commits), at: commits.at,
-                text: commits.titles.isEmpty
-                    ? nil : commits.titles.joined(separator: " \u{00b7} "),
-                button: "View", goal: .sinceReview)
+                id: "commits", icon: .commit, name: CommitText.name(commits), at: commits.at,
+                text: commits.isReplaced ? CommitText.replaced : nil,
+                button: CommitText.button(commits), goal: .sinceReview, commits: commits)
         }
 
         // "build and tests, and lint (optional)". The name of a single one is in the heading.
@@ -302,6 +458,16 @@ package enum OverviewPoints {
             let optional = names.filter(facts.optional.contains).map { "\($0) (optional)" }
             return [required, optional].filter { !$0.isEmpty }.map(MergeNeed.joined)
                 .joined(separator: ", and ")
+        }
+
+        private func said(_ one: OverviewFacts.Talk, seen: Date?) -> OverviewPoint.Said? {
+            one.talk.said.last.map { last in
+                OverviewPoint.Said(
+                    id: one.id.text, author: last.author, isAnswer: one.isAnswer, at: last.at,
+                    isNew: seen.map { last.at > $0 } ?? false, place: one.talk.place,
+                    text: "\u{201c}\(OverviewPoints.line(last.text))\u{201d}",
+                    goal: .conversation(one.id))
+            }
         }
 
         private func said(_ one: OverviewFacts.Talk, _ reason: PRReason?) -> OverviewPoint {
@@ -331,11 +497,14 @@ package enum OverviewPoints {
         }
 
         private func general(_ comment: PRText.Talk.Said, _ reason: PRReason) -> OverviewPoint {
-            OverviewPoint(
-                id: comment.id, icon: .talk, name: "\(comment.author) commented", at: comment.at,
+            let said = OverviewPoint.Said(
+                id: comment.id, author: comment.author, isAnswer: false, at: comment.at,
                 isNew: reason.seen.map { comment.at > $0 } ?? false,
-                text: "\u{201c}\(OverviewPoints.line(comment.text))\u{201d}", button: "View",
+                text: "\u{201c}\(OverviewPoints.line(comment.text))\u{201d}",
                 goal: .comment(comment.id))
+            return OverviewPoint(
+                id: said.id, icon: .talk, name: said.name, at: said.at, isNew: said.isNew,
+                text: said.text, button: "View", goal: said.goal, said: [said])
         }
 
         private func plain(_ reason: PRReason) -> OverviewPoint {
@@ -397,6 +566,8 @@ package enum OverviewPoints {
             case .view: break
             }
             if reason.about == .fixes { return .fix }
+            if reason.about == .replies { return .reply }
+            if reason.about == .ticketEdits { return .edit }
             if reason.about == .findings { return .agent }
             if reason.text == "Checks running" || reason.text == "Waiting for GitHub" {
                 return .running
@@ -414,6 +585,11 @@ package enum OverviewPoints {
             return facts.fixes.first { $0.id == id }
         }
 
+        private func held(_ node: Node) -> OverviewFacts.Held? {
+            guard case .held(let id) = node else { return nil }
+            return facts.held.first { $0.id == id }
+        }
+
         private func finding(_ node: Node) -> OverviewFacts.Finding? {
             guard case .finding(let id) = node else { return nil }
             return facts.findings.first { $0.id == id }
@@ -428,6 +604,7 @@ package enum OverviewPoints {
         groups += talks.map { [.talk($0.id)] }
         groups += facts.findings.map { [.finding($0.id)] }
         groups += facts.fixes.map { [.fix($0.id)] }
+        groups += facts.held.map { [.held($0.id)] }
 
         func join(_ one: Node, _ other: Node) {
             guard let left = groups.firstIndex(where: { $0.contains(one) }),
@@ -443,6 +620,7 @@ package enum OverviewPoints {
                 join(.fix(fix.id), .fix(other.id))
             }
         }
+        for held in facts.held { join(.held(held.id), .talk(held.item)) }
         // Lines only have the same number in the same commit.
         typealias Placed = (node: Node, place: FindingPlace, commit: CommitID)
         func placed(_ node: Node, _ place: FindingPlace?, _ commit: CommitID?) -> Placed? {
@@ -467,8 +645,8 @@ package enum OverviewPoints {
             && (other.startLine ?? other.line) <= one.line
     }
 
-    // A comment as one line: its own words, without what it quotes, its blocks of code and the
-    // marks of Markdown. When there's nothing else in it, it's all there.
+    // A comment as one line: its own words, without what it quotes, its blocks of code, its tags
+    // and the marks of Markdown. When there's nothing else in it, it's all there.
     static func line(_ text: String) -> String {
         let text = start(text)
         let own = text.replacing(/```[\s\S]*?(```|$)/, with: " ")
@@ -478,14 +656,6 @@ package enum OverviewPoints {
             .joined(separator: " ")
         let line = plain(own)
         return line.isEmpty ? plain(text) : line
-    }
-
-    package static func name(_ commits: NewCommits) -> String {
-        switch commits.count {
-        case 1: "1 new commit"
-        case let count?: "\(count) new commits"
-        case nil: "New commits since your review"
-        }
     }
 
     // A finding says what it's about in its first line.
@@ -507,7 +677,7 @@ package enum OverviewPoints {
 
     // Neither half of the pattern can go past a place where it could begin again.
     private static func plain(_ text: String) -> String {
-        text.replacing(/!?\[([^\[\]]*)\]\([^()]*\)/) { $0.output.1 }
+        HTMLToken.words(text).replacing(/!?\[([^\[\]]*)\]\([^()]*\)/) { $0.output.1 }
             .replacing("**", with: "").replacing("`", with: "")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }

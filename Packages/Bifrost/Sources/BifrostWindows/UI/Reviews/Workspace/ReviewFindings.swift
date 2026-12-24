@@ -1,8 +1,8 @@
 // The findings of the agent's last review of the open pull request, where each stands, and what you
 // did to it (docs/behaviour/review-window.md, "The agent's findings").
-// - They're yours alone. The only ways out of here are Add to draft, which makes a comment in your
-//   draft, and Add to summary, which puts the text into its summary. Both are edited and sent like
-//   anything else you write.
+// - They're yours alone. The only way out of here is Add to draft. It makes a comment in your
+//   draft, or puts one about the whole pull request into its summary, as GitHub has no other place
+//   for that. Both are edited and sent like anything else you write.
 // - After a push a finding is looked for by the rule of your own comments: its lines have to read
 //   exactly the same. It happens by itself, as nothing about a finding is public.
 import BifrostFoundation
@@ -21,6 +21,8 @@ package final class ReviewFindings {
     // What stands between the lines of the code. It's only set when it changes, so the code isn't
     // drawn again for nothing.
     package private(set) var cards: [CardPlace] = []
+    // The lines of the ones that stand under theirs, kept for the same reason.
+    package private(set) var lines: [FindingPlace] = []
     @ObservationIgnored private let finder: LineFinder
     @ObservationIgnored private var follow: Task<Void, Never>?
 
@@ -32,9 +34,9 @@ package final class ReviewFindings {
         finder = LineFinder(links: links, files: files, writing: writing)
         let changes = Observations { [weak self] in self?.placed() }
         follow = Task { [weak self] in
-            for await cards in changes {
-                guard let self, let cards else { continue }
-                take(cards)
+            for await placed in changes {
+                guard let self, let placed else { continue }
+                take(placed)
                 lookUp()
             }
         }
@@ -53,17 +55,16 @@ package final class ReviewFindings {
 
     func opened() {
         unfolded = []
+        boxes = [:]
         finder.reset()
         take(placed())
     }
 
     // MARK: - What there is
 
-    // nil: there's no agent, so none of this is there.
-    package var agent: AgentReview? { files.pr.flatMap(links.agentReview) }
-
+    // Without an agent none of this is there.
     package var run: ReviewRun? {
-        guard agent != nil, let pr = files.pr else { return nil }
+        guard let pr = files.pr, links.agent(pr) != nil else { return nil }
         return links.saved(pr).runs.last
     }
 
@@ -85,13 +86,10 @@ package final class ReviewFindings {
         run?.findings.filter { $0.state == .dismissed } ?? []
     }
 
-    // What the agent is doing, and what its last review was about.
-    package var says: [String] {
+    // What the last review was about.
+    package var says: String? {
         let head = facts.head?.value?.read.head ?? files.comparison?.bases.head
-        return [
-            agent.flatMap(AgentReviewText.status),
-            run.flatMap { AgentReviewText.about($0, head: head) },
-        ].compactMap { $0 }
+        return run.flatMap { AgentReviewText.about($0, head: head) }
     }
 
     // The comment still says what the agent wrote, word for word. It can be from a review before
@@ -114,7 +112,37 @@ package final class ReviewFindings {
     package var summary: String? { run.flatMap { Self.text(Attribution.strip($0.currentSummary)) } }
     // You've put it there already.
     package var isInSummary: Bool {
-        summary.map { writing.draft.summary.contains($0) } ?? false
+        run?.isSummaryTaken == true
+            || (summary.map { writing.draft.summary.contains($0) } ?? false)
+    }
+
+    // The findings that your draft's summary has, of any review.
+    package var inSummary: [SavedFinding] {
+        guard let pr = files.pr, !writing.draft.summary.trimmed().isEmpty else { return [] }
+        return links.saved(pr).runs.flatMap(\.findings).filter {
+            $0.finding.place == nil && $0.state == .drafted
+        }
+    }
+
+    package var hasAgentsSummary: Bool {
+        files.pr.map(links.saved)?.runs.contains { $0.summaryState == .drafted } ?? false
+    }
+
+    // Everything in there is still as the agent wrote it.
+    package var isSummaryAgentsWords: Bool {
+        guard let pr = files.pr else { return false }
+        var left = writing.draft.summary
+        guard !left.trimmed().isEmpty else { return false }
+        let texts =
+            inSummary.map(\.finding.body)
+            + links.saved(pr).runs.filter { $0.summaryState == .drafted }.map(\.summary)
+        for text in texts {
+            guard let text = Self.text(Attribution.strip(text)),
+                let rest = AgentReviewText.taking(text, outOf: left)
+            else { return false }
+            left = rest
+        }
+        return left.trimmed().isEmpty
     }
 
     private static func text(_ text: String) -> String? {
@@ -146,12 +174,27 @@ package final class ReviewFindings {
         return base.map { Anchor(commit: run.commit, base: $0, place: place, text: lines) }
     }
 
-    private func take(_ new: [CardPlace]) { if new != cards { cards = new } }
+    private struct Placed: Sendable, Equatable {
+        var cards: [CardPlace] = []
+        var lines: [FindingPlace] = []
+    }
 
-    private func placed() -> [CardPlace] {
-        guard files.changes == .shown else { return [] }
-        return open.compactMap {
-            finder.card(.finding($0.id), spot($0), path: $0.finding.place?.path)
+    private func take(_ new: Placed) {
+        if new.cards != cards { cards = new.cards }
+        if new.lines != lines { lines = new.lines }
+    }
+
+    private func placed() -> Placed {
+        guard files.changes == .shown else { return Placed() }
+        return open.reduce(into: Placed()) { all, saved in
+            let spot = spot(saved)
+            guard
+                let card = finder.card(
+                    .finding(saved.id), spot, path: saved.finding.place?.path)
+            else { return }
+            all.cards.append(card)
+            // Under the file's header it's about no line you can see.
+            if case .placed(let place) = spot, card.under != nil { all.lines.append(place) }
         }
     }
 
@@ -163,7 +206,89 @@ package final class ReviewFindings {
             } ?? [])
     }
 
+    // MARK: - Your words for it
+
+    // A finding's ID, or nil for the agent's summary.
+    package typealias Subject = String?
+
+    private struct Box {
+        // Whose turn it is for the keyboard goes by this (ReviewWriting).
+        let id = UUID()
+        var text: String
+        let before: String?
+    }
+
+    // The ones you're changing before they're in your draft. Each letter is saved with the finding
+    // too, apart from an empty text, as that leaves nothing to read.
+    private var boxes: [Subject: Box] = [:]
+
+    package func box(_ subject: Subject) -> UUID? { boxes[subject]?.id }
+
+    package func text(_ subject: Subject) -> String {
+        if let box = boxes[subject] { return box.text }
+        guard let subject else { return summary ?? "" }
+        return Attribution.strip(finding(subject)?.current.body ?? "")
+    }
+
+    package func edit(_ subject: Subject) {
+        guard let run, writing.trouble?.stopsTyping != true else { return }
+        if boxes[subject] == nil {
+            let before = subject == nil ? run.editedSummary : subject.flatMap(finding)?.edited
+            boxes[subject] = Box(text: text(subject), before: before)
+        }
+        boxes[subject].map { writing.giveFocus($0.id) }
+    }
+
+    package func type(_ subject: Subject, _ text: String) {
+        guard boxes[subject] != nil, boxes[subject]?.text != text else { return }
+        boxes[subject]?.text = text
+        let agents = subject == nil ? run?.summary : subject.flatMap(finding)?.finding.body
+        let isSame = agents.map { Attribution.strip($0) } == text
+        save(subject, isSame || text.trimmed().isEmpty ? nil : text)
+    }
+
+    // It says what it said before, and Cmd+Z brings your change back.
+    package func cancel(_ subject: Subject) {
+        guard let box = boxes[subject] else { return }
+        let new = edited(subject)
+        shut(subject)
+        put(box.before, for: subject, insteadOf: new)
+    }
+
+    private func edited(_ subject: Subject) -> String? {
+        guard let subject else { return run?.editedSummary }
+        return finding(subject)?.edited
+    }
+
+    private func put(_ text: String?, for subject: Subject, insteadOf other: String?) {
+        guard text != other, edited(subject) == other else { return }
+        save(subject, text)
+        files.undo.registerUndo(withTarget: self) { $0.put(other, for: subject, insteadOf: text) }
+    }
+
+    private func save(_ subject: Subject, _ text: String?) {
+        guard let pr = files.pr, let run else { return }
+        links.type(pr) { $0.change(run: run.id) { $0.edit(subject, text) } }
+    }
+
+    private func shut(_ subject: Subject) {
+        guard let box = boxes.removeValue(forKey: subject) else { return }
+        writing.tookFocus(box.id)
+        writing.leave()
+    }
+
     // MARK: - What you do with it
+
+    // Add to draft, on one with a line or without, or on the agent's summary.
+    package func add(_ subject: Subject) {
+        guard boxes[subject]?.text.trimmed().isEmpty != true else { return }
+        if let subject {
+            guard let saved = open.first(where: { $0.id == subject }) else { return }
+            if spot(saved) == .whole { addToSummary(subject) } else { addToReview(subject) }
+        } else {
+            addToSummary()
+        }
+    }
 
     // Why it can't go into your draft, or nil when it can.
     package func whyNot(_ saved: SavedFinding) -> String? {
@@ -192,6 +317,7 @@ package final class ReviewFindings {
         guard let saved = open.first(where: { $0.id == id }), whyNot(saved) == nil,
             let anchor = target(saved)
         else { return }
+        shut(id)
         writing.add(anchor, Attribution.strip(saved.current.body), finding: id)
         take(placed())
     }
@@ -219,22 +345,28 @@ package final class ReviewFindings {
     }
 
     private func put(_ text: String, of id: String?) {
-        guard let pr = files.pr, whyNoSummary == nil else { return }
+        guard let pr = files.pr, let run = run?.id, whyNoSummary == nil else { return }
+        shut(id)
         let before = id.flatMap(finding)?.state
         let new = AgentReviewText.adding(text, to: writing.draft.summary)
         links.type(pr) {
             $0.draft.summary = new.all
-            if let id { $0.mark(id, .drafted) }
+            if let id {
+                $0.mark(id, .drafted)
+            } else {
+                $0.change(run: run) { $0.markSummary(.drafted) }
+            }
         }
         files.undo.registerUndo(withTarget: self) {
-            $0.takeOut(new.added, text, of: id, before)
+            $0.takeOut(new.added, text, of: id, before, run)
         }
     }
 
     // Cmd+Z. Only what was put in goes, and what you've typed since stays. Once you've changed the
     // text itself it's yours, so nothing happens.
     private func takeOut(
-        _ added: String, _ text: String, of id: String?, _ before: SavedFinding.State?
+        _ added: String, _ text: String, of id: String?, _ before: SavedFinding.State?,
+        _ run: String
     ) {
         guard let pr = files.pr, whyNoSummary == nil,
             let left = AgentReviewText.taking(added, outOf: writing.draft.summary)
@@ -242,6 +374,7 @@ package final class ReviewFindings {
         links.type(pr) {
             $0.draft.summary = left
             if let id, let before { $0.mark(id, before) }
+            if id == nil { $0.change(run: run) { $0.markSummary(.open) } }
         }
         files.undo.registerUndo(withTarget: self) { $0.put(text, of: id) }
     }
@@ -254,6 +387,7 @@ package final class ReviewFindings {
         guard let pr = files.pr, let before = finding(id)?.state, before != state,
             writing.trouble?.stopsTyping != true
         else { return }
+        shut(id)
         links.type(pr) { $0.mark(id, state) }
         files.undo.registerUndo(withTarget: self) { $0.mark(id, before) }
         take(placed())

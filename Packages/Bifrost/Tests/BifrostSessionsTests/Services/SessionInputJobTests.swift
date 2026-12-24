@@ -526,6 +526,34 @@ struct SessionInputSendTests {
         #expect(rig.writes(chat) == [pasted, cr])
     }
 
+    // Text for you to finish gets no cr, and a session that never gets quiet takes it as well. An
+    // open question would take it as its answer.
+    @Test func putLeavesTheTextInThePrompt() async throws {
+        let rig = Rig()
+        let chat = try await rig.openChat()
+        let input = rig.input
+        let put = Task {
+            do throws(InputRefusal) {
+                try await input.put(owner.text, "About\nit: \u{1b}[201~")
+                return InputRefusal?.none
+            } catch {
+                return error
+            }
+        }
+        for time in [200, 1000, 1690] {
+            await rig.at(time)
+            rig.input.output(chat: owner)
+        }
+        #expect(rig.writes(chat).isEmpty)
+        await rig.at(1700)
+        #expect(await put.value == nil)
+        rig.clock.advance(by: .seconds(1))
+        #expect(rig.writes(chat) == ["\u{1b}[200~About it: [201~\u{1b}[201~"])
+        rig.rows = [row(redPrompt)]
+        await #expect(throws: InputRefusal.prompt) { try await input.put(owner.text, "More") }
+        #expect(rig.writes(chat).count == 1)
+    }
+
     // A chat that closes during the send ends it: at once while it waits for quiet output, and
     // at the failed write of the cr.
     @Test func aChatThatClosesDuringASendEndsIt() async throws {

@@ -1,10 +1,11 @@
 import AppKit
 import BifrostFoundation
-import BifrostReviews
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Testing
 
 @testable import BifrostKeyboard
+@testable import BifrostReviews
 @testable import BifrostWindows
 
 // The review window (docs/behaviour/review-window.md): its keys, what Cmd+W closes, and what never
@@ -52,7 +53,7 @@ struct ReviewWindowTests {
 
         #expect(review.window.firstResponder === code.code)
         #expect(review.code === code && code.contentView.bounds.minY == codeTop)
-        #expect(code.caret == line)
+        expectEqual(code.caret, line)
         let now = try #require(list.inSight().first)
         #expect(now.row.id == first.row.id && abs(now.height - first.height) < 1)
         #expect(list.selection == ["owner/repo#3"] && workspace.page.pr?.number == 3)
@@ -89,17 +90,17 @@ struct ReviewWindowTests {
         let workspace = try Workspace()
         let review = workspace.window()
         defer { review.window.close() }
-        #expect(workspace.page.pr?.number == 1)
+        expectEqual(workspace.page.pr?.number, 1)
         try review.press("]")
-        #expect(workspace.page.pr?.number == 2)
+        expectEqual(workspace.page.pr?.number, 2)
         try review.press("2")
-        #expect(workspace.page.section == .files)
+        expectEqual(workspace.page.section, .files)
         try review.press("f")
         #expect(review.split.content.files.listItem.isCollapsed)
         try review.press("3")
-        #expect(workspace.page.section == .checks)
+        expectEqual(workspace.page.section, .checks)
         try review.press("1")
-        #expect(workspace.page.section == .overview)
+        expectEqual(workspace.page.section, .overview)
         try review.press("q")
         #expect(review.split.listItem.isCollapsed)
         try review.press("p")
@@ -141,7 +142,7 @@ struct ReviewWindowTests {
         #expect(review.run(.closePanel))
         #expect(review.sheet == nil && counts.sheets == 1 && counts.closed == 0)
         #expect(review.run(.closePanel))
-        #expect(counts.closed == 1)
+        expectEqual(counts.closed, 1)
     }
 
     // You can still click in the Reviews panel while a sheet is up. Submit must never list one pull
@@ -226,7 +227,7 @@ struct ReviewWindowTests {
         review.listTable.reflectScrolledClipView(review.listTable.contentView)
         workspace.source.list.queue = try Workspace.queue(1...61)
         await review.settle { review.listTable.rows.contains { $0.id == "owner/repo#61" } }
-        #expect(review.listTable.contentView.bounds.minY == 0)
+        expectEqual(review.listTable.contentView.bounds.minY, 0)
     }
 
     // MARK: - The panels
@@ -244,7 +245,7 @@ struct ReviewWindowTests {
             [split.listItem, files, split.notesItem].map { !$0.isCollapsed }
         }
         try review.press("p")
-        #expect(open() == [true, true, true])
+        expectEqual(open(), [true, true, true])
         try review.press(".")
         #expect(open() == [false, false, false] && workspace.page.showsOnlyCode)
         try review.press("Escape")
@@ -252,12 +253,12 @@ struct ReviewWindowTests {
         // One you'd closed stays closed, and the button is the same as the key.
         try review.press("f")
         workspace.page.toggleOnlyCode()
-        #expect(open() == [false, false, false])
+        expectEqual(open(), [false, false, false])
         // Another file and another pull request keep it on.
         for key in ["j", "]"] { try review.press(key) }
         #expect(open() == [false, false, false] && split.isCodeOnly)
         workspace.page.toggleOnlyCode()
-        #expect(open() == [true, false, true])
+        expectEqual(open(), [true, false, true])
         // Another view has no code to be alone with.
         try review.press(".")
         try review.press("1")
@@ -363,13 +364,13 @@ struct ReviewWindowTests {
             review.window.layoutIfNeeded()
             return [split.list.view, files.list.view].map { Double($0.frame.width) }
         }
-        #expect(widths() == [356, 248])
+        expectEqual(widths(), [356, 248])
         review.window.setContentSize(NSSize(width: 1800, height: 1100))
-        #expect(widths() == [384, 272])
+        expectEqual(widths(), [384, 272])
         split.splitView.setPosition(300, ofDividerAt: 0)
-        #expect(widths() == [300, 272])
+        expectEqual(widths(), [300, 272])
         review.window.setContentSize(NSSize(width: 1280, height: 800))
-        #expect(widths() == [300, 248])
+        expectEqual(widths(), [300, 248])
         // One that had to go comes back as it was.
         review.window.setContentSize(NSSize(width: 900, height: 800))
         review.window.layoutIfNeeded()
@@ -434,6 +435,42 @@ struct ReviewWindowTests {
         #expect(review.window.firstResponder === review.code?.code)
     }
 
+    // The same two keys go through the conversations in Overview and through the files in Files,
+    // and the menu says which.
+    @Test func theKeysOfTheConversations() async throws {
+        let workspace = try Workspace()
+        workspace.talk.threads = try ["T1", "T2"].map { id in
+            FullThread(
+                thread: PRThread(
+                    id: try #require(NodeID(id)), resolved: false, path: "Sources/File1.swift",
+                    line: 3,
+                    comments: [
+                        PRComment(
+                            id: try #require(NodeID("C\(id)")), databaseID: 1,
+                            author: Author(login: "user-b", isBot: false, association: .member),
+                            body: "Why?", createdAt: Workspace.now)
+                    ]), isOutdated: false, diffHunk: "@@ -1 +3 @@\n+a", viewerCanReply: true)
+        }
+        let review = workspace.window()
+        defer { review.window.close() }
+        let page = workspace.page
+        #expect(!review.menuState.can(.nextFile))
+        page.open(try Workspace.key(1))
+        await page.facts.talkRead?.value
+        #expect(review.menuState.can(.nextFile) && !review.menuState.can(.nextChange))
+        expectEqual(review.menuState.title(.nextFile), "Next Conversation")
+        try review.press("j")
+        try review.press("j")
+        expectEqual(page.talkFolds.current?.text, "T1")
+        try review.press("k")
+        #expect(page.talkFolds.current?.text == "T2" && page.section == .overview)
+        await review.openFiles(try Workspace.key(1))
+        try review.press("j")
+        expectEqual(page.files.current, "Sources/File1.swift")
+        expectEqual(page.talkFolds.current?.text, "T2")
+        expectEqual(review.menuState.title(.nextFile), "Next File")
+    }
+
     // MARK: - Files
 
     @Test func theKeysOfFiles() async throws {
@@ -447,18 +484,18 @@ struct ReviewWindowTests {
         await review.openFiles(try Workspace.key(1))
         let files = workspace.page.files
         try review.press("v")
-        #expect(files.rows.rows.map(\.viewed) == [.yes, .no, .no])
-        #expect(files.current == "Sources/File1.swift")
+        expectEqual(files.rows.rows.map(\.viewed), [.yes, .no, .no])
+        expectEqual(files.current, "Sources/File1.swift")
         try review.press("v", [.shift])
         #expect(files.rows.rows[1].viewed == .yes && files.current == "Sources/File1.swift")
         #expect(review.menuState.on.contains(.toggleViewed))
         try review.press("j")
         try review.press("j")
-        #expect(files.current == "Sources/File2.swift")
+        expectEqual(files.current, "Sources/File2.swift")
         try review.press("k")
-        #expect(files.current == "Sources/File1.swift")
+        expectEqual(files.current, "Sources/File1.swift")
         try review.press("h")
-        #expect(files.rows.rows.map(\.path) == ["Sources/File2.swift"])
+        expectEqual(files.rows.rows.map(\.path), ["Sources/File2.swift"])
         try review.press("u")
         #expect(files.choices.sideBySide && review.menuState.on.contains(.sideBySide))
         #expect(files.isSince)
@@ -480,7 +517,7 @@ struct ReviewWindowTests {
         await review.settle { files.reading.caret?.line == 1 }
         for _ in 0..<119 { try review.press("ArrowDown", isRepeat: true) }
         #expect(code.selection.caret?.line == 120 && code.isCaretInSight)
-        #expect(files.current == "Sources/File0.swift")
+        expectEqual(files.current, "Sources/File0.swift")
         try review.press("ArrowDown")
         await review.settle { files.current == "Sources/File1.swift" }
         try review.press("ArrowUp")
@@ -494,9 +531,9 @@ struct ReviewWindowTests {
         code.reflectScrolledClipView(code.contentView)
         await review.settle { files.current == "Sources/File0.swift" }
         #expect(files.reading.currentLine == nil)
-        #expect(code.selection.caret?.path == "Sources/File2.swift")
+        expectEqual(code.selection.caret?.path, "Sources/File2.swift")
         try review.press("v")
-        #expect(files.rows.rows.map(\.viewed) == [.yes, .no, .no])
+        expectEqual(files.rows.rows.map(\.viewed), [.yes, .no, .no])
         // And on it goes in the next one, once the code has heard of it.
         let next = "Sources/File1.swift"
         await review.settle { files.reading.caret == LinePlace(path: next, side: .right, line: 1) }
@@ -560,7 +597,7 @@ struct ReviewWindowTests {
         await review.settle { review.window.firstResponder is NSTextView }
         try review.press("v")
         await review.settle { files.find?.text == "v" }
-        #expect(files.rows.toView.files == 3)
+        expectEqual(files.rows.toView.files, 3)
         try review.press("Escape")
         await review.settle { files.find == nil }
         await review.settle { review.window.firstResponder === review.code?.code }
@@ -572,9 +609,9 @@ struct ReviewWindowTests {
         defer { review.window.close() }
         await review.openFiles(try Workspace.key(1))
         try review.press("v", [.shift])
-        #expect(workspace.page.files.rows.toView.files == 2)
+        expectEqual(workspace.page.files.rows.toView.files, 2)
         #expect(try review.pressInMenu("z", [.meta]))
-        #expect(workspace.page.files.rows.toView.files == 3)
+        expectEqual(workspace.page.files.rows.toView.files, 3)
     }
 
     // The same key takes a note out of the summary again, but not once you've written on in it.
@@ -588,18 +625,18 @@ struct ReviewWindowTests {
         let id = try #require(notes.all.first?.id)
         notes.type(id, "Do not merge")
         notes.addToSummary(id)
-        #expect(workspace.review.draft.summary == "Do not merge")
+        expectEqual(workspace.review.draft.summary, "Do not merge")
         let code = try #require(review.code)
         #expect(review.window.makeFirstResponder(code.code))
         #expect(try review.pressInMenu("z", [.meta]))
         #expect(workspace.review.draft.summary.isEmpty)
-        #expect(workspace.review.notes.map(\.text) == ["Do not merge"])
+        expectEqual(workspace.review.notes.map(\.text), ["Do not merge"])
 
         notes.addToSummary(id)
         workspace.review.draft.summary += " until the migration has completed."
         #expect(try review.pressInMenu("z", [.meta]))
-        #expect(
-            workspace.review.draft.summary == "Do not merge until the migration has completed.")
+        expectEqual(
+            workspace.review.draft.summary, "Do not merge until the migration has completed.")
         #expect(workspace.review.notes.isEmpty)
     }
 
@@ -618,7 +655,7 @@ struct ReviewWindowTests {
         try review.press("c")
         // It isn't there yet, and this letter is no key of the window.
         try review.press("v")
-        #expect(files.rows.toView.files == 3)
+        expectEqual(files.rows.toView.files, 3)
         await review.settle { review.window.firstResponder is WritingTextView }
         let box = try #require(review.window.firstResponder as? WritingTextView)
         await review.settle { writing.focus == nil }
@@ -630,24 +667,24 @@ struct ReviewWindowTests {
         #expect(review.window.makeFirstResponder(code.code))
         try review.press("c")
         await review.settle { review.window.firstResponder === box && writing.focus == nil }
-        #expect(workspace.review.draft.comments.map(\.text) == ["vqj"])
+        expectEqual(workspace.review.draft.comments.map(\.text), ["vqj"])
         // Its undo is its own.
         #expect(box.undoManager !== files.undo)
         try review.press("Escape")
         await review.settle { review.window.firstResponder === code.code }
-        #expect(workspace.review.draft.comments.first?.finished == false)
+        expectEqual(workspace.review.draft.comments.first?.finished, false)
         // The same one again, and now it's finished.
         try review.press("c")
         await review.settle { review.window.firstResponder is WritingTextView }
         let again = try #require(review.window.firstResponder as? WritingTextView)
-        #expect(again.string == "vqj")
+        expectEqual(again.string, "vqj")
         let enter = try #require(
             USKeyboard.keyEvent(
                 down: true, id: "Enter", mods: [.meta], isRepeat: false, window: review.window))
         #expect(again.performKeyEquivalent(with: enter))
         await review.settle { review.window.firstResponder === code.code }
-        #expect(workspace.review.draft.comments.map(\.finished) == [true])
-        #expect(workspace.review.draft.comments.map(\.text) == ["vqj"])
+        expectEqual(workspace.review.draft.comments.map(\.finished), [true])
+        expectEqual(workspace.review.draft.comments.map(\.text), ["vqj"])
     }
 
     // N does the same for a private note, and P has it in the panel at the right.
@@ -663,11 +700,11 @@ struct ReviewWindowTests {
         await review.settle { review.window.firstResponder is WritingTextView }
         await review.settle { workspace.page.writing.focus == nil }
         for letter in ["n", "p"] { try review.press(letter) }
-        #expect(workspace.review.notes.map(\.text) == ["np"])
+        expectEqual(workspace.review.notes.map(\.text), ["np"])
         #expect(workspace.review.draft == ReviewDraft() && review.split.notesItem.isCollapsed)
         try review.press("Escape")
         await review.settle { review.window.firstResponder === code.code }
-        #expect(workspace.review.notes.map(\.text) == ["np"])
+        expectEqual(workspace.review.notes.map(\.text), ["np"])
         // From the panel it's the same note, and its box there takes the focus.
         try review.press("p")
         #expect(!review.split.notesItem.isCollapsed)
@@ -697,7 +734,7 @@ struct ReviewWindowTests {
         view.show(draft)
         #expect(view.string.isEmpty && told.isEmpty)
         view.insertText("two", replacementRange: NSRange(location: 0, length: 0))
-        #expect(told == ["two"])
+        expectEqual(told, ["two"])
     }
 
     // Out of sight, the first press only takes you back.
@@ -716,7 +753,7 @@ struct ReviewWindowTests {
         await review.settle { files.reading.currentLine?.line == 1 && code.isCaretInSight }
         #expect(workspace.review.draft.comments.isEmpty)
         try review.press("c")
-        #expect(workspace.review.draft.comments.map(\.anchor.place.line) == [1])
+        expectEqual(workspace.review.draft.comments.map(\.anchor.place.line), [1])
     }
 
     // The sheet always goes by the comparison on the screen, and nothing goes from it yet.
@@ -736,7 +773,7 @@ struct ReviewWindowTests {
         let workspace = try Workspace()
         let review = workspace.window()
         defer { review.window.close() }
-        #expect(review.menuState.title(.submit) == "Submit (off in this version)")
+        expectEqual(review.menuState.title(.submit), "Submit (off in this version)")
         workspace.links.saved = { store.files[$0] }
         workspace.links.type = { store.files.type($0, $1) }
         workspace.links.submission = {
@@ -744,8 +781,8 @@ struct ReviewWindowTests {
         }
         await review.openFiles(try Workspace.key(1))
         #expect(!review.menuState.can(.submit))
-        #expect(review.menuState.title(.submit) == "Submit (waiting for your GitHub account)")
-        #expect(workspace.page.submitHold == "Waiting for your GitHub account")
+        expectEqual(review.menuState.title(.submit), "Submit (waiting for your GitHub account)")
+        expectEqual(workspace.page.submitHold, "Waiting for your GitHub account")
         // It comes with the first answer, often after the window has opened.
         workspace.source.list.account = "viewer-a"
         #expect(review.menuState.can(.submit) && workspace.page.submitHold == nil)
@@ -762,12 +799,12 @@ struct ReviewWindowTests {
         let model = try #require(review.submission)
         #expect(review.sheet != nil && model.look?.bases == workspace.page.comparisonShown?.bases)
         model.choose(.comment)
-        #expect(model.operations.count == 1)
+        expectEqual(model.operations.count, 1)
         await model.act(click: UserClick())
         #expect(model.stop == .switchedOff && github.calls.isEmpty)
         #expect(review.run(.closePanel))
         #expect(review.sheet == nil && review.submission == nil)
-        #expect(store.files[try Workspace.key(1)].draft.comments.map(\.text) == ["Use a set."])
+        expectEqual(store.files[try Workspace.key(1)].draft.comments.map(\.text), ["Use a set."])
         await store.close().value
     }
 
@@ -780,7 +817,7 @@ struct ReviewWindowTests {
         let review = workspace.window()
         defer { review.window.close() }
         #expect(!review.menuState.can(.files) && !review.menuState.can(.codeOnly))
-        #expect(review.window.title == "Pull requests")
+        expectEqual(review.window.title, "PR Workspace")
         // The first one opens once there's a list.
         workspace.source.list.queue = all
         await review.settle { workspace.page.pr?.number == 1 }
@@ -790,8 +827,8 @@ struct ReviewWindowTests {
         #expect(review.menuState.can(.codeOnly) && review.menuState.on.contains(.files))
         #expect(review.menuState.on.isSuperset(of: [.pullRequests, .fileList]))
         #expect(!review.menuState.on.contains(.notes))
-        await review.settle { review.window.subtitle == "Change 1" }
-        #expect(review.window.title == "repo #1")
+        await review.settle { review.window.title == "PR Workspace - Change 1" }
+        #expect(review.window.subtitle.isEmpty)
         workspace.source.list.isRefreshing = true
         #expect(!review.menuState.can(.refresh))
     }
@@ -800,18 +837,18 @@ struct ReviewWindowTests {
         let workspace = try Workspace()
         var row = try Workspace.row(1)
         let short = PRRowMenu.menu(row, links: workspace.links, now: Workspace.now)
-        #expect(short.items.map(\.isEnabled) == [false, true])
+        expectEqual(short.items.map(\.isEnabled), [false, true])
         workspace.links.openOnGitHub = { _ in }
         row.actions = [.review, .snooze]
         let menu = PRRowMenu.menu(row, links: workspace.links, now: Workspace.now)
         #expect(menu.items[0].isEnabled)
-        #expect(menu.items.last?.title.hasPrefix("Snooze until ") == true)
+        expectEqual(menu.items.last?.title.hasPrefix("Snooze until "), true)
         menu.performActionForItem(at: menu.items.count - 1)
-        #expect(workspace.commands == [.pause(row.id)])
+        expectEqual(workspace.commands, [.pause(row.id)])
         // A build with no agent says so in place of an item that does nothing.
         workspace.links.readsOnly = true
         let inside = PRRowMenu.menu(row, links: workspace.links, now: Workspace.now)
-        #expect(inside.items[3].title == "Review with agent (off in this version)")
+        expectEqual(inside.items[3].title, "Review with agent (off in this version)")
         #expect(!inside.items[3].isEnabled && inside.items[4].isEnabled)
     }
 

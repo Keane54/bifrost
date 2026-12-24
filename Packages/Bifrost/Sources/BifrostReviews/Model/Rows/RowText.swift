@@ -74,6 +74,10 @@ package enum RowText {
         }
     }
 
+    // The agent of a review waits for your answer.
+    static let asks = RowLabel(
+        text: "Needs you", tone: .red, tip: "The agent is waiting for your answer in the session.")
+
     // Why a queued round waits: for something else on its PR (heldUp), or for a slot.
     private static func queued(_ heldUp: Bool, slot: String) -> String {
         heldUp
@@ -111,8 +115,11 @@ package enum RowText {
     static let ciFailingTip =
         "Checks failed on this pull request, so Bifrost won't review or approve it. It can be "
         + "reviewed again when they pass."
+    static let optionalFailingTip =
+        "Only optional checks failed. An agent can review now, but you can approve only when "
+        + "they've passed."
     static let ciRunningTip =
-        "The checks are still running. The agent can review now, but you can approve only when "
+        "The checks are still running. An agent can review now, but you can approve only when "
         + "they've passed."
 
     // The text of Claude's result on the right of a row, and the colour of the text and of the
@@ -324,7 +331,7 @@ package enum RowText {
         "Bifrost won't merge the base branch over changes that aren't on GitHub. Ask the agent to "
         + "commit them, or discard them."
     static let unpushedCommentsTip =
-        "Bifrost won't handle new comments over changes that aren't on GitHub. Ask the agent to "
+        "Bifrost won't address new comments over changes that aren't on GitHub. Ask the agent to "
         + "commit them, or discard them."
     static let unpushedCITip =
         "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask the agent to commit "

@@ -1,3 +1,5 @@
+import AppKit
+import BifrostFoundation
 import BifrostLayout
 import BifrostLook
 import BifrostSessions
@@ -81,6 +83,14 @@ public final class SideBarModel {
     // default is none, as a build with no module host has.
     @ObservationIgnored package var modulePanels: @MainActor () -> [SideBarModulePanel] = { [] }
 
+    // True while the Reviews button opens the review window and not the panel, how the window
+    // opens, and the menu of a right-click on the button. The shell sets them.
+    @ObservationIgnored package var opensReviewWindow: @MainActor () -> Bool = { false }
+    @ObservationIgnored package var openReviewWindow: @MainActor () -> Void = {}
+    @ObservationIgnored package var menu: BifrostMenu?
+    // Where the Reviews button is, for the right-click.
+    @ObservationIgnored let reviewsAnchor = AnchorBox()
+
     // The init is package: a dot is a package type.
     package init(
         layout: WindowLayoutModel, store: UIStateStore,
@@ -119,6 +129,24 @@ public final class SideBarModel {
     // comes back.
     package func open(_ panel: PanelID) {
         layout.apply(.open(panel))
+    }
+
+    // The Reviews button opens the window or the panel, as Settings says.
+    package func openReviews() { openReviews(inWindow: opensReviewWindow()) }
+
+    private func openReviews(inWindow: Bool) {
+        if inWindow { openReviewWindow() } else { open(.reviews) }
+    }
+
+    // The menu of a right-click on the Reviews button has the one that a click doesn't open.
+    func showReviewsMenu(at point: NSPoint, in window: NSWindow) {
+        let inWindow = !opensReviewWindow()
+        let label = inWindow ? ReviewWindowText.openInWindow : ReviewWindowText.openAsPanel
+        menu?.show(
+            [.item(MenuItemSpec(id: "open-other", label: label))], width: nil, at: .point(point),
+            in: window, outsidePress: .closesOnly,
+            onChoose: { [weak self] _ in self?.openReviews(inWindow: inWindow) },
+            onField: { _, _ in }, onClose: {})
     }
 
     // The Settings button opens Settings, or brings it to the front.

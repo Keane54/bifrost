@@ -5,19 +5,19 @@
 //   review that requests changes or comments) and from the threads of the first Copilot review.
 //   The Copilot summary, the other bots and the outsiders are never work.
 // - A handled item is work again only after a newer trusted comment. An item from before fixFrom
-//   (or from the first turn-on) waits for Handle now. A held item of a failed round waits for Try
-//   again, Handle now or a newer trusted comment. A newer trusted comment from before fixFrom
-//   never makes work by itself: the item waits for Handle now. So an item that the take-over held
+//   (or from the first turn-on) waits for Address now. A held item of a failed round waits for Try
+//   again, Address now or a newer trusted comment. A newer trusted comment from before fixFrom
+//   never makes work by itself: the item waits for Address now. So an item that the take-over held
 //   or that the Electron app handled never starts an automatic round from an old comment. A later
-//   Copilot thread waits for Handle Copilot comments. An answered question is work, unless its
+//   Copilot thread waits for Address Copilot comments. An answered question is work, unless its
 //   conversation was resolved and reopened since. A thread where the user has the last word on
-//   GitHub waits for Handle now too (ThreadNeed.answered).
-// - A click counts only through the trigger of its round. A saved Handle now or Handle Copilot
+//   GitHub waits for Address now too (ThreadNeed.answered).
+// - A click counts only through the trigger of its round. A saved Address now or Address Copilot
 //   comments mark in the state never makes work by itself, so a stale mark (one that the Electron
 //   app kept, or one that a stopped round left) never starts or widens an automatic round.
 // - With the automatic rounds off (or no consent yet), a round takes only the items of its click
-//   or of an answer: all the work after Handle now or Try again, the later Copilot threads after
-//   Handle Copilot comments, and the answered questions. So a round that an answer starts takes no
+//   or of an answer: all the work after Address now or Try again, the later Copilot threads after
+//   Address Copilot comments, and the answered questions. So a round that an answer starts takes no
 //   other new comment.
 // - A rework round (Ask for changes or Redo it on a proposal) takes only the answered items, with
 //   the automatic rounds on or off, so the user's notes get a short round of their own.

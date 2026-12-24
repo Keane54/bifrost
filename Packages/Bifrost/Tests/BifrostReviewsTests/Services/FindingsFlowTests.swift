@@ -2,6 +2,7 @@
 // FakeGitHub: what it opens, what the user can change, the one write of each verdict with its
 // checks and its read back, and what's left when no answer comes. No test reaches GitHub.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

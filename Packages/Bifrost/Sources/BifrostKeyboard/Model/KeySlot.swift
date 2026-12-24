@@ -14,7 +14,8 @@ package enum KeyCommand: Hashable, Sendable {
     case setPriority(Int)
     case closePanel, stop, delete, prevStackTab, nextStackTab, nextOverviewTab, prevOverviewTab
     case loadLayout(Int)
-    case saveLayout, eventLog, usageHud, settings, toggleFullscreen, escape, dictation
+    case saveLayout, eventLog, usageHud, openReviewWindow, settings, toggleFullscreen, escape
+    case dictation
 }
 
 // The three tables of the Bifrost keys, and the dictation key.
@@ -67,13 +68,14 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
     // The slots that the code names.
     package static let closePanel = KeySlot(.closePanel, .mod, "Mod+W")
     package static let toggleFullscreen = KeySlot(.toggleFullscreen, .mod, "Mod+Control+F")
-    // The menu shows this one too, but the key layer still acts on it first, so it can be any key.
+    // The menu shows these two as well, but the key layer has them too, so they can be any key.
+    package static let openReviewWindow = KeySlot(.openReviewWindow, .mod, "Mod+P")
     package static let settings = KeySlot(.settings, .mod, "Mod+,")
     // Hold the key in a chat window to speak (docs/behaviour/keys.md, "The dictation hold key").
     // The chat input reads this key itself. The ID keeps the variant hold.
     package static let dictation = KeySlot(.dictation, .hold, "Space")
 
-    // The 83 slots of the three tables, in the order of the tables, then the dictation slot.
+    // The 84 slots of the three tables, in the order of the tables, then the dictation slot.
     package static let all: [KeySlot] = {
         let always =
             [KeySlot(.newSession, .mod, "Mod+N")]
@@ -108,6 +110,7 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
                 KeySlot(.saveLayout, .mod, "Mod+Alt+S"),
                 KeySlot(.eventLog, .mod, "Mod+L"),
                 KeySlot(.usageHud, .mod, "Mod+U"),
+                openReviewWindow,
                 settings,
                 toggleFullscreen,
             ]
@@ -185,6 +188,7 @@ extension KeyCommand {
         case .saveLayout: "save-layout"
         case .eventLog: "event-log"
         case .usageHud: "usage-hud"
+        case .openReviewWindow: "open-review-window"
         case .settings: "settings"
         case .toggleFullscreen: "toggle-fullscreen"
         case .escape: "escape"

@@ -2,6 +2,7 @@
 // and a real gc, that there's a whole ref or none, and when the refs come and go. The first half
 // runs real git on made-up repositories, the second has a git that only answers.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Darwin
 import Foundation

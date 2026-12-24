@@ -250,6 +250,12 @@ public final class ChatTerminals: PanelBodiesPart {
         terminals[sessionId]
     }
 
+    // Put text in the prompt of the session for the user to finish and send.
+    package func put(_ text: String, in session: SessionID) async throws(InputRefusal) {
+        guard let input else { throw .notOwned }
+        try await input.put(session.text, text)
+    }
+
     // The session IDs of the chats that have a terminal, in order.
     public var sessionIds: [String] { terminals.keys.sorted() }
 

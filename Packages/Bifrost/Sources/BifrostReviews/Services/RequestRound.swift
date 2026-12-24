@@ -128,7 +128,7 @@ final class RequestRound {
     // commits" at its start. The held changes are committed with it at once, and the fix commit
     // takes the setting again when it's made (RoundWrites.commitMessage).
     private let coAuthor: CoAuthor?
-    // The setting "Handle comments on my PRs automatically". The consent of the state completes
+    // The setting "Address comments on my PRs automatically". The consent of the state completes
     // the gate (ReviewsState.allowsAutoFix).
     private let autoFix: () -> Bool
     private let hooks: RoundHooks

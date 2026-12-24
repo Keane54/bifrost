@@ -1,6 +1,7 @@
 // A run of Explain with a made-up CLI: what it's given, and which answers get through. Nothing is
 // started, and that a cancel or the time limit reaches a real process is in JobRunTests.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation

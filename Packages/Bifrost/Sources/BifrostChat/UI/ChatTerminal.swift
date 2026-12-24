@@ -808,7 +808,7 @@ public final class ChatTerminal {
 
     // Give the keyboard focus to the terminal, unless a dialog of the window has it.
     private func takeFocus() {
-        guard !isClosed, shown.focused, let window = view.window else { return }
+        guard !isClosed, shown.focused, shown.takesKeys, let window = view.window else { return }
         guard KeyFocus(window.firstResponder, in: window).zone != .modal else { return }
         window.makeFirstResponder(view)
     }

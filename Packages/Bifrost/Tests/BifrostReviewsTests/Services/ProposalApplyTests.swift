@@ -3,6 +3,7 @@
 // in for GitHub and the fake GitHub for the reads and the writes. No round starts by itself and
 // no session runs, apart from the one posting round a test resumes.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -113,7 +114,8 @@ private final class ApplyFixture {
             path: testGit, environment: repo.repo.env, layout: layout,
             identity: GitTestRepo.identity, localRemotesForTestHome: true, runner: git)
         pr = repo.pr
-        store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         let address = repo.address
         repos = RepoStore(
             layout: layout, git: repoGit, cloneAddress: { _ in address }, clock: ManualClock(),
@@ -198,6 +200,20 @@ private final class ApplyFixture {
 
     func apply(_ ids: [String], asking: [String]? = nil) async throws -> [NodeID: ApplyEnd] {
         await rounds.applyProposals(pr, items: try ids.map(ReviewData.node), asking: asking)
+    }
+
+    // One for each place that shows the proposals, as the app joins them to the rounds.
+    func flow() -> ProposalsFlow {
+        let (rounds, pr) = (rounds, pr)
+        return ProposalsFlow(
+            pr: pr, store: store,
+            links: ProposalsLinks(
+                apply: { await rounds.applyProposals(pr, items: $0, asking: $1) },
+                rework: { await rounds.rework(pr, item: $0, notes: $1) },
+                redoTicket: { await rounds.redoTicket(pr, item: $0) },
+                answer: { await rounds.answerQuestions(pr, $0) }, answerCI: { _ in false },
+                ciQuestion: { nil }, applying: { rounds.applying(pr) },
+                lacksWorkflowScope: { false }, board: { .none }, patch: { _ in .missing }))
     }
 
     // The latest decisions on GitHub from now on, by login.
@@ -460,6 +476,8 @@ struct ProposalApplyTests {
     @Test func aPushRefusedForTheWorkflowScopeEndsTheApply() async throws {
         let f = try await ApplyFixture()
         let hook = f.repo.repo.source + "/.git/hooks/pre-receive"
+        try FileManager.default.createDirectory(
+            atPath: (hook as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try "#!/bin/sh\necho 'without workflow scope' >&2\nexit 1\n".write(
             toFile: hook, atomically: false, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
@@ -1269,6 +1287,58 @@ struct ProposalApplyTests {
         await f.end()
     }
 
+    // The Proposals panel and the PR Workspace each have a flow. Whichever way two clicks on the
+    // same reply come, it's posted once.
+    @Test(arguments: [true, false])
+    func aReplyIsPostedOnceFromTwoPlaces(_ together: Bool) async throws {
+        let f = try await ApplyFixture()
+        let gate = TestGate()
+        defer { gate.openAll() }
+        f.github.onRead = { name in
+            if name == RequestQueries.contextName { await gate.pass() }
+        }
+        try await f.ask("PRRT_1", .reply("It's on purpose."))
+        let item = try ReviewData.node("PRRT_1")
+        let (panel, workspace) = (f.flow(), f.flow())
+        let seen = try #require(workspace.card(.item(item)))
+        let first = Task { await panel.apply(.item(item)) }
+        try #require(await gate.waitUntilHolding(1))
+        if together {
+            #expect(workspace.card(.item(item))?.phase == .applying)
+            // Also from a card that was drawn before the other click.
+            await workspace.apply(.item(item), shown: seen)
+            #expect(await f.rounds.applyProposals(f.pr, items: [item]) != [:])
+        }
+        gate.openAll()
+        await first.value
+        await workspace.apply(.item(item), shown: seen)
+        #expect(panel.card(.item(item))?.phase == .done(ProposalTexts.replied))
+        #expect(workspace.card(.item(item))?.phase == .gone)
+        #expect(
+            f.written == [
+                .replyToThread(thread: item, body: "It's on purpose."), .resolveThread(item),
+            ])
+        await f.end()
+    }
+
+    // The names you saw beside the button are the only ones that are asked, and who's named is
+    // who the rules would ask.
+    @Test func aReplyAsksWhoYouSaw() async throws {
+        for asking in [nil, [], ["user-b"]] as [[String]?] {
+            let f = try await ApplyFixture(decisions: [.init(login: "user-b")])
+            try await f.ask("PRRT_1", .reply("It's on purpose."))
+            let item = try ReviewData.node("PRRT_1")
+            let full = try await RequestQueries.full(
+                f.pr, client: GitHubClient(access: f.github))
+            let named = f.flow().asksAgain(afterReplyTo: item, full, viewer: Rows.viewer)
+            #expect(named == ["user-b"])
+            f.resolvesOnGitHub()
+            #expect(try await f.apply(["PRRT_1"], asking: asking) == [item: .done(pushed: nil)])
+            #expect(f.asked.count == (asking == [] ? 0 : 1))
+            await f.end()
+        }
+    }
+
     // While a round of the PR runs, Apply sends nothing. Its job also covers the round's last
     // steps after the round clears, where it moves and prunes its held changes, so Apply still
     // waits there. Once the job ends, Apply goes.
@@ -1478,7 +1548,7 @@ struct ProposalApplyTests {
         await f.end()
     }
 
-    // Apply needs Reviews on, but not the automatic rounds: with "Handle comments on my PRs
+    // Apply needs Reviews on, but not the automatic rounds: with "Address comments on my PRs
     // automatically" off it pushes. With Reviews off, nothing runs.
     @Test func applyNeedsReviewsOnButNotTheAutomaticRounds() async throws {
         let f = try await ApplyFixture(
@@ -2101,7 +2171,7 @@ struct ProposalApplyTests {
         await f.end()
     }
 
-    // A round that sends a stopped Apply first (Handle now, an answer) clears its mark before any
+    // A round that sends a stopped Apply first (Address now, an answer) clears its mark before any
     // write, so a quit in the middle leaves the rest for the next poll.
     @Test func aRoundThatSendsAStoppedApplyClearsItsMark() async throws {
         let manual = ManualClock()

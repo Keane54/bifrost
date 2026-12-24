@@ -40,6 +40,21 @@ private let fewerTests: [(String, [String])] = [
     ("tests/test_limit.py", ["-def test_limit():", "+def check_limit():"]),
     ("tests/test_limit.py", ["-    assert limit() == 10", "+    limit()"]),
     ("Tests/AppTests/LimitTests.swift", ["-    #expect(limit == 10)", "+    _ = limit"]),
+    ("Tests/AppTests/LimitTests.swift", ["-    expectEqual(limit, 10)", "+    _ = limit"]),
+]
+
+// Test files that change a line and keep every assertion: #expect as expectEqual, and two words
+// that start like an assertion and aren't one.
+private let sameAssertions: [(String, [String])] = [
+    (
+        "Tests/AppTests/LimitTests.swift",
+        ["-    #expect(limit == 10)", "+    expectEqual(limit, 10)"]
+    ),
+    (
+        "Tests/AppTests/LimitTests.swift",
+        ["-    let done = expectation(description: name)", "+    let done = signal(name)"]
+    ),
+    ("tests/limit.test.ts", ["-  const total = expected(10)", "+  const total = wanted(10)"]),
 ]
 
 // Test files with a line commented out or a block comment opened, with the lines of their hunk.
@@ -319,6 +334,13 @@ struct CIFixRuleTests {
                 == .hold(.weakensTests(path)))
     }
 
+    @Test(arguments: sameAssertions)
+    func aFixThatKeepsItsAssertionsGoesAtOnce(_ path: String, _ lines: [String]) {
+        #expect(
+            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false)
+                == .push)
+    }
+
     // A test or a line of code commented out weakens the tests, and so does a line that opens a
     // block comment, which can hide tests that stay in the diff as context: /* */, #if false,
     // Python's string block and Ruby's =begin.
@@ -366,12 +388,13 @@ struct CIFixRuleTests {
     @Test func aLongRunOfSpacesIsQuick() {
         let line = "+  expect" + String(repeating: " ", count: 50_000) + "x"
         let patch = file("tests/limit.test.ts", ["-  expect(a).toBe(1)", line])
-        let clock = ContinuousClock()
-        let start = clock.now
-        #expect(
-            CIFixRule.route(paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false)
-                == .hold(.weakensTests("tests/limit.test.ts")))
-        #expect(clock.now - start < .seconds(3))
+        let time = threadTime {
+            #expect(
+                CIFixRule.route(
+                    paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false)
+                    == .hold(.weakensTests("tests/limit.test.ts")))
+        }
+        #expect(time < .seconds(3))
     }
 
     // A path git quotes keeps its name: a rename to a name with a tab, which git quotes on the

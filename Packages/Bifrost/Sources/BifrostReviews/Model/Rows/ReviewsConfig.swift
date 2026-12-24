@@ -4,7 +4,7 @@ import BifrostSessions
 
 package struct ReviewsConfig: Sendable, Equatable {
     package var watch: Bool
-    // "Handle comments on my PRs automatically".
+    // "Address comments on my PRs automatically".
     package var autoFix: Bool
     // "Resolve merge conflicts automatically".
     package var resolveConflicts: Bool

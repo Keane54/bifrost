@@ -4,9 +4,8 @@ import Foundation
 
 package enum PRGroup: Sendable, CaseIterable {
     // forReview is what others ask of you, and needsAttention what your own ones want from you.
-    case forReview, needsAttention, readyToMerge, waiting, reviewed
-    // These two start folded, below the ones that matter.
-    case snoozed, closed
+    // drafts wait for their author, and none of them needs you yet.
+    case forReview, needsAttention, readyToMerge, waiting, drafts, reviewed, snoozed, closed
 
     package var title: String {
         switch self {
@@ -14,16 +13,32 @@ package enum PRGroup: Sendable, CaseIterable {
         case .needsAttention: "Needs attention"
         case .readyToMerge: "Ready to merge"
         case .waiting: "Waiting"
+        case .drafts: "Drafts"
         case .reviewed: "Reviewed"
         case .snoozed: "Snoozed"
         case .closed: "Closed"
         }
     }
 
-    package var startsFolded: Bool { self == .snoozed || self == .closed }
+    package var startsFolded: Bool { self == .drafts || self == .snoozed || self == .closed }
     // It's your move. The rows of these start with what to do.
     package var isYourMove: Bool {
         self == .forReview || self == .needsAttention || self == .readyToMerge
+    }
+}
+
+// What one in Waiting waits for, in the order of the small groups there.
+package enum PRWait: Int, Sendable, CaseIterable {
+    case review, changes, checks, conflicts, blocked
+
+    package var title: String {
+        switch self {
+        case .review: "Awaiting review"
+        case .changes: "Changes requested"
+        case .checks: "Checks running"
+        case .conflicts: "Checking for conflicts"
+        case .blocked: "Blocked on GitHub"
+        }
     }
 }
 
@@ -50,7 +65,8 @@ package enum PRStep: Sendable, Hashable {
 package struct PRReason: Sendable, Hashable {
     // What Overview has more to say about than the row does.
     package enum About: Sendable, Hashable {
-        case words, changes, checks, fixes, findings, commits, questions, input
+        case words, changes, checks, fixes, replies, ticketEdits, findings, commits, questions
+        case input
     }
 
     package var text: String
@@ -115,9 +131,15 @@ package struct PRQueueRow: Sendable, Hashable, Identifiable {
     package var isYours: Bool
     // It isn't ready for review yet.
     package var isDraft: Bool
+    // Only one in Closed isn't open.
+    package var state = PRLifecycle.open
     package var reason: PRReason
     // The other reasons it needs you, for the tooltip.
     package var others: [PRReason]
+    // Only in Waiting: the small group it's in, and what the heading of that doesn't say, such as
+    // who was asked.
+    package var wait: PRWait?
+    package var waitsFor: String?
     // nil: nobody knows, or it has no checks.
     package var mark: Mark?
     // An agent is on it. It stays in its group, as whose move it is hasn't changed.
@@ -158,6 +180,8 @@ package struct PRQueueRow: Sendable, Hashable, Identifiable {
     // Whether it comes before the other one of its group. Where it's your move the longest wait
     // comes first, and in the others the newest. One with no known time is the last of its part.
     package func isBefore(_ other: PRQueueRow) -> Bool {
+        let (place, others) = (wait?.rawValue ?? -1, other.wait?.rawValue ?? -1)
+        if place != others { return place < others }
         if part != other.part { return part < other.part }
         guard since != other.since else { return id < other.id }
         guard let one = since, let two = other.since else { return since != nil }
@@ -165,13 +189,14 @@ package struct PRQueueRow: Sendable, Hashable, Identifiable {
     }
 
     // The reasons as the row says them: what's broken first, and nothing the step says already.
-    // Every draft says so, whatever else there is to say about it.
+    // A draft says so where the row starts with a step, as it has no mark there.
     package var said: [PRReason] {
         let said = ([reason] + others).filter { !$0.isSaid }
         func extra(_ text: String, _ isOn: Bool) -> [PRReason] {
             isOn && !said.contains { $0.text == text } ? [PRReason(text)] : []
         }
-        return said.filter(\.isBad) + extra("Draft", isDraft) + said.filter { !$0.isBad }
+        return said.filter(\.isBad) + extra("Draft", isDraft && step != nil)
+            + said.filter { !$0.isBad }
             + extra("Checks running", group.isYourMove && mark == .running)
     }
 }
@@ -183,16 +208,21 @@ package struct PRQueue: Sendable, Equatable {
         // How many there are now and how many of those are new, also while the rows are held.
         package var count: Int
         package var new: Int
+        // The same count for the small groups of Waiting.
+        package var waits: [PRWait: Int]
 
         init(_ id: PRGroup, _ rows: [PRQueueRow]) {
             self.id = id
             self.rows = rows
             count = rows.count
             new = rows.count(where: \.isNew)
+            waits = rows.reduce(into: [:]) { counts, row in
+                if let wait = row.wait { counts[wait, default: 0] += 1 }
+            }
         }
     }
 
-    // All seven, in their order, the empty ones too.
+    // All of them, in their order, the empty ones too.
     package private(set) var groups: [Group]
     // GitHub gave a part of the list, so a count is "at least".
     package var isPart: Bool
@@ -218,6 +248,10 @@ package struct PRQueue: Sendable, Equatable {
         isPart && group.id != .closed ? "\(group.count)+" : "\(group.count)"
     }
 
+    package func count(_ wait: PRWait) -> String {
+        "\(groups.lazy.compactMap { $0.waits[wait] }.first ?? 0)\(isPart ? "+" : "")"
+    }
+
     // The rows as they were shown, with the words of now. No row comes or goes, as either would
     // move the others under the pointer.
     package func holding(_ shown: PRQueue) -> PRQueue {
@@ -225,7 +259,12 @@ package struct PRQueue: Sendable, Equatable {
         let now = Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
         var held = self
         for (index, group) in shown.groups.enumerated() {
-            held.groups[index].rows = group.rows.map { now[$0.id] ?? $0 }
+            held.groups[index].rows = group.rows.map { row in
+                guard var new = now[row.id] else { return row }
+                // It stays under the small heading it was under as well.
+                new.wait = row.wait
+                return new
+            }
         }
         return held
     }
@@ -273,7 +312,9 @@ package struct PRQueue: Sendable, Equatable {
                 group.rows.filter { row in
                     let who = row.isYours ? "You \(row.author)" : row.author
                     let why = ([row.reason] + row.others).map(\.text).joined(separator: " ")
-                    let all = "\(row.id.text) \(row.title) \(who) \(row.step?.title ?? "") \(why)"
+                    let waits = "\(row.wait?.title ?? "") \(row.waitsFor ?? "")"
+                    let step = row.step?.title ?? ""
+                    let all = "\(row.id.text) \(row.title) \(who) \(step) \(why) \(waits)"
                     return words.allSatisfy { all.localizedCaseInsensitiveContains($0) }
                 })
         }

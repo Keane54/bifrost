@@ -24,24 +24,24 @@ struct CodeTextTests {
 
     @Test func aRowEndsAfterASpace() {
         // The rows after the first one start further in, so they have less room.
-        #expect(rows("one two three four") == ["one two ", "three ", "four"])
-        #expect(rows("0123456789") == ["0123456789"])
+        expectEqual(rows("one two three four"), ["one two ", "three ", "four"])
+        expectEqual(rows("0123456789"), ["0123456789"])
         // A space more hangs over the edge and doesn't make a row.
-        #expect(rows("0123456789  ") == ["0123456789  "])
-        #expect(rows("") == [""])
+        expectEqual(rows("0123456789  "), ["0123456789  "])
+        expectEqual(rows(""), [""])
     }
 
     @Test func aLongWordIsCutAnywhere() {
-        #expect(rows("aaaaaaaaaabbbbb c") == ["aaaaaaaaaa", "bbbbb c"])
+        expectEqual(rows("aaaaaaaaaabbbbb c"), ["aaaaaaaaaa", "bbbbb c"])
         // A cut in the indentation would leave a row with nothing in it.
-        #expect(rows("    abcdefgh") == ["    abcdef", "gh"])
+        expectEqual(rows("    abcdefgh"), ["    abcdef", "gh"])
     }
 
     // A tab takes what's left to the next stop, on each row anew.
     @Test func tabsCount() {
-        #expect(rows("\tabcdef") == ["\tabcdef"])
-        #expect(rows("\tabcdefg") == ["\tabcdef", "g"])
-        #expect(rows("a\tb\tcd e") == ["a\tb\tcd ", "e"])
+        expectEqual(rows("\tabcdef"), ["\tabcdef"])
+        expectEqual(rows("\tabcdefg"), ["\tabcdef", "g"])
+        expectEqual(rows("a\tb\tcd e"), ["a\tb\tcd ", "e"])
     }
 
     // The rows are counted for plain text and measured for the rest. Drawn, none may be wider than
@@ -54,8 +54,8 @@ struct CodeTextTests {
     ]) func whatIsDrawnFits(_ text: String) {
         let isPlain = text.utf8.allSatisfy { $0 < 0x7F }
         let drawn = DrawnText(text, start: 0, isPlain: isPlain, in: code)
-        #expect(drawn.rows.map(\.text).joined() == text)
-        #expect(drawn.rows.count == code.cut(text, isPlain: isPlain).count)
+        expectEqual(drawn.rows.map(\.text).joined(), text)
+        expectEqual(drawn.rows.count, code.cut(text, isPlain: isPlain).count)
         for row in drawn.rows {
             let wide = CTLineGetTypographicBounds(row.line, nil, nil, nil)
             let spaces = CTLineGetTrailingWhitespaceWidth(row.line)
@@ -66,13 +66,13 @@ struct CodeTextTests {
     // Four more than the line itself, but never so many that a narrow side has no room for text.
     @Test func whereTheNextRowsStart() {
         let wide = CodeText(look: code.look, width: code.look.character * 80)
-        #expect(wide.hang("let a = 1") == 4)
-        #expect(wide.hang("        let a = 1") == 12)
-        #expect(wide.hang("\tlet a = 1") == code.look.tab + 4)
-        #expect(wide.hang(String(repeating: " ", count: 60) + "a") == code.look.mostHang)
-        #expect(code.hang("        a") == 3)
+        expectEqual(wide.hang("let a = 1"), 4)
+        expectEqual(wide.hang("        let a = 1"), 12)
+        expectEqual(wide.hang("\tlet a = 1"), code.look.tab + 4)
+        expectEqual(wide.hang(String(repeating: " ", count: 60) + "a"), code.look.mostHang)
+        expectEqual(code.hang("        a"), 3)
         let drawn = DrawnText("one two three four", start: 0, isPlain: true, in: code)
-        #expect(drawn.rows.map(\.inset) == [0, 3, 3].map { $0 * code.look.character })
+        expectEqual(drawn.rows.map(\.inset), [0, 3, 3].map { $0 * code.look.character })
         // A click before the text of such a row is at its beginning.
         #expect(drawn.place(at: 0, row: 1) == 8 && drawn.x(of: 8, row: 1) == drawn.rows[1].inset)
     }
@@ -83,12 +83,12 @@ struct CodeTextTests {
         #expect(pieces.count == 5 && pieces.allSatisfy { $0.length <= CodeText.piece })
         // No piece starts in the middle of a character.
         let text = long as NSString
-        #expect(pieces.map { text.substring(with: $0) }.joined() == long)
+        expectEqual(pieces.map { text.substring(with: $0) }.joined(), long)
         #expect(
             pieces.allSatisfy {
                 text.rangeOfComposedCharacterSequence(at: $0.location).location == $0.location
             })
-        #expect(CodeText.pieces("") == [NSRange(location: 0, length: 0)])
+        expectEqual(CodeText.pieces(""), [NSRange(location: 0, length: 0)])
     }
 
     @Test func whereAPartOfALineIs() {

@@ -1095,13 +1095,20 @@ struct ShellTests {
             let parts = try #require(services.reviews)
             #expect(services.reviewsFocused())
             shell.window.window.close()
-            services.onReviewsClick()
+            services.onReviewsClick(.newRequest(try #require(PRKey(text: "Owner/Repo#7"))))
+            #expect(shell.reviewWindow == nil)
             #expect(shell.window.isOpen)
             #expect(shell.layout.layout.topFrame?.active == .reviews)
             let settings = try #require(services.settings)
             _ = try await settings.edit { $0.reviewsWatch = true }
             #expect(await waitUntil { parts.store != nil })
             await parts.settled()
+            // The idle stop knows which session is up in the PR Workspace.
+            let session = try #require(SessionID(FakeClaude.alpha.sessionId))
+            shell.reviewChat = session
+            #expect(parts.rounds?.sessions.shown == session.text)
+            shell.reviewChat = nil
+            #expect(parts.rounds?.sessions.shown == nil)
             #expect(parts.autoFixConsent == false)
             _ = try await settings.edit { $0.reviewsAutoFix = true }
             shell.settingsLinks().reviews.confirmAutoFix()
@@ -1160,6 +1167,21 @@ struct ShellTests {
             await withCheckedContinuation { done in scope.shell.quit { done.resume() } }
             let saved = try String(contentsOf: scope.plan.unsentTextFile, encoding: .utf8)
             #expect(saved.contains("not sent yet"))
+        }
+    }
+
+    // The quit saves the layout as it is now. A change starts a save half a second later, and the
+    // manual clock never gets there, as when you quit right after you moved something.
+    @Test func theQuitSavesTheLayout() async throws {
+        try await withShell(clock: ManualClock()) { scope in
+            let chat = PanelID.chat(try #require(SessionID(FakeClaude.alpha.sessionId)))
+            scope.shell.layout.apply(.open(chat))
+            let shown = scope.shell.layout.layout.snapshot
+            #expect(shown.frames.contains { $0.panels.contains(chat) })
+            await withCheckedContinuation { done in scope.shell.quit { done.resume() } }
+            let saved = await UIStateStore.open(
+                file: scope.plan.uiStateFile, clock: ManualClock(), log: Recorder<StoreEvent>())
+            #expect(saved.state.current == shown)
         }
     }
 
@@ -2489,6 +2511,54 @@ extension ShellTests {
         }
     }
 
+    // One session has one chat. It goes from window to window with its attach, and it's the review
+    // window's own while the main one is closed.
+    @Test func theAgentsSessionIsInOneWindowAtATime() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            let id = try #require(SessionID(FakeClaude.alpha.sessionId))
+            let panel = PanelID.chat(id)
+            let row = SessionRow.test(
+                sessionId: id.text, shortId: ShortID("a1fa0001"), name: "review", kind: .owned,
+                pid: nil, cwd: "/", state: .working, lastActivity: 0, startedAt: 0)
+            shell.reviews.links.session = { _ in row }
+            shell.layout.apply(.open(panel))
+            let chat = try #require(shell.chats.terminal(id.text))
+            shell.openReviewWindow()
+            let review = try #require(shell.reviewWindow)
+            let page = review.page
+            page.open(try #require(PRKey(text: "Owner/repo#1")))
+            #expect(page.session == nil)
+
+            page.openSession()
+            let content = try #require(review.window.contentView)
+            #expect(page.session?.id == id && chat.body.isDescendant(of: content))
+            #expect(shell.layout.layout.frame(of: panel) == nil)
+            #expect(shell.chats.terminal(id.text) === chat)
+            #expect(review.window.firstResponder === chat.view)
+            shell.window.window.close()
+            #expect(shell.chats.terminal(id.text) === chat)
+            shell.show()
+            #expect(shell.chats.terminal(id.text) === chat)
+
+            shell.layout.apply(.open(panel))
+            #expect(page.session == nil && shell.reviewChat == nil)
+            #expect(shell.chats.terminal(id.text) === chat)
+            #expect(chat.body.isDescendant(of: shell.canvas))
+            await waitUntil { review.split.session.pane.session == nil }
+            #expect(chat.body.isDescendant(of: shell.canvas))
+
+            page.openSession()
+            #expect(chat.body.isDescendant(of: content))
+            page.closeSession()
+            #expect(shell.chats.sessionIds.isEmpty && chat.body.window == nil)
+            page.openSession()
+            #expect(shell.chats.sessionIds == [id.text])
+            review.window.close()
+            #expect(shell.chats.sessionIds.isEmpty && shell.reviewChat == nil)
+        }
+    }
+
     // With no pull requests there's nothing to open, and the window that's closed says nothing.
     @Test func theTestPortOnlyOpensAPullRequestOfTheList() async throws {
         try await withShell { scope in
@@ -2515,6 +2585,61 @@ extension ShellTests {
             let next = try #require(PRKey(text: "Owner/Repo#8"))
             shell.reviews.links.openReview(next, .findings)
             #expect(shell.reviewWindow === review && review.page.pr == next)
+        }
+    }
+
+    // The Reviews button opens the window by default, and the panel while Reviews is off or when
+    // Settings says so.
+    @Test func theReviewsButtonOpensWhatSettingsSays() async throws {
+        try await withShell { scope in
+            let (shell, services) = (scope.shell, scope.services)
+            await services.start()
+            let settings = try #require(services.settings)
+            shell.sideBar.openReviews()
+            #expect(shell.reviewWindow == nil)
+            #expect(shell.layout.layout.topFrame?.active == .reviews)
+            _ = try await settings.edit { $0.reviewsWatch = true }
+            shell.sideBar.openReviews()
+            let review = try #require(shell.reviewWindow)
+            let pr = try #require(PRKey(text: "Owner/Repo#7"))
+            shell.reviews.links.openWindow(pr)
+            #expect(shell.reviewWindow === review && review.page.pr == pr)
+            #expect(shell.reviews.links.windowKey() == "\u{2318}P")
+            _ = try await settings.edit { $0.reviewsButtonOpensWindow = false }
+            #expect(!shell.sideBar.opensReviewWindow())
+            _ = try await settings.edit { $0.reviewsWatch = false }
+            await services.reviews?.closeForQuit().value
+        }
+    }
+
+    // A click on an alert goes the same way, at the pull request it's about. What only the main
+    // window can answer still goes there.
+    @Test func anAlertOpensWhatSettingsSays() async throws {
+        try await withShell { scope in
+            let (shell, services) = (scope.shell, scope.services)
+            await services.start()
+            let settings = try #require(services.settings)
+            _ = try await settings.edit { $0.reviewsWatch = true }
+            let pr = try #require(PRKey(text: "Owner/Repo#7"))
+            let next = try #require(PRKey(text: "Owner/Repo#8"))
+            let closed = shell.layout.layout
+            services.onReviewsClick(.newRequest(pr))
+            let review = try #require(shell.reviewWindow)
+            #expect(review.page.pr == pr)
+            services.onReviewsClick(.draftReady(next))
+            #expect(review.page.pr == next && review.page.section == .overview)
+            services.onReviewsClick(.newRequests(4))
+            #expect(review.page.pr == next && shell.layout.layout == closed)
+            services.onReviewsClick(.needsYou(pr, questions: 1))
+            #expect(review.page.pr == next)
+            #expect(shell.layout.layout.topFrame?.active == .reviews)
+            shell.layout.apply(.close(.reviews))
+            _ = try await settings.edit { $0.reviewsButtonOpensWindow = false }
+            services.onReviewsClick(.newRequest(pr))
+            #expect(review.page.pr == next)
+            #expect(shell.layout.layout.topFrame?.active == .reviews)
+            _ = try await settings.edit { $0.reviewsWatch = false }
+            await services.reviews?.closeForQuit().value
         }
     }
 

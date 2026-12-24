@@ -260,7 +260,8 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
             "This review may not cover every change for the pull request's current target branch, "
                 + "so Bifrost can't approve it. Start a new review, or approve on GitHub."
         case .draftWaits:
-            "Your draft has something you haven't submitted yet, so approve from the review window."
+            "Your draft has something you haven't submitted yet, so approve from the "
+                + "\(ReviewWindowText.name)."
         case .hasMoreToSend:
             "You've changed this review, so open it and approve it from there."
         case .guardRefused:

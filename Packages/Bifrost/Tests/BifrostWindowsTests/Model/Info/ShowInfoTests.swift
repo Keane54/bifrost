@@ -60,44 +60,47 @@ private func labels(_ sections: [InfoSection], _ title: String) -> [String] {
 struct ShowInfoTests {
     @Test func theSectionsHoldTheValuesInOrder() {
         let s = sections(full())
-        #expect(s.map(\.title) == [
-            "Session", "Files", "Git", "Model", "Time", "Cost and context", "Limits and version",
-        ])
-        #expect(labels(s, "Session") == ["Name", "Session ID", "Short ID", "Kind", "PID"])
-        #expect(labels(s, "Files") == ["Project folder", "Transcript"])
-        #expect(labels(s, "Git") == ["Branch", "PR", "Worktree"])
-        #expect(labels(s, "Model") == ["Model", "Effort", "Permission mode"])
-        #expect(labels(s, "Time") == ["Started", "Duration"])
-        #expect(labels(s, "Cost and context") == ["Cost", "Context window", "Context use"])
-        #expect(
-            labels(s, "Limits and version")
-                == ["5-hour limit", "7-day limit", "Claude Code version"])
-        #expect(item(s, "Session", "Name") == "fix-a")
-        #expect(item(s, "Session", "Session ID") == rowId)
-        #expect(item(s, "Session", "Short ID") == "abcd1234")
-        #expect(item(s, "Session", "Kind") == "External (Warp)")
-        #expect(item(s, "Session", "PID") == "4242")
-        #expect(item(s, "Files", "Project folder") == "/Users/o/Developer/app")
-        #expect(item(s, "Files", "Transcript") == "/Users/o/.claude/projects/app/t.jsonl")
-        #expect(item(s, "Git", "Branch") == "fix-a")
-        #expect(item(s, "Git", "PR") == "Loading...")
-        #expect(item(s, "Git", "Worktree") == "None")
-        #expect(item(s, "Model", "Model") == "Sonnet 5.5")
-        #expect(item(s, "Model", "Effort") == "high")
-        #expect(item(s, "Model", "Permission mode") == "plan")
-        #expect(item(s, "Time", "Started") == "09:07")
-        #expect(item(s, "Time", "Duration") == "2 h 53 min")
-        #expect(item(s, "Cost and context", "Cost") == OverviewFormat.cost(1.234))
-        #expect(item(s, "Cost and context", "Context window") == "200k tokens")
-        #expect(item(s, "Cost and context", "Context use") == "42%")
-        #expect(item(s, "Limits and version", "5-hour limit") == "62%, resets 14:03")
-        #expect(item(s, "Limits and version", "7-day limit") == "12%, resets Sat 7 Nov 09:07")
-        #expect(item(s, "Limits and version", "Claude Code version") == "2.1.318")
+        expectEqual(
+            s.map(\.title),
+            [
+                "Session", "Files", "Git", "Model", "Time", "Cost and context",
+                "Limits and version",
+            ])
+        expectEqual(labels(s, "Session"), ["Name", "Session ID", "Short ID", "Kind", "PID"])
+        expectEqual(labels(s, "Files"), ["Project folder", "Transcript"])
+        expectEqual(labels(s, "Git"), ["Branch", "PR", "Worktree"])
+        expectEqual(labels(s, "Model"), ["Model", "Effort", "Permission mode"])
+        expectEqual(labels(s, "Time"), ["Started", "Duration"])
+        expectEqual(labels(s, "Cost and context"), ["Cost", "Context window", "Context use"])
+        expectEqual(
+            labels(s, "Limits and version"),
+            ["5-hour limit", "7-day limit", "Claude Code version"])
+        expectEqual(item(s, "Session", "Name"), "fix-a")
+        expectEqual(item(s, "Session", "Session ID"), rowId)
+        expectEqual(item(s, "Session", "Short ID"), "abcd1234")
+        expectEqual(item(s, "Session", "Kind"), "External (Warp)")
+        expectEqual(item(s, "Session", "PID"), "4242")
+        expectEqual(item(s, "Files", "Project folder"), "/Users/o/Developer/app")
+        expectEqual(item(s, "Files", "Transcript"), "/Users/o/.claude/projects/app/t.jsonl")
+        expectEqual(item(s, "Git", "Branch"), "fix-a")
+        expectEqual(item(s, "Git", "PR"), "Loading...")
+        expectEqual(item(s, "Git", "Worktree"), "None")
+        expectEqual(item(s, "Model", "Model"), "Sonnet 5.5")
+        expectEqual(item(s, "Model", "Effort"), "high")
+        expectEqual(item(s, "Model", "Permission mode"), "plan")
+        expectEqual(item(s, "Time", "Started"), "09:07")
+        expectEqual(item(s, "Time", "Duration"), "2 h 53 min")
+        expectEqual(item(s, "Cost and context", "Cost"), OverviewFormat.cost(1.234))
+        expectEqual(item(s, "Cost and context", "Context window"), "200k tokens")
+        expectEqual(item(s, "Cost and context", "Context use"), "42%")
+        expectEqual(item(s, "Limits and version", "5-hour limit"), "62%, resets 14:03")
+        expectEqual(item(s, "Limits and version", "7-day limit"), "12%, resets Sat 7 Nov 09:07")
+        expectEqual(item(s, "Limits and version", "Claude Code version"), "2.1.318")
     }
 
     @Test func theIDsAndThePathsAreMono() {
         let mono = sections(full()).flatMap { $0.items.filter(\.mono).map(\.label) }
-        #expect(mono == ["Session ID", "Short ID", "Project folder", "Transcript"])
+        expectEqual(mono, ["Session ID", "Short ID", "Project folder", "Transcript"])
     }
 
     // The panel shows the Copy session ID button after the session ID, and only a PR is a link.
@@ -106,10 +109,10 @@ struct ShowInfoTests {
         let s = sections(full(), pr: .pr(number: 12, title: "Fix", url: url, state: "OPEN"))
         let controls = s.flatMap { $0.items.filter { $0.control != .none } }
             .map { "\($0.label): \($0.control)" }
-        #expect(controls == ["Session ID: copySessionId", "PR: prLink"])
+        expectEqual(controls, ["Session ID: copySessionId", "PR: prLink"])
         for pr in [nil, PRInfo.none, .unavailable(.notInstalled)] {
             let item = sections(full(), pr: pr)[2].items.first { $0.label == "PR" }
-            #expect(item?.control == InfoItem.Control.none)
+            expectEqual(item?.control, InfoItem.Control.none)
         }
     }
 
@@ -118,9 +121,9 @@ struct ShowInfoTests {
         var row = full()
         row.name = "Work"
         let s = sections(row)
-        #expect(labels(s, "Session").prefix(3) == ["Name", "Claude Code name", "Session ID"])
-        #expect(item(s, "Session", "Name") == "Work")
-        #expect(item(s, "Session", "Claude Code name") == "fix-a")
+        expectEqual(labels(s, "Session").prefix(3), ["Name", "Claude Code name", "Session ID"])
+        expectEqual(item(s, "Session", "Name"), "Work")
+        expectEqual(item(s, "Session", "Claude Code name"), "fix-a")
     }
 
     // The session ID is the ID that claude --resume needs, as Copy session ID copies it.
@@ -128,8 +131,8 @@ struct ShowInfoTests {
         var row = full()
         row.currentId = conversationId
         let s = sections(row)
-        #expect(labels(s, "Session") == ["Name", "Session ID", "Short ID", "Kind", "PID"])
-        #expect(item(s, "Session", "Session ID") == conversationId)
+        expectEqual(labels(s, "Session"), ["Name", "Session ID", "Short ID", "Kind", "PID"])
+        expectEqual(item(s, "Session", "Session ID"), conversationId)
     }
 
     @Test func aBackgroundRowShowsItsResumeIdThenItsCurrentConversation() {
@@ -138,10 +141,10 @@ struct ShowInfoTests {
         job.currentId = conversationId
         job.resumeId = jobId
         let s = sections(job)
-        #expect(labels(s, "Session").prefix(3) == ["Name", "Session ID", "Current conversation"])
-        #expect(item(s, "Session", "Session ID") == jobId)
-        #expect(item(s, "Session", "Current conversation") == conversationId)
-        #expect(s[0].items.first { $0.label == "Current conversation" }?.mono == true)
+        expectEqual(labels(s, "Session").prefix(3), ["Name", "Session ID", "Current conversation"])
+        expectEqual(item(s, "Session", "Session ID"), jobId)
+        expectEqual(item(s, "Session", "Current conversation"), conversationId)
+        expectEqual(s[0].items.first { $0.label == "Current conversation" }?.mono, true)
         // A background row with no /clear shows one ID only.
         var plain = full()
         plain.kind = .owned
@@ -154,17 +157,17 @@ struct ShowInfoTests {
         job.kind = .owned
         job.currentId = conversationId
         let s = sections(job)
-        #expect(item(s, "Session", "Session ID") == "-")
-        #expect(item(s, "Session", "Current conversation") == conversationId)
+        expectEqual(item(s, "Session", "Session ID"), "-")
+        expectEqual(item(s, "Session", "Current conversation"), conversationId)
     }
 
     @Test func theKindOfAnOwnedRowAndOfAnExternalRow() {
-        #expect(item(sections(bare()), "Session", "Kind") == "Owned")
+        expectEqual(item(sections(bare()), "Session", "Kind"), "Owned")
         var external = bare()
         external.kind = .external
-        #expect(item(sections(external), "Session", "Kind") == "External")
+        expectEqual(item(sections(external), "Session", "Kind"), "External")
         external.terminalApp = ""
-        #expect(item(sections(external), "Session", "Kind") == "External")
+        expectEqual(item(sections(external), "Session", "Kind"), "External")
     }
 
     @Test func aMissingValueShowsADashAndAParkedRowShowsParked() {
@@ -179,13 +182,13 @@ struct ShowInfoTests {
             ("Limits and version", "Claude Code version"),
         ]
         for (title, label) in dashes {
-            #expect(item(s, title, label) == "-", "\(label)")
+            expectEqual(item(s, title, label), "-", "\(label)")
         }
-        #expect(item(s, "Time", "Duration") == "Parked")
+        expectEqual(item(s, "Time", "Duration"), "Parked")
     }
 
     @Test func theDurationIsADashWithNoStartTime() {
-        #expect(item(sections(bare(startedAt: 0)), "Time", "Duration") == "-")
+        expectEqual(item(sections(bare(startedAt: 0)), "Time", "Duration"), "-")
     }
 
     // A plan can have no 5-hour window. Then the row hides, as in the Usage HUD.
@@ -193,14 +196,14 @@ struct ShowInfoTests {
         let limits = RateLimits(
             sevenDay: RateWindow(usedPercent: 5, resetsAt: utcMs(2026, 11, 5, 13, 0)))
         let s = sections(bare(limits: limits))
-        #expect(labels(s, "Limits and version") == ["7-day limit", "Claude Code version"])
-        #expect(item(s, "Limits and version", "7-day limit") == "5%, resets 13:00")
+        expectEqual(labels(s, "Limits and version"), ["7-day limit", "Claude Code version"])
+        expectEqual(item(s, "Limits and version", "7-day limit"), "5%, resets 13:00")
     }
 
     @Test func bothLimitRowsShowWhileTheSessionHasNoLimits() {
         let s = sections(bare())
-        #expect(item(s, "Limits and version", "5-hour limit") == "-")
-        #expect(item(s, "Limits and version", "7-day limit") == "-")
+        expectEqual(item(s, "Limits and version", "5-hour limit"), "-")
+        expectEqual(item(s, "Limits and version", "7-day limit"), "-")
     }
 
     // After the reset, the use is not known until the next message, as in the Usage HUD.
@@ -209,69 +212,69 @@ struct ShowInfoTests {
             fiveHour: RateWindow(usedPercent: 93, resetsAt: utcMs(2026, 11, 5, 9, 7)),
             sevenDay: RateWindow(usedPercent: 40, resetsAt: utcMs(2026, 11, 3, 2, 0)))
         let s = sections(bare(limits: passed))
-        #expect(item(s, "Limits and version", "5-hour limit") == "-, reset at 09:07")
-        #expect(item(s, "Limits and version", "7-day limit") == "-, reset at Tue 3 Nov 02:00")
+        expectEqual(item(s, "Limits and version", "5-hour limit"), "-, reset at 09:07")
+        expectEqual(item(s, "Limits and version", "7-day limit"), "-, reset at Tue 3 Nov 02:00")
         let atNow = RateLimits(fiveHour: RateWindow(usedPercent: 93, resetsAt: now))
-        #expect(
-            item(sections(bare(limits: atNow)), "Limits and version", "5-hour limit")
-                == "-, reset at 12:00")
+        expectEqual(
+            item(sections(bare(limits: atNow)), "Limits and version", "5-hour limit"),
+            "-, reset at 12:00")
     }
 
     @Test func aLimitWithAPercentThatIsNotFiniteShowsADash() {
         let limits = RateLimits(
             fiveHour: RateWindow(usedPercent: .nan, resetsAt: utcMs(2026, 11, 5, 14, 3)))
-        #expect(
-            item(sections(bare(limits: limits)), "Limits and version", "5-hour limit")
-                == "-, resets 14:03")
+        expectEqual(
+            item(sections(bare(limits: limits)), "Limits and version", "5-hour limit"),
+            "-, resets 14:03")
     }
 
     @Test func aLimitThatResetsInUnderAMinuteStillShowsItsUse() {
         let limits = RateLimits(fiveHour: RateWindow(usedPercent: 97, resetsAt: now + 30_000))
-        #expect(
-            item(sections(bare(limits: limits)), "Limits and version", "5-hour limit")
-                == "97%, resets 12:00")
+        expectEqual(
+            item(sections(bare(limits: limits)), "Limits and version", "5-hour limit"),
+            "97%, resets 12:00")
     }
 
     // The start time compares the day in the zone: 23:30 UTC on 4 Nov is 5 Nov in Tokyo.
     @Test func theStartTimeComparesTheDayInTheZone() throws {
         let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
         let late = bare(startedAt: utcMs(2026, 11, 4, 23, 30))
-        #expect(item(sections(late, zone: tokyo), "Time", "Started") == "08:30")
-        #expect(item(sections(late), "Time", "Started") == "Wed 4 Nov 23:30")
+        expectEqual(item(sections(late, zone: tokyo), "Time", "Started"), "08:30")
+        expectEqual(item(sections(late), "Time", "Started"), "Wed 4 Nov 23:30")
     }
 
     @Test func theWorktreeOfAWorktreeRow() {
         var worktree = bare(cwd: "/r/.claude/worktrees/fix-a/src")
         worktree.branch = "worktree-fix-a"
-        #expect(item(sections(worktree), "Git", "Worktree") == "/r/.claude/worktrees/fix-a")
+        expectEqual(item(sections(worktree), "Git", "Worktree"), "/r/.claude/worktrees/fix-a")
         // A stopped session reports its start folder, so the stored worktree shows.
         var stopped = bare(cwd: "/r", state: .parked)
         stopped.worktree = "/r/.claude/worktrees/fix-a"
-        #expect(item(sections(stopped), "Git", "Worktree") == "/r/.claude/worktrees/fix-a")
-        #expect(item(sections(bare(cwd: "/r")), "Git", "Worktree") == "None")
+        expectEqual(item(sections(stopped), "Git", "Worktree"), "/r/.claude/worktrees/fix-a")
+        expectEqual(item(sections(bare(cwd: "/r")), "Git", "Worktree"), "None")
     }
 
     @Test func thePRStates() throws {
         let url = try #require(URL(string: "https://github.com/o/r/pull/12"))
         func pr(_ value: PRInfo?) -> String? { item(sections(full(), pr: value), "Git", "PR") }
-        #expect(pr(.pr(number: 12, title: "Fix", url: url, state: "OPEN")) == "#12 Fix (open)")
+        expectEqual(pr(.pr(number: 12, title: "Fix", url: url, state: "OPEN")), "#12 Fix (open)")
         // PRInfo.none, not Optional.none: nil is the PR line while the lookup runs.
-        #expect(pr(PRInfo.none) == "None")
-        #expect(
-            pr(.unavailable(.notInstalled))
-                == "Bifrost can't find GitHub CLI (gh).")
-        #expect(pr(nil) == "Loading...")
+        expectEqual(pr(PRInfo.none), "None")
+        expectEqual(
+            pr(.unavailable(.notInstalled)),
+            "Bifrost can't find GitHub CLI (gh).")
+        expectEqual(pr(nil), "Loading...")
     }
 
     @Test func theTokenTexts() {
-        #expect(ShowInfo.tokens(1_000_000) == "1M")
-        #expect(ShowInfo.tokens(200_000) == "200k")
-        #expect(ShowInfo.tokens(1_500_000) == "1.5M")
-        #expect(ShowInfo.tokens(1_250_000) == "1.3M")
-        #expect(ShowInfo.tokens(1_000) == "1k")
-        #expect(ShowInfo.tokens(999_950) == "1000k")
-        #expect(ShowInfo.tokens(999) == "999")
-        #expect(ShowInfo.tokens(0) == "0")
+        expectEqual(ShowInfo.tokens(1_000_000), "1M")
+        expectEqual(ShowInfo.tokens(200_000), "200k")
+        expectEqual(ShowInfo.tokens(1_500_000), "1.5M")
+        expectEqual(ShowInfo.tokens(1_250_000), "1.3M")
+        expectEqual(ShowInfo.tokens(1_000), "1k")
+        expectEqual(ShowInfo.tokens(999_950), "1000k")
+        expectEqual(ShowInfo.tokens(999), "999")
+        expectEqual(ShowInfo.tokens(0), "0")
         #expect(ShowInfo.tokens(Int.max).hasSuffix("M"))
     }
 
@@ -285,8 +288,8 @@ struct ShowInfoTests {
         var live = bare()
         live.live = true
         #expect(!ShowInfo.showsLiveHint(live))
-        #expect(
-            ShowInfo.liveHint
-                == "Turn on Live details in Settings to see the model, effort, cost and limits.")
+        expectEqual(
+            ShowInfo.liveHint,
+            "Turn on Live details in Settings to see the model, effort, cost and limits.")
     }
 }

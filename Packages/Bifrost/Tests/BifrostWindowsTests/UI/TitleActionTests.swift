@@ -171,14 +171,14 @@ struct TitleActionTests {
         let id = try f.open(width: 560)
         f.model.apply(.lock(id, true))
         let bar = try f.view(id).titleBar
-        #expect(f.hub.titleActions(for: Self.cards).map(\.label) == ["Refresh"])
+        expectEqual(f.hub.titleActions(for: Self.cards).map(\.label), ["Refresh"])
         #expect(f.hub.titleActions(for: panel("settings")).isEmpty)
-        #expect(bar.actionButtons.count == 1)
+        expectEqual(bar.actionButtons.count, 1)
         let action = try #require(bar.actionButtons.first)
         #expect(!action.isHidden)
         #expect(bar.actionsInMenu.isEmpty)
-        #expect(action.text == "Refresh")
-        #expect(bar.badgeViews.map(\.text) == ["Standard", "Dev"])
+        expectEqual(action.text, "Refresh")
+        expectEqual(bar.badgeViews.map(\.text), ["Standard", "Dev"])
         let badge = try #require(bar.badgeViews.last)
         let shown = place(action, in: bar)
         let lock = place(bar.lockView, in: bar)
@@ -186,27 +186,27 @@ struct TitleActionTests {
         #expect(abs(shown.maxX + TitleBarView.spacing - lock.minX) <= 0.5)
         #expect(abs(shown.width - action.intrinsicContentSize.width) <= 0.5)
         #expect(abs(shown.midY - TitleBarView.height / 2) <= 0.5)
-        #expect(action.textFont.pointSize == 10)
-        #expect(action.textColour == ThemeTokens.text)
-        #expect(action.edgeColour == TitleActionButton.edge)
-        #expect(action.radius == 3)
-        #expect(action.bounds.height == 16)
-        #expect(action.textOrigin.x == 6)
+        expectEqual(action.textFont.pointSize, 10)
+        expectEqual(action.textColour, ThemeTokens.text)
+        expectEqual(action.edgeColour, TitleActionButton.edge)
+        expectEqual(action.radius, 3)
+        expectEqual(action.bounds.height, 16)
+        expectEqual(action.textOrigin.x, 6)
         var parts: [NSView] = [try #require(bar.titleLabel)]
         parts += bar.badgeViews as [NSView]
         parts += [action, bar.lockView]
         parts += bar.buttons as [NSView]
-        #expect(bar.accessibilityParts == parts)
-        #expect(action.accessibilityRole() == .button)
-        #expect(action.accessibilityLabel() == "Refresh")
+        expectEqual(bar.accessibilityParts, parts)
+        expectEqual(action.accessibilityRole(), .button)
+        expectEqual(action.accessibilityLabel(), "Refresh")
 
         // At the scale 150, each size is half as big again.
         bar.apply(metrics: CanvasMetrics(interfaceScale: 150), transparency: 15)
         bar.layoutSubtreeIfNeeded()
-        #expect(action.textFont.pointSize == 15)
-        #expect(action.radius == 4.5)
-        #expect(action.bounds.height == 24)
-        #expect(action.textOrigin.x == 9)
+        expectEqual(action.textFont.pointSize, 15)
+        expectEqual(action.radius, 4.5)
+        expectEqual(action.bounds.height, 24)
+        expectEqual(action.textOrigin.x, 9)
         bar.apply(metrics: CanvasMetrics(interfaceScale: 100), transparency: 15)
 
         // In a stack the action is the active panel's, so it goes while another tab is active.
@@ -222,15 +222,15 @@ struct TitleActionTests {
         #expect(!tabs.accessibilityParts.contains { $0 is TitleActionButton })
         f.model.apply(.activate(Self.cards))
         f.canvas.layoutSubtreeIfNeeded()
-        #expect(inBar(tabs) == ["Refresh"])
+        expectEqual(inBar(tabs), ["Refresh"])
     }
 
     // A part that gives one action through titleAction gives it as a list of one, keyed by its
     // label.
     @Test func aSingleActionIsAListOfOne() {
         let hub = PanelBodiesHub(parts: [OneActionPart()], look: PanelLook(), rows: { [] })
-        #expect(hub.titleActions(for: Self.cards).map(\.label) == ["Go"])
-        #expect(hub.titleActions(for: Self.cards).map(\.key) == ["Go"])
+        expectEqual(hub.titleActions(for: Self.cards).map(\.label), ["Go"])
+        expectEqual(hub.titleActions(for: Self.cards).map(\.key), ["Go"])
         #expect(hub.titleActions(for: panel("settings")).isEmpty)
     }
 
@@ -245,7 +245,7 @@ struct TitleActionTests {
             NSPoint(x: action.bounds.midX, y: action.bounds.midY), from: action)
         #expect(f.mouse.hitView(at: centre, in: f.canvas) === action)
         action.performClick(nil)
-        #expect(f.part.runs == 1)
+        expectEqual(f.part.runs, 1)
 
         f.model.apply(.open(panel("settings")))
         let settings = try #require(f.model.layout.frame(of: panel("settings"))).id
@@ -269,9 +269,9 @@ struct TitleActionTests {
         f.part.strong = true
         #expect(await waitUntil { action.text == Self.waiting })
         #expect(action.strong)
-        #expect(action.textColour == ThemeTokens.textStrong)
-        #expect(action.edgeColour == TitleActionButton.strongEdge)
-        #expect(action.accessibilityLabel() == Self.waiting)
+        expectEqual(action.textColour, ThemeTokens.textStrong)
+        expectEqual(action.edgeColour, TitleActionButton.strongEdge)
+        expectEqual(action.accessibilityLabel(), Self.waiting)
         f.canvas.layoutSubtreeIfNeeded()
         let shown = place(action, in: bar)
         #expect(shown.width > before)
@@ -281,7 +281,7 @@ struct TitleActionTests {
         f.part.label = "Refresh"
         f.part.strong = false
         #expect(await waitUntil { action.text == "Refresh" })
-        #expect(action.textColour == ThemeTokens.text)
+        expectEqual(action.textColour, ThemeTokens.text)
     }
 
     // At the narrowest frame (200) the two badges and Refresh need 258, so Refresh moves into the
@@ -294,11 +294,11 @@ struct TitleActionTests {
         defer { f.close() }
         let width = Geometry.minSize.w
         let id = try f.open(width: width)
-        #expect(f.model.layout.frame(of: Self.cards)?.rect.w == width)
+        expectEqual(f.model.layout.frame(of: Self.cards)?.rect.w, width)
         let bar = try f.view(id).titleBar
         let spacing = TitleBarView.spacing
         #expect(inBar(bar).isEmpty)
-        #expect(inMenu(bar) == ["Refresh"])
+        expectEqual(inMenu(bar), ["Refresh"])
         #expect(!bar.accessibilityParts.contains { $0 is TitleActionButton })
         for badge in bar.badgeViews {
             #expect(abs(place(badge, in: bar).width - badge.intrinsicContentSize.width) <= 0.5)
@@ -311,9 +311,9 @@ struct TitleActionTests {
         let lock = MenuRow.checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: false)
         bar.menuButton.performClick(nil)
         let rows = try f.driver.root.list.state.rows
-        #expect(rows == [actionRow("Refresh"), .separator, lock])
+        expectEqual(rows, [actionRow("Refresh"), .separator, lock])
         try f.driver.click(f.driver.row(0))
-        #expect(f.part.runs == 1)
+        expectEqual(f.part.runs, 1)
         #expect(!f.canvas.bifrostMenu.isOpen)
 
         for (label, wide) in [("Refresh", 260.0), (Self.waiting, 330.0)] {
@@ -321,7 +321,7 @@ struct TitleActionTests {
             f.canvas.reloadTitles()
             f.model.apply(.setRect(id, rect(100, 100, wide, 300)))
             f.canvas.layoutSubtreeIfNeeded()
-            #expect(inBar(bar) == [label], "\(label)")
+            expectEqual(inBar(bar), [label], "\(label)")
             #expect(bar.actionsInMenu.isEmpty, "\(label)")
             let button = try #require(bar.actionButtons.first)
             let shown = place(button, in: bar)
@@ -331,14 +331,14 @@ struct TitleActionTests {
             #expect(shown.maxX + spacing <= place(bar.menuButton, in: bar).minX + 0.5, "\(label)")
             bar.menuButton.performClick(nil)
             let rows = try f.driver.root.list.state.rows
-            #expect(rows == [lock], "\(label)")
+            expectEqual(rows, [lock], "\(label)")
             f.canvas.bifrostMenu.close()
         }
         // Refresh · 2 waiting needs more than 260, so there it's in the menu again.
         f.model.apply(.setRect(id, rect(100, 100, 260, 300)))
         f.canvas.layoutSubtreeIfNeeded()
         #expect(inBar(bar).isEmpty)
-        #expect(inMenu(bar) == [Self.waiting])
+        expectEqual(inMenu(bar), [Self.waiting])
     }
 
     // On a locked frame at 200 the two badges and the lock need 214 of the bar's 198, so the Dev
@@ -351,28 +351,28 @@ struct TitleActionTests {
         let id = try f.open(width: Geometry.minSize.w)
         f.model.apply(.lock(id, true))
         let bar = try f.view(id).titleBar
-        #expect(bar.badgeViews.map(\.text) == ["Standard"])
+        expectEqual(bar.badgeViews.map(\.text), ["Standard"])
         expectInside(bar)
-        #expect(inMenu(bar) == ["Refresh"])
+        expectEqual(inMenu(bar), ["Refresh"])
         var parts: [NSView] = [try #require(bar.titleLabel)]
         parts += bar.badgeViews as [NSView]
         parts += [bar.lockView]
         parts += bar.buttons as [NSView]
-        #expect(bar.accessibilityParts == parts)
+        expectEqual(bar.accessibilityParts, parts)
 
         f.model.apply(.lock(id, false))
         f.canvas.layoutSubtreeIfNeeded()
-        #expect(bar.badgeViews.map(\.text) == ["Standard", "Dev"])
+        expectEqual(bar.badgeViews.map(\.text), ["Standard", "Dev"])
         expectInside(bar)
 
         f.part.badges = ["Permissive", "Dev"]
         f.canvas.reloadTitles()
         f.canvas.layoutSubtreeIfNeeded()
-        #expect(bar.badgeViews.map(\.text) == ["Permissive"])
+        expectEqual(bar.badgeViews.map(\.text), ["Permissive"])
         expectInside(bar)
         f.model.apply(.setRect(id, rect(100, 100, 300, 300)))
         f.canvas.layoutSubtreeIfNeeded()
-        #expect(bar.badgeViews.map(\.text) == ["Permissive", "Dev"])
+        expectEqual(bar.badgeViews.map(\.text), ["Permissive", "Dev"])
         expectInside(bar)
     }
 
@@ -383,7 +383,7 @@ struct TitleActionTests {
         defer { f.close() }
         let id = try f.open(width: 300)
         let bar = try f.view(id).titleBar
-        #expect(inBar(bar) == ["Refresh"])
+        expectEqual(inBar(bar), ["Refresh"])
         f.part.label = Self.waiting
         #expect(await waitUntil { inMenu(bar) == [Self.waiting] })
         #expect(inBar(bar).isEmpty)
@@ -401,26 +401,26 @@ struct TitleActionTests {
         defer { f.close() }
         let id = try f.open(width: 260)
         let bar = try f.view(id).titleBar
-        #expect(inBar(bar) == ["Refresh"])
+        expectEqual(inBar(bar), ["Refresh"])
         bar.menuButton.performClick(nil)
         var rows = try f.driver.root.list.state.rows
-        #expect(rows == [lockRow(checked: false)])
+        expectEqual(rows, [lockRow(checked: false)])
 
         try f.driver.click(f.driver.row(0))
-        #expect(f.model.layout.frame(of: Self.cards)?.locked == true)
-        #expect(inMenu(bar) == ["Refresh"])
+        expectEqual(f.model.layout.frame(of: Self.cards)?.locked, true)
+        expectEqual(inMenu(bar), ["Refresh"])
         rows = try f.driver.root.list.state.rows
-        #expect(rows == [actionRow("Refresh"), .separator, lockRow(checked: true)])
+        expectEqual(rows, [actionRow("Refresh"), .separator, lockRow(checked: true)])
 
         f.part.label = Self.waiting
         f.canvas.reloadTitles()
         try f.driver.click(f.driver.row(2))
-        #expect(f.model.layout.frame(of: Self.cards)?.locked == false)
-        #expect(inMenu(bar) == [Self.waiting])
+        expectEqual(f.model.layout.frame(of: Self.cards)?.locked, false)
+        expectEqual(inMenu(bar), [Self.waiting])
         rows = try f.driver.root.list.state.rows
-        #expect(rows == [actionRow(Self.waiting), .separator, lockRow(checked: false)])
+        expectEqual(rows, [actionRow(Self.waiting), .separator, lockRow(checked: false)])
         try f.driver.click(f.driver.row(0))
-        #expect(f.part.runs == 1)
+        expectEqual(f.part.runs, 1)
         #expect(!f.canvas.bifrostMenu.isOpen)
     }
 
@@ -436,13 +436,13 @@ struct TitleActionTests {
         let id = try f.open(width: 560)
         f.model.apply(.lock(id, true))
         let bar = try f.view(id).titleBar
-        #expect(inBar(bar) == ["Update", "Refresh"])
+        expectEqual(inBar(bar), ["Update", "Refresh"])
         #expect(bar.actionsInMenu.isEmpty)
         let update = bar.actionButtons[0]
         let refresh = bar.actionButtons[1]
         #expect(update.strong)
-        #expect(update.textColour == ThemeTokens.textStrong)
-        #expect(update.edgeColour == TitleActionButton.strongEdge)
+        expectEqual(update.textColour, ThemeTokens.textStrong)
+        expectEqual(update.edgeColour, TitleActionButton.strongEdge)
         #expect(!refresh.strong)
         let spacing = TitleBarView.spacing
         let badge = try #require(bar.badgeViews.last)
@@ -458,7 +458,7 @@ struct TitleActionTests {
         parts += bar.badgeViews as [NSView]
         parts += [update, refresh, bar.lockView]
         parts += bar.buttons as [NSView]
-        #expect(bar.accessibilityParts == parts)
+        expectEqual(bar.accessibilityParts, parts)
         let centre = f.canvas.convert(
             NSPoint(x: update.bounds.midX, y: update.bounds.midY), from: update)
         #expect(f.mouse.hitView(at: centre, in: f.canvas) === update)
@@ -470,14 +470,14 @@ struct TitleActionTests {
 
         f.part.updateWaits = false
         #expect(await waitUntil { inBar(bar) == ["Refresh"] })
-        #expect(bar.actionButtons.count == 1)
+        expectEqual(bar.actionButtons.count, 1)
         #expect(bar.actionButtons.first === refresh)
         #expect(update.superview == nil)
         update.performClick(nil)
         f.canvas.performAction(of: id, key: "update")
-        #expect(f.part.updates == 1)
+        expectEqual(f.part.updates, 1)
         f.canvas.performAction(of: id, key: "refresh")
-        #expect(f.part.runs == 2)
+        expectEqual(f.part.runs, 2)
     }
 
     // Update is the first to give way on a narrow bar (decision 3, 2026-12-07). At the narrowest
@@ -493,16 +493,17 @@ struct TitleActionTests {
         f.part.updateWaits = true
         let id = try f.open(width: Geometry.minSize.w)
         let bar = try f.view(id).titleBar
-        #expect(bar.actionButtons.map(\.text) == ["Update", "Refresh"])
-        #expect(inBar(bar) == ["Refresh"])
-        #expect(inMenu(bar) == ["Update"])
+        expectEqual(bar.actionButtons.map(\.text), ["Update", "Refresh"])
+        expectEqual(inBar(bar), ["Refresh"])
+        expectEqual(inMenu(bar), ["Update"])
         expectInside(bar)
         let refresh = place(bar.actionButtons[1], in: bar)
         #expect(refresh.maxX + TitleBarView.spacing <= place(bar.menuButton, in: bar).minX + 0.5)
         #expect(!bar.accessibilityParts.contains(bar.actionButtons[0]))
         bar.menuButton.performClick(nil)
         var rows = try f.driver.root.list.state.rows
-        #expect(rows == [actionRow("Update", key: "update"), .separator, lockRow(checked: false)])
+        expectEqual(
+            rows, [actionRow("Update", key: "update"), .separator, lockRow(checked: false)])
         try f.driver.click(f.driver.row(0))
         #expect(f.part.updates == 1 && f.part.runs == 0)
         #expect(!f.canvas.bifrostMenu.isOpen)
@@ -511,11 +512,12 @@ struct TitleActionTests {
         f.canvas.reloadTitles()
         f.canvas.layoutSubtreeIfNeeded()
         #expect(inBar(bar).isEmpty)
-        #expect(inMenu(bar) == ["Update", Self.waiting])
+        expectEqual(inMenu(bar), ["Update", Self.waiting])
         bar.menuButton.performClick(nil)
         rows = try f.driver.root.list.state.rows
-        #expect(
-            rows == [
+        expectEqual(
+            rows,
+            [
                 actionRow("Update", key: "update"), actionRow(Self.waiting), .separator,
                 lockRow(checked: false),
             ])
@@ -532,9 +534,9 @@ struct TitleActionTests {
         for (width, shown, menu) in widths {
             f.model.apply(.setRect(id, rect(100, 100, width, 300)))
             f.canvas.layoutSubtreeIfNeeded()
-            #expect(inBar(bar) == shown, "\(width)")
-            #expect(inMenu(bar) == menu, "\(width)")
-            #expect(bar.badgeViews.map(\.text) == ["Standard"], "\(width)")
+            expectEqual(inBar(bar), shown, "\(width)")
+            expectEqual(inMenu(bar), menu, "\(width)")
+            expectEqual(bar.badgeViews.map(\.text), ["Standard"], "\(width)")
             expectInside(bar)
         }
     }

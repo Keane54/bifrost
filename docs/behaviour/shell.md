@@ -196,13 +196,14 @@ View items that change how the window is shown.
   module host, so no module process outlives Bifrost.
 - The app menu has About, Check for Updates…, Settings…, Hide, Hide Others, Show All and Quit, and
   the Edit menu has the standard text items. The View menu has Window, Borderless and Fullscreen,
-  then Zoom In, Zoom Out and Actual Size, and the Window menu has Close Panel, Minimize and Zoom.
+  then Zoom In, Zoom Out and Actual Size, and the Window menu has Open PR Workspace,
+  Close Panel, Minimize and Zoom, with macOS's own list of the open windows after them.
 - The Help menu has Keyboard Shortcuts, which opens Settings at the keys, then Event Log,
   Performance, Release Notes and Introduction. Fixed hides the side bar, so for the first two
   panels the menu is the way that's always there. macOS adds its own search field at the top.
 - Settings… shows your key for Settings as long as it has Cmd in it (Cmd+, by default). A menu key
   without Cmd would be taken from every text field, so another one just isn't shown, and it still
-  works.
+  works. Open PR Workspace shows its key by the same rule (Cmd+P by default).
 - Fullscreen is a toggle with its own key (Ctrl+Cmd+F by default), and macOS adds no full-screen
   item of its own. There's no Reload and no developer tools item.
 - The menu is rebuilt only after a key it shows changes, and when the review window comes to the
@@ -214,8 +215,10 @@ View items that change how the window is shown.
   a Review menu. In a window such as About, only closing it is left, along with Minimize and Zoom
   when that window can do them.
 - A click on the Dock icon shows the main window whenever it's closed, even with the review window
-  still open. A notification that only shows while you're away from Bifrost counts either window as
-  Bifrost.
+  still open. A right-click on it has PR Workspace and Bifrost, below the open windows that macOS
+  lists itself. Each opens its window or brings it to the front, on its own Space when that's where
+  it is, so there's a way to one that's behind a full-screen window.
+- A notification that only shows while you're away from Bifrost counts either window as Bifrost.
 - While the key recorder of Settings > Keyboard records, the menu keeps showing its keys, but the
   window gives every key to the recorder before the menu sees it. So Cmd+W, Ctrl+Cmd+F or Cmd+Q is
   recorded rather than run, and the menu needs no rebuild for the recording.

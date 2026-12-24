@@ -17,6 +17,7 @@ import BifrostFoundation
 import BifrostKeyboard
 import BifrostLayout
 import BifrostSessions
+import BifrostTestSupport
 import BifrostWindows
 import Foundation
 import SwiftTerm

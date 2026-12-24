@@ -15,15 +15,15 @@ struct RenameDialogTests {
         let h = try await ActionsHarness(active: [Entry.interactive(s3), Entry.running(s1)])
         h.runner.run(.rename, s3)
         let external = try h.renameDialog()
-        #expect(external.title == "Rename")
-        #expect(external.name == "bifrost-test-x")
-        #expect(external.controls?.claudeBox == .hidden)
+        expectEqual(external.title, "Rename")
+        expectEqual(external.name, "bifrost-test-x")
+        expectEqual(external.controls?.claudeBox, .hidden)
         #expect(!external.showsClaudeBox)
         external.cancel()
         #expect(!h.dialogs.isOpen)
         h.runner.run(.rename, s1)
         let owned = try h.renameDialog()
-        #expect(owned.controls?.claudeBox == .enabled)
+        expectEqual(owned.controls?.claudeBox, .enabled)
         #expect(owned.showsClaudeBox)
     }
 
@@ -37,13 +37,13 @@ struct RenameDialogTests {
         await h.deps.show([Entry.running(s1, status: .waiting, waitingFor: "permission")]) {
             $0.first?.alert.blocksPrompt == true
         }
-        #expect(model.controls?.claudeBox == .disabled(.input(.prompt)))
-        #expect(model.lostNote == RenameRules.lostNoteText)
+        expectEqual(model.controls?.claudeBox, .disabled(.input(.prompt)))
+        expectEqual(model.lostNote, RenameRules.lostNoteText)
         // The save keeps the name in Bifrost only, and types nothing.
         model.name = "  mine  "
         await model.submit()
         #expect(!h.dialogs.isOpen)
-        #expect(h.row(s1)?.name == "mine")
+        expectEqual(h.row(s1)?.name, "mine")
         #expect(h.spawner.spawns.isEmpty)
     }
 
@@ -62,7 +62,7 @@ struct RenameDialogTests {
         #expect(h.typed.contains("/rename fresh"))
         #expect(model.reason == nil)
         #expect(!h.dialogs.isOpen)
-        #expect(h.row(s1)?.name == "bifrost-test-s")
+        expectEqual(h.row(s1)?.name, "bifrost-test-s")
     }
 
     // A name that the rules refuse keeps the dialog open with the reason. Use the Claude Code
@@ -72,15 +72,15 @@ struct RenameDialogTests {
             store: RegistryStore(aliases: [s1: "mine"]), active: [Entry.running(s1)])
         h.runner.run(.rename, s1)
         let model = try h.renameDialog()
-        #expect(model.name == "mine")
-        #expect(model.controls?.showReset == true)
+        expectEqual(model.name, "mine")
+        expectEqual(model.controls?.showReset, true)
         model.name = String(repeating: "a", count: 65)
         await model.submit()
         #expect(h.dialogs.isOpen)
-        #expect(model.reason == ActionRefusal.alias(.tooLong).message)
+        expectEqual(model.reason, ActionRefusal.alias(.tooLong).message)
         model.reset()
         #expect(!h.dialogs.isOpen)
-        #expect(h.row(s1)?.name == "bifrost-test-s")
+        expectEqual(h.row(s1)?.name, "bifrost-test-s")
     }
 
     // A click on the backdrop closes the Rename dialog with no change.
@@ -91,7 +91,7 @@ struct RenameDialogTests {
         model.name = "other"
         h.dialogs.backdropClick()
         #expect(!h.dialogs.isOpen)
-        #expect(h.row(s1)?.name == "bifrost-test-s")
+        expectEqual(h.row(s1)?.name, "bifrost-test-s")
     }
 
     // While a save runs, Esc, a click on the backdrop and Cancel do nothing.

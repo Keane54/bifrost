@@ -18,17 +18,17 @@ struct CanvasAccessibilityTests {
         let c = f.open("event-log", at: rect(100, 450, 400, 300))
         f.model.apply(.minimise(c))
         #expect(f.canvas.isAccessibilityElement())
-        #expect(f.canvas.accessibilityRole() == .group)
-        #expect(f.canvas.accessibilityLabel() == "Panels")
+        expectEqual(f.canvas.accessibilityRole(), .group)
+        expectEqual(f.canvas.accessibilityLabel(), "Panels")
         // The frames that show, in z-order. The marks, the outline and a minimised frame are
         // not there.
         let children = try #require(f.canvas.accessibilityChildren() as? [NSView])
-        #expect(children == [f.view(a), f.view(b)])
+        expectEqual(children, [f.view(a), f.view(b)])
         for (id, title) in [(a, "Settings"), (b, "Watchlist")] {
             let frame = f.view(id)
             #expect(frame.isAccessibilityElement())
-            #expect(frame.accessibilityRole() == .group)
-            #expect(frame.accessibilityLabel() == title)
+            expectEqual(frame.accessibilityRole(), .group)
+            expectEqual(frame.accessibilityLabel(), title)
         }
         #expect(!f.canvas.marks.isAccessibilityElement())
         #expect(f.canvas.marks.accessibilityChildren()?.isEmpty ?? true)
@@ -38,12 +38,12 @@ struct CanvasAccessibilityTests {
         let parts = try #require(f.view(a).accessibilityChildren() as? [NSObject])
         let bar = f.view(a).titleBar
         let title = try #require(bar.titleLabel)
-        #expect(parts.prefix(4) == [title, bar.menuButton, bar.minimiseButton, bar.closeButton])
-        #expect(title.accessibilityRole() == .staticText)
-        #expect(title.accessibilityValue() == "Settings")
+        expectEqual(parts.prefix(4), [title, bar.menuButton, bar.minimiseButton, bar.closeButton])
+        expectEqual(title.accessibilityRole(), .staticText)
+        expectEqual(title.accessibilityValue(), "Settings")
         let buttons = [bar.menuButton, bar.minimiseButton, bar.closeButton]
-        #expect(buttons.map { $0.accessibilityLabel() } == ["Panel menu", "Minimise", "Close"])
-        #expect(buttons.map(\.toolTip) == ["Panel menu", "Minimise", "Close"])
+        expectEqual(buttons.map { $0.accessibilityLabel() }, ["Panel menu", "Minimise", "Close"])
+        expectEqual(buttons.map(\.toolTip), ["Panel menu", "Minimise", "Close"])
         #expect(buttons.allSatisfy { $0.accessibilityRole() == .button })
         // The body of the panel comes last.
         #expect(parts.last === f.view(a).shownBody)
@@ -51,8 +51,8 @@ struct CanvasAccessibilityTests {
         f.model.apply(.lock(a, true))
         let locked = try #require(f.view(a).accessibilityChildren() as? [NSObject])
         #expect(locked.contains(bar.lockView))
-        #expect(bar.lockView.accessibilityLabel() == "Locked")
-        #expect(bar.lockView.accessibilityRole() == .image)
+        expectEqual(bar.lockView.accessibilityLabel(), "Locked")
+        expectEqual(bar.lockView.accessibilityRole(), .image)
     }
 
     @Test func tabsAreRadioButtonsInATabGroup() throws {
@@ -64,24 +64,24 @@ struct CanvasAccessibilityTests {
         let bar = f.view(a).titleBar
         let group = bar.tabStrip
         #expect(group.isAccessibilityElement())
-        #expect(group.accessibilityRole() == .tabGroup)
+        expectEqual(group.accessibilityRole(), .tabGroup)
         let parts = try #require(f.view(a).accessibilityChildren() as? [NSObject])
         #expect(parts.first === group)
         #expect(bar.titleLabel == nil)
         let tabs = try #require(group.accessibilityChildren() as? [TabView])
-        #expect(tabs == bar.tabViews)
-        #expect(tabs.map { $0.accessibilityRole() } == [.radioButton, .radioButton])
-        #expect(tabs.map { $0.accessibilityLabel() } == ["Watchlist", "Settings"])
-        #expect(tabs.map { $0.accessibilityValue() as? Int } == [0, 1])
-        #expect(tabs.map { $0.isAccessibilitySelected() } == [false, true])
-        #expect(group.accessibilityTabs() as? [TabView] == tabs)
+        expectEqual(tabs, bar.tabViews)
+        expectEqual(tabs.map { $0.accessibilityRole() }, [.radioButton, .radioButton])
+        expectEqual(tabs.map { $0.accessibilityLabel() }, ["Watchlist", "Settings"])
+        expectEqual(tabs.map { $0.accessibilityValue() as? Int }, [0, 1])
+        expectEqual(tabs.map { $0.isAccessibilitySelected() }, [false, true])
+        expectEqual(group.accessibilityTabs() as? [TabView], tabs)
         #expect(group.accessibilityValue() as? TabView === tabs.last)
         // A press on a radio button activates its tab.
         #expect(tabs[0].accessibilityPerformPress())
-        #expect(f.frame(a)?.active == panel("watchlist"))
+        expectEqual(f.frame(a)?.active, panel("watchlist"))
         let after = try #require(f.view(a).titleBar.tabViews.first)
         #expect(after.isAccessibilitySelected())
-        #expect(f.view(a).accessibilityLabel() == "Watchlist")
+        expectEqual(f.view(a).accessibilityLabel(), "Watchlist")
     }
 
     // A tab takes the keyboard focus as a button does. Space and Return activate it.
@@ -100,9 +100,9 @@ struct CanvasAccessibilityTests {
                 charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
         }
         tabs[0].keyDown(with: try #require(key(" ", 49)))
-        #expect(f.frame(a)?.active == panel("watchlist"))
+        expectEqual(f.frame(a)?.active, panel("watchlist"))
         tabs[1].keyDown(with: try #require(key("\r", 36)))
-        #expect(f.frame(a)?.active == panel("settings"))
+        expectEqual(f.frame(a)?.active, panel("settings"))
     }
 
     @Test func theRaiseActionBringsAFrameToTheFront() {
@@ -110,12 +110,12 @@ struct CanvasAccessibilityTests {
         defer { f.close() }
         let a = f.open("settings", at: rect(100, 100, 400, 300))
         let b = f.open("watchlist", at: rect(600, 100, 300, 300))
-        #expect(f.model.layout.topFrame?.id == b)
+        expectEqual(f.model.layout.topFrame?.id, b)
         #expect(f.view(a).accessibilityPerformRaise())
-        #expect(f.model.layout.topFrame?.id == a)
+        expectEqual(f.model.layout.topFrame?.id, a)
         #expect(f.view(a).isTop)
         #expect(!f.view(b).isTop)
-        #expect(f.canvas.accessibilityChildren() as? [NSView] == [f.view(b), f.view(a)])
+        expectEqual(f.canvas.accessibilityChildren() as? [NSView], [f.view(b), f.view(a)])
     }
 
     @Test func theFrameActionsMinimiseCloseAndLock() throws {
@@ -130,17 +130,17 @@ struct CanvasAccessibilityTests {
             let action = f.view(id).accessibilityCustomActions()?.first { $0.name == name }
             return action?.handler?() ?? false
         }
-        #expect(names(a) == ["Minimise", "Close", "Lock"])
+        expectEqual(names(a), ["Minimise", "Close", "Lock"])
         #expect(run(a, "Lock"))
-        #expect(f.frame(a)?.locked == true)
-        #expect(names(a) == ["Minimise", "Close", "Unlock"])
+        expectEqual(f.frame(a)?.locked, true)
+        expectEqual(names(a), ["Minimise", "Close", "Unlock"])
         #expect(run(a, "Unlock"))
-        #expect(f.frame(a)?.locked == false)
+        expectEqual(f.frame(a)?.locked, false)
         #expect(run(a, "Minimise"))
-        #expect(f.frame(a)?.minimised == true)
+        expectEqual(f.frame(a)?.minimised, true)
         #expect(f.view(a).isHidden)
         #expect(run(b, "Close"))
         #expect(f.frame(b) == nil)
-        #expect(f.model.layout.memory[panel("watchlist")] == rect(600, 100, 300, 300))
+        expectEqual(f.model.layout.memory[panel("watchlist")], rect(600, 100, 300, 300))
     }
 }

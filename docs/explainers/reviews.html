@@ -224,12 +224,12 @@ read.</p>
   <tr><th>What starts it</th><th>The round</th><th>Notes</th></tr>
   <tr><td>Review, or Try again on a failed review</td><td>A review round on someone else's PR</td><td>Never by
   itself, and never on a PR whose CI is failing</td></tr>
-  <tr><td>Handle now, Handle Copilot comments, or Try again</td><td>A request round on your PR</td><td>Takes the
+  <tr><td>Address now, Address Copilot comments, or Try again</td><td>A request round on your PR</td><td>Takes the
   older and held items too</td></tr>
   <tr><td>An answer or a pick in the Proposals panel, or Revise or Redo on a proposal</td><td>A
   request round on just the cards you sent back</td><td>Your answer or notes go into the round's input, and
   what comes back is a new proposal for you to check and apply</td></tr>
-  <tr><td>A poll with new comments on your PR</td><td>A request round on the new work</td><td>Only while "Handle
+  <tr><td>A poll with new comments on your PR</td><td>A request round on the new work</td><td>Only while "Address
   comments on my PRs automatically" is on <em>and</em> you confirmed it in this app (the
   <a class="g" href="#g-consent">consent</a>)</td></tr>
 </table></div>
@@ -431,7 +431,7 @@ a review round must leave its result on the Mac and write nothing at all.</p>
   <code>GitHubWrite</code> or <code>GitCommand</code>. Code can only do what one of its cases says, so a new kind of
   write has to be added to the type, where review and the checks see it.</dd>
   <dt id="g-consent">Consent</dt><dd><code>autoFixConsent</code>, <code>conflictConsent</code> and
-  <code>ciConsent</code> in the state: each is true only after you turn on its setting ("Handle comments on my PRs
+  <code>ciConsent</code> in the state: each is true only after you turn on its setting ("Address comments on my PRs
   automatically", "Resolve merge conflicts automatically" or "Fix failing CI automatically") in this app and
   confirm. Without it, that work never starts by itself.</dd>
   <dt id="g-forbidden">Forbidden rules</dt><dd>The rules of <code>scripts/check_forbidden.py</code>

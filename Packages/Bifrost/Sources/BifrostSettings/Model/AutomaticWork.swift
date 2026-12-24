@@ -10,7 +10,7 @@ package enum AutomaticWork {
             return "Nothing now, as \(ReviewsSettingsRow.watch.rawValue) is off."
         }
         var work: [String] = []
-        if settings.reviewsAutoFix { work.append("handles new review comments") }
+        if settings.reviewsAutoFix { work.append("addresses new review comments") }
         if settings.reviewsResolveConflicts {
             work.append("resolves merge conflicts")
             if settings.reviewsPushMerges { work.append("pushes the resolved merges") }

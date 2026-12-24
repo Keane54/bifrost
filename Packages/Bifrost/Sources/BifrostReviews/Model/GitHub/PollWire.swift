@@ -230,7 +230,7 @@ struct CheckWire: Decodable {
     var status: String?
     var conclusion: String?
     var databaseId: Int?
-    // Only in the second list of the open PR (PullRequestWire.required).
+    // Only in the second list of the open PR (PullRequestWire.required) and in FailedChecksQuery.
     var isRequired: Bool?
     var detailsUrl: String?
     var startedAt: String?
@@ -605,7 +605,11 @@ extension PullRequestWire {
                 unread = true
                 continue
             }
-            check.need = item.decoded?.key.flatMap { needs[$0] } ?? .notKnown
+            if let isRequired = item.decoded?.isRequired {
+                check.need = isRequired ? .required : .notRequired
+            } else {
+                check.need = item.decoded?.key.flatMap { needs[$0] } ?? .notKnown
+            }
             list.append(check)
         }
         let head = headRefOid ?? ""

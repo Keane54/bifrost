@@ -15,6 +15,25 @@ the alert sound, in `BifrostSessions/UI/Alerts/`.
 `docs/ports/alerts/DELIBERATE-DIFFERENCES.md` lists where they deliberately differ from the
 Electron app.
 
+## The rule
+
+**One sound each time a session needs you.** A session needs you from the moment it stops and can't
+go on without you until it works again, however many pages, polls, boxes or background agents come
+in between. A notification follows the same rule, and says it a little earlier for a finished turn.
+
+| It counts, once each time | It doesn't count |
+| --- | --- |
+| A permission prompt, a question or an error, whoever started the turn | The next page of the same prompt, or the same error told twice |
+| A turn you asked for that ended, once nobody has answered it for as long as Settings says | A turn that a background agent, a schedule, another session or Claude Code itself started |
+| The first prompt or error after a finished turn that already told you | A box that clears and comes back, turns red or gets another cause with no work in between |
+| The same session again, after it has worked | The session list saying "busy" while background agents run, or a subagent's tools |
+| | A turn you stopped yourself, a session that ended, and what already waited when Bifrost started |
+
+Two sessions that need you within 2 seconds share a sound. The sections below have the details, and
+`AlertDayTests` holds all of it to a made-up working day of events in
+`BifrostLiveTests/Fixtures/alert-day.jsonl`, where any sound the day doesn't ask for fails. When an
+alert comes at the wrong time in real use, add what happened to that day first.
+
 ## New boxes
 
 The shell gives the session rows to the alert service each time they change, starting from the

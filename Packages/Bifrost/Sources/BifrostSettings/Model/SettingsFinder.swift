@@ -366,6 +366,7 @@ package enum SettingsEntries {
         case .settings: "preferences"
         case .eventLog: "errors history"
         case .usageHud: "limit spend"
+        case .openReviewWindow: "pull requests reviews window"
         case .loadLayout, .saveLayout: "arrangement"
         case .dictation: "dictation voice speak microphone talk speech"
         default: ""

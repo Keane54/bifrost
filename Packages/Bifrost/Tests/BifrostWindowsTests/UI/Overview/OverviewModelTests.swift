@@ -43,14 +43,14 @@ struct OverviewModelTests {
         var expected = OverviewConfig.standard
         expected.apply(.addTab)
         expected.apply(.rename("Mine"))
-        #expect(model.config(Self.one) == expected)
-        #expect(store.state.overviews[Self.one] == expected.json)
+        expectEqual(model.config(Self.one), expected)
+        expectEqual(store.state.overviews[Self.one], expected.json)
         // Only the config of the panel changes. An action with no effect writes nothing.
         #expect(store.state.overviews[Self.two] == nil)
         model.update(Self.two, .activate("t99"))
         #expect(store.state.overviews[Self.two] == nil)
         await store.saveNow()
-        #expect(await openStore(file).state.overviewConfig(Self.one) == expected)
+        await expectEqual(openStore(file).state.overviewConfig(Self.one), expected)
     }
 
     // An edit gives the config of now to a rule of the Overview Settings panel, inside the
@@ -66,8 +66,8 @@ struct OverviewModelTests {
             config = OverviewSettingsRules.setBoxOnly(config, tab: config.active, true)
         }
         #expect(model.config(Self.one).activeTab.filter.boxOnly)
-        #expect(model.config(Self.one).active == "t3")
-        #expect(store.state.overviews[Self.one] == model.config(Self.one).json)
+        expectEqual(model.config(Self.one).active, "t3")
+        expectEqual(store.state.overviews[Self.one], model.config(Self.one).json)
         model.edit(Self.two) { _ in }
         #expect(store.state.overviews[Self.two] == nil)
         model.edit(panel("overview-settings:1")) { $0.apply(.addTab) }
@@ -90,18 +90,18 @@ struct OverviewModelTests {
         var renamed = OverviewConfig.standard
         renamed.apply(.rename("Theirs"))
         store.change { $0.overviews[Self.one] = renamed.json }
-        #expect(changes.withLock { $0 } == 1)
-        #expect(model.config(Self.one).name == "Theirs")
+        expectEqual(changes.withLock { $0 }, 1)
+        expectEqual(model.config(Self.one).name, "Theirs")
     }
 
     @Test func aPanelWithNoConfigUsesTheStandardConfig() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let (model, _) = model(await openStore(folder.url.appending(path: "ui-state.json")))
-        #expect(model.config(Self.one) == .standard)
-        #expect(model.config(panel("overview:99")) == .standard)
+        expectEqual(model.config(Self.one), .standard)
+        expectEqual(model.config(panel("overview:99")), .standard)
         // The active tab of the standard config is All.
-        #expect(model.config(Self.one).activeTab.name == "All")
+        expectEqual(model.config(Self.one).activeTab.name, "All")
     }
 
     // The view rows are the rows of the active tab: its filter, then its sort. A change of the
@@ -119,13 +119,13 @@ struct OverviewModelTests {
         let (model, _) = model(
             await openStore(folder.url.appending(path: "ui-state.json")), rows: rows)
         // All shows the sessions that run, by name.
-        #expect(model.viewRows(Self.one).map(\.sessionId) == ["a", "b"])
+        expectEqual(model.viewRows(Self.one).map(\.sessionId), ["a", "b"])
         model.update(Self.one, .sortBy("t1", .name))
-        #expect(model.viewRows(Self.one).map(\.sessionId) == ["b", "a"])
+        expectEqual(model.viewRows(Self.one).map(\.sessionId), ["b", "a"])
         model.update(Self.one, .activate("t5"))
-        #expect(model.viewRows(Self.one).map(\.sessionId) == ["p"])
+        expectEqual(model.viewRows(Self.one).map(\.sessionId), ["p"])
         // The other Overview keeps its own config.
-        #expect(model.viewRows(Self.two).map(\.sessionId) == ["a", "b"])
+        expectEqual(model.viewRows(Self.two).map(\.sessionId), ["a", "b"])
     }
 
     // The default open action opens the chat of an owned session that is not parked. Another row
@@ -149,7 +149,7 @@ struct OverviewModelTests {
         model.open(parked)
         #expect(layout.layout.frames.isEmpty)
         model.open(owned)
-        #expect(layout.layout.topFrame?.active == panel("chat:\(owned)"))
-        #expect(model.openChats == [try #require(SessionID(owned))])
+        expectEqual(layout.layout.topFrame?.active, panel("chat:\(owned)"))
+        expectEqual(model.openChats, [try #require(SessionID(owned))])
     }
 }

@@ -146,7 +146,7 @@ struct CodeViewTests {
             return at.map { view.rows.files[$0.file].path } == file
         }
         let cell = try #require(cells.first, "line \(line) of \(file) isn't there")
-        #expect(cells.count == 1)
+        expectEqual(cells.count, 1)
         return Double(cell.frame.minY) - top
     }
 
@@ -171,7 +171,7 @@ struct CodeViewTests {
         show(shown(id, try files([nil, nil])))
         await waitUntil { heard.needs.count == 2 }
         show(shown(id, try files([nil, nil])))
-        #expect(heard.drawn == 0)
+        expectEqual(heard.drawn, 0)
         show(shown(id, try files([200, nil])))
         await waitUntil { heard.drawn == 1 }
         show(shown(id, try files([200, 200])))
@@ -191,7 +191,7 @@ struct CodeViewTests {
         scroll(to: 3000)
         let first = try #require(view.rows.spot(at: top + 40))
         await waitUntil { !heard.needs.isEmpty }
-        #expect(heard.needs.first == view.rows.files[first.file].path)
+        expectEqual(heard.needs.first, view.rows.files[first.file].path)
     }
 
     // An approval depends on this one.
@@ -210,13 +210,13 @@ struct CodeViewTests {
         scroll(to: 150)
         await waitUntil { heard.sights.reduce(0) { $0 + $1.byHand } == 150 }
         // The header that stands at the top covers its part of the file.
-        #expect(heard.sights.last?.heights["0"] == 500 - view.rows.geometry.look.header)
+        expectEqual(heard.sights.last?.heights["0"], 500 - view.rows.geometry.look.header)
         // A jump and a pull past an end are no scrolling.
         held.isHeld = true
         show(shown(UUID(), try files([200])), jump: DiffJump(to: .file("0"), takesFocus: false))
         scroll(to: -60)
         await waitUntil { heard.sights.count > 3 }
-        #expect(heard.sights.reduce(0) { $0 + $1.byHand } == 150)
+        expectEqual(heard.sights.reduce(0) { $0 + $1.byHand }, 150)
     }
 
     @Test func aClickOnANumberIsAboutItsLine() async throws {
@@ -254,7 +254,7 @@ struct CodeViewTests {
         #expect(window.firstResponder === view.code)
         scroll(to: 100)
         show(shown(id, try files([200, 201])), jump: jump)
-        #expect(top == 100)
+        expectEqual(top, 100)
     }
 
     @Test func aJumpToALineShowsWhatsRoundIt() async throws {
@@ -272,7 +272,7 @@ struct CodeViewTests {
         let before = top
         let near = FindingPlace(path: "1", line: 93, side: .right, startLine: 91)
         show(shown(id, files), jump: DiffJump(to: .lines(near), takesFocus: false))
-        #expect(top == before)
+        expectEqual(top, before)
         await waitUntil { heard.events.contains(.moved(caret: right(93, "1"), selection: [near])) }
         // Scrolled away, it isn't the line a key may act on.
         scroll(to: 0)
@@ -289,7 +289,7 @@ struct CodeViewTests {
             size: 12, tell: { _ in })
         view.setFrameSize(NSSize(width: 700, height: 400))
         view.layoutSubtreeIfNeeded()
-        #expect(Double(view.contentView.bounds.minY) == view.rows.tops[1])
+        expectEqual(Double(view.contentView.bounds.minY), view.rows.tops[1])
     }
 
     // MARK: - What never moves
@@ -310,7 +310,7 @@ struct CodeViewTests {
         let spot = try #require(view.rows.spot(of: right(48, "2")))
         scroll(to: view.rows.top(spot) - 43)
         let before = try place(48, "2")
-        #expect(before == 43)
+        expectEqual(before, 43)
         func check(_ what: String, _ body: () throws -> Void) throws {
             try body()
             again()
@@ -355,7 +355,7 @@ struct CodeViewTests {
             scroll(to: top - step)
             #expect(abs(try place(line, "0") - before - step) < 0.01, "line \(line)")
         }
-        #expect(view.rows.cardHeights.count == 12)
+        expectEqual(view.rows.cardHeights.count, 12)
     }
 
     // The top of a file that loads while you're at it stays at the top, or you'd be sent to the
@@ -368,7 +368,7 @@ struct CodeViewTests {
         )
         scroll(to: top + past)
         show(shown(id, try files([200, 150, 200])))
-        #expect(headers().first?.name == "header 1")
+        expectEqual(headers().first?.name, "header 1")
         #expect((0...view.rows.geometry.look.header) ~= (try place(1, "1")))
     }
 
@@ -414,7 +414,7 @@ struct CodeViewTests {
         editor.setSelectedRange(NSRange(location: 4, length: 3))
         func check(_ what: String) {
             #expect(field() === box && window.firstResponder === editor, "\(what)")
-            #expect(editor.selectedRange() == NSRange(location: 4, length: 3), "\(what)")
+            expectEqual(editor.selectedRange(), NSRange(location: 4, length: 3), "\(what)")
         }
         files[0].diff = try Workspace.diff(100)
         again()
@@ -447,6 +447,51 @@ struct CodeViewTests {
         #expect(field() === box)
     }
 
+    // MARK: - What the agent found
+
+    // The purple goes from the first line to the last on the side it's on, and the line at the left
+    // doesn't stop at an old one in between. What was added and removed stays as it was.
+    @Test(arguments: [DiffLayout.unified, .sideBySide])
+    func theLinesOfAFindingAreMarked(_ layout: DiffLayout) throws {
+        let id = UUID()
+        let files = [FileShown(path: "0", diff: try edited())]
+        let place = FindingPlace(path: "0", line: 20, side: .right, startLine: 18)
+        var shown = shown(
+            id, files, cards: [CardPlace(id: "found", path: "0", under: right(20, "0"))],
+            layout: layout)
+        show(shown)
+        func sides() -> [CodeCell.Side] {
+            view.code.subviews.compactMap { $0 as? CodeCell }.filter { !$0.isHidden }
+                .sorted { $0.frame.minY < $1.frame.minY }.flatMap { $0.shows?.sides ?? [] }
+        }
+        func marked() -> [Int] {
+            view.code.subviews.compactMap { $0 as? CodeCell }.filter { !$0.isHidden }.compactMap {
+                cell in
+                guard let shows = cell.shows, shows.sides.contains(where: \.isAgents) else {
+                    return nil
+                }
+                return shows.row.line(.right)
+            }.sorted()
+        }
+        let changed = sides().map(\.changed)
+        #expect(marked().isEmpty)
+        shown.agents = [place]
+        show(shown)
+        expectEqual(marked(), [18, 19, 20])
+        // Line 20 has changed, so unified has the old one in between.
+        expectEqual(sides().count { $0.hasAgentStripe }, (layout == .unified ? 4 : 3))
+        #expect(sides().allSatisfy { !$0.hasAgentStripe || $0.side == .right })
+        expectEqual(sides().map(\.changed), changed)
+        // An old line is only marked on its own side.
+        shown.agents = [FindingPlace(path: "0", line: 20, side: .left)]
+        show(shown)
+        #expect(sides().count { $0.isAgents } == 1 && sides().count { $0.hasAgentStripe } == 1)
+        expectEqual(sides().first { $0.isAgents }?.side, (layout == .unified ? .right : .left))
+        shown.agents = []
+        show(shown)
+        #expect(!sides().contains { $0.isAgents || $0.hasAgentStripe })
+    }
+
     // MARK: - One header for a file
 
     // Every place from well above the top to well below the end, in both layouts, with files open,
@@ -461,9 +506,9 @@ struct CodeViewTests {
         let height = view.rows.geometry.look.header
         for y in stride(from: -90, through: end + 90, by: 7) {
             scroll(to: y)
-            #expect(top == y)
+            expectEqual(top, y)
             let headers = headers()
-            #expect(Set(headers.map(\.name)).count == headers.count, "twice at \(y)")
+            expectEqual(Set(headers.map(\.name)).count, headers.count, "twice at \(y)")
             // Pulled down, the first one goes along with the code.
             if y <= 0 {
                 let first = try #require(headers.first)
@@ -486,7 +531,7 @@ struct CodeViewTests {
             let hit = window.contentView?.superview?.hitTest(point) as? NSButton
             clicked = []
             hit?.performClick(nil)
-            #expect(clicked == [String(first.name.dropFirst(7))], "at \(y)")
+            expectEqual(clicked, [String(first.name.dropFirst(7))], "at \(y)")
         }
     }
 
@@ -499,7 +544,7 @@ struct CodeViewTests {
             scroll(to: -50)
             window.setContentSize(size)
             window.layoutIfNeeded()
-            #expect(top == -50)
+            expectEqual(top, -50)
             scroll(to: end + 50)
             window.setContentSize(NSSize(width: 900, height: 500))
             window.layoutIfNeeded()
@@ -507,7 +552,7 @@ struct CodeViewTests {
         }
         scroll(to: -50)
         show(shown(id, try files([80, 60])))
-        #expect(top == -50)
+        expectEqual(top, -50)
     }
 
     // MARK: - What's drawn
@@ -527,12 +572,12 @@ struct CodeViewTests {
                     view.code.subviews.compactMap { $0 as? CodeCell }.first {
                         !$0.isHidden && Double($0.frame.minY) == view.rows.top(spot)
                     })
-                #expect(cell.shows?.row == row)
-                #expect(Double(cell.frame.height) == view.rows.bottom(spot) - view.rows.top(spot))
+                expectEqual(cell.shows?.row, row)
+                expectEqual(Double(cell.frame.height), view.rows.bottom(spot) - view.rows.top(spot))
                 let side: DiffSide = row.new == 0 ? .left : .right
                 let line = try #require(row.line(side))
                 let text = files[spot.file].diff?.line(line, side)
-                #expect(cell.shows?.sides.last?.text?.rows.map(\.text).joined() == text)
+                expectEqual(cell.shows?.sides.last?.text?.rows.map(\.text).joined(), text)
             }
         }
     }

@@ -454,13 +454,33 @@ package enum OutboxRules {
         after change: HeldChange, _ full: FullPR, of pr: PRKey, viewer: String,
         in state: ReviewsState
     ) -> [FullPR.Decision] {
-        if full.truncated { return [] }
-        var state = state
-        var after = full
-        var outbox = planApply(
+        let outbox = planApply(
             items: ProposalRules.sharing(change.commit, in: state.prs[pr] ?? PRState()),
             change: change, reply: nil, full: full, seen: [:], startedAt: .distantPast,
             signed: false)
+        return reviewersToAsk(after: outbox, full, of: pr, viewer: viewer, in: state, asked: [:])
+    }
+
+    // The same for an Apply that posts a reply to the item and pushes nothing, so whoever was
+    // asked for this commit already isn't asked again.
+    package static func reviewersToAsk(
+        afterReplyTo item: NodeID, _ full: FullPR, of pr: PRKey, viewer: String,
+        in state: ReviewsState
+    ) -> [FullPR.Decision] {
+        let outbox = planApply(
+            items: [item], change: nil, reply: "", full: full, seen: [:],
+            startedAt: .distantPast, signed: false)
+        return reviewersToAsk(
+            after: outbox, full, of: pr, viewer: viewer, in: state,
+            asked: state.prs[pr]?.askedReviewers ?? [:])
+    }
+
+    private static func reviewersToAsk(
+        after outbox: Outbox, _ full: FullPR, of pr: PRKey, viewer: String,
+        in state: ReviewsState, asked: [String: CommitID]
+    ) -> [FullPR.Decision] {
+        if full.truncated { return [] }
+        var (state, after, outbox) = (state, full, outbox)
         guard outbox.posts.contains(where: { $0.id == rerequestID }) else { return [] }
         for index in outbox.posts.indices {
             outbox.posts[index].state = .done
@@ -472,7 +492,8 @@ package enum OutboxRules {
         state.prs[pr, default: PRState()].outbox = outbox
         return reviewersToAsk(
             after, viewer: viewer,
-            open: openLogins(after, full, outbox, of: pr, viewer: viewer, in: state), asked: [:])
+            open: openLogins(after, full, outbox, of: pr, viewer: viewer, in: state),
+            asked: asked)
     }
 
     // The people the sheet of a submission offers to ask again, on your own PR: whoever's latest

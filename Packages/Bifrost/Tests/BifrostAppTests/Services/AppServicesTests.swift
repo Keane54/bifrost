@@ -999,7 +999,7 @@ struct AppServicesTests {
             let (services, _) = try scope.services(clock: clock, notifier: notifier)
             let window = WindowHooks()
             services.reviewsFocused = { window.focused }
-            services.onReviewsClick = { window.clicks += 1 }
+            services.onReviewsClick = { _ in window.clicks += 1 }
             await services.start()
             let parts = try #require(services.reviews)
             #expect(services.sharedState.reviewsFolder.path.hasPrefix(scope.fake.home.path))

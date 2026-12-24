@@ -213,10 +213,10 @@ struct FixedTabStripTests {
         #expect(await s.render { s.element("Refresh") == nil })
         let tabsEnd = try s.inkColumns().max() ?? 0
         s.strip.tabs[2].show()
-        #expect(s.strip.tabs.map(\.title) == [FixedTexts.chatTab, "Daily update", "Notes: Main"])
-        #expect(s.strip.badges == ["Standard", "Sample data"])
-        #expect(s.strip.actions.map(\.label) == ["Update", "Refresh"])
-        #expect(s.strip.actions.map(\.strong) == [true, false])
+        expectEqual(s.strip.tabs.map(\.title), [FixedTexts.chatTab, "Daily update", "Notes: Main"])
+        expectEqual(s.strip.badges, ["Standard", "Sample data"])
+        expectEqual(s.strip.actions.map(\.label), ["Update", "Refresh"])
+        expectEqual(s.strip.actions.map(\.strong), [true, false])
         #expect(await s.render { s.element("Refresh") != nil })
         for text in ["Standard", "Sample data", "Update"] { #expect(s.element(text) != nil) }
         // The badges and actions draw after the tabs, up to the strip's right space of 12.
@@ -235,7 +235,7 @@ struct FixedTabStripTests {
         // Back in front, the module's actions follow its state: here its update has gone.
         s.strip.tabs[2].show()
         s.part.updateWaits = false
-        #expect(s.strip.actions.map(\.label) == ["Refresh"])
+        expectEqual(s.strip.actions.map(\.label), ["Refresh"])
         #expect(await s.render { s.element("Update") == nil && s.element("Refresh") != nil })
         s.strip.tabs[0].show()
         #expect(s.strip.badges.isEmpty)
@@ -251,22 +251,22 @@ struct FixedTabStripTests {
         s.layout.apply(.open(notes))
         #expect(await s.render { s.element("Update") != nil })
         #expect(s.press("Update"))
-        #expect(s.part.updates == 1)
-        #expect(s.part.refreshes == 0)
+        expectEqual(s.part.updates, 1)
+        expectEqual(s.part.refreshes, 0)
         #expect(s.press("Refresh"))
-        #expect(s.part.refreshes == 1)
-        #expect(s.part.updates == 1)
+        expectEqual(s.part.refreshes, 1)
+        expectEqual(s.part.updates, 1)
 
         let update = try #require(s.strip.actions.first { $0.key == "update" })
         let refresh = try #require(s.strip.actions.first { $0.key == "refresh" })
         s.part.updateWaits = false
         update.run()
-        #expect(s.part.updates == 1)
+        expectEqual(s.part.updates, 1)
         refresh.run()
-        #expect(s.part.refreshes == 2)
+        expectEqual(s.part.refreshes, 2)
         s.layout.apply(.open(.dailyUpdate))
         refresh.run()
-        #expect(s.part.refreshes == 2)
+        expectEqual(s.part.refreshes, 2)
     }
 
     // A press runs the action of the panel that was drawn. With the Notes tab drawn in front and
@@ -281,12 +281,12 @@ struct FixedTabStripTests {
         let refresh = try #require(s.strip.actions.first { $0.key == "refresh" })
         s.strip.tabs.first { $0.id == inbox.text }?.show()
         refresh.run()
-        #expect(s.part.refreshes == 0)
-        #expect(s.part.inboxRefreshes == 0)
+        expectEqual(s.part.refreshes, 0)
+        expectEqual(s.part.inboxRefreshes, 0)
         // Inbox's own Refresh, drawn while it is in front, runs Inbox's.
         try #require(s.strip.actions.first { $0.key == "refresh" }).run()
-        #expect(s.part.inboxRefreshes == 1)
-        #expect(s.part.refreshes == 0)
+        expectEqual(s.part.inboxRefreshes, 1)
+        expectEqual(s.part.refreshes, 0)
     }
 
     // A module's tab reads "module: panel" and shows the panel's icon, the chat's tab shows the
@@ -298,13 +298,13 @@ struct FixedTabStripTests {
         s.layout.apply(.open(notes))
         s.layout.apply(.open(inbox))
         let tabs = s.strip.tabs
-        #expect(
-            tabs.map(\.title)
-                == [FixedTexts.chatTab, "Daily update", "Notes: Main", "Notes: Inbox"])
-        #expect(tabs[0].icon == .messageSquare)
+        expectEqual(
+            tabs.map(\.title),
+            [FixedTexts.chatTab, "Daily update", "Notes: Main", "Notes: Inbox"])
+        expectEqual(tabs[0].icon, .messageSquare)
         #expect(tabs[1].icon == nil)
-        #expect(tabs[2].icon == .puzzle)
-        #expect(tabs[3].icon == .eye)
+        expectEqual(tabs[2].icon, .puzzle)
+        expectEqual(tabs[3].icon, .eye)
     }
 
     // A module's title is its own text, so a pile of combining marks under its letters is cut at
@@ -323,7 +323,7 @@ struct FixedTabStripTests {
         let title = try ink(
             of: FixedTabView(tab: tab, metrics: metrics).frame(height: 28).font(font))
         #expect(title.inside > 0)
-        #expect(title.below == 0)
+        expectEqual(title.below, 0)
     }
 
     // One very long title takes no more than the tab's widest width, so the next tab stays.

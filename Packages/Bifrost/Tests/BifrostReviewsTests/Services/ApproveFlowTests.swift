@@ -2,6 +2,7 @@
 // the write, the refusals, the one write of each kind of mark, and the progress of an approval on
 // the manual clock. No test reaches GitHub.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation

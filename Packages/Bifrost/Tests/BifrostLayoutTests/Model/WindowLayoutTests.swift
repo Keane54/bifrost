@@ -115,8 +115,8 @@ struct WindowLayoutTests {
     @Test("the usage HUD is a panel kind")
     func usageHUD() {
         #expect(kind("usage-hud") == .usageHud)
-        #expect(defaultSize(.usageHud) == size(h: 243, w: 360))
-        #expect(openedSize("usage-hud") == size(h: 243, w: 360))
+        #expect(defaultSize(.usageHud) == size(h: 286, w: 360))
+        #expect(openedSize("usage-hud") == size(h: 286, w: 360))
     }
 
     // It opens whole in the middle of a small laptop's window, and of about what the smallest
@@ -126,8 +126,8 @@ struct WindowLayoutTests {
     func theUsageHUDFitsASmallScreenAndKeepsASavedSize() {
         let hud = panel("usage-hud")
         for (area, place) in [
-            (size(h: 740, w: 1230), rect(h: 243, w: 360, x: 435, y: 249)),
-            (size(h: 290, w: 480), rect(h: 243, w: 360, x: 60, y: 24)),
+            (size(h: 740, w: 1230), rect(h: 286, w: 360, x: 435, y: 227)),
+            (size(h: 290, w: 480), rect(h: 286, w: 360, x: 60, y: 2)),
         ] {
             let layout = run([.open(hud)], from: WindowLayout(bounds: area))
             #expect(layout.frames.first?.rect == place)

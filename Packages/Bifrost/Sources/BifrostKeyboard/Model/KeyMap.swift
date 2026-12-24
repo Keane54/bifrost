@@ -116,10 +116,18 @@ public struct KeyMap: Equatable, Sendable {
     private let bindings: [KeySlot: KeyBinding]
 
     package init(_ changes: KeyChanges = KeyChanges()) {
-        bindings = Dictionary(
+        var bindings = Dictionary(
             uniqueKeysWithValues: KeySlot.all.map { slot in
                 (slot, changes[slot] ?? .chord(slot.defaultBinding))
             })
+        // The review window's key came later than the others. Whoever gave it to something else
+        // before that keeps it there, and the window has no key until they pick one.
+        let late = KeySlot.openReviewWindow
+        let taken = changes.bindings.contains {
+            $0.key.slotClass == late.slotClass && $0.value == .chord(late.defaultBinding)
+        }
+        if changes[late] == nil, taken { bindings[late] = .off }
+        self.bindings = bindings
     }
 
     // The key map of the stored keys of the settings (Settings.keys).

@@ -12,7 +12,7 @@ private let ciFailingTip =
     "Checks failed on this pull request, so Bifrost won't review or approve it. It can be reviewed "
     + "again when they pass."
 private let ciRunningTip =
-    "The checks are still running. The agent can review now, but you can approve only when they've "
+    "The checks are still running. An agent can review now, but you can approve only when they've "
         + "passed."
 
 // The one For review row of the PR, with a state that saw its request after the turn-on.
@@ -501,8 +501,8 @@ struct RowTextTests {
                 .unpushedComments,
                 label(
                     "Unpushed changes", .amber,
-                    "Bifrost won't handle new comments over changes that aren't on GitHub. Ask the "
-                        + "agent to commit them, or discard them.")
+                    "Bifrost won't address new comments over changes that aren't on GitHub. Ask "
+                        + "the agent to commit them, or discard them.")
             ),
             (
                 .askAgain,

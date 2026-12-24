@@ -40,7 +40,13 @@ struct PageOver: View {
     let page: ReviewPage
 
     var body: some View {
-        if page.merge.isOpen { MergeView(page: page) } else { FixView(page: page) }
+        if page.steps.isOpen {
+            CommitView(page: page)
+        } else if page.merge.isOpen {
+            MergeView(page: page)
+        } else {
+            FixView(page: page)
+        }
     }
 }
 

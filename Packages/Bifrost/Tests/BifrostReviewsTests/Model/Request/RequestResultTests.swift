@@ -93,7 +93,8 @@ enum RequestData {
     ]
 
     static let choices: JSONValue = [
-        ["label": "Keep the cache", "suggested": true], ["label": "Drop it"],
+        ["label": "Keep the cache", "suggested": true],
+        ["label": "Drop it", "detail": "A run takes a minute longer."],
     ]
 
     // count choices with numbers for labels, the one at suggested marked.
@@ -367,7 +368,7 @@ extension RequestResultTests {
         let reply = "Not worth it, the cache is tiny.\n\tIt's fine."
         let choices = [
             Choice(label: "Keep the cache", suggested: true),
-            Choice(label: "Drop it", suggested: false),
+            Choice(label: "Drop it", detail: "A run takes a minute longer.", suggested: false),
         ]
         let kinds: [(String, JSONValue, ProposalKind)] = [
             ("ticket", RequestData.ticket, .ticket(ticket)),
@@ -593,6 +594,14 @@ extension RequestResultTests {
             ),
             ("choice 1 of item 4 has no label field", [["suggested": true], ["label": "Two"]]),
             ("an unknown field", [["label": "One", "suggested": true, "note": "x"], one]),
+            (
+                "the detail of choice 2 of item 4 has a line break",
+                [one, ["label": "Two", "detail": "Two\nlines"]]
+            ),
+            (
+                "the detail of choice 2 of item 4 is longer than 160 characters",
+                [one, ["label": "Two", "detail": .string(String(repeating: "d", count: 161))]]
+            ),
         ]
         for (refusal, value) in cases {
             let data = RequestData.result { RequestData.propose(&$0, 3, "choices", value) }

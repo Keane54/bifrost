@@ -63,6 +63,8 @@ package enum QuestionAnswer: Sendable, Equatable {
 package final class ReviewRounds {
     // The time limit of a review session and of a request session.
     package static let limit = Duration.seconds(30 * 60)
+    // How long the agent of a review waits for your answer. It has no slot in that time.
+    package static let answerLimit = Duration.seconds(24 * 60 * 60)
 
     package let sessions: PRSessions
     // The writes of the request rounds (RequestRounds.swift).
@@ -135,6 +137,9 @@ package final class ReviewRounds {
     let skills: URL
     let userHome: URL
     let now: () -> Date
+    // The PRs whose last update of the findings didn't work, until you ask again. The findings are
+    // as they were.
+    private(set) var failedUpdates: Set<PRKey> = []
     // The clock of the wait between two GitHub writes.
     private let clock: any Clock<Duration>
     let turns: PRTurns
@@ -246,6 +251,13 @@ package final class ReviewRounds {
         store.change { state in
             for (pr, prState) in state.prs {
                 guard let round = prState.round else { continue }
+                // An update that didn't get to ask, or that you stopped, only leaves the findings
+                // as they were. You can ask for it again.
+                if round.updates != nil, round.phase == .preparing || round.stoppedByUser {
+                    state.prs[pr]?.round = nil
+                    if !round.stoppedByUser { failedUpdates.insert(pr) }
+                    continue
+                }
                 var next = prState
                 let kind = round.kind
                 // A request round that fails holds its items and spends its click.
@@ -266,23 +278,14 @@ package final class ReviewRounds {
                     }
                 }
                 switch (kind, round.phase) {
-                case (.ci, .posting) where round.fixSHA != nil:
-                    resumed.append(QueuedJob(pr: pr, kind: kind, since: round.at))
-                case (.ci, .posting):
-                    // A re-run write can be on GitHub, so it never goes again, and the user
-                    // checks the pull request there.
-                    next.round = nil
-                    next.ci = Self.postingRerunCI(next.ci, head: round.headSHA, at: time)
-                case (.ci, _) where round.stoppedByUser:
-                    next.round = nil
-                    next.ci = Self.stoppedCI(next.ci, head: round.headSHA, at: time)
-                case (.ci, .preparing):
-                    // The round never got its turn. The queued round saves the key again, so an
-                    // end with no try never puts back a spent key.
-                    next.ci = Self.untriedKey(next.ci, head: round.headSHA)
-                    requeue()
-                case (.request, .posting), (.conflict, .posting), (.conflict, .running),
-                    (.ci, .running):
+                case (.ci, _):
+                    switch next.takeOverCI(round, at: time) {
+                    case .over: break
+                    case .startsAgain: requeue()
+                    case .goesOn:
+                        resumed.append(QueuedJob(pr: pr, kind: kind, since: round.at))
+                    }
+                case (.request, .posting), (.conflict, .posting), (.conflict, .running):
                     resumed.append(QueuedJob(pr: pr, kind: kind, since: round.at))
                 case (_, .posting):
                     failed(.closedWhilePosting)
@@ -809,10 +812,10 @@ package final class ReviewRounds {
     // MARK: - The clicks
 
     // Review, or Try again: queue a review round of a PR of the last poll that has no round and
-    // no entry. A PR with failing CI gets no review.
+    // no entry. A PR with a failed check that has to pass gets no review.
     package func review(_ pr: PRKey) async {
         guard !removing, let polled = answer()?.toReview.first(where: { $0.key == pr }),
-            polled.ci != .failing
+            !polled.checksStopReview
         else { return }
         let state = store.state
         guard state.prs[pr]?.round == nil,
@@ -833,6 +836,45 @@ package final class ReviewRounds {
         }
         changed()
         queue.add(QueuedJob(pr: pr, kind: .review, since: time, rank: .asked))
+    }
+
+    // The findings of the PR's review can be asked for again: you've talked with the agent since,
+    // or the last time failed. nil: there's nothing to update.
+    package func findingsUpdate(of pr: PRKey) -> FindingsUpdate? {
+        guard let (run, row) = updatable(pr) else { return nil }
+        let hasFailed = failedUpdates.contains(pr)
+        guard hasFailed || run.hasTalked(row) else { return nil }
+        return FindingsUpdate(canStart: PRSessions.isFree(row), hasFailed: hasFailed)
+    }
+
+    // The run of the PR's last review and the session that wrote it, while nothing else goes on.
+    private func updatable(_ pr: PRKey) -> (run: ReviewRun, session: SessionRow)? {
+        let state = store.state
+        guard !removing, !stopped, let prState = state.prs[pr], prState.round == nil,
+            !state.queue.contains(where: { $0.pr == pr }), let run = sessions.runToUpdate(pr),
+            let row = session(of: pr)
+        else { return nil }
+        return (run, row)
+    }
+
+    // Update findings: ask the session of the review for them again. It takes no slot of its own,
+    // as that session is running already.
+    package func updateFindings(_ pr: PRKey) async {
+        guard let (run, row) = updatable(pr), PRSessions.isFree(row),
+            queue.runningJob(of: pr) == nil, !isHeldUp(pr)
+        else { return }
+        let time = now()
+        failedUpdates.remove(pr)
+        await store.update { state in
+            guard state.prs[pr]?.round == nil else { return }
+            state.prs[pr]?.round = ActiveRound(
+                phase: .preparing, startedAt: time, at: time, headSHA: run.commit,
+                baseSHA: run.base?.mergeBases.first, shortID: row.shortId,
+                sessionID: SessionID(row.sessionId), kind: .review, base: run.base,
+                updates: run.id)
+        }
+        changed()
+        queue.add(QueuedJob(pr: pr, kind: .review, since: time, rank: .goesOn))
     }
 
     // Cancel review: the queued review of the PR goes. A round that runs stays.
@@ -915,6 +957,11 @@ package final class ReviewRounds {
                 await settle(job, round) { () async throws(ReviewRound.Stop) in
                     try await round.resume(saved)
                 }
+            case (.review, .preparing) where saved.updates != nil:
+                let round = makeRound(pr)
+                await settle(job, round) { () async throws(ReviewRound.Stop) in
+                    try await round.update(saved)
+                }
             case (.request, .running), (.request, .posting):
                 await runRequest(job, saved: saved)
             case (.conflict, .running), (.conflict, .posting):
@@ -946,7 +993,7 @@ package final class ReviewRounds {
             break
         }
         // Only a review job goes on from here: a job of another kind never makes a review round.
-        if answer()?.toReview.first(where: { $0.key == pr })?.ci == .failing {
+        if answer()?.toReview.first(where: { $0.key == pr })?.checksStopReview == true {
             // The click no longer counts as an act, and the row says why nothing started.
             await store.update { state in
                 state.queue.removeAll { $0.pr == pr && $0.kind == .review }
@@ -967,6 +1014,7 @@ package final class ReviewRounds {
         // The user acts on the request again, so a review result that Bifrost keeps for the PR
         // ends.
         reviewStarted(pr)
+        failedUpdates.remove(pr)
         changed()
         let round = makeRound(pr)
         await settle(job, round) { () async throws(ReviewRound.Stop) in try await round.start() }
@@ -995,7 +1043,9 @@ package final class ReviewRounds {
             stopRequested: { [weak self] in self?.userStopped(pr) ?? false },
             takeTryOnce: { [weak self] in self?.setup.takeOneStart(pr.repo) ?? false },
             startedSession: { [weak self] in self?.startedSession(pr.repo) },
-            changed: { [weak self] in self?.changed() })
+            changed: { [weak self] in self?.changed() },
+            waits: { [weak self] in self?.queue.setWaits(pr, $0) },
+            asked: { [weak self] in self?.notify(.reviewAsks(pr)) })
     }
 
     // Run the steps of the review round, then end it by how they stopped: a good end notifies
@@ -1030,10 +1080,18 @@ package final class ReviewRounds {
 
     // A failed review round: the round clears, and the row shows the reason with Try again.
     private func fail(_ pr: PRKey, _ failure: RoundFailure) async {
-        logFailure(failure.record(for: pr, kind: .review))
+        let isUpdate = store.state.prs[pr]?.round?.updates != nil
+        var record = failure.record(for: pr, kind: .review)
+        if isUpdate {
+            // The review is still good, so nothing on its row changes.
+            record?.text = "Updating the findings of \(pr.text) failed."
+            record?.next = nil
+            if failure != .stopped { failedUpdates.insert(pr) }
+        }
+        logFailure(record)
         await store.update { state in
             state.prs[pr]?.round = nil
-            state.prs[pr]?.fail(failure, .review)
+            if !isUpdate { state.prs[pr]?.fail(failure, .review) }
         }
         changed()
     }

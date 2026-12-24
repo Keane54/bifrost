@@ -1,4 +1,5 @@
 import BifrostSessions
+import BifrostTestSupport
 import BifrostWindows
 import Testing
 
@@ -8,20 +9,21 @@ import Testing
 @Suite("session icon rules")
 struct SessionIconRulesTests {
     @Test func theProjectKeyOfAPlainPathIsThePath() {
-        #expect(SessionIconRules.projectKey("/Users/o/Developer/app") == "/Users/o/Developer/app")
+        expectEqual(SessionIconRules.projectKey("/Users/o/Developer/app"), "/Users/o/Developer/app")
     }
 
     @Test func theProjectKeyHasNoTrailingSlash() {
-        #expect(SessionIconRules.projectKey("/Users/o/Developer/app/") == "/Users/o/Developer/app")
+        expectEqual(
+            SessionIconRules.projectKey("/Users/o/Developer/app/"), "/Users/o/Developer/app")
     }
 
     @Test func theProjectKeyOfAWorktreeIsItsRepository() {
-        #expect(
-            SessionIconRules.projectKey("/Users/o/Developer/app/.claude/worktrees/fix-bug")
-                == "/Users/o/Developer/app")
-        #expect(
-            SessionIconRules.projectKey("/Users/o/Developer/app/.claude/worktrees/fix-bug/src/lib")
-                == "/Users/o/Developer/app")
+        expectEqual(
+            SessionIconRules.projectKey("/Users/o/Developer/app/.claude/worktrees/fix-bug"),
+            "/Users/o/Developer/app")
+        expectEqual(
+            SessionIconRules.projectKey("/Users/o/Developer/app/.claude/worktrees/fix-bug/src/lib"),
+            "/Users/o/Developer/app")
     }
 
     @Test func theColourIndexIsFrom1To8() {
@@ -35,18 +37,18 @@ struct SessionIconRulesTests {
 
     // The index is FNV-1a of 32 bits on the UTF-8 bytes of the key, modulo 8, plus 1.
     @Test func theColourIndexOfKnownKeys() {
-        #expect(SessionIconRules.projectColourIndex("/Users/o/Developer/app") == 2)
-        #expect(SessionIconRules.projectColourIndex("/Users/o/Developer/bifrost") == 8)
-        #expect(SessionIconRules.projectColourIndex("") == 6)
-        #expect(SessionIconRules.projectColourIndex("é😀") == 5)
+        expectEqual(SessionIconRules.projectColourIndex("/Users/o/Developer/app"), 2)
+        expectEqual(SessionIconRules.projectColourIndex("/Users/o/Developer/bifrost"), 8)
+        expectEqual(SessionIconRules.projectColourIndex(""), 6)
+        expectEqual(SessionIconRules.projectColourIndex("é😀"), 5)
     }
 
     @Test func theIconKindIsTheKindOfTheRowOrParked() {
-        #expect(SessionIconRules.iconKind(overviewRow("a", kind: .owned)) == .owned)
-        #expect(SessionIconRules.iconKind(overviewRow("a", kind: .external)) == .external)
-        #expect(SessionIconRules.iconKind(overviewRow("a", state: .parked)) == .parked)
-        #expect(
-            SessionIconRules.iconKind(overviewRow("a", kind: .external, state: .parked)) == .parked)
+        expectEqual(SessionIconRules.iconKind(overviewRow("a", kind: .owned)), .owned)
+        expectEqual(SessionIconRules.iconKind(overviewRow("a", kind: .external)), .external)
+        expectEqual(SessionIconRules.iconKind(overviewRow("a", state: .parked)), .parked)
+        expectEqual(
+            SessionIconRules.iconKind(overviewRow("a", kind: .external, state: .parked)), .parked)
     }
 
     // The app that shows a row. A chat window of Bifrost comes before a terminal app, an owned
@@ -56,12 +58,12 @@ struct SessionIconRulesTests {
         let owned = overviewRow("a", kind: .owned)
         let external = overviewRow("b", kind: .external)
         let parked = overviewRow("c", state: .parked)
-        #expect(SessionIconRules.holder(owned, inChat: true, terminal: warp) == .bifrost)
-        #expect(SessionIconRules.holder(owned, inChat: true, terminal: nil) == .bifrost)
-        #expect(SessionIconRules.holder(owned, inChat: false, terminal: warp) == .terminal(warp))
-        #expect(SessionIconRules.holder(owned, inChat: false, terminal: nil) == .bifrost)
-        #expect(
-            SessionIconRules.holder(external, inChat: false, terminal: warp) == .terminal(warp))
+        expectEqual(SessionIconRules.holder(owned, inChat: true, terminal: warp), .bifrost)
+        expectEqual(SessionIconRules.holder(owned, inChat: true, terminal: nil), .bifrost)
+        expectEqual(SessionIconRules.holder(owned, inChat: false, terminal: warp), .terminal(warp))
+        expectEqual(SessionIconRules.holder(owned, inChat: false, terminal: nil), .bifrost)
+        expectEqual(
+            SessionIconRules.holder(external, inChat: false, terminal: warp), .terminal(warp))
         #expect(SessionIconRules.holder(external, inChat: false, terminal: nil) == nil)
         #expect(SessionIconRules.holder(parked, inChat: true, terminal: warp) == nil)
         #expect(SessionIconRules.holder(parked, inChat: false, terminal: warp) == nil)

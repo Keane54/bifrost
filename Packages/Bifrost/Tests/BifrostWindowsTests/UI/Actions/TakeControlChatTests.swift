@@ -3,6 +3,7 @@
 // window that is never ordered front (ChatFixture). The chats follow the rows of the registry, as
 // the shell does. No test runs a program, attaches to a real session or signals a process.
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostSessions
@@ -45,7 +46,7 @@ struct TakeControlChatTests {
         chat.open(s3)
         await waitUntil { row(chat)?.kind == .external }
         let terminal = try chat.terminal(s3)
-        #expect(terminal.state.note == AttachRefusal.external.message)
+        expectEqual(terminal.state.note, AttachRefusal.external.message)
         h.deps.inspector.identities = [
             5151: ProcessIdentity(
                 command: "/Users/x/.local/bin/claude",
@@ -60,7 +61,7 @@ struct TakeControlChatTests {
         await h.deps.show([Entry.running(s3, pid: 6161)])
         await waitUntil { row(chat)?.kind == .owned && row(chat)?.pid == 6161 }
         // The row can attach now, but Take control still runs: the window waits.
-        #expect(row(chat)?.shortId == ShortID("1c2d3e4f"))
+        expectEqual(row(chat)?.shortId, ShortID("1c2d3e4f"))
         #expect({ if case .waiting = terminal.attachState { true } else { false } }())
         #expect(chat.fakes.spawns.isEmpty)
         #expect(chat.chats.showsLoader(s3))
@@ -71,7 +72,7 @@ struct TakeControlChatTests {
         // The good Take control: the same window attaches to the moved session.
         #expect(chat.chats.terminal(s3) === terminal)
         try #require(await chat.waitForAttach(s3))
-        #expect(chat.fakes.spawns.map(\.arguments) == [["attach", "1c2d3e4f"]])
+        expectEqual(chat.fakes.spawns.map(\.arguments), [["attach", "1c2d3e4f"]])
         await waitUntil { !chat.chats.showsLoader(s3) }
         #expect(terminal.isShowingText)
         #expect(chat.screen(s3).contains("FAKE ATTACH 1c2d3e4f"))
@@ -97,9 +98,9 @@ struct TakeControlChatTests {
             rows.contains { $0.sessionId == s2 && $0.kind == .owned && $0.pid == 7171 }
         }
         await h.settle()
-        #expect(h.runner.notice == "Resumed 1 session.")
+        expectEqual(h.runner.notice, "Resumed 1 session.")
         try #require(await chat.waitForAttach(s2))
-        #expect(chat.fakes.spawns.count == 2)
+        expectEqual(chat.fakes.spawns.count, 2)
         await chat.close()
     }
 }

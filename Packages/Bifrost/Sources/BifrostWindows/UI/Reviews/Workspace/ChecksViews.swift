@@ -144,12 +144,10 @@ private struct CheckLine: View {
 
     @ViewBuilder private var icon: some View {
         switch check.outcome {
-        case .failed: StateIcon(state: .failed)
+        case .failed: StateIcon(state: isOptional ? .warning : .failed)
         case .running: StateIcon(state: .running)
         case .other: StateIcon(state: .unknown)
-        case .passed:
-            Image(systemName: "minus.circle").resizable().frame(width: 14, height: 14)
-                .foregroundStyle(Look.second.color).accessibilityHidden(true)
+        case .passed: StateIcon(state: .skipped)
         }
     }
 }

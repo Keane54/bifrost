@@ -82,7 +82,7 @@ package struct ReviewsSnapshot: Sendable, Equatable {
     // True while the user has to say whether Bifrost goes on pushing merges by itself
     // (ReviewsState.asksAboutPushes).
     package var asksAboutPushes: Bool
-    // True until the user turns on "Handle comments on my PRs automatically" in this app with its
+    // True until the user turns on "Address comments on my PRs automatically" in this app with its
     // confirm.
     package var needsConsent: Bool
     // The Row flash setting.
@@ -126,8 +126,10 @@ package enum ReviewsCommand: Sendable, Equatable {
     // Review or Try again: queue a review round.
     case review(PRKey)
     case cancelReview(PRKey)
+    // Ask the session of the review for its findings again.
+    case updateFindings(PRKey)
     case stopSession(PRKey)
-    // A PR of the user: Handle now, Handle Copilot comments, Try again and Cancel of the queued
+    // A PR of the user: Address now, Address Copilot comments, Try again and Cancel of the queued
     // request round.
     case handleNow(PRKey)
     case handleCopilot(PRKey)
@@ -172,6 +174,10 @@ package final class ReviewsPanelLinks {
     // Open the review window on the PR, at the agent's findings or at what the user wrote. The
     // shell sets it.
     package var openReview: @MainActor (PRKey, ReviewPlace) -> Void = { _, _ in }
+    // Bring the review window up on the PR, or as the menu bar does with none, and the key that
+    // does it from anywhere, or nil. The shell sets both.
+    package var openWindow: @MainActor (PRKey?) -> Void = { _ in }
+    package var windowKey: @MainActor () -> String? = { nil }
     // Open the PR on GitHub in the browser.
     package var openOnGitHub: @MainActor (PRKey) async throws(ActionRefusal) -> Void = { _ in }
     // The Approve button (ApproveFlow) while Reviews runs, or nil.
@@ -590,8 +596,8 @@ package final class ReviewsPanelModel {
             ).filter {
                 !Self.writeItems.contains($0) || isEnabled($0, row)
             }
-            // After Open on GitHub, which every row has first.
-            if links.hasProblem(pr) { items.insert(.showInLog, at: 1) }
+            // After Open in Bifrost and Open on GitHub, which every row has first.
+            if links.hasProblem(pr) { items.insert(.showInLog, at: 2) }
             return items
         }
     }
@@ -733,11 +739,21 @@ package final class ReviewsPanelModel {
         links.openChat(session.sessionId)
     }
 
+    // A double-click on the row of the PR opens it in the review window.
+    package func doubleClick(_ pr: PRKey) { choose(.openInBifrost, for: pr) }
+
+    // The button in the tab bar. No row is ever selected, so the window opens as from the menu bar.
+    package func openWindow() { links.openWindow(nil) }
+
+    package var windowTip: String { ReviewWindowText.tip(key: links.windowKey()) }
+
     // A choice of the row menu, or a button of the row. It acts only while the item applies to
     // the row of now.
     package func choose(_ item: ReviewsMenuItem, for pr: PRKey) {
-        guard menuItems(pr)?.contains(item) == true else { return }
+        guard menuItems(pr)?.contains(item) == true, let row = row(pr) else { return }
+        if let command = ReviewsMenu.command(item, row) { return links.run(command) }
         switch item {
+        case .openInBifrost: links.openWindow(pr)
         case .openOnGitHub: openOnGitHub(pr)
         case .showInLog: links.showInLog(pr)
         case .openSession:
@@ -746,35 +762,20 @@ package final class ReviewsPanelModel {
         case .approve: break
         case .comment, .requestChanges:
             // One that Bifrost 1.7 or older left on GitHub can only be finished there.
-            if row(pr)?.offersDraft == true {
+            if row.offersDraft {
                 openOnGitHub(pr)
             } else {
                 links.openReview(pr, .findings)
             }
         case .seeReview: links.openReview(pr, .findings)
         case .seeText: links.openReview(pr, .text)
-        case .review: links.run(.review(pr))
-        case .tryAgain:
-            links.run(row(pr)?.tab == .mine ? .tryAgain(pr) : .review(pr))
-        case .remove: links.run(.remove(pr))
-        case .cancelReview: links.run(.cancelReview(pr))
-        case .stopSession: links.run(.stopSession(pr))
-        case .pause: links.run(.pause(pr))
-        case .endPause: links.run(.endPause(pr))
         case .answerClaude: links.openProposals(pr)
-        case .handleNow: links.run(.handleNow(pr))
-        case .handleCopilot: links.run(.handleCopilot(pr))
-        case .resolveNow: links.run(.resolveNow(pr))
-        case .pushMerge:
-            if let merge = row(pr)?.merge {
-                links.run(.pushMerge(pr, merge.commit, click: UserClick()))
-            }
-        case .discardMerge:
-            if let merge = row(pr)?.merge { links.run(.discardMerge(pr, merge.commit)) }
-        case .cancel: links.run(.cancelRequest(pr))
-        case .dropUpdates: links.run(.dropUpdates(pr, click: UserClick()))
         case .discardChanges: discard(pr)
-        case .clear: links.run(.clear([pr]))
+        // Those are commands.
+        case .review, .tryAgain, .remove, .cancelReview, .stopSession, .pause, .endPause,
+            .handleNow, .handleCopilot, .resolveNow, .pushMerge, .discardMerge, .cancel,
+            .dropUpdates, .clear:
+            break
         }
     }
 

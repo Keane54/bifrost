@@ -57,14 +57,14 @@ struct FocusTargetTests {
         let p = Parts()
         let chat = p.add(Self.chatView())
         let focus = p.focus(chat)
-        #expect(focus.zone == .chat)
-        #expect(focus.target?.chatSession == "S1")
+        expectEqual(focus.zone, .chat)
+        expectEqual(focus.target?.chatSession, "S1")
         #expect(focus.chat === chat)
         // A view inside the chat terminal is in the chat too.
         let inner = p.add(
             FocusableView(frame: NSRect(x: 0, y: 0, width: 10, height: 10)), to: chat)
         #expect(p.focus(inner).chat === chat)
-        #expect(p.focus(inner).zone == .chat)
+        expectEqual(p.focus(inner).zone, .chat)
     }
 
     @Test func theFieldEditorOfATextFieldAndATextViewAreText() {
@@ -72,17 +72,17 @@ struct FocusTargetTests {
         let field = p.add(NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24)))
         let editor = p.focus(field)
         #expect(p.window.firstResponder is NSText)
-        #expect(editor.zone == .text)
+        expectEqual(editor.zone, .text)
         let textView = p.add(NSTextView(frame: NSRect(x: 0, y: 40, width: 200, height: 100)))
-        #expect(p.focus(textView).zone == .text)
+        expectEqual(p.focus(textView).zone, .text)
     }
 
     @Test func aControlIsTheControlZone() {
         let p = Parts()
         let button = p.add(FocusableButton(frame: NSRect(x: 0, y: 0, width: 80, height: 30)))
-        #expect(p.focus(button).zone == .control)
+        expectEqual(p.focus(button).zone, .control)
         let popUp = p.add(FocusablePopUp(frame: NSRect(x: 0, y: 40, width: 120, height: 30)))
-        #expect(p.focus(popUp).zone == .control)
+        expectEqual(p.focus(popUp).zone, .control)
     }
 
     // A tab of a frame has the accessibility role of a radio button, so it is a control: Return,
@@ -92,9 +92,9 @@ struct FocusTargetTests {
         let stack = try Self.stackedCanvas(in: p)
         let tab = try #require(stack.tabs.first)
         // The tab is a plain view (not an NSControl): only its role makes it a control.
-        #expect(tab.accessibilityRole() == .radioButton)
+        expectEqual(tab.accessibilityRole(), .radioButton)
         let focus = p.focus(tab)
-        #expect(focus.zone == .control)
+        expectEqual(focus.zone, .control)
     }
 
     // A focused SwiftUI button of the side bar makes its host the first responder. The host has
@@ -112,11 +112,11 @@ struct FocusTargetTests {
             SideBarView.host(
                 model: SideBarModel(layout: layout, store: store), bodies: FakeBodies()))
         host.frame = NSRect(x: 0, y: 0, width: 40, height: 400)
-        #expect(host.identifier == FocusMark.control)
-        #expect(host.sizingOptions == [])
+        expectEqual(host.identifier, FocusMark.control)
+        expectEqual(host.sizingOptions, [])
         let focus = p.focus(host)
         #expect(p.window.firstResponder === host)
-        #expect(focus.zone == .control)
+        expectEqual(focus.zone, .control)
     }
 
     // A canvas with a stack of two panels in the window of the parts.
@@ -146,19 +146,19 @@ struct FocusTargetTests {
         dialog.identifier = FocusMark.modal
         let button = p.add(
             FocusableButton(frame: NSRect(x: 0, y: 0, width: 80, height: 30)), to: dialog)
-        #expect(p.focus(button).zone == .modal)
+        expectEqual(p.focus(button).zone, .modal)
         let recorder = p.add(FocusableView(frame: NSRect(x: 200, y: 0, width: 100, height: 100)))
         recorder.identifier = FocusMark.keyRecorder
         let focus = p.focus(recorder)
-        #expect(focus.zone == .modal)
-        #expect(focus.target?.inKeyRecorder == true)
+        expectEqual(focus.zone, .modal)
+        expectEqual(focus.target?.inKeyRecorder, true)
         let sheet = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
             backing: .buffered, defer: false)
         sheet.isReleasedWhenClosed = false
         let inSheet = FocusableView(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
         sheet.contentView?.addSubview(inSheet)
-        #expect(KeyFocus(inSheet, in: p.window).zone == .modal)
+        expectEqual(KeyFocus(inSheet, in: p.window).zone, .modal)
         sheet.close()
     }
 
@@ -177,23 +177,23 @@ struct FocusTargetTests {
         let chat = Self.chatView()
         content.addSubview(chat)
         #expect(window.makeFirstResponder(chat))
-        #expect(KeyFocus(window.firstResponder, in: window).zone == .chat)
+        expectEqual(KeyFocus(window.firstResponder, in: window).zone, .chat)
         let other = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
             backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
         window.fakeSheet = other
         let inSheet = KeyFocus(window.firstResponder, in: window)
-        #expect(inSheet.zone == .modal)
+        expectEqual(inSheet.zone, .modal)
         #expect(inSheet.chat === chat)
         window.fakeSheet = nil
-        #expect(KeyFocus(window.firstResponder, in: window).zone == .chat)
+        expectEqual(KeyFocus(window.firstResponder, in: window).zone, .chat)
         let original = KeyFocus.appModalWindow
         defer { KeyFocus.appModalWindow = original }
         KeyFocus.appModalWindow = { other }
-        #expect(KeyFocus(window.firstResponder, in: window).zone == .modal)
+        expectEqual(KeyFocus(window.firstResponder, in: window).zone, .modal)
         KeyFocus.appModalWindow = original
-        #expect(KeyFocus(window.firstResponder, in: window).zone == .chat)
+        expectEqual(KeyFocus(window.firstResponder, in: window).zone, .chat)
         other.close()
         window.close()
     }
@@ -203,7 +203,7 @@ struct FocusTargetTests {
         let box = p.add(NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100)))
         box.identifier = FocusMark.sendBox
         let text = p.add(NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100)), to: box)
-        #expect(p.focus(text).zone == .sendBox)
+        expectEqual(p.focus(text).zone, .sendBox)
     }
 
     // A plain view, the rows of an Overview and the window itself are the other zone.
@@ -212,12 +212,12 @@ struct FocusTargetTests {
         let rows = p.add(FocusableView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)))
         rows.identifier = FocusMark.overviewRows(panel("overview:2"))
         let focus = p.focus(rows)
-        #expect(focus.zone == .other)
-        #expect(focus.target?.overviewRows == "overview:2")
+        expectEqual(focus.zone, .other)
+        expectEqual(focus.target?.overviewRows, "overview:2")
         #expect(focus.chat == nil)
         let window = p.focus(nil)
         #expect(p.window.firstResponder === p.window)
-        #expect(window.zone == .other)
+        expectEqual(window.zone, .other)
     }
 
     // A key of a composition in a text view matches no Bifrost key: the focus gives the marked

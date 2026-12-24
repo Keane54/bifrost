@@ -62,15 +62,15 @@ struct InstallModuleDialogTests {
     private struct DialogMissing: Error {}
 
     @Test func theTextsAreTheApprovedOnes() {
-        #expect(InstallModuleTexts.title == "Install from GitHub")
-        #expect(InstallModuleTexts.repoLabel == "Repository")
-        #expect(InstallModuleTexts.placeholder == "owner/name or a github.com link")
-        #expect(
-            InstallModuleTexts.hint
-                == "Bifrost installs bifrost-module.json and module.js from the latest release. A "
+        expectEqual(InstallModuleTexts.title, "Install from GitHub")
+        expectEqual(InstallModuleTexts.repoLabel, "Repository")
+        expectEqual(InstallModuleTexts.placeholder, "owner/name or a github.com link")
+        expectEqual(
+            InstallModuleTexts.hint,
+            "Bifrost installs bifrost-module.json and module.js from the latest release. A "
                 + "private repository needs you signed in to gh.")
-        #expect(InstallStep.lookingForRelease.text == "Looking for the latest release…")
-        #expect(InstallStep.downloading.text == "Downloading…")
+        expectEqual(InstallStep.lookingForRelease.text, "Looking for the latest release…")
+        expectEqual(InstallStep.downloading.text, "Downloading…")
     }
 
     // Install is off for a blank field, and a press then fetches nothing. A second dialog
@@ -98,10 +98,10 @@ struct InstallModuleDialogTests {
         let (host, model) = try open(fake)
         model.type("owner-a/notes-modul")
         await model.install()
-        #expect(fake.asked == ["owner-a/notes-modul"])
+        expectEqual(fake.asked, ["owner-a/notes-modul"])
         #expect(model.refusal == notFound && model.repo == "owner-a/notes-modul")
         #expect(host.isOpen && !model.fetching && model.canInstall)
-        #expect(model.focusReturns == 1)
+        expectEqual(model.focusReturns, 1)
         #expect(fake.done == 0 && fake.cancelled == 0)
 
         // The dialog shows the reason under the hint.
@@ -157,7 +157,7 @@ struct InstallModuleDialogTests {
         #expect(!host.isOpen && fake.cancelled == 1)
         host.escape()
         model.cancel()
-        #expect(fake.cancelled == 1)
+        expectEqual(fake.cancelled, 1)
 
         let gate = TestGate()
         defer { gate.openAll() }
@@ -194,14 +194,14 @@ struct InstallModuleDialogTests {
         let install = Task { await model.install() }
         #expect(await gate.waitUntilHolding())
         model.type("someone-else/other")
-        #expect(model.repo == "owner-a/notes-module")
+        expectEqual(model.repo, "owner-a/notes-module")
         await model.install()
-        #expect(fake.asked == ["owner-a/notes-module"])
+        expectEqual(fake.asked, ["owner-a/notes-module"])
         gate.openAll()
         await install.value
         #expect(model.repo == "owner-a/notes-module" && model.refusal == notFound)
         model.type("owner-a/notes")
-        #expect(model.repo == "owner-a/notes")
+        expectEqual(model.repo, "owner-a/notes")
     }
 
     // A paste loses every hidden character, so what GitHub hears is what the field shows, and a
@@ -210,12 +210,12 @@ struct InstallModuleDialogTests {
         let fake = FakeFetch()
         let (_, model) = try open(fake)
         model.type("owner-a\u{200B}/notes\u{202E}-module\u{2066}\u{2028}\u{00AD}\n")
-        #expect(model.repo == "owner-a/notes-module")
+        expectEqual(model.repo, "owner-a/notes-module")
         model.type("\u{200B}\u{202E}\u{FEFF}")
         #expect(model.repo.isEmpty && !model.canInstall)
         model.type("\u{200D}owner-a/notes-module")
         await model.install()
-        #expect(fake.asked == ["owner-a/notes-module"])
+        expectEqual(fake.asked, ["owner-a/notes-module"])
     }
 
     // A step that an earlier fetch tells after its refusal goes nowhere, so the next fetch's
@@ -240,12 +240,12 @@ struct InstallModuleDialogTests {
 
         let second = Task { await model.install() }
         #expect(await gate.waitUntilHolding())
-        #expect(model.step == .lookingForRelease)
+        expectEqual(model.step, .lookingForRelease)
         steps.kept[0](.downloading)
         // Each step reaches the model in a main-actor task of its own, so one queued after the
         // late step runs once that step has had its turn.
         await Task { @MainActor in }.value
-        #expect(model.step == .lookingForRelease)
+        expectEqual(model.step, .lookingForRelease)
         steps.kept[1](.downloading)
         #expect(await waitUntil { model.step == .downloading })
         gate.openAll()

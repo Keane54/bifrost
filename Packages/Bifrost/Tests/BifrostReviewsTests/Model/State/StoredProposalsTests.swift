@@ -114,6 +114,20 @@ struct StoredProposalsTests {
         }
     }
 
+    // A choice from before details reads as it did, and one without a detail is saved the same way.
+    // A detail that can't be read goes by itself, as it's only there to read.
+    @Test func aChoiceKeepsItsDetail() throws {
+        let bare: JSONValue = ["label": "Drop it"]
+        let plain = Choice(label: "Drop it", suggested: false)
+        #expect(Choice(stored: bare) == plain && plain.stored == bare)
+        var full = plain
+        full.detail = String(repeating: "d", count: Choice.maxDetail)
+        #expect(Choice(stored: full.stored) == full)
+        #expect(Choice(stored: ["label": "Drop it", "detail": 7]) == plain)
+        full.detail? += "d"
+        #expect(Choice(stored: full.stored) == plain)
+    }
+
     // The two marks are only in the file when they're true, so an older Bifrost reads the rest as
     // before.
     @Test func aTicketKeepsItsDoubtAndItsLength() throws {

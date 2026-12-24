@@ -3,6 +3,7 @@
 // it. There's no window and no write here. A small GitHub of the test's own takes the place of the
 // one that will send, so the rules are tried in the order that one will ask for them.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

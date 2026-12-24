@@ -69,15 +69,15 @@ struct OverviewSnapshotTests {
         let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
         let base = try #require(Snapshot.image(of: Block(frame: frame), background: .black))
         // 100 by 100 pixels at scale 2: the limit is 10 pixels.
-        #expect(Snapshot.limit(pixels: base.width * base.height) == 10)
-        #expect(Snapshot.limit(pixels: 1400 * 240) == 336)
-        #expect(Snapshot.differingPixels(base, base) == 0)
+        expectEqual(Snapshot.limit(pixels: base.width * base.height), 10)
+        expectEqual(Snapshot.limit(pixels: 1400 * 240), 336)
+        expectEqual(Snapshot.differingPixels(base, base), 0)
         let atLimit = Block(frame: frame, pixels: 10)
         let overLimit = Block(frame: frame, pixels: 11)
         let ten = try #require(Snapshot.image(of: atLimit, background: .black))
         let eleven = try #require(Snapshot.image(of: overLimit, background: .black))
-        #expect(Snapshot.differingPixels(base, ten) == 10)
-        #expect(Snapshot.differingPixels(base, eleven) == 11)
+        expectEqual(Snapshot.differingPixels(base, ten), 10)
+        expectEqual(Snapshot.differingPixels(base, eleven), 11)
         // A shift of the colour that the eye cannot see is no difference, also over 2 of 255 in
         // a channel. A shift that the eye sees is one.
         let faintRed = NSColor(srgbRed: 131 / 255, green: 0.5, blue: 0.5, alpha: 1)
@@ -86,13 +86,13 @@ struct OverviewSnapshotTests {
         let visible = Block(frame: frame, pixels: 60, line: visibleRed)
         let faintImage = try #require(Snapshot.image(of: faint, background: .black))
         let visibleImage = try #require(Snapshot.image(of: visible, background: .black))
-        #expect(Snapshot.differingPixels(base, faintImage) == 0)
-        #expect(Snapshot.differingPixels(base, visibleImage) == 60)
+        expectEqual(Snapshot.differingPixels(base, faintImage), 0)
+        expectEqual(Snapshot.differingPixels(base, visibleImage), 60)
         // The PNG form keeps each pixel.
         let png = try #require(Snapshot.png(eleven))
         let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
         let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        #expect(Snapshot.differingPixels(eleven, decoded) == 0)
+        expectEqual(Snapshot.differingPixels(eleven, decoded), 0)
 
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -125,9 +125,9 @@ struct OverviewSnapshotTests {
         let light = try #require(Snapshot.image(of: SystemText(frame: frame), background: .black))
         app.appearance = NSAppearance(named: .darkAqua)
         let dark = try #require(Snapshot.image(of: SystemText(frame: frame), background: .black))
-        #expect(Snapshot.differingPixels(light, dark) == 0)
+        expectEqual(Snapshot.differingPixels(light, dark), 0)
         // The system text colour of the dark appearance is light.
-        #expect(Snapshot.pixels(dark).first.map { $0 > 200 } == true)
+        expectEqual(Snapshot.pixels(dark).first.map { $0 > 200 }, true)
     }
 
     // A view in a window that is not SnapshotScaled draws in a SnapshotWindow for the time of
@@ -147,17 +147,17 @@ struct OverviewSnapshotTests {
         let image = try #require(Snapshot.image(of: view, background: .black))
         #expect(image.width == 80 && image.height == 80)
         #expect(view.window === window && content.subviews == [first, view, last])
-        #expect(view.frame == NSRect(x: 5, y: 5, width: 40, height: 40))
+        expectEqual(view.frame, NSRect(x: 5, y: 5, width: 40, height: 40))
     }
 
     // The backing scale of the window decides the scale of the text: SwiftUI text in a window that
     // reports 1, as on the screen of a CI runner, differs from the same text in a SnapshotWindow.
     // So the SnapshotWindow, which reports 2, draws the same text on each screen.
     @Test func theBackingScaleOfTheWindowDecidesTheScaleOfTheText() throws {
-        #expect(
+        expectEqual(
             SnapshotWindow(
                 contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false
-            ).backingScaleFactor == 2)
+            ).backingScaleFactor, 2)
         func image(in window: NSWindow) throws -> CGImage {
             window.isReleasedWhenClosed = false
             defer { window.close() }
@@ -202,7 +202,7 @@ struct OverviewSnapshotTests {
         let grey = ColourDifference.lab(red: 128, green: 128, blue: 128)
         #expect(abs(black.l) < 0.001 && abs(white.l - 100) < 0.01 && abs(grey.l - 53.585) < 0.01)
         #expect(abs(white.a) < 0.01 && abs(white.b) < 0.01)
-        #expect(ColourDifference.deltaE00(grey, grey) == 0)
+        expectEqual(ColourDifference.deltaE00(grey, grey), 0)
     }
 }
 

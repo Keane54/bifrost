@@ -17,6 +17,8 @@ final class CodeView: NSScrollView {
     private(set) var shown: DiffShown?
     // The caret and what's selected (CodeView+Text.swift does everything about them).
     var selection = CodeSelection()
+    // The rows from the first to the last line of each thing the agent found.
+    private var agentRows: [(rows: ClosedRange<CodeRows.Spot>, place: FindingPlace)] = []
     // What's selected, from top to bottom, as it's drawn now.
     var part: CodeSelection.Part?
     var caretSpot: CodeRows.Spot?
@@ -32,10 +34,10 @@ final class CodeView: NSScrollView {
     // The caret is macOS's own, so it blinks and shows the input language as it does anywhere.
     let caretView = NSTextInsertionIndicator()
     let plus = PlusMark()
-    let bar = HostedRow(rootView: AnyView(EmptyView()))
+    let selectionMenu = HostedRow(rootView: AnyView(EmptyView()))
     private let foot = HostedRow(rootView: AnyView(EmptyView()))
-    private(set) var hasBar = false
-    private(set) var barSize = NSSize.zero
+    private(set) var actions = CodeActions()
+    private(set) var menuSize = NSSize.zero
     var drag: Drag?
     private var found: [LinePlace: [Range<Int>]] = [:]
 
@@ -43,6 +45,12 @@ final class CodeView: NSScrollView {
     private var size = 12.0
     private var jump: DiffJump?
     private var lastJump: UUID?
+    // Where the last jump led, until all of it has been brought into sight.
+    private var landing: Landing?
+    // What you selected with the pointer and haven't done anything with, so its menu is open. With
+    // the keyboard it would be over the lines you're about to select, and what a jump to a box
+    // selects would have it over that box.
+    var menuFor: CodeSelection.Mark?
     private var drawn: UUID?
     // The files it's asked for in this comparison and hasn't got yet.
     private var asked: Set<String> = []
@@ -86,7 +94,7 @@ final class CodeView: NSScrollView {
         code.setAccessibilityLabel("Code")
         code.owner = self
         foot.sizingOptions = []
-        for view in [caretView, plus, bar, foot] {
+        for view in [caretView, plus, selectionMenu, foot] {
             view.isHidden = true
             code.addSubview(view)
         }
@@ -119,7 +127,7 @@ final class CodeView: NSScrollView {
         self.tell = tell
         self.size = size
         self.jump = jump
-        if new.comparison != shown?.comparison { asked = [] }
+        if new.comparison != shown?.comparison { (asked, landing) = ([], nil) }
         for file in new.files where file.diff != nil || file.folded { asked.remove(file.path) }
         let hand = handled(new)
         if new.comparison != shown?.comparison, !isUnsettled { held = reading() }
@@ -129,11 +137,7 @@ final class CodeView: NSScrollView {
             found = Dictionary(grouping: new.matches, by: \.at).mapValues { $0.map(\.columns) }
         }
         shown = new
-        hasBar = new.bar != nil
-        if let content = new.bar {
-            bar.rootView = content
-            barSize = bar.fittingSize
-        }
+        take(new.actions)
         if let content = new.foot { foot.rootView = content }
         change(holding: hand) {
             let hasChanged = update()
@@ -144,9 +148,22 @@ final class CodeView: NSScrollView {
             return hasChanged
         }
         follow()
+        land()
         arrive()
         refresh()
         look(byHand: 0)
+    }
+
+    // The view is only made again when what it shows is something else, as that takes a while.
+    private func take(_ new: CodeActions) {
+        // A box has opened there, and it's done with once that closes.
+        if new.isCovered { menuFor = nil }
+        let isSame = menuSize != .zero && new.all.map(\.id) == actions.all.map(\.id)
+        actions = new
+        guard !isSame else { return }
+        selectionMenu.rootView = AnyView(
+            SelectionMenu(actions: new.all, copy: copyAction) { [weak self] in self?.choose($0) })
+        menuSize = selectionMenu.fittingSize
     }
 
     // true when any row has changed.
@@ -409,6 +426,7 @@ final class CodeView: NSScrollView {
             if pulled != 0 { set(top: pulled < 0 ? pulled : furthest + pulled) }
             change { update() }
             follow()
+            land()
         } else {
             changing += 1
             sizeCode()
@@ -448,8 +466,53 @@ final class CodeView: NSScrollView {
         go(to: jump)
     }
 
+    // The lines you went to, and what you want to see under them.
+    private struct Landing {
+        var place: FindingPlace
+        var card: String
+    }
+
+    // Brings all of it into sight once it's there, as a box can come later than its lines do.
+    private func land() {
+        guard let landing, let card = spot(ofCard: landing.card), contentView.bounds.height > 0
+        else { return }
+        self.landing = nil
+        // It may just have been opened, and its view doesn't know that before the next drawing.
+        if let view = cards[landing.card], let spot = view.spot {
+            fit(view, landing.card, rows.geometry.width, spot)
+        }
+        resized.insert(landing.card)
+        // Each step can bring another box into sight, with a height nobody knew.
+        for _ in 0..<5 {
+            let new = self.top(for: card, under: landing.place)
+            let below = rows.top(card) - max(0, min(new, furthest))
+            let before = top
+            change(holding: Anchor(at: .card(landing.card), below: below))
+            if abs(top - before) < 0.5 { break }
+        }
+    }
+
+    // Where the top of the view goes for a box to be whole, with its lines above it. When that's
+    // too much, the box goes before the lines, and one that's too high itself shows from its start.
+    private func top(for card: CodeRows.Spot, under place: FindingPlace) -> Double {
+        let (row, header) = (rows.geometry.look.row, rows.geometry.look.header)
+        let height = Double(contentView.bounds.height)
+        let room = height - header
+        let (start, end) = (rows.top(card), rows.bottom(card))
+        let first = LinePlace(
+            path: place.path, side: place.side, line: place.startLine ?? place.line)
+        let lines = rows.spot(of: first).map(rows.top) ?? start
+        let from = lines < start && end - lines <= room ? lines : start - row
+        guard end - from <= room else { return max(min(lines, start), start - 3 * row) - header }
+        // Near an edge it's easily missed, so it gets some air when there's any.
+        let air = min(3 * row, (room - (end - from)) / 2)
+        let (highest, lowest) = (end + air - height, from - header - air)
+        if (highest - 0.5...lowest + 0.5).contains(top) { return top }
+        return min(max(start - row - (height / 3).rounded(), highest), lowest)
+    }
+
     private func go(to jump: DiffJump) {
-        held = nil
+        (held, landing) = (nil, nil)
         switch jump.to {
         case .file(let path):
             if rows.file(path) != nil {
@@ -460,6 +523,8 @@ final class CodeView: NSScrollView {
             let line = LinePlace(path: place.path, side: place.side, line: place.line)
             guard let spot = rows.spot(of: line) else { break }
             putCaret(on: place)
+            landing = jump.card.map { Landing(place: place, card: $0) }
+            closeMenu()
             // Near an edge it's easily missed, so then it goes to where there's code round it.
             let slack = min(3 * rows.geometry.look.row, Double(contentView.bounds.height) / 4)
             let isClear =
@@ -495,7 +560,7 @@ final class CodeView: NSScrollView {
             contentView.bounds.height > 0, contentView.bounds.width > 0, !rows.files.isEmpty
         else { return }
         let clear = clear
-        if byHand != 0 { (arriving, held) = (nil, nil) }
+        if byHand != 0 { (arriving, held, landing) = (nil, nil, nil) }
         var heights: [String: Double] = [:]
         var near: [Int] = []
         let screen = Double(contentView.bounds.height)
@@ -535,12 +600,18 @@ final class CodeView: NSScrollView {
         Task { [weak self] in self?.tell(event) }
     }
 
+    // Only for what a click of yours does, as nothing is being drawn then.
+    func say(_ event: DiffEvent) { tell(event) }
+
     // MARK: - The views of the rows
 
     // Makes the rows between two heights, and puts away the ones that are far from them. isNew: the
     // rows have changed, so the ones that are there already are filled again.
     private func lay(_ range: Range<Double>, isNew: Bool = false) {
-        if isNew { findMarks() }
+        if isNew {
+            findMarks()
+            findAgentRows()
+        }
         var spots = Set(rows.spots(range))
         // macOS has rows drawn ahead of a scroll, and those stay.
         let ahead = code.preparedContentRect
@@ -570,7 +641,7 @@ final class CodeView: NSScrollView {
         putAway(except: kept)
         placeFoot()
         if isNew { placeCaret() }
-        placeBar()
+        placeMenu()
     }
 
     private func placeFoot() {
@@ -587,11 +658,12 @@ final class CodeView: NSScrollView {
         // In the middle of a change the rows aren't what's drawn, and the change ends with this.
         guard changing == 0 else { return }
         findMarks()
+        findAgentRows()
         for (spot, cell) in lines {
             cell.shows = shows(spot)
         }
         placeCaret()
-        placeBar()
+        placeMenu()
     }
 
     func prepared() {
@@ -698,7 +770,7 @@ final class CodeView: NSScrollView {
             if parent === self {
                 addSubview(view, positioned: .above, relativeTo: contentView)
             } else {
-                // The caret and the bar are over everything in the code.
+                // The caret and the menu are over everything in the code.
                 parent.addSubview(view, positioned: .below, relativeTo: nil)
             }
             if let focus { window?.makeFirstResponder(focus) }
@@ -747,8 +819,15 @@ final class CodeView: NSScrollView {
     private func card(_ id: String, at spot: CodeRows.Spot) -> HostedRow {
         let own = rows.files[spot.file].rows
         let before = own[spot.row - 1].kind
+        let geometry = rows.geometry
+        let isNewSide =
+            geometry.isSideBySide
+            && rows.files[spot.file].cards
+                .contains { $0.id == id && $0.under?.side == .right }
         let place = CardSpot(
-            column: rows.geometry.look.column, hasTop: before == .line || before == .card,
+            column: geometry.look.column,
+            stripe: isNewSide ? geometry.side(.right).lowerBound + geometry.look.column : nil,
+            hasTop: before == .line || before == .card,
             hasBottom: spot.row + 1 == own.count || own[spot.row + 1].kind != .card)
         let width = rows.geometry.width
         if let view = cards[id] {
@@ -836,11 +915,31 @@ final class CodeView: NSScrollView {
             shown.isCurrent =
                 isCurrent && (!geometry.isSideBySide || selection.caret?.side == side)
             shown.isPicked = row.line(own).map { isPicked($0, own, in: file.path) } ?? false
+            for (rows, place) in agentRows where rows.contains(spot) {
+                if geometry.isSideBySide, place.side != side { continue }
+                shown.hasAgentStripe = true
+                // Unified has old lines between the new ones, and those aren't what it's about.
+                if row.line(place.side) != nil { shown.isAgents = true }
+            }
             return shown
         }
         return CodeCell.Shows(
             row: row, look: geometry.look, sides: sides, isActive: hasKeys,
             isEnd: spot.row + 1 == file.rows.count)
+    }
+
+    private func findAgentRows() {
+        agentRows = (shown?.agents ?? []).compactMap { place in
+            let end = LinePlace(path: place.path, side: place.side, line: place.line)
+            var start = end
+            start.line = place.startLine ?? place.line
+            guard let first = rows.spot(of: start), var last = rows.spot(of: end),
+                rows[last].line(place.side) == place.line, first <= last
+            else { return nil }
+            // A long line has more than one row.
+            while let next = rows.after(last), codeLines.isSameLine(last, next) { last = next }
+            return (first...last, place)
+        }
     }
 
     private func isPicked(_ line: Int, _ side: DiffSide, in path: String) -> Bool {

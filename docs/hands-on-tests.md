@@ -601,34 +601,34 @@ one. What opens can depend on the default apps of your Mac.
   ([usage US1](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] Open the Usage HUD and leave it open for a minute. Each bar should show its label and
   percent on one line, a teal bar that turns amber above 70 %
-  and red from 90 %, and the reset text under it, with
-  the source line at the bottom, and the age in the source line should keep counting up.
+  and red from 90 %, and the reset text under it. The
+  strip at the top should name the source, with an age on its right that keeps counting up.
   With account usage on, minimise the HUD, wait over a minute and bring it back from the side bar:
-  the source line should soon say "updated 0 s ago". Then close the window and reopen it a minute
-  later: the source line should again soon say "updated 0 s ago".
+  the strip should soon say "0 s ago". Then close the window and reopen it a minute later: it
+  should again soon say "0 s ago".
 - [ ] This one needs your own login, and only works if macOS asks about the Keychain. Turn on
   Account usage from Anthropic. If macOS asks to let `security` use "Claude Code-credentials", press
   Deny: a line under the row should say that updates have stopped, both there and in Show
   introduction, and it shouldn't ask again in the next ten minutes, or when you open the Usage HUD.
   Turn the setting off and on, wait half a minute before you press Allow, and the line should stay
-  away while the source line of the HUD names your Anthropic account. Then wait six minutes, so
+  away while the strip at the top of the HUD names your Anthropic account. Then wait six minutes, so
   another read comes, and note whether macOS asks again. Last, press Always Allow, then take
   `security` off the item's Access Control list in Keychain Access: macOS should ask again at the
   next read, and a Deny there should bring the line back, with the HUD showing what your sessions
   report straight away.
   ([usage US12](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] With VoiceOver on, move through the Usage HUD. Each bar should read as one item, with its
-  label, percent and reset text together.
+  label, percent and reset text together, and so should the strip at the top and extra usage.
   ([usage US10](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] When a session or the account reaches 90 % of its 5-hour or 7-day limit, a notification
   titled like "5-hour limit at 92%" should show once for that period, also while the Bifrost
   window has the focus. With extra usage on for your account, the title should be "Warning: extra
   usage is on". Click it: the window should come to the front with the Usage HUD.
-- [ ] With something spent on your account, compare "Extra credits" in the Usage HUD with the
+- [ ] With something spent on your account, compare "Extra usage" in the Usage HUD with the
   provider's usage page, the currency too. If they're out by a hundred, correct
   `ExtraUsageRules.money`.
 - [ ] In the same check, look at the account's monthly spending limit. With none set, Claude Code's
-  own `/usage` shows no spend on Pro, Max and Ultra, so if the HUD says "spend unknown" as well, the
+  own `/usage` shows no spend on Pro, Max and Ultra, so if the HUD says "Spend unknown" as well, the
   provider doesn't give the amount. The notice, the dot and the notification can't work for that
   account then, and that's a limit of the answer rather than a fault.
 - [ ] On a team plan, check that the amount is your own and not the whole team's. If it's the
@@ -703,7 +703,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
 - [ ] After the first start of Reviews in Bifrost Dev, `~/.bifrost/reviews/state.json.before-native`
   should be there and match the state file that the Electron app left. A request round that the
   Electron app hadn't finished should show "Bifrost stopped this before it finished. Choose Try
-  again." on its row, and nothing of it should have been posted or pushed. "Handle comments on my
+  again." on its row, and nothing of it should have been posted or pushed. "Address comments on my
   PRs automatically" should stay off until you turn it on and confirm. After the confirm, a reply
   that a reviewer left on that round's comments before the first start shouldn't start a round by
   itself; the row should keep Try again. Is the reason clear enough to act on? ([reviews
@@ -738,12 +738,12 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   Stop session while the PR has a session, Review (Try again on a failed row), Cancel review on a
   queued review, Snooze on a new request, Unsnooze on a snoozed row and Remove on a row that others
   approved. On a My PRs row it should show Open on GitHub, then Review while proposals or questions
-  are pending, Handle now and Handle Copilot comments while those comments wait, Try again after a
+  are pending, Address now and Address Copilot comments while those comments wait, Try again after a
   failed round, Cancel on a queued round and Stop session while a round runs; a PR from a fork
   should show Open on GitHub only. Does it look and behave like the other Bifrost menus? Cmd+click
   and a click on the PR number should open the PR on GitHub, and a plain click should do nothing
   unless a PR session works or needs you. ([reviews R13](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Add `"sandbox": {"enabled": false}` to `~/.claude/settings.json`, then choose Handle now on
+- [ ] Add `"sandbox": {"enabled": false}` to `~/.claude/settings.json`, then choose Address now on
   one of your PRs with older comments. No session should start, and the row should say Error with
   "Your Claude Code settings turn the sandbox off, so Bifrost can't keep Claude's session safe..."
   in its tip. Remove the setting and choose Try again: the round should start. Is the text clear
@@ -799,13 +799,13 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   the commit request (or edit a file of the worktree yourself), then have your second account
   leave a comment: the row should show "Unpushed changes" in amber, with the buttons Open session
   and Discard changes, Claude shouldn't start, and the edit should stay. Ask
-  Claude to undo it and choose Handle now: the round should start. While a round runs, type a
+  Claude to undo it and choose Address now: the round should start. While a round runs, type a
   request into its session: once the round ends, your change should go as its own commit (or, if
   the round pushed a fix, the row should ask you to try again), and it should never vanish. Edit
   a file of the PR's copy by hand, delete the PR's request session from the Overview, and have
   your second account leave a comment: the row should show "Needs you", and its menu should have
   "Discard these changes". It should ask first and name the file; Cancel should keep the edit, and
-  Discard should remove it and clear the row, so Handle now starts the round. Are the texts clear?
+  Discard should remove it and clear the row, so Address now starts the round. Are the texts clear?
   ([reviews R35](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] On a test PR of yours with conflicts, edit a file of its copy by hand and click Resolve now:
   the row should show "Unpushed changes" in amber, with a tip and the buttons Open session and
@@ -813,20 +813,20 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   should show "Ask again" with the button Discard edits. Discard changes and Discard edits should
   ask first and name the files. Are the short texts and the buttons clear?
 - [ ] Have a reviewer ask, on a test PR of yours, for a change to a tool configuration file (for
-  example `.eslintrc.json` or the scripts of `package.json`), then choose Handle now. The request
+  example `.eslintrc.json` or the scripts of `package.json`), then choose Address now. The request
   session should stop to ask for approval, and the row should at once show the reason "The agent
   stopped to ask for approval ..." with nothing posted. Is the text clear? ([reviews
   R29](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Leave "Handle comments on my PRs automatically" off, as it is after the first start, and have
+- [ ] Leave "Address comments on my PRs automatically" off, as it is after the first start, and have
   your second account leave a review comment on a test PR of yours. No round should start, nothing
-  should reach your branch, and the row should offer Handle now. Turn the setting on and confirm,
+  should reach your branch, and the row should offer Address now. Turn the setting on and confirm,
   then have them leave a second comment: one round should start by itself, push one fix commit to
-  your branch and reply, while the first comment still waits for Handle now. Do it once with "Sign
+  your branch and reply, while the first comment still waits for Address now. Do it once with "Sign
   commits through GitHub" off and once with it on: the first time the commit should be unsigned,
   with your git identity, and the second time GitHub's own Verified commit.
   ([reviews R14](ports/reviews/DELIBERATE-DIFFERENCES.md),
   [reviews R21](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] On a test PR of your own, with a review comment from a teammate, choose Handle now and let
+- [ ] On a test PR of your own, with a review comment from a teammate, choose Address now and let
   Claude fix it. The fix should land on the PR's branch as one commit with Claude's message and
   your git identity, unsigned, holding only the files Claude listed, and the thread should get
   "Fixed by" with that commit's short ID and be resolved. A No fix comment should get Claude's
@@ -848,7 +848,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   while they go): the row should keep the rest for Try again, and Don't send the rest in the row
   menu should drop them without posting anything. Are both clear?
   ([reviews R28](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] After the first start of Reviews, "Handle comments on my PRs automatically" should be off,
+- [ ] After the first start of Reviews, "Address comments on my PRs automatically" should be off,
   and the My PRs tab should show the hint with Open Settings. Turn it on: Bifrost should ask first,
   and only after you confirm should the hint go. Turn it off and on again with Watch GitHub off,
   then turn Watch GitHub on: the switch should stay on. Is it clear what turning it on will do?
@@ -866,11 +866,11 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   answer: its `claude` should stop. Does the terminal feel like the chat terminal?
   ([chat C50](ports/chat/DELIBERATE-DIFFERENCES.md))
 - [ ] Turn on Watch GitHub in Settings > Pull requests. Bifrost's own dialog should ask "Watch
-  GitHub?" with the full text, and Cancel should leave the box off. Do the same for "Handle comments
-  on my PRs automatically". Turning either off should ask nothing. ([settings
+  GitHub?" with the full text, and Cancel should leave the box off. Do the same for "Address
+  comments on my PRs automatically". Turning either off should ask nothing. ([settings
   S50](ports/settings/DELIBERATE-DIFFERENCES.md))
 - [ ] In Settings > Pull requests, "Resolve merge conflicts automatically" and "Fix failing CI
-  automatically" should sit straight under "Handle comments on my PRs automatically", both off.
+  automatically" should sit straight under "Address comments on my PRs automatically", both off.
   Turn each one on: Bifrost's own dialog should ask first with its full text, Cancel should leave
   the box off, and Turn on should tick it. Turning either off should ask nothing. Turn one on while
   Watch GitHub is off, then turn Watch GitHub on: the box should stay on. Do the dialogs make it
@@ -947,7 +947,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   [reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] On a test PR of yours that changes a file under `.github/workflows`, ask Copilot for a review
   until it leaves a comment on a line of that file (asking it to pin an action to a version works
-  well), then let a round take it: Handle now, or Handle Copilot comments for a later Copilot
+  well), then let a round take it: Address now, or Address Copilot comments for a later Copilot
   review. Watch the PR's `<repo>-<number>-request` session in the Overview while it works. It should
   edit the workflow file with no yellow box, and the row shouldn't say "The agent stopped to ask for
   approval ...", because a stop there would mean no session can ever hold a workflow change. The row
@@ -964,7 +964,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   Cancel and Send, and Send should stay off until you type something; Cancel should close it and
   send nothing. Ask for something different and click Send. The card should say "Reworking this one
   with your notes, it shouldn't take long.", one short round should run in the PR's request session
-  for that comment alone, even with "Handle comments on my PRs automatically" on, and the card
+  for that comment alone, even with "Address comments on my PRs automatically" on, and the card
   should come back with a new diff that follows your notes, with nothing pushed. ([reviews
   R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Let a round fix one comment of a test PR and hold a change for another. Once its fix is
@@ -977,13 +977,13 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   card should say "Reworking this one with your notes, it shouldn't take long." and come back with a
   new diff made on the new head. Is the out-of-date text clear? ([reviews
   R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Get two held changes or held replies on a test PR, then start a round on it (Handle now on its
-  row) and, while the round runs, open the Proposals panel and click Apply all. Nothing should be
-  pushed or posted, every card should say "Bifrost is working on this PR, try again when it's done."
-  in amber under its buttons with Apply and resolve still there, and the Event log should get one
-  line, "Reviews: couldn't apply a proposal on <owner>/<repo>#<number>: Bifrost is working on it.",
-  rather than one for each card. Once the round has ended, Apply and resolve on a card should go.
-  Does an Apply that can't go now always tell you why?
+- [ ] Get two held changes or held replies on a test PR, then start a round on it (Address now on
+  its row) and, while the round runs, open the Proposals panel and click Apply all. Nothing should
+  be pushed or posted, every card should say "Bifrost is working on this PR, try again when it's
+  done." in amber under its buttons with Apply and resolve still there, and the Event log should get
+  one line, "Reviews: couldn't apply a proposal on <owner>/<repo>#<number>: Bifrost is working on
+  it.", rather than one for each card. Once the round has ended, Apply and resolve on a card should
+  go. Does an Apply that can't go now always tell you why?
 - [ ] Ticket proposals use the board of the daily update, so do this in Bifrost Dev on your real
   home, with a test ticket and a test PR whose title or branch name has the ticket's key in the case
   the board writes it (a branch like `ptf-0808-preview` gives no key). Have your second account ask

@@ -169,9 +169,9 @@ struct ToReviewRulesTests {
         #expect(rows.map(\.flash) == [true, false])
     }
 
-    // A new request whose CI fails does not flash (user decision, 2026-11-19): the user cannot
-    // review it yet. It keeps its state, the "CI failing" text and no Review. Running or passed
-    // CI, or no checks, flash as before.
+    // A new request that a failed check stops does not flash (user decision, 2026-11-19): the user
+    // cannot review it yet. It keeps its state, the "Checks failed" text and no Review. Running or
+    // passed CI, or no checks, flash as before.
     @Test func aNewRequestWithFailingCIDoesNotFlash() throws {
         let key = try R.key("owner-a/repo-a#1")
         func row(_ ci: CIState?) throws -> ReviewRow {
@@ -181,7 +181,14 @@ struct ToReviewRulesTests {
         let failing = try row(.failing)
         #expect(failing.toReviewState == .newRequest && !failing.flash)
         #expect(failing.status.text == "Checks failed" && failing.status.tone == .red)
-        #expect(!failing.reviewable && failing.ci == .failing)
+        #expect(!failing.reviewable && failing.ci == .failing && failing.isStoppedByChecks)
+        // An optional one still says that it failed, but a review can start, so it flashes.
+        var pull = try R.pull(key.text, ci: .failing)
+        pull.failsOnlyOptional = true
+        let optional = try #require(R.toReview(R.answer(toReview: [pull]), seen(key)).first)
+        #expect(optional.reviewable && !optional.isStoppedByChecks && optional.flash)
+        #expect(optional.status.text == "Checks failed" && optional.status.tone == .red)
+        #expect(optional.status.tip == RowText.optionalFailingTip && optional.approve == nil)
         for ci: CIState? in [.running, .passed, nil] {
             #expect(try row(ci).flash)
         }
@@ -216,13 +223,104 @@ struct ToReviewRulesTests {
         #expect(state.requests[key]?.noticeWaitsForCI == false)
     }
 
+    // What GitHub says about the failed checks of a request, poll by poll. nil: it isn't known.
+    private enum Checks { case optional, required, unknown, running, passed }
+
+    // The polls that notify, for a request with these checks at each of them.
+    private func notices(
+        _ polls: [Checks], from start: ReviewsState, draft: Int = 0
+    ) throws -> [Int] {
+        var state = start
+        let key = try R.key("owner-a/repo-a#1")
+        return try polls.indices.filter { at in
+            let ci: CIState =
+                switch polls[at] {
+                case .optional, .required, .unknown: .failing
+                case .running: .running
+                case .passed: .passed
+                }
+            var pr = try R.pull(key.text, requestedAt: R.at(-5), ci: ci, draft: at < draft)
+            pr.failsOnlyOptional =
+                switch polls[at] {
+                case .optional: true
+                case .required: false
+                case .unknown, .running, .passed: nil
+                }
+            let answer = R.answer(toReview: [pr])
+            let arrived = state.recordPoll(answer, now: R.at(Double(at)))
+            let due = state.recordNotices(R.toReview(answer, state), arrived: arrived)
+            // A restart between two polls changes nothing.
+            var dropped = DroppedFields()
+            let mark = try #require(state.requests[key])
+            #expect(RequestMark(stored: mark.stored, dropped: &dropped) == mark)
+            return due == [key]
+        }
+    }
+
+    // A request that only optional checks failed on can be reviewed, so it notifies, and only one
+    // time, whatever its checks do later. One that may be held back waits until that's settled.
+    @Test func aRequestNotifiesOnceWhenNoRequiredCheckFails() throws {
+        let start = R.turnedOn()
+        #expect(
+            try notices([.optional, .passed, .optional, .required, .optional], from: start) == [0])
+        #expect(try notices([.passed, .optional, .passed], from: start) == [0])
+        #expect(try notices([.required, .required, .optional, .passed], from: start) == [2])
+        #expect(try notices([.required, .passed, .optional], from: start) == [1])
+        #expect(
+            try notices([.unknown, .unknown, .optional, .unknown, .optional], from: start) == [2])
+        #expect(try notices([.unknown, .required, .running], from: start) == [2])
+        #expect(try notices([.optional, .optional, .optional], from: start, draft: 1) == [1])
+    }
+
+    // 2.0.0 kept quiet about a request with only optional failures. After an update that one stays
+    // quiet until something changes, also when GitHub doesn't say at first what failed.
+    @Test func anUpdateDoesNotNotifyOfOldRequests() throws {
+        let key = try R.key("owner-a/repo-a#1")
+        var old = R.turnedOn()
+        old.requests[key] = RequestMark(
+            firstSeen: R.at(-5), baseline: false, noticeWaitsForCI: true)
+        #expect(try notices([.optional, .optional], from: old).isEmpty)
+        #expect(try notices([.unknown, .optional, .unknown, .optional], from: old).isEmpty)
+        #expect(try notices([.optional, .running, .optional], from: old) == [1])
+        #expect(try notices([.optional, .required, .optional, .passed], from: old) == [2])
+        #expect(try notices([.required, .optional, .passed], from: old) == [1])
+        // One that notified before has no wait, so nothing about it is new.
+        old.requests[key]?.endWait()
+        #expect(try notices([.optional, .required, .passed], from: old).isEmpty)
+    }
+
+    // A draft says nothing until it's ready for review, and then it's a new request, however long
+    // it was there and also when it goes back in between.
+    @Test(arguments: [true, false]) func aDraftNotifiesOnceItIsReady(_ isFirst: Bool) throws {
+        var state = isFirst ? ReviewsState() : R.turnedOn()
+        func poll(_ draft: Bool, at minutes: Double) throws -> [PRKey] {
+            let pr = try R.pull("owner-a/repo-a#1", requestedAt: R.at(-5), draft: draft)
+            let answer = R.answer(toReview: [pr])
+            let arrived = state.recordPoll(answer, now: R.at(minutes))
+            let rows = R.toReview(answer, state)
+            #expect(rows.map(\.flash) == [!draft])
+            return state.recordNotices(rows, arrived: arrived)
+        }
+        let key = try R.key("owner-a/repo-a#1")
+        #expect(try poll(true, at: 0).isEmpty && poll(true, at: 2).isEmpty)
+        let before = state
+        #expect(try poll(true, at: 4).isEmpty && state == before)
+        #expect(try poll(false, at: 6) == [key] && poll(false, at: 8).isEmpty)
+        #expect(try poll(true, at: 10).isEmpty && poll(false, at: 12) == [key])
+        // One you've had the agent look at isn't new.
+        state.prs[key, default: PRState()].actedAt = R.at(13)
+        let acted = try R.pull(key.text, requestedAt: R.at(-5))
+        let rows = R.toReview(R.answer(toReview: [acted]), state)
+        #expect(rows.map(\.toReviewState) == [.waitingForYou])
+    }
+
     // A waiting notice goes with no notification when the row is not a new request any more: the
     // user acted on it in Bifrost, paused it, started a review on GitHub or gave a review that
     // GitHub confirmed here, or others approved it. Then CI that passes gives no notice.
     @Test func aWaitingNoticeGoesWhenTheRowIsNoLongerANewRequest() throws {
         let key = try R.key("owner-a/repo-a#1")
         var waiting = seen(key, at: R.at(-5))
-        waiting.requests[key]?.noticeWaitsForCI = true
+        waiting.requests[key]?.wait()
         let passed = try R.pull(key.text, requestedAt: R.at(-5), ci: .passed)
         func notices(
             _ start: ReviewsState, _ pr: PullRequest, here: [PRKey: ConfirmedReview] = [:]
@@ -264,7 +362,7 @@ struct ToReviewRulesTests {
     @Test func aReviewOnGitHubEndsOrKeepsAWaitingNoticeByTheTeamSetting() throws {
         let key = try R.key("owner-a/repo-a#1")
         var waiting = seen(key, at: R.at(-5))
-        waiting.requests[key]?.noticeWaitsForCI = true
+        waiting.requests[key]?.wait()
         let review = ViewerOpinion(state: .approved, commit: R.head, submittedAt: R.at(-1))
         let pr = try R.pull(
             key.text, direct: false, requestedAt: R.at(-5), ci: .passed, viewerReviews: [review])
@@ -290,7 +388,7 @@ struct ToReviewRulesTests {
     @Test func aWaitingNoticeStaysOverACutAnswer() throws {
         let key = try R.key("owner-a/repo-a#1")
         var state = seen(key, at: R.at(-5))
-        state.requests[key]?.noticeWaitsForCI = true
+        state.requests[key]?.wait()
         var kept = state
         let cut = R.answer(cut: true)
         let none = kept.recordPoll(cut, now: R.now)

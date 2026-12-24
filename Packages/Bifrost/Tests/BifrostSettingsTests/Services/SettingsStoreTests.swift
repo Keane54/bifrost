@@ -146,6 +146,7 @@ private let storeSettings = """
       "redBoxSound" : true,
       "reviewsAICoAuthor" : false,
       "reviewsAutoFix" : false,
+      "reviewsButtonOpensWindow" : true,
       "reviewsFixCI" : false,
       "reviewsFolders" : [
 
@@ -601,6 +602,7 @@ struct SettingsStoreTests {
         // The settings that only this app has get their defaults.
         fields["developerMode"] = false
         fields["reviewsAICoAuthor"] = false
+        fields["reviewsButtonOpensWindow"] = true
         fields["reviewsFixCI"] = false
         fields["reviewsFolders"] = []
         fields["reviewsPushMerges"] = false

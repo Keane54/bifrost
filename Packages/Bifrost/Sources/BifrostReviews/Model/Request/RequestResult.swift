@@ -236,6 +236,7 @@ package enum RequestResult {
     private static let proposalKinds = ["change", "ticket", "reply", "choices"]
     private static let commitKeys = ["message", "paths"]
     private static let ticketKeys = ["key", "field", "change", "reply"]
+    private static let choiceKeys: Set<String> = ["label", "detail", "suggested"]
     // Each form of a line break that Unicode knows.
     private static let lineBreaks: Set<Unicode.Scalar> = [
         "\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}",
@@ -470,7 +471,8 @@ package enum RequestResult {
                 fields["reply"] ?? .null, "the reply of the ticket of item \(n)", maxReply))
     }
 
-    // Two to four options, each a short label, exactly one of them suggested.
+    // Two to four options, each a short label with an optional line on what it means, exactly one
+    // of them suggested.
     private static func choices(_ value: JSONValue, _ n: Int) throws(ResultRefusal) -> [Choice] {
         guard let list = value.array else {
             throw ResultRefusal("the choices field of item \(n) is not a list")
@@ -484,7 +486,7 @@ package enum RequestResult {
             guard let fields = item.object else {
                 throw ResultRefusal("\(what) is not a JSON object")
             }
-            if fields.keys.contains(where: { $0 != "label" && $0 != "suggested" }) {
+            if fields.keys.contains(where: { !choiceKeys.contains($0) }) {
                 throw ResultRefusal("an unknown field")
             }
             guard let label = fields["label"] else {
@@ -496,10 +498,14 @@ package enum RequestResult {
             case .bool(let flag)?: suggested = flag
             default: throw ResultRefusal("the suggested field of \(what) is not true or false")
             }
-            choices.append(
-                Choice(
-                    label: try oneLine(label, "the label of \(what)", Choice.maxLabel),
-                    suggested: suggested))
+            var choice = Choice(
+                label: try oneLine(label, "the label of \(what)", Choice.maxLabel),
+                suggested: suggested)
+            if let detail = fields["detail"] {
+                choice.detail = try oneLine(
+                    detail, "the detail of \(what)", Choice.maxDetail)
+            }
+            choices.append(choice)
         }
         guard choices.count(where: \.suggested) == 1 else {
             throw ResultRefusal("item \(n) does not have exactly one suggested choice")

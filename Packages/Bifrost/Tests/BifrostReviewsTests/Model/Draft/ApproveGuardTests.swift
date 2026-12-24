@@ -1,6 +1,7 @@
 // The checks and the guard of the Approve button (docs/behaviour/reviews.md, "Approve"): the read
 // of the fresh PR, the refusals in their order, the one write of each mark and its result.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

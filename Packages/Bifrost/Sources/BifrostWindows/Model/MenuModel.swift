@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostKeyboard
 import BifrostLayout
 import BifrostSettings
@@ -45,7 +46,7 @@ public struct MenuItemModel: Sendable, Equatable {
         case closePanel, minimize, zoomWindow
         // The Review menu.
         case review(ReviewCommand)
-        // Opens the review window. Only a Debug build has the item for now.
+        // Opens the review window, or brings it to the front.
         case openReviewWindow
         // The Help menu.
         case help(HelpItem)
@@ -201,6 +202,8 @@ public struct MenuModel: Sendable, Equatable {
 
     // macOS puts its own search field in the menu with this title (MainMenu.install).
     package static let helpTitle = "Help"
+    // And the open windows in this one.
+    package static let windowTitle = "Window"
 
     package var menus: [Menu]
 
@@ -219,7 +222,7 @@ public struct MenuModel: Sendable, Equatable {
                 Menu(title: "Edit", entries: editEntries),
                 Menu(title: "View", entries: viewEntries(keys, review: review)),
                 review ? Menu(title: "Review", entries: reviewEntries(explains: explains)) : nil,
-                Menu(title: "Window", entries: windowEntries(keys)),
+                Menu(title: windowTitle, entries: windowEntries(keys)),
                 Menu(
                     title: helpTitle, entries: HelpItem.allCases.map { item($0.title, .help($0)) }),
             ].compactMap { $0 })
@@ -248,16 +251,18 @@ public struct MenuModel: Sendable, Equatable {
         Chord(more.union(.command), key: .character(key))
     }
 
-    // The app menu of macOS, with Check for Updates and Settings. A menu only shows a key with
-    // Cmd: one without it would be taken from every text field.
+    // A menu only shows a key with Cmd: one without it would be taken from every text field.
+    private static func shown(_ slot: KeySlot, _ keys: KeyMap) -> Chord? {
+        keys[slot].chord.flatMap { $0.modifiers.contains(.command) ? $0 : nil }
+    }
+
+    // The app menu of macOS, with Check for Updates and Settings.
     private static func appEntries(_ name: String, _ keys: KeyMap) -> [MenuEntry] {
-        let chord = keys[.settings].chord
-        let key = chord.flatMap { $0.modifiers.contains(.command) ? $0 : nil }
-        return [
+        [
             item("About \(name)", .about),
             item("Check for Updates…", .checkForUpdates),
             .separator,
-            item("Settings…", .settings, key),
+            item("Settings…", .settings, shown(.settings, keys)),
             .separator,
             item("Hide \(name)", .hide, cmd("H")),
             item("Hide Others", .hideOthers, cmd("H", .option)),
@@ -301,7 +306,7 @@ public struct MenuModel: Sendable, Equatable {
             [.previousPullRequest, .nextPullRequest, .search, .refresh],
             [.previousFile, .nextFile, .previousChange, .nextChange],
             [.viewed, .toggleViewed, .hideViewed],
-            [.sinceReview, .sideBySide],
+            [.sinceReview, .previousCommit, .nextCommit, .sideBySide],
             [.find, .nextMatch, .previousMatch],
             [.comment, .note] + (explains ? [.explain] : []) + [.reply, .submit],
             [.updateBranch, .openOnGitHub],
@@ -313,7 +318,8 @@ public struct MenuModel: Sendable, Equatable {
 
     private static func windowEntries(_ keys: KeyMap) -> [MenuEntry] {
         [
-            item("Open Review Window", .openReviewWindow), .separator,
+            item(ReviewWindowText.open, .openReviewWindow, shown(.openReviewWindow, keys)),
+            .separator,
             item("Close Panel", .closePanel, keys[.closePanel].chord),
             item("Minimize", .minimize, cmd("M")),
             item("Zoom", .zoomWindow),

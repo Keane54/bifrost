@@ -4,6 +4,7 @@
 // with a fake claude (FakeActionDeps). The test plays the session: it shows its rows and writes
 // its result file. No test reaches GitHub, runs claude or reads the real ~/.claude.json.
 import BifrostFoundation
+import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -32,6 +33,9 @@ private final class RoundFixture {
     let polls = Recorder<Bool>()
     // The lines of the Event log.
     let events = Recorder<String>()
+    // What Bifrost types into the session, once a review is done. Before that there's no input, so
+    // a bad result gets no correction.
+    let prompts = RecordingPromptInput()
     let pr: PRKey
     let head: CommitID
 
@@ -44,6 +48,7 @@ private final class RoundFixture {
         saved: (inout ReviewsState, CommitID) -> Void = { _, _ in }
     ) async throws {
         self.config = config
+        prompts.available = false
         answer = Rows.answer(toReview: [
             try Rows.pull("Owner-A/Repo-A#7"), try Rows.pull("Owner-A/Repo-A#8"),
         ])
@@ -74,7 +79,8 @@ private final class RoundFixture {
                     timeout: .seconds(30)))
             return try #require(CommitID(parsed.stdout.trimmed()))
         }
-        store = try await ReviewsStore.open(layout: repos.layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: repos.layout, log: Recorder<StoreEvent>(), steps: .unflushed)
         // Claude Code trusts the clone (the .claude.json of the temporary home).
         let clone = String(repos.clone(repo).dropLast())
         try "{\"projects\": {\"\(clone)\": {\"hasTrustDialogAccepted\": \(trusted)}}}".write(
@@ -101,7 +107,8 @@ private final class RoundFixture {
             notify: { notices.record($0) }, now: { Rows.now })
         rounds = Self.rounds(
             store: store, deps: deps, github: github, repos: repos, setup: setup, skills: skills,
-            config: config, answer: answer, notices: notices, polls: polls, events: events)
+            config: config, answer: answer, notices: notices, polls: polls, events: events,
+            prompts: prompts)
         deps.calls.answerClaude { args in
             args.first == "--bg"
                 ? ExecResult(.exited(0), stdout: "backgrounded \u{B7} abcdef12 \u{B7} name\n")
@@ -117,11 +124,13 @@ private final class RoundFixture {
     private static func rounds(
         store: ReviewsStore, deps: FakeActionDeps, github: FakeGitHub, repos: RepoFixture,
         setup: RepoSetup, skills: URL, config: ReviewsConfig, answer: PollAnswer,
-        notices: Recorder<ReviewsNotice>, polls: Recorder<Bool>, events: Recorder<String>
+        notices: Recorder<ReviewsNotice>, polls: Recorder<Bool>, events: Recorder<String>,
+        prompts: RecordingPromptInput
     ) -> ReviewRounds {
         let sessions = PRSessions(
             store: store, registry: deps.registry, actions: deps.makeActions(),
-            claude: deps.claudeRunner(), clock: deps.clock, now: { Rows.now }, testPrefix: true)
+            claude: deps.claudeRunner(), clock: deps.clock, now: { Rows.now }, testPrefix: true,
+            input: { prompts.available ? prompts : nil })
         let rounds = ReviewRounds(
             store: store, github: GitHubClient(access: github), repos: repos.store, setup: setup,
             sessions: sessions, skills: skills,
@@ -142,7 +151,8 @@ private final class RoundFixture {
         await rounds.waitForEnd()
         rounds = Self.rounds(
             store: store, deps: deps, github: github, repos: repos, setup: setup, skills: skills,
-            config: config, answer: answer, notices: notices, polls: polls, events: events)
+            config: config, answer: answer, notices: notices, polls: polls, events: events,
+            prompts: prompts)
         rounds.start()
     }
 
@@ -233,10 +243,13 @@ private final class RoundFixture {
         }
     }
 
-    func show(_ status: AgentStatus) async {
+    func show(
+        _ status: AgentStatus, waitingFor: String? = nil, jobState: AgentJobState? = nil
+    ) async {
         let entry = AgentEntry(
             sessionId: Self.id, cwd: worktree, isBackground: true, startedAt: 1, name: Self.name,
-            status: status, pid: 4242, id: Self.shortID)
+            status: status, pid: 4242, id: Self.shortID, waitingFor: waitingFor,
+            jobState: jobState)
         await deps.show([entry]) { rows in
             rows.contains { $0.sessionId == Self.id && ($0.state == .working) == (status == .busy) }
         }
@@ -258,6 +271,93 @@ private final class RoundFixture {
         deps.clock.advance(by: RoundEnd.settle)
         await waitUntil { self.deps.clock.nextDeadline?.offset == limit }
         await deps.poll()
+    }
+
+    // The agent asks something: with a prompt, or by ending its turn on a question.
+    func ask(_ isPrompt: Bool) async {
+        if isPrompt {
+            await show(.waiting, waitingFor: "permission")
+        } else {
+            let limit = deps.clock.nextDeadline?.offset
+            await show(.idle, jobState: .blocked)
+            let due = deps.clock.now.offset + RoundEnd.settle
+            await waitUntil { self.deps.clock.nextDeadline?.offset == due }
+            deps.clock.advance(by: RoundEnd.settle)
+            await waitUntil { self.deps.clock.nextDeadline?.offset == limit }
+            await deps.poll()
+        }
+        await waitUntil { self.round?.askedAt != nil }
+        // The wait has its own timer by now.
+        let end = deps.clock.now.offset + ReviewRounds.answerLimit
+        await waitUntil { self.deps.clock.nextDeadline?.offset == end }
+    }
+
+    var round: ActiveRound? { store.state.prs[pr]?.round }
+    var run: ReviewRun? { store.files[pr].runs.last }
+
+    // A review with a bug, a minor finding and a nit, and what you did to them: the bug has your
+    // words and the nit is dismissed.
+    func reviewed() async throws {
+        let round = try await review()
+        await sessionWorks()
+        try await endTurn(
+            result: resultV2 {
+                $0["findings"] = [
+                    ReviewData.item("bug", line: 11, body: "Use `<` here."),
+                    ReviewData.item("minor", line: 12, body: "The log says the wrong count."),
+                    ReviewData.item("nit", line: 12, body: "`n` says less than `retries`."),
+                ]
+            })
+        await ended(round)
+        prompts.available = true
+        _ = await store.files.save(pr) { saved in
+            guard var run = saved.runs.last else { return }
+            run.findings[0].edited = "My words."
+            run.findings[2].state = .dismissed
+            saved.keep(run)
+        }
+    }
+
+    // The click on Update findings, up to where the session has its message.
+    func update() async throws -> Task<Void, Never> {
+        let sends = prompts.sends.count
+        await rounds.updateFindings(pr)
+        let task = try #require(rounds.queue.task(of: pr))
+        await waitUntil { self.prompts.sends.count == sends + 1 }
+        return task
+    }
+
+    // The session works on the update and writes its result.
+    func answerUpdate(_ findings: [JSONValue]) async throws {
+        let token = try #require(round?.token)
+        let file = RoundFiles(
+            folder: URL(filePath: input, directoryHint: .isDirectory), token: token
+        ).result
+        #expect(prompts.sends.last?.session == Self.id)
+        #expect(prompts.sends.last?.text.contains(token) == true)
+        #expect(prompts.sends.last?.text.contains(file.plainPath) == true)
+        await show(.busy)
+        try ReviewData.resultV2 {
+            $0["headSha"] = .string(head.hex)
+            $0["round"] = .string(token)
+            $0["recommendation"] = "approve"
+            $0["summary"] = ""
+            $0["findings"] = .array(findings)
+        }.write(to: file)
+        await show(.idle)
+    }
+
+    // A commit that's pushed to the pull request after the review read it.
+    func push() async throws {
+        let work = repos.root + "/work/" + pr.repo.key
+        try "later\n".write(toFile: work + "/later.txt", atomically: false, encoding: .utf8)
+        try await repos.setup(["add", "-A"], in: work)
+        try await repos.setup(["commit", "-q", "-m", "later"], in: work)
+        try await repos.setup(
+            [
+                "push", "-q", repos.root + "/sources/" + pr.repo.key + ".git",
+                "HEAD:refs/pull/7/head",
+            ], in: work)
     }
 
     var writes: [GitHubWrite] {
@@ -291,6 +391,8 @@ struct ReviewRoundTests {
     struct Rounds {}
     @MainActor @Suite("the removals, the restarts and the results", .serialized)
     struct Results {}
+    @MainActor @Suite("the questions and the updates", .serialized)
+    struct Talks {}
 }
 
 extension ReviewRoundTests.Rounds {
@@ -771,6 +873,44 @@ extension ReviewRoundTests.Results {
         await f.end()
     }
 
+    // The click and the start of the round go by the same answer as the row.
+    @Test func onlyAFailedRequiredCheckStopsARound() async throws {
+        var config = ReviewsConfig()
+        config.maxSessions = 1
+        let f = try await RoundFixture(config: config)
+        let other = try ReviewData.pr("Owner-A/Repo-A#8")
+        func fail(isOptional: Bool) {
+            var answer = f.answer
+            for index in answer.toReview.indices where answer.toReview[index].key == other {
+                answer.toReview[index].ci = .failing
+                answer.toReview[index].failsOnlyOptional = isOptional
+            }
+            f.rounds.answer = { [answer] in answer }
+        }
+        let round = try await f.review()
+        await f.sessionWorks()
+        fail(isOptional: false)
+        await f.rounds.review(other)
+        #expect(f.rounds.queue.waiting.isEmpty && f.store.state.queue.isEmpty)
+        fail(isOptional: true)
+        await f.rounds.review(other)
+        #expect(f.rounds.queue.waiting == [other])
+        // A required one fails while it waits, so it never starts.
+        fail(isOptional: false)
+        let stop = Task { await f.rounds.stopSession(f.pr) }
+        await ended(round)
+        await waitUntil { f.store.state.queue.isEmpty }
+        await waitUntil { f.store.state.prs[other]?.lastError != nil }
+        #expect(f.store.state.prs[other]?.lastError == RoundFailure.ciFailing.message(for: .review))
+        #expect(f.store.state.prs[other]?.round == nil)
+        #expect(f.deps.calls.claudeRuns.filter { $0.first == "--bg" }.count == 1)
+        let limit = f.deps.clock.now.offset + SessionActions.parkWait
+        await waitUntil { f.deps.clock.nextDeadline?.offset == limit }
+        f.deps.clock.advance(by: SessionActions.parkWait)
+        await ended(stop)
+        await f.end()
+    }
+
     // Remove all clones with one slot, one running round and one waiting round: the waiting round
     // never starts, also when the running one ends, and a click, a poll and a trust end during
     // the removal start nothing. The running round goes with its session.
@@ -1230,6 +1370,190 @@ extension ReviewRoundTests.Results {
         #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]) == goes)
         #expect(await f.saved().count == (kind == "file" ? 1 : 0))
         #expect(f.events.values.count == (kind == "file" ? 1 : 0))
+        await f.end()
+    }
+}
+
+extension ReviewRoundTests.Talks {
+    // A question doesn't end the review, however the agent asks it, and the time you take isn't
+    // part of the 30 minutes. A prompt alerts you by itself, so only the other one needs a notice.
+    @Test(arguments: [true, false])
+    func aQuestionWaitsForYourAnswer(_ isPrompt: Bool) async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        await f.ask(isPrompt)
+        #expect(f.notices.values == (isPrompt ? [] : [.reviewAsks(f.pr)]))
+        let row = ToReviewRules.rows(f.answer, f.store.state, .init(), now: Rows.now)
+            .first { $0.id == f.pr }
+        #expect(row?.asks == true && row?.status.text == "Needs you")
+        f.deps.clock.advance(by: ReviewRounds.limit * 4)
+        await f.deps.poll()
+        #expect(f.round?.askedAt != nil)
+        await f.show(.busy)
+        await waitUntil { f.round?.askedAt == nil }
+        // There's still time left for the rest of it.
+        let limit = f.deps.clock.now.offset + ReviewRounds.limit
+        await waitUntil { f.deps.clock.nextDeadline.map { $0.offset <= limit } == true }
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(f.run?.commit == f.head && f.store.state.prs[f.pr]?.lastError == nil)
+        await f.end()
+    }
+
+    @Test func aQuestionTakesNoSlot() async throws {
+        let f = try await RoundFixture(config: .init(maxSessions: 1))
+        _ = try await f.review()
+        await f.sessionWorks()
+        let other = try #require(PRKey(repo: f.pr.repo, number: 8))
+        await f.rounds.review(other)
+        #expect(f.rounds.queue.running == [f.pr])
+        await f.ask(true)
+        // The other one has no commit to read, so its round can be over again by now.
+        await waitUntil {
+            f.rounds.queue.running.contains(other)
+                || f.store.state.prs[other]?.lastError != nil
+        }
+        #expect(f.round?.askedAt != nil)
+        await f.end()
+    }
+
+    // Nobody can answer a session that has ended, so the round doesn't wait a day for that.
+    @Test(arguments: [true, false])
+    func aSessionThatEndsWhileItAsksEndsTheRound(_ isPrompt: Bool) async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        await f.ask(isPrompt)
+        await f.deps.show([]) { rows in
+            !rows.contains { $0.sessionId == RoundFixture.id && $0.pid != nil }
+        }
+        f.deps.clock.advance(by: RoundEnd.goneGrace)
+        await f.deps.poll()
+        await ended(round)
+        #expect(f.round == nil)
+        #expect(f.store.state.prs[f.pr]?.lastError == RoundFailure.sessionEnded.message)
+        await f.end()
+    }
+
+    @Test func aQuestionNobodyAnswersEndsTheRoundAfterADay() async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        await f.ask(false)
+        f.deps.clock.advance(by: ReviewRounds.answerLimit)
+        // The session is stopped, and the stop waits for the row to park.
+        await waitUntil { f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]) }
+        let limit = f.deps.clock.now.offset + SessionActions.parkWait
+        await waitUntil { f.deps.clock.nextDeadline?.offset == limit }
+        f.deps.clock.advance(by: SessionActions.parkWait)
+        await ended(round)
+        #expect(
+            f.store.state.prs[f.pr]?.lastError == RoundFailure.blocked.message(for: .review))
+        await f.end()
+    }
+
+    // Bifrost quits, and commits come in, while the agent waits. The answer still leads to the
+    // review of the commit the agent read, and the row says there's more since.
+    @Test func aQuestionOutlivesARestartAndNewCommits() async throws {
+        let f = try await RoundFixture()
+        _ = try await f.review()
+        await f.sessionWorks()
+        await f.ask(false)
+        try await f.push()
+        try await f.restart()
+        #expect(f.round?.askedAt != nil)
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.show(.busy)
+        await waitUntil { f.round?.askedAt == nil }
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(f.run?.commit == f.head && f.run?.findings.count == 1)
+        // The poll of the test has another head than the review.
+        let pull = try #require(f.answer.toReview.first { $0.key == f.pr })
+        let state = ToReviewRules.state(pull, f.store.state, teamRequests: true, now: Rows.now)
+        #expect(pull.headSHA != f.head.hex && state == .newCommits)
+        await f.end()
+    }
+
+    // The same session writes its findings again, for the review they came from and the commit it
+    // read. What you did to them stays, what's new has no tick, and no new session or slot is
+    // needed.
+    @Test func anUpdateGoesIntoTheReviewItIsAbout() async throws {
+        let f = try await RoundFixture()
+        try await f.reviewed()
+        let before = try #require(f.run)
+        try await f.push()
+        let round = try await f.update()
+        try await f.answerUpdate([
+            ReviewData.item("bug", line: 11, body: "Use `<` here, not `<=`."),
+            ReviewData.item("minor", line: 11, body: "The limit has no test."),
+        ])
+        await ended(round)
+        let run = try #require(f.run)
+        #expect(f.store.files[f.pr].runs.count == 1 && run.id == before.id)
+        #expect(run.commit == f.head && run.verdict == .approve && run.at == before.at)
+        #expect(
+            run.findings.map(\.current.body) == [
+                "Use `<` here, not `<=`.", "The limit has no test.", "My words.",
+                "`n` says less than `retries`.",
+            ])
+        #expect(run.findings.map(\.state) == [.open, .open, .included, .dismissed])
+        let state = try #require(f.store.state.prs[f.pr])
+        let mark = try #require(state.recommendation)
+        #expect(state.round == nil && state.lastError == nil)
+        #expect(mark.value == .approve && mark.headSHA == f.head && run.matches(mark))
+        #expect(f.deps.calls.claudeRuns.filter { $0.first == "--bg" }.count == 1)
+        await f.end()
+    }
+
+    // Bifrost quits before the message went (true), or while the agent works on it. After a restart
+    // the findings are all there as you had them, and you can ask again.
+    @Test(arguments: [true, false])
+    func aQuitDuringAnUpdateLosesNothing(_ isEarly: Bool) async throws {
+        let f = try await RoundFixture()
+        try await f.reviewed()
+        let before = try #require(f.run)
+        _ = try await f.update()
+        if isEarly { await f.store.update { $0.prs[f.pr]?.round?.phase = .preparing } }
+        try await f.restart()
+        if !isEarly {
+            // The session never answers.
+            let round = try #require(f.rounds.queue.task(of: f.pr))
+            let due = f.deps.clock.now.offset + RoundEnd.noStart
+            let limit = f.deps.clock.now.offset + ReviewRounds.limit
+            await waitUntil { f.deps.clock.nextDeadline?.offset == due }
+            f.deps.clock.advance(by: RoundEnd.noStart)
+            // The round has seen that the session never started once it only waits for its time
+            // limit, and a session list that starts after that ends it.
+            await waitUntil { f.deps.clock.nextDeadline?.offset == limit }
+            await f.deps.poll()
+            await ended(round)
+        }
+        #expect(f.round == nil && f.store.state.prs[f.pr]?.lastError == nil)
+        #expect(f.run == before)
+        #expect(
+            f.rounds.findingsUpdate(of: f.pr) == FindingsUpdate(canStart: true, hasFailed: true))
+        let again = try await f.update()
+        try await f.answerUpdate([])
+        await ended(again)
+        #expect(f.run?.findings.count == 2)
+        #expect(f.round == nil && f.rounds.findingsUpdate(of: f.pr)?.hasFailed != true)
+        await f.end()
+    }
+
+    // The message doesn't reach the session. The review is still the one it was, on the row too.
+    @Test func anUpdateThatFailsLeavesTheReview() async throws {
+        let f = try await RoundFixture()
+        try await f.reviewed()
+        let before = f.run
+        f.prompts.refusals = [.notReady]
+        let round = try await f.update()
+        await ended(round)
+        #expect(f.run == before && f.round == nil)
+        #expect(f.store.state.prs[f.pr]?.lastError == nil)
+        #expect(f.rounds.findingsUpdate(of: f.pr)?.hasFailed == true)
+        #expect(f.events.values.last?.hasPrefix("Updating the findings of \(f.pr.text)") == true)
         await f.end()
     }
 }

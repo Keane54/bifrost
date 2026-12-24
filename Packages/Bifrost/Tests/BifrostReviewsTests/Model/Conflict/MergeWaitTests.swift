@@ -1,6 +1,7 @@
 // Whether a resolved merge may go by itself (docs/behaviour/reviews.md, "Pushing a resolved
 // merge"). What's read from git is in ConflictMergeTests, and the whole of it in
 // ConflictRoundTests.
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing

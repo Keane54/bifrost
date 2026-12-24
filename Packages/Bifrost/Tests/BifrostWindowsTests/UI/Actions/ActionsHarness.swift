@@ -5,6 +5,7 @@
 // test folder. No test runs a program, opens an app or signals a process.
 import AppKit
 import BifrostChat
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostSessions

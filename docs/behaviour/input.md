@@ -39,6 +39,9 @@ use the same checks to show a reason early.
   `docs/behaviour/live.md`). An escalated box, an error box and a yellow box don't
   block, and nothing blocks Interrupt. Every red box has a cause, so there's no "unknown cause"
   case.
+- Discuss in the PR Workspace puts text in the prompt for you to finish, so it's a paste with no CR
+  after it. It's one line, and the space at its end stays. A red box blocks it like a send. It
+  doesn't wait for a session that's working to go quiet, only for 1.5 s after the first output.
 - In the send box, Enter sends and Shift+Enter adds a line break. Enter doesn't send while an
   input method is composing. The send box comes in phase 4, so these keys are its spec.
 

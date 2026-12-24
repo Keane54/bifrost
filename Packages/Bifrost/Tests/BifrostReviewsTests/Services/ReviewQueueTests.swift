@@ -1,5 +1,6 @@
 // The queue of the PR rounds (docs/behaviour/reviews.md, "PR sessions"): at most maxSessions
 // rounds run, the oldest ready job starts first, and a round that ends frees its slot.
+import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -45,6 +46,27 @@ struct ReviewQueueTests {
     private func job(_ number: Int, at seconds: Double) throws -> QueuedJob {
         QueuedJob(
             pr: try pr(number), kind: .review, since: Date(timeIntervalSince1970: seconds))
+    }
+
+    // A round that waits for you leaves its slot to the next one, and still goes on when you've
+    // answered.
+    @Test func aRoundThatWaitsForYouTakesNoSlot() async throws {
+        let rounds = Rounds()
+        let queue = ReviewQueue(maxSessions: 1) { await rounds.run($0) }
+        queue.add(try job(1, at: 10))
+        queue.add(try job(2, at: 20))
+        queue.add(try job(3, at: 30))
+        await waitUntil { rounds.started.count == 1 }
+        queue.setWaits(try pr(1), true)
+        await waitUntil { rounds.started.count == 2 }
+        #expect(rounds.started == [try pr(1), try pr(2)])
+        queue.setWaits(try pr(1), false)
+        rounds.end(try pr(2))
+        await waitUntil { queue.running == [try? pr(1)].compactMap(\.self) }
+        #expect(queue.waiting == [try pr(3)])
+        rounds.end(try pr(1))
+        await waitUntil { rounds.started.count == 3 }
+        rounds.end(try pr(3))
     }
 
     // Two slots: the two oldest jobs start, in the order of their times; the third waits until a

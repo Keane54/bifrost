@@ -62,7 +62,7 @@ struct MyPRRulesTests {
 
         // Once the thread of the first Copilot review is resolved, the approval of Copilot does
         // not make the PR approved, and a thread of a later Copilot review does not give
-        // Comments: it waits for Handle Copilot comments.
+        // Comments: it waits for Address Copilot comments.
         let laterThread = try R.thread("PRRT_2", by: R.copilot, review: "PRR_c2")
         let resolved = try R.pull(
             "owner-a/repo-a#1", reviews: [first, later], decisions: [copilotApproval],
@@ -72,6 +72,22 @@ struct MyPRRulesTests {
         #expect(shown.mineState?.status == .pending)
         #expect(shown.notes == ["Copilot: 1 more"])
         #expect(shown.reviewers == [Reviewer(name: "Copilot", tone: .dim)])
+    }
+
+    // The PR Workspace says who the ones for Address now are from.
+    @Test func theRowKnowsWhoWaits() throws {
+        let other = R.person("user-f")
+        let pr = try R.pull(
+            "owner-a/repo-a#1",
+            comments: [
+                R.comment("IC_1", by: member, at: R.at(-30), body: "Why?"),
+                R.comment("IC_2", by: other, at: R.at(-9), body: "Here too."),
+                R.comment("IC_3", by: member, at: R.at(-4), body: "And this."),
+            ])
+        let shown = try row(pr)
+        #expect(shown.waiting == 3 && shown.waitingFrom == ["user-e", "user-f"])
+        #expect(shown.waitingAt == R.at(-4))
+        #expect(try row(R.pull("owner-a/repo-a#1")).waitingFrom.isEmpty)
     }
 
     @Test func changesRequestedWinsAndOnlyThreadsGiveComments() throws {
@@ -121,7 +137,7 @@ struct MyPRRulesTests {
     }
 
     // The poll reads the newest reviews. When there are more, the oldest Copilot review it has can
-    // be a later one, so its threads wait for Handle Copilot comments.
+    // be a later one, so its threads wait for Address Copilot comments.
     @Test func aCutReviewListNamesNoFirstCopilotReview() throws {
         let review = try R.review("PRR_c", by: R.copilot, .commented)
         let thread = try R.thread("PRRT_c", by: R.copilot, review: "PRR_c")
@@ -173,7 +189,7 @@ struct MyPRRulesTests {
         let since = R.at(-100)
         let open = items(pr, since: since, baseline: [try R.node("PRRT_3")])
         #expect(ids(open.older) == ["PRRT_1", "PRRT_3"] && ids(open.work) == ["PRRT_2"])
-        // Handle now makes them work.
+        // Address now makes them work.
         var handle = PRState()
         handle.handleOlder = true
         #expect(ids(items(pr, handle, since: since).work) == ["PRRT_1", "PRRT_2", "PRRT_3"])
@@ -412,7 +428,7 @@ struct MyPRRulesTests {
     }
 
     // Only the consent of the user in this app lets new work go to an automatic round. With no
-    // consent (nil), or after the take-over (false), the new work waits for Handle now too.
+    // consent (nil), or after the take-over (false), the new work waits for Address now too.
     @Test func theOlderCountHoldsTheWorkWhileAutomaticFixesAreOff() throws {
         var state = R.turnedOn()
         state.fixFrom = R.at(-100)
@@ -664,6 +680,8 @@ struct MyPRRulesTests {
         let counts = ProposalRules.openCounts(try #require(state.prs[try key()]))
         #expect(counts.proposals == 5 && counts.questions == 1)
         let shown = try row(pr, state)
+        // The answered one isn't for you to pick from any more.
+        #expect(shown.choices == 1)
         #expect(shown.mineState?.claude == .proposals(proposals: 5, questions: 1))
         #expect(shown.questions == 6 && shown.status.text == "5 proposals and 1 question pending")
         for id in questions.keys { state.prs[try key()]?.questions[id]?.answer = "Fine." }
@@ -714,7 +732,9 @@ struct MyPRRulesTests {
         try add("PRRT_6", .reply("It's needed."), .broughtBack)
         counts = ProposalRules.openCounts(try #require(state.prs[try key()]))
         #expect(counts == (3, 1, 2))
-        #expect(try row(ready(), state).mineState?.claude == .proposals(proposals: 3, questions: 1))
+        let shown = try row(ready(), state)
+        #expect(shown.mineState?.claude == .proposals(proposals: 3, questions: 1))
+        #expect(shown.replies == 3 && shown.ticketEdits == 0 && shown.choices == 0)
     }
 
     // Every kind goes quiet with its conversation, whole, but nothing about the body of a review or

@@ -6,6 +6,7 @@
 // The origin kinds are the ones Claude Code 2.1.332 hands a prompt.submit hook, and the person
 // ones are the list its own sec-default mod uses to decide that a person prompted.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { register } from '../App/Bifrost/Resources/live-mod/hooks/register.ts'
@@ -119,5 +120,30 @@ test("a subagent's tool call sends no line, and the main agent's still does", as
 test('a prompt with no origin sends no line', async () => {
   for (const fields of [{}, { origin: undefined }, { origin: {} }, { origin: { kind: 7 } }]) {
     assert.deepEqual(await submit(fields), [], JSON.stringify(fields))
+  }
+})
+
+// The day that the alert rule is tested with (AlertDayTests in BifrostLiveTests) has what Claude
+// Code tells the mod and what the mod tells Bifrost. This holds the two together: what the mod
+// sends for each event of the day is what the Swift test plays on.
+const DAY = '../Packages/Bifrost/Tests/BifrostLiveTests/Fixtures/alert-day.jsonl'
+
+test('the mod sends the lines of the alert day', async () => {
+  const day = readFileSync(new URL(DAY, import.meta.url), 'utf8')
+    .split('\n')
+    .filter(line => line !== '')
+    .map(line => JSON.parse(line))
+    .filter(moment => moment.hook !== undefined)
+  assert.ok(day.length > 40)
+  // The usage lines and the timers aren't part of the day.
+  const never = { after: () => undefined, every: () => undefined, sleep: async () => undefined }
+  const quiet = { ...engine, clock: never }
+  for (const { at, say: _, hook, event, sends } of day) {
+    sent.length = 0
+    await hooks.get(hook)!(quiet, event, e => e)
+    await new Promise(resolve => setImmediate(resolve))
+    const lines = sent.map(({ at: _at, seq: _seq, sid: _sid, v: _v, ...line }) => line)
+    const wanted = sends.map(({ at: _later, ...line }: Record<string, unknown>) => line)
+    assert.deepEqual(lines, wanted, `${hook} at ${at}`)
   }
 })

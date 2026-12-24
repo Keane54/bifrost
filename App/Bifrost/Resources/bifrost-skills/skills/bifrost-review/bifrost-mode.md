@@ -8,8 +8,10 @@ Bifrost started this review session. Obey this file together with `SKILL.md`, as
 - You have no shell, no `gh` and no network. Do not try to run a command. Do not read
   `reference.md`.
 - Your tools are Read, Glob, Grep, Write and Skill. Do not start another skill.
-- Nobody reads this chat during the round. Never ask a question, and never wait for an answer.
-  When you are not sure of the intent, decide as section 5 of `SKILL.md` says.
+- Never ask a question about the review. When you are not sure of the intent, decide as section 5
+  of `SKILL.md` says.
+- The user can write in this chat during the round. When the user writes, answer in the chat, and
+  use what the user says in the review. Then continue the review until you wrote the result file.
 
 ## The input file
 
@@ -228,3 +230,10 @@ Bifrost checks the file. If one rule fails, Bifrost refuses the whole file and p
 
 After the write, reply with one line: `Result written: <recommendation>.` Use the value of the
 `recommendation` field, for example `Result written: request-changes.` Write nothing else.
+
+## An update of the review
+
+After the end, the user can talk with you about the review. Then a message can ask you to update it.
+Write the whole result again, with the `round` and to the path of the result file that this message
+gives. All other rules of this file still apply. Do not write a result file when no message asks for
+it.

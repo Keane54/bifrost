@@ -24,15 +24,15 @@ struct OverviewCellsTests {
     }
 
     @Test func theStateLabelsHaveTheColoursOfTheirTone() {
-        #expect(colour(row(.working), .state) == ThemeTokens.textStrong)
-        #expect(colour(row(.needsYou), .state) == ThemeTokens.boxRed)
-        #expect(colour(row(.needsYou, alert: .yellow(since: 1)), .state) == ThemeTokens.boxYellow)
-        #expect(
-            colour(row(.needsYou, alert: .red(.prompt, since: 1)), .state) == ThemeTokens.boxRed)
-        #expect(colour(row(.error), .state) == ThemeTokens.boxRed)
-        #expect(colour(row(.idle), .state) == ThemeTokens.textDim)
-        #expect(colour(row(.parked), .state) == ThemeTokens.parked)
-        #expect(CellContent.of(row(.needsYou), .state, now: 0).text == "Alert")
+        expectEqual(colour(row(.working), .state), ThemeTokens.textStrong)
+        expectEqual(colour(row(.needsYou), .state), ThemeTokens.boxRed)
+        expectEqual(colour(row(.needsYou, alert: .yellow(since: 1)), .state), ThemeTokens.boxYellow)
+        expectEqual(
+            colour(row(.needsYou, alert: .red(.prompt, since: 1)), .state), ThemeTokens.boxRed)
+        expectEqual(colour(row(.error), .state), ThemeTokens.boxRed)
+        expectEqual(colour(row(.idle), .state), ThemeTokens.textDim)
+        expectEqual(colour(row(.parked), .state), ThemeTokens.parked)
+        expectEqual(CellContent.of(row(.needsYou), .state, now: 0).text, "Alert")
     }
 
     @Test func aPriorityHasItsColour() {
@@ -40,10 +40,10 @@ struct OverviewCellsTests {
             var row = SessionRow.test()
             row.priority = priority
             let content = CellContent.of(row, .priority, now: 0)
-            #expect(content.text == "\(priority.rawValue)")
-            #expect(
-                content.textColour(parked: false)
-                    == ThemeTokens.priorities[priority.rawValue - 1])
+            expectEqual(content.text, "\(priority.rawValue)")
+            expectEqual(
+                content.textColour(parked: false),
+                ThemeTokens.priorities[priority.rawValue - 1])
         }
         #expect(CellContent.of(SessionRow.test(), .priority, now: 0).text.isEmpty)
     }
@@ -52,23 +52,23 @@ struct OverviewCellsTests {
     @Test func aParkedRowHasTheParkedTextColour() {
         var parked = row(.parked)
         parked.priority = .p1
-        #expect(colour(parked, .name) == ThemeTokens.parked)
-        #expect(colour(parked, .project) == ThemeTokens.parked)
-        #expect(colour(parked, .priority) == ThemeTokens.priorities[0])
-        #expect(colour(row(.idle), .name) == ThemeTokens.text)
+        expectEqual(colour(parked, .name), ThemeTokens.parked)
+        expectEqual(colour(parked, .project), ThemeTokens.parked)
+        expectEqual(colour(parked, .priority), ThemeTokens.priorities[0])
+        expectEqual(colour(row(.idle), .name), ThemeTokens.text)
     }
 
     @Test func theProjectCellHasTheFolderAsItsTooltip() {
         let content = CellContent.of(SessionRow.test(cwd: "/work/demo/app"), .project, now: 0)
-        #expect(content.text == "demo/app")
-        #expect(content.tooltip == "/work/demo/app")
+        expectEqual(content.text, "demo/app")
+        expectEqual(content.tooltip, "/work/demo/app")
         #expect(CellContent.of(SessionRow.test(cwd: ""), .project, now: 0).tooltip == nil)
         #expect(CellContent.of(SessionRow.test(), .name, now: 0).tooltip == nil)
         // The cell view gives the tooltip to the Bifrost tooltip, and a reused cell drops it.
         let cell = OverviewTextCell(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
         let metrics = CanvasMetrics(interfaceScale: 100)
         cell.show(content, parked: false, metrics: metrics)
-        #expect(TooltipController.shared.text(of: cell) == "/work/demo/app")
+        expectEqual(TooltipController.shared.text(of: cell), "/work/demo/app")
         cell.show(CellContent("alpha"), parked: false, metrics: metrics)
         #expect(TooltipController.shared.text(of: cell) == nil)
     }

@@ -48,8 +48,8 @@ private func answer(on: Bool, spent: Int) -> String {
     """
 }
 
-// What the box shows: extra usage on, extra usage off, which has the longest text without a notice,
-// and credits that were used.
+// What the box shows: extra usage on, with a detail that takes two lines here, extra usage off, and
+// credits that were just used.
 private enum Shown: String, CaseIterable {
     case on, off, used
 
@@ -84,7 +84,7 @@ private final class BoxFixture {
         let metrics = CanvasMetrics(interfaceScale: 100)
         panels = UsageHUDPanels(
             usage: { nil }, poller: { poller }, metrics: { metrics }, clock: clock, now: wall,
-            zone: .gmt, locale: Locale(identifier: "en_US"), amounts: false, open: { _ in })
+            zone: .gmt, locale: Locale(identifier: "en_US"), open: { _ in })
         poller.start()
         await poller.pollTask?.value
         clock.advance(by: .seconds(61))
@@ -126,18 +126,18 @@ extension NSView {
 @MainActor
 @Suite("the Fixed layout's usage box", .serialized, .testTimeLimit, .tags(.window))
 struct FixedUsageBoxTests {
-    // Both limits and the two lines at the foot show without scrolling, also with the longest text.
+    // The source, both limits and extra usage show without scrolling, also when the detail wraps.
     @Test(arguments: [Shown.on, .off])
     private func everythingShowsWithoutScrolling(_ shown: Shown) async throws {
         let f = try await BoxFixture(shown)
         defer { f.close() }
         #expect(f.panels.hud.extraUsage.notice == nil)
-        #expect(f.panels.hud.content.bars.count == 2)
+        expectEqual(f.panels.hud.content.bars.count, 2)
         #expect(f.host.first(NSScrollView.self) == nil)
     }
 
     // With credits used it's more than the box holds. The limits stay on top, the whole notice
-    // shows under them (it's 33 high), and only the lines after it need a scroll.
+    // shows under them (it's 33 high), and only extra usage needs a scroll.
     @Test func theLimitsAndTheNoticeShowWhenCreditsWereUsed() async throws {
         let f = try await BoxFixture(.used)
         defer { f.close() }
@@ -145,7 +145,7 @@ struct FixedUsageBoxTests {
         let scroll = try #require(f.host.first(NSScrollView.self))
         let content = f.box.content
         let frame = content.convert(scroll.bounds, from: scroll)
-        #expect(frame.minY > 80)
+        #expect(frame.minY > 100)
         #expect(frame.height >= 45)
         #expect(abs(frame.maxY - content.bounds.height) < 1)
     }

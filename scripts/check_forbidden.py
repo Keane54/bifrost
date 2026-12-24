@@ -10,7 +10,7 @@ code that is not a test.
 The layer rules apply to the module folders of a package below a root whose last component is
 Packages: <package>/Sources/<module>/<layer>/ and the test folders
 <package>/Tests/<module>Tests/<layer>/. The layer-folder rule refuses a Swift file of a module that
-is in no layer folder (Model, Services or UI), except in the test support module. The ui-import rule
+is in no layer folder (Model, Services or UI), except in a test support module. The ui-import rule
 applies to the layers Model and Services, also in a test folder: only the layer UI can use a UI
 framework. The model-io rule applies to the layer Model of the sources: a model has no I/O. The
 private-api rule applies to each file that is not a test, except the one file of the private blur
@@ -22,7 +22,7 @@ which stops the test outside the test sandbox. The pty-spawn rule applies to eac
 not a test. It has two forms, and each form has one file that can use it (PTY_SPAWN_FORMS below a
 root whose last component is Packages): a call of spawn(program:) in the PTY manager, and an init
 of PTYProcess in the file of the system spawner. The test support module can use both forms
-(PTY_SPAWN_FOLDER). The rule finds a call that spans lines. The keychain rule applies to each
+(TEST_SUPPORT_FOLDERS). The rule finds a call that spans lines. The keychain rule applies to each
 file, also a test, except Heimdall's SystemKeychain.swift (KEYCHAIN_FILES below a root whose last
 component is Packages), and the keychain-store rule does the same for naming SystemKeychain at
 all, which only the shell's Heimdall links and the keychain check may do (KEYCHAIN_STORE_FILES),
@@ -117,9 +117,10 @@ MODEL_RULES = [
 MODEL_LAYER = "Model"
 
 # The layer folders of a module. Each Swift file of a module is in one of them (the rule
-# layer-folder). The test support module has no layers.
+# layer-folder). The test support modules have no layers. What a rule here says about the test
+# support module goes for all three of them.
 LAYERS = ("Model", "Services", "UI")
-TEST_SUPPORT = "BifrostTestSupport"
+TEST_SUPPORT = ("BifrostTestSupport", "BifrostReviewsTestSupport", "BifrostChatTestSupport")
 
 # The look up of a class, a selector or a symbol by name, and a call of a selector. These are
 # the usual ways to use private API. Only the one file of the private blur can use them. A plain
@@ -179,7 +180,6 @@ PTY_SPAWN_FORMS = [
         os.path.join("Bifrost", "Sources", "BifrostSessions", "Services", "PTYProcess.swift"),
     ),
 ]
-PTY_SPAWN_FOLDER = os.path.join("Bifrost", "Sources", TEST_SUPPORT)
 
 # An import of the Security framework (also with an attribute or a kind) and a call of its
 # Keychain API. The app reads the access token of the Claude Code login only with the Keychain
@@ -242,7 +242,9 @@ APP_PARTS_FILES = (
 # a closure among the arguments passes too. Either needs a deliberate bypass, which review catches.
 SHELL_INIT = re.compile(r"\bShell\s*(?:\.\s*init\s*)?\(")
 SHELL_PARTS_LABEL = re.compile(r"\bmoduleParts\s*:")
-TEST_SUPPORT_FOLDER = os.path.join("Bifrost", "Sources", TEST_SUPPORT) + os.sep
+TEST_SUPPORT_FOLDERS = tuple(
+    os.path.join("Bifrost", "Sources", name) + os.sep for name in TEST_SUPPORT
+)
 
 # The GitHub and git rules of Reviews. The words of GitHub and git live in string literals, so
 # three rules read the text of each string literal (string_literals), not the code and not the
@@ -693,7 +695,7 @@ def check_strings(text, rules):
 def spawn_allowed(relative, package, owner):
     """True when a file that is not a test can use a form of the pty-spawn rule: the one file of
     the form (owner) and the test support module of a package."""
-    return package and (relative == owner or relative.startswith(PTY_SPAWN_FOLDER + os.sep))
+    return package and (relative == owner or relative.startswith(TEST_SUPPORT_FOLDERS))
 
 
 def is_test(path):
@@ -724,14 +726,14 @@ def layer_of(relative):
 def outside_layer(relative):
     """True when a Swift file of a module folder of a package is in no layer folder.
 
-    Each Swift file below <package>/Sources/<module>/ (except the test support module) and
+    Each Swift file below <package>/Sources/<module>/ (except a test support module) and
     below <package>/Tests/<module>Tests/ must be in a folder Model, Services or UI. Else the
     layer rules cannot apply to it.
     """
     parts = relative.split(os.sep)
     if len(parts) < 4 or parts[1] not in ("Sources", "Tests"):
         return False
-    if parts[1] == "Sources" and parts[2] == TEST_SUPPORT:
+    if parts[1] == "Sources" and parts[2] in TEST_SUPPORT:
         return False
     return len(parts) < 5 or parts[3] not in LAYERS
 
@@ -785,7 +787,7 @@ def main(roots):
             relative = os.path.relpath(path, root)
             rules = file_rules(relative, package, test)
             findings = list(check_text(text, rules, all_rules=not test))
-            if test or (package and relative.startswith(TEST_SUPPORT_FOLDER)):
+            if test or (package and relative.startswith(TEST_SUPPORT_FOLDERS)):
                 findings += shell_inits_without_parts(text)
             if not test:
                 for pattern, owner in PTY_SPAWN_FORMS:

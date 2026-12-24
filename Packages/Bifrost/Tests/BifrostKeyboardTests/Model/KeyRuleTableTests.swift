@@ -595,8 +595,8 @@ struct SlotTableTests {
     @Test("the slots keep their number, order and IDs")
     func slots() {
         let all = KeySlot.all
-        #expect(all.count == 84)
-        #expect(Set(all.map(\.description)).count == 84)
+        #expect(all.count == 85)
+        #expect(Set(all.map(\.description)).count == 85)
         #expect(all.first?.description == "new-session:mod")
         #expect(all.last == .dictation)
         #expect(all.filter(\.isMenu) == [.closePanel, .toggleFullscreen])
@@ -606,7 +606,7 @@ struct SlotTableTests {
             ])
         #expect(all.filter { $0.group == .dictation }.map(\.defaultBinding) == [chord("Space")])
         #expect(all.filter { $0.group == .single }.count == 24)
-        #expect(all.filter { $0.group == .always }.count == 49)
+        #expect(all.filter { $0.group == .always }.count == 50)
     }
 
     @Test(

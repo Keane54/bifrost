@@ -33,7 +33,7 @@ struct BifrostMenuTests {
         d.show(Self.rows, in: window)
         let panel = try d.root
         #expect(d.menu.isOpen)
-        #expect(panel.styleMask == [.borderless])
+        expectEqual(panel.styleMask, [.borderless])
         // The parent stays the key window. The panel can take the key focus only for a field.
         #expect(panel.becomesKeyOnlyIfNeeded)
         #expect(panel.canBecomeKey)
@@ -43,10 +43,10 @@ struct BifrostMenuTests {
         #expect(panel.title.isEmpty)
         #expect(!panel.hasShadow)
         #expect(!panel.isOpaque)
-        #expect(panel.backgroundColor == .clear)
-        #expect(panel.level == .popUpMenu)
+        expectEqual(panel.backgroundColor, .clear)
+        expectEqual(panel.level, .popUpMenu)
         #expect(panel.list.isAccessibilityElement())
-        #expect(panel.list.accessibilityRole() == .menu)
+        expectEqual(panel.list.accessibilityRole(), .menu)
         // A click at the centre of a row lands on the view over the row, not on the SwiftUI host.
         let row = try d.row(0)
         let centre = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
@@ -58,10 +58,10 @@ struct BifrostMenuTests {
         // The size: at least 144 wide, and 119 high: the border (2), 4 above and below the rows
         // (8), five rows of 20 and a separator of 9.
         #expect(panel.frame.width >= 144)
-        #expect(panel.frame.height == 119)
+        expectEqual(panel.frame.height, 119)
         // A width gives the width.
         d.show(Self.rows, width: 208, in: window)
-        #expect(try d.root.frame.width == 208)
+        try expectEqual(d.root.frame.width, 208)
         d.menu.close()
         #expect(!d.menu.isOpen)
         #expect(!panel.canBecomeKey)
@@ -76,39 +76,39 @@ struct BifrostMenuTests {
         let list = try d.root.list
         // Each row but the separator, in its order.
         let children = try #require(list.accessibilityChildren() as? [MenuRowView])
-        #expect(children.map(\.index) == [0, 1, 3, 4, 5])
+        expectEqual(children.map(\.index), [0, 1, 3, 4, 5])
         #expect(children.allSatisfy { $0.isAccessibilityElement() })
         #expect(children.allSatisfy { $0.accessibilityRole() == .menuItem })
         let labels = children.map { $0.accessibilityLabel() }
-        #expect(labels == ["Open", "Hand Over", "Lock", "P1", "More"])
+        expectEqual(labels, ["Open", "Hand Over", "Lock", "P1", "More"])
         #expect(!(try d.row(2)).isAccessibilityElement())
         // A checked row gives the check mark of a menu item of macOS, and another row none.
-        #expect(try d.row(3).markChar == "✓")
+        try expectEqual(d.row(3).markChar, "✓")
         #expect(try d.row(4).markChar == nil)
         #expect(try d.row(0).markChar == nil)
         // A disabled row is not enabled, with its reason as its help.
         let off = try d.row(1)
         #expect(!off.isAccessibilityEnabled())
-        #expect(off.accessibilityHelp() == "Not yet.")
+        expectEqual(off.accessibilityHelp(), "Not yet.")
         #expect(try d.row(0).isAccessibilityEnabled())
         #expect(try d.row(0).accessibilityHelp() == nil)
         // A submenu row tells that it has a submenu, and whether it is open.
         let more = try d.row(5)
         #expect(!more.isAccessibilityExpanded())
         let closed = try #require(more.accessibilityChildren()?.first as? NSAccessibilityElement)
-        #expect(closed.accessibilityRole() == .menu)
+        expectEqual(closed.accessibilityRole(), .menu)
         try d.key("End")
         #expect(more.isAccessibilitySelected())
-        #expect(list.accessibilitySelectedChildren() as? [MenuRowView] == [more])
+        expectEqual(list.accessibilitySelectedChildren() as? [MenuRowView], [more])
         try d.key("Right")
         #expect(more.isAccessibilityExpanded())
         let submenu = try #require(d.menu.panels.last?.list)
         #expect(more.accessibilityChildren()?.first as? MenuListView === submenu)
-        #expect(submenu.accessibilityRole() == .menu)
+        expectEqual(submenu.accessibilityRole(), .menu)
         #expect(try d.row(0, level: 1).isAccessibilitySelected())
         // A press through accessibility chooses the row.
         #expect(try d.row(1, level: 1).accessibilityPerformPress())
-        #expect(d.chosen == ["foxtrot"])
+        expectEqual(d.chosen, ["foxtrot"])
         #expect(!d.menu.isOpen)
     }
 
@@ -117,20 +117,20 @@ struct BifrostMenuTests {
         let window = MenuDriver.window()
         defer { window.close() }
         d.show(Self.rows, in: window)
-        #expect(try d.row(3).accessibilityValue() as? NSNumber == 1)
-        #expect(try d.row(4).accessibilityValue() as? NSNumber == 0)
+        try expectEqual(d.row(3).accessibilityValue() as? NSNumber, 1)
+        try expectEqual(d.row(4).accessibilityValue() as? NSNumber, 0)
         #expect(try d.row(0).accessibilityValue() == nil)
         // A choice of the check box keeps the menu open. The owner gives the new rows.
         try d.click(d.row(3))
-        #expect(d.chosen == ["lock"])
+        expectEqual(d.chosen, ["lock"])
         #expect(d.menu.isOpen)
         var rows = Self.rows
         rows[3] = .checkbox(Self.spec("lock"), checked: false)
         rows[4] = .radio(Self.spec("p1"), checked: true)
         d.menu.update(rows)
-        #expect(try d.row(3).accessibilityValue() as? NSNumber == 0)
-        #expect(try d.row(4).accessibilityValue() as? NSNumber == 1)
-        #expect(try d.root.list.state.rows == rows)
+        try expectEqual(d.row(3).accessibilityValue() as? NSNumber, 0)
+        try expectEqual(d.row(4).accessibilityValue() as? NSNumber, 1)
+        try expectEqual(d.root.list.state.rows, rows)
     }
 
     @Test func aDisabledRowShowsItsReasonAsTheTooltip() throws {
@@ -139,9 +139,9 @@ struct BifrostMenuTests {
         defer { window.close() }
         d.show(Self.rows, in: window)
         let off = try d.row(1)
-        #expect(d.tooltips.text(of: off) == "Not yet.")
+        expectEqual(d.tooltips.text(of: off), "Not yet.")
         // The panel is small, so the tooltip takes its width and its edges from the screen.
-        #expect(d.tooltips.area(of: off) == .screen)
+        expectEqual(d.tooltips.area(of: off), .screen)
         #expect(d.tooltips.text(of: try d.row(0)) == nil)
         // A click on a disabled row does nothing.
         try d.click(off)
@@ -152,7 +152,7 @@ struct BifrostMenuTests {
         try d.key("Home")
         #expect(!d.tooltips.watchesPresses)
         try d.key("Down")
-        #expect(d.menu.panels.first?.list.state.highlighted == 1)
+        expectEqual(d.menu.panels.first?.list.state.highlighted, 1)
         #expect(d.tooltips.watchesPresses)
         try d.key("Return")
         #expect(d.chosen.isEmpty)
@@ -164,7 +164,7 @@ struct BifrostMenuTests {
         d.menu.update(rows)
         #expect(d.tooltips.text(of: off) == nil)
         d.menu.update(Self.rows)
-        #expect(d.tooltips.text(of: off) == "Not yet.")
+        expectEqual(d.tooltips.text(of: off), "Not yet.")
         d.menu.close()
         #expect(d.tooltips.text(of: off) == nil)
     }
@@ -185,7 +185,7 @@ struct BifrostMenuTests {
         #expect(d.menu.handleMouse(outside) === outside)
         #expect(!d.menu.isOpen)
         #expect(!d.menu.watchesPresses)
-        #expect(d.closes == 1)
+        expectEqual(d.closes, 1)
         // A press on the button of the menu only closes it, so the button does not open it again.
         d.show(Self.rows, at: .below(button, rightEdge: true), in: window)
         let onButton = try MenuDriver.press(at: NSPoint(x: 510, y: 610), in: window)
@@ -208,7 +208,7 @@ struct BifrostMenuTests {
         let outside = try MenuDriver.press(at: NSPoint(x: 50, y: 50), in: window)
         #expect(d.menu.handleMouse(outside) == nil)
         #expect(!d.menu.isOpen)
-        #expect(d.closes == 1)
+        expectEqual(d.closes, 1)
         d.show(Self.rows, in: window, outsidePress: .closesOnly)
         let right = try MenuDriver.mouse(.rightMouseDown, at: NSPoint(x: 50, y: 50), in: window)
         #expect(d.menu.handleMouse(right) == nil)
@@ -241,7 +241,7 @@ struct BifrostMenuTests {
             d.show(Self.rows, in: window)
             center.post(name: name, object: object(d.menu), userInfo: info)
             #expect(await waitUntil { !d.menu.isOpen }, "\(name.rawValue)")
-            #expect(d.closes == count + 1)
+            expectEqual(d.closes, count + 1)
         }
 
         // At a loss of the key focus by the parent, the menu stays only while a panel of the menu
@@ -249,7 +249,7 @@ struct BifrostMenuTests {
         d.show(Self.rows, in: window)
         d.menu.keyFocusLeft()
         #expect(!d.menu.isOpen)
-        #expect(d.closes == closers.count + 1)
+        expectEqual(d.closes, closers.count + 1)
     }
 
     @Test func escReturnsTheFocusToTheOldResponder() throws {
@@ -267,19 +267,19 @@ struct BifrostMenuTests {
         // Esc closes the open submenu first, then the menu.
         try d.key("End")
         try d.key("Right")
-        #expect(d.menu.panels.count == 2)
+        expectEqual(d.menu.panels.count, 2)
         try d.key("Escape")
-        #expect(d.menu.panels.count == 1)
+        expectEqual(d.menu.panels.count, 1)
         #expect(d.menu.isOpen)
         try d.key("Escape")
         #expect(!d.menu.isOpen)
-        #expect(d.closes == 1)
+        expectEqual(d.closes, 1)
         #expect(window.firstResponder === old)
         // A choice also gives the focus back, before the row acts.
         d.show(Self.rows, in: window)
         #expect(window.makeFirstResponder(other))
         try d.click(d.row(0))
-        #expect(d.chosen == ["open"])
+        expectEqual(d.chosen, ["open"])
         #expect(window.firstResponder === old)
     }
 
@@ -312,9 +312,9 @@ struct BifrostMenuTests {
         try d.key("l")
         #expect(view.keys.isEmpty)
         // The typed letter highlighted the row that starts with it.
-        #expect(panel.list.state.highlighted == 3)
+        expectEqual(panel.list.state.highlighted, 3)
         try d.key("Return")
-        #expect(d.chosen == ["lock"])
+        expectEqual(d.chosen, ["lock"])
         #expect(d.menu.watchesPresses)
         d.menu.close()
         // After the close, the panel cannot take the key focus, the keys go to the view again
@@ -322,8 +322,8 @@ struct BifrostMenuTests {
         #expect(!panel.canBecomeKey)
         #expect(!d.menu.handleKey(f5))
         try d.key("q", in: window)
-        #expect(view.keys == ["q"])
-        #expect(d.chosen == ["lock"])
+        expectEqual(view.keys, ["q"])
+        expectEqual(d.chosen, ["lock"])
         #expect(!d.menu.watchesPresses)
         #expect(panel.owner == nil)
     }
@@ -343,13 +343,13 @@ struct BifrostMenuTests {
         try d.key("Space")
         try d.key("Space", isRepeat: true)
         try d.key("Space", isRepeat: true)
-        #expect(d.chosen == ["lock"])
+        expectEqual(d.chosen, ["lock"])
         try d.key("Home")
         try d.key("Return", isRepeat: true)
-        #expect(d.chosen == ["lock"])
+        expectEqual(d.chosen, ["lock"])
         #expect(d.menu.isOpen)
         try d.key("Return")
-        #expect(d.chosen == ["lock", "open"])
+        expectEqual(d.chosen, ["lock", "open"])
         #expect(!d.menu.isOpen)
     }
 
@@ -390,34 +390,34 @@ struct BifrostMenuTests {
         d.show(Self.rows, at: .point(NSPoint(x: 1190, y: 20)), in: window)
         var frame = try d.root.frame
         #expect(screen.contains(frame))
-        #expect(frame.maxX == 1190)
-        #expect(frame.minY == 20)
+        expectEqual(frame.maxX, 1190)
+        expectEqual(frame.minY, 20)
         // At a point with room, the top left corner of the menu is at the point.
         d.show(Self.rows, at: .point(NSPoint(x: 100, y: 700)), in: window)
         frame = try d.root.frame
-        #expect(frame.minX == 100)
-        #expect(frame.maxY == 700)
+        expectEqual(frame.minX, 100)
+        expectEqual(frame.maxY, 700)
         // Below a button with room, 4 under it at its right edge.
         let button = NSRect(x: 600, y: 500, width: 24, height: 24)
         d.show(Self.rows, width: 208, at: .below(button, rightEdge: true), in: window)
         frame = try d.root.frame
-        #expect(frame.maxX == button.maxX)
-        #expect(frame.maxY == button.minY - 4)
+        expectEqual(frame.maxX, button.maxX)
+        expectEqual(frame.maxY, button.minY - 4)
         // Below a button at the bottom edge, the menu flips above the button.
         let low = NSRect(x: 600, y: 10, width: 24, height: 24)
         d.show(Self.rows, width: 208, at: .below(low, rightEdge: true), in: window)
         frame = try d.root.frame
-        #expect(frame.minY == low.maxY + 4)
+        expectEqual(frame.minY, low.maxY + 4)
         // Below a button at the left edge, the menu moves inside the screen.
         let left = NSRect(x: 10, y: 500, width: 24, height: 24)
         d.show(Self.rows, width: 208, at: .below(left, rightEdge: true), in: window)
-        #expect(try d.root.frame.minX == screen.minX)
+        try expectEqual(d.root.frame.minX, screen.minX)
         // At a larger Interface scale, the sizes grow: 4 units under the button are 6 points.
         d.look.interfaceScale = 150
         d.show(Self.rows, width: 208, at: .below(button, rightEdge: true), in: window)
         frame = try d.root.frame
-        #expect(frame.width == 312)
-        #expect(frame.maxY == button.minY - 6)
+        expectEqual(frame.width, 312)
+        expectEqual(frame.maxY, button.minY - 6)
     }
 
     @Test func theSubmenuFlipsToTheLeftAtTheScreenEdge() async throws {
@@ -428,23 +428,23 @@ struct BifrostMenuTests {
         // pointer rests 100 ms on the row.
         d.show(Self.rows, at: .point(NSPoint(x: 100, y: 700)), in: window)
         d.menu.pointerMoved(to: [5])
-        #expect(d.menu.panels.count == 1)
+        expectEqual(d.menu.panels.count, 1)
         await d.clock.waitForSleepers(1)
         d.clock.advance(by: .milliseconds(100))
         #expect(await waitUntil { d.menu.panels.count == 2 })
         let row = try d.row(5)
         var rowRect = try d.root.convertToScreen(row.convert(row.bounds, to: nil))
         var submenu = try #require(d.menu.panels.last).frame
-        #expect(submenu.minX == rowRect.maxX)
-        #expect(submenu.maxY == rowRect.maxY + 5)
+        expectEqual(submenu.minX, rowRect.maxX)
+        expectEqual(submenu.maxY, rowRect.maxY + 5)
         // At the right edge of the screen, the submenu opens at the left of its row.
         d.show(Self.rows, at: .point(NSPoint(x: 1000, y: 700)), in: window)
         try d.key("End")
         try d.key("Right")
         rowRect = try d.root.convertToScreen(d.row(5).convert(d.row(5).bounds, to: nil))
         submenu = try #require(d.menu.panels.last).frame
-        #expect(d.menu.panels.count == 2)
-        #expect(submenu.maxX == rowRect.minX)
+        expectEqual(d.menu.panels.count, 2)
+        expectEqual(submenu.maxX, rowRect.minX)
         #expect(MenuDriver.screen.contains(submenu))
     }
 
@@ -456,31 +456,31 @@ struct BifrostMenuTests {
         // A press tints an enabled row, and its release chooses the row and closes the menu.
         let open = try d.row(0)
         d.menu.pressed(open.path)
-        #expect(try d.root.list.state.pressed == 0)
-        #expect(try d.root.list.state.highlighted == 0)
+        try expectEqual(d.root.list.state.pressed, 0)
+        try expectEqual(d.root.list.state.highlighted, 0)
         d.menu.released(at: try d.screenCentre(of: open))
-        #expect(d.chosen == ["open"])
+        expectEqual(d.chosen, ["open"])
         #expect(!d.menu.isOpen)
-        #expect(d.closes == 1)
+        expectEqual(d.closes, 1)
         // A release on no row chooses nothing.
         d.show(Self.rows, in: window)
         d.menu.pressed([0])
         d.menu.released(at: NSPoint(x: 5, y: 5))
         #expect(try d.root.list.state.pressed == nil)
-        #expect(d.chosen == ["open"])
+        expectEqual(d.chosen, ["open"])
         // The press left the highlight on Open, and Return chooses it.
         try d.key("Return")
-        #expect(d.chosen == ["open", "open"])
+        expectEqual(d.chosen, ["open", "open"])
         // A radio row closes the menu, and a row of a submenu runs with its ID.
         d.show(Self.rows, in: window)
         try d.click(d.row(4))
-        #expect(d.chosen.last == "p1")
+        expectEqual(d.chosen.last, "p1")
         #expect(!d.menu.isOpen)
         d.show(Self.rows, in: window)
         try d.click(d.row(5))
-        #expect(d.menu.panels.count == 2)
+        expectEqual(d.menu.panels.count, 2)
         try d.click(d.row(0, level: 1))
-        #expect(d.chosen.last == "echo")
+        expectEqual(d.chosen.last, "echo")
         #expect(!d.menu.isOpen)
     }
 
@@ -498,25 +498,25 @@ struct BifrostMenuTests {
         let lockPoint = lock.convert(NSPoint(x: lock.bounds.midX, y: lock.bounds.midY), to: nil)
         open.mouseDown(with: try MenuDriver.mouse(.leftMouseDown, at: .zero, in: panel))
         open.mouseDragged(with: try MenuDriver.mouse(.leftMouseDragged, at: lockPoint, in: panel))
-        #expect(panel.list.state.highlighted == 3)
+        expectEqual(panel.list.state.highlighted, 3)
         #expect(panel.list.state.pressed == nil)
         open.mouseUp(with: try MenuDriver.mouse(.leftMouseUp, at: lockPoint, in: panel))
-        #expect(d.chosen == ["lock"])
+        expectEqual(d.chosen, ["lock"])
         // The press outside: the window is at the origin of the screen, so a screen point is a
         // point of the window.
         let p1 = try d.screenCentre(of: d.row(4))
         let drag = try MenuDriver.mouse(.leftMouseDragged, at: p1, in: window)
         #expect(d.menu.handleMouse(drag) === drag)
-        #expect(panel.list.state.highlighted == 4)
+        expectEqual(panel.list.state.highlighted, 4)
         _ = d.menu.handleMouse(try MenuDriver.mouse(.leftMouseUp, at: p1, in: window))
-        #expect(d.chosen == ["lock", "p1"])
+        expectEqual(d.chosen, ["lock", "p1"])
         #expect(!d.menu.isOpen)
         // A release outside the rows chooses nothing.
         d.show(Self.rows, in: window)
         _ = d.menu.handleMouse(
             try MenuDriver.mouse(.leftMouseUp, at: NSPoint(x: 5, y: 5), in: window))
         #expect(d.menu.isOpen)
-        #expect(d.chosen == ["lock", "p1"])
+        expectEqual(d.chosen, ["lock", "p1"])
     }
 
     @Test func aClosedParentWindowClosesTheMenu() async throws {
@@ -526,7 +526,7 @@ struct BifrostMenuTests {
         #expect(d.menu.isOpen)
         window.close()
         #expect(await waitUntil { !d.menu.isOpen })
-        #expect(d.closes == 1)
+        expectEqual(d.closes, 1)
     }
 }
 

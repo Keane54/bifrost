@@ -223,12 +223,12 @@ package struct ReviewsPanel: View {
     }
 }
 
-// The tab bar: the four tabs with their counts, then "Last checked <time>" and Refresh at the
-// right. The open tab has the strong text colour and a line of 2 units under it. The count of a
-// tab is red while the tab is hot. When the bar is tight it gives way one step at a time:
-// "Last checked" drops to its time, then the time goes and Refresh's tip says it, then the tabs
-// narrow their padding, and last the tabs scroll sideways while Refresh stays where it is and the
-// open tab scrolls into view.
+// The tab bar: the four tabs with their counts, then "Last checked <time>", Refresh and the button
+// of the review window at the right. The open tab has the strong text colour and a line of 2 units
+// under it. The count of a tab is red while the tab is hot. When the bar is tight it gives way one
+// step at a time: "Last checked" drops to its time, then the time goes and Refresh's tip says it,
+// then the tabs narrow their padding, and last the tabs scroll sideways while the buttons stay
+// where they are and the open tab scrolls into view.
 private struct ReviewsTabBar: View {
     let model: ReviewsPanelModel
     let metrics: CanvasMetrics
@@ -272,7 +272,7 @@ private struct ReviewsTabBar: View {
                     .fixedSize()
                     .padding(.trailing, metrics.points(4))
             }
-            RefreshButton(model: model, hidesLastChecked: checked == nil)
+            buttons(hidesLastChecked: checked == nil)
                 .padding(.trailing, metrics.points(4))
         }
     }
@@ -291,8 +291,15 @@ private struct ReviewsTabBar: View {
                 .onAppear { proxy.scrollTo(model.tab) }
                 .onChange(of: model.tab) { _, tab in proxy.scrollTo(tab) }
             }
-            RefreshButton(model: model, hidesLastChecked: true)
+            buttons(hidesLastChecked: true)
                 .padding(.horizontal, metrics.points(4))
+        }
+    }
+
+    private func buttons(hidesLastChecked: Bool) -> some View {
+        HStack(spacing: metrics.points(4)) {
+            RefreshButton(model: model, hidesLastChecked: hidesLastChecked)
+            OpenWindowButton(model: model)
         }
     }
 
@@ -373,6 +380,23 @@ struct RefreshButton: View {
         .accessibilityLabel(ReviewsPanelModel.refreshText)
         .background(
             TipAnchor(text: model.refreshTip(hidesLastChecked: hidesLastChecked), side: .top))
+    }
+}
+
+// The button that opens the review window, with its key in the tip.
+private struct OpenWindowButton: View {
+    let model: ReviewsPanelModel
+    private var style: PanelStyle { model.style }
+
+    var body: some View {
+        Button(action: { model.openWindow() }) {
+            ButtonIcon(icon: .appWindow, size: style.points(12))
+                .frame(width: style.points(16), height: style.points(16))
+        }
+        .buttonStyle(IconButtonStyle(style: style))
+        .focusable(false)
+        .accessibilityLabel(ReviewWindowText.open)
+        .background(TipAnchor(text: model.windowTip, side: .top))
     }
 }
 
