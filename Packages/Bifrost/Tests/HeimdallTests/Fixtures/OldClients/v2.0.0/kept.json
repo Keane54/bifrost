@@ -1,0 +1,22 @@
+{
+  "release": "v2.0.0",
+  "packages": {
+    "@bifrost-modules/module-framework": "sha512-mC3kKxYcKLeuLnDQqOPMJcjSRus6A0vczOh+SPksqA6nW7qCHPKJyPhatZCGLc6O8p1tUCUcgmKIyxm8GXwnCQ==",
+    "@bifrost-modules/create-module": "sha512-D3X2TSGy70LobuC0K4AXsd0U521d4r2YCjqoELti0xYtN1iUopjBx4eprUJxAaDR3EbMpCsXd7AUeV4Gl1aupw=="
+  },
+  "sha256": {
+    "built/bifrost-module.json": "1d8ceb2ecb7f46a52e952c1201fb1e9180d0b89dba8b04f9738af7cc9d08a1a3",
+    "built/bifrost-publication.json": "5bb99de983dd45621129dddf12a897e491e97ce370f26c6a342ae2ad70f11f1c",
+    "built/module.js": "b0f8742a4e25917a1ba559f2abf4f53eeba08f4e09f49e65234559f9edc8c1fc",
+    "built/sample-data.json": "252b734468b4b56930df10c14dc5e41ae3e9efbff074324188a172e5cb499a6d",
+    "host.json": "3adfdfb1fa8dea12d2eb00dc5fb94a5df49a1b80c5f28de019e31c66d2ac58cf",
+    "seen.json": "ff5619dc2b9595eff34fae95280b85e716cf3b902ec6831e5b94081a7e32ea80",
+    "source/bifrost-module.json": "2c8bbcc2a493f315ee29e2386c7d44f30c0baf85a678351ec7101893ee21ae6f",
+    "source/package.json": "ebb1457ec0b8c0fadf9a36c7a67dce184cf37df716ef8dbc0f154d6c05683da5",
+    "source/pnpm-lock.yaml": "56a26f187d252a8f3466f5f94d64c4cbe331932577d43789e61d62d1f82fdedd",
+    "source/pnpm-workspace.yaml": "930edce78ac7d869ce1ae97ea587610d9b8037efa8a339be6eccc85f0f62c2ef",
+    "source/sample-data.json": "252b734468b4b56930df10c14dc5e41ae3e9efbff074324188a172e5cb499a6d",
+    "source/src/module.tsx": "3842bc65d9c782463359d47f8a9377b030ac8e847420358f3c841f31643e7bb9",
+    "source/tsconfig.json": "d43158be453bcff2a691ddf378dbadfda69f6be604e9ea2ff24a3599fc741e88"
+  }
+}

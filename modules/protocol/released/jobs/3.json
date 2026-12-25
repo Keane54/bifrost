@@ -1,0 +1,206 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "jobs",
+  "entry": {
+    "revision": 3,
+    "sha256": "a436e25877fc0528ca6d4534fe2e4dabb4aad30c3eb49ac17e2e6ca1dcadf40a",
+    "surface": {
+      "calls": {
+        "llm.job": {
+          "permission": "llm-jobs",
+          "args": {
+            "prompt": {
+              "form": {
+                "clean": "jobPrompt",
+                "lines": true,
+                "notBlank": true
+              },
+              "required": true
+            },
+            "input": {
+              "form": {
+                "clean": "jobInput",
+                "lines": true,
+                "notBlank": false
+              },
+              "required": false,
+              "default": ""
+            },
+            "json": {
+              "form": "bool",
+              "required": false,
+              "default": false
+            }
+          },
+          "answer": {
+            "oneOf": [
+              "JobText",
+              "JobJSON"
+            ]
+          }
+        }
+      },
+      "types": {
+        "JobText": {
+          "text": "string"
+        },
+        "JobJSON": {
+          "json": "json"
+        }
+      },
+      "enums": {
+        "JobModel": [
+          "opus",
+          "sonnet",
+          "haiku"
+        ]
+      },
+      "formats": {},
+      "refusals": [
+        "job-cap-reached",
+        "bifrost-job-cap-reached",
+        "job-cancelled",
+        "job-timed-out",
+        "job-failed",
+        "job-not-json"
+      ],
+      "permissions": [
+        "llm-jobs",
+        "llm-jobs-auto"
+      ],
+      "limits": {
+        "jobPrompt": {
+          "value": 8000
+        },
+        "jobInput": {
+          "value": 24000
+        }
+      }
+    },
+    "policy": {
+      "permissions": {
+        "llm-jobs": {
+          "tier": "standard",
+          "target": null
+        },
+        "llm-jobs-auto": {
+          "tier": "standard",
+          "target": null
+        }
+      },
+      "calls": {
+        "llm.job": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        }
+      },
+      "limits": {
+        "jobPrompt": {
+          "value": 8000,
+          "client": true
+        },
+        "jobInput": {
+          "value": 24000,
+          "client": true
+        },
+        "dailyCap": {
+          "value": 50,
+          "reviewOnly": true
+        },
+        "dailyCapRange": {
+          "range": [
+            1,
+            500
+          ],
+          "manifest": true
+        },
+        "dailyCapInAll": {
+          "value": 200,
+          "reviewOnly": true
+        },
+        "dailyCapInAllRange": {
+          "range": [
+            1,
+            1000
+          ]
+        },
+        "jobsPerModule": {
+          "value": 1
+        },
+        "jobsInAll": {
+          "value": 2
+        },
+        "jobWait": {
+          "seconds": 600,
+          "time": "allowed"
+        },
+        "jobRun": {
+          "seconds": 120,
+          "time": "allowed"
+        },
+        "jobOutputBytes": {
+          "value": 1048576,
+          "unit": "bytes"
+        }
+      },
+      "buckets": {},
+      "manifestEnums": [
+        "JobModel"
+      ]
+    },
+    "introduced": {
+      "calls": {
+        "llm.job": 1
+      },
+      "args": {
+        "llm.job": {
+          "prompt": 1,
+          "input": 1,
+          "json": 1
+        }
+      },
+      "refusals": {
+        "job-cap-reached": 1,
+        "bifrost-job-cap-reached": 2,
+        "job-cancelled": 1,
+        "job-timed-out": 1,
+        "job-failed": 1,
+        "job-not-json": 1
+      },
+      "enums": {
+        "JobModel": {
+          "opus": 3,
+          "sonnet": 3,
+          "haiku": 3
+        }
+      },
+      "fields": {
+        "JobText": {
+          "text": 1
+        },
+        "JobJSON": {
+          "json": 1
+        }
+      },
+      "limits": {
+        "jobPrompt": 1,
+        "jobInput": 1,
+        "dailyCap": 1,
+        "dailyCapRange": 1,
+        "dailyCapInAll": 2,
+        "dailyCapInAllRange": 2,
+        "jobsPerModule": 1,
+        "jobsInAll": 1,
+        "jobWait": 1,
+        "jobRun": 1,
+        "jobOutputBytes": 1
+      },
+      "permissions": {
+        "llm-jobs": 1,
+        "llm-jobs-auto": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "capabilities": {
+    "storage": {
+      "revision": 1,
+      "calls": {
+        "storage.get": [
+          "key"
+        ],
+        "storage.set": [
+          "key",
+          "value"
+        ]
+      },
+      "limits": {
+        "storageBytes": 1048576,
+        "storageKey": 64
+      }
+    },
+    "notify": {
+      "revision": 1,
+      "calls": {
+        "notify": [
+          "body",
+          "title"
+        ]
+      },
+      "limits": {
+        "notifyTitle": 80,
+        "notifyBody": 300
+      }
+    },
+    "bifrost-data": {
+      "revision": 2,
+      "calls": {
+        "sessions.list": [],
+        "usage.get": [],
+        "serviceStatus.get": []
+      },
+      "limits": {}
+    },
+    "jobs": {
+      "revision": 3,
+      "calls": {
+        "llm.job": [
+          "input",
+          "json",
+          "prompt"
+        ]
+      },
+      "limits": {
+        "jobPrompt": 8000,
+        "jobInput": 24000
+      }
+    },
+    "discuss": {
+      "revision": 1,
+      "calls": {
+        "discuss.request": [
+          "cards",
+          "title"
+        ]
+      },
+      "limits": {
+        "discussTitle": 80,
+        "discussCards": 8,
+        "discussLabel": 40,
+        "discussText": 4000
+      }
+    },
+    "slack": {
+      "revision": 4,
+      "calls": {
+        "slack.channels": [],
+        "slack.history": [
+          "channel",
+          "limit"
+        ],
+        "slack.thread": [
+          "channel",
+          "ts"
+        ],
+        "slack.user": [
+          "id"
+        ]
+      },
+      "limits": {
+        "slackHistory": 50,
+        "slackHistoryDefault": 30
+      }
+    },
+    "links": {
+      "revision": 1,
+      "calls": {},
+      "limits": {}
+    },
+    "ui": {
+      "revision": 1,
+      "calls": {},
+      "limits": {
+        "nodes": 5000,
+        "depth": 24,
+        "opsPerBatch": 20000,
+        "longText": 8000,
+        "shortText": 200,
+        "fieldMax": 10000,
+        "textBudget": 400000,
+        "codeBytes": 4194304
+      }
+    }
+  }
+}

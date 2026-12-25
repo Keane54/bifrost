@@ -1,0 +1,620 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "ui",
+  "entry": {
+    "revision": 1,
+    "sha256": "ebe4186b8790a91fda3f8728159df94bdb3a49dba791192a379d055ebe45a3d1",
+    "surface": {
+      "calls": {},
+      "types": {},
+      "enums": {},
+      "formats": {},
+      "refusals": [],
+      "permissions": [],
+      "limits": {
+        "shortText": {
+          "value": 200
+        },
+        "fieldMax": {
+          "value": 10000
+        },
+        "longText": {
+          "value": 8000
+        }
+      },
+      "blocks": {
+        "Panel": {
+          "props": {
+            "id": {
+              "text": "shortText",
+              "lines": false,
+              "cut": false
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "exactlyOne": [],
+          "children": "blocks"
+        },
+        "Stack": {
+          "props": {
+            "gap": {
+              "int": [
+                0,
+                32
+              ]
+            },
+            "align": {
+              "choice": [
+                "leading",
+                "center",
+                "trailing"
+              ]
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "blocks"
+        },
+        "Row": {
+          "props": {
+            "gap": {
+              "int": [
+                0,
+                32
+              ]
+            },
+            "align": {
+              "choice": [
+                "top",
+                "center",
+                "bottom"
+              ]
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "blocks"
+        },
+        "Card": {
+          "props": {
+            "title": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "blocks"
+        },
+        "Toolbar": {
+          "props": {},
+          "required": [],
+          "exactlyOne": [],
+          "children": "blocks"
+        },
+        "Text": {
+          "props": {
+            "tone": {
+              "choice": [
+                "normal",
+                "dim",
+                "strong"
+              ]
+            },
+            "lines": {
+              "int": [
+                1,
+                20
+              ]
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "text"
+        },
+        "Heading": {
+          "props": {
+            "level": {
+              "int": [
+                1,
+                3
+              ]
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "text"
+        },
+        "Badge": {
+          "props": {
+            "tone": {
+              "choice": [
+                "neutral",
+                "accent",
+                "success",
+                "warning",
+                "danger"
+              ]
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "text"
+        },
+        "Stat": {
+          "props": {
+            "label": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            },
+            "value": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            }
+          },
+          "required": [
+            "label",
+            "value"
+          ],
+          "exactlyOne": [],
+          "children": "none"
+        },
+        "Button": {
+          "props": {
+            "label": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            },
+            "icon": "icon",
+            "style": {
+              "choice": [
+                "primary",
+                "plain"
+              ]
+            },
+            "disabled": "bool",
+            "onPress": "handler"
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "text"
+        },
+        "Segmented": {
+          "props": {
+            "options": {
+              "options": [
+                2,
+                8
+              ]
+            },
+            "value": {
+              "text": "shortText",
+              "lines": false,
+              "cut": false
+            },
+            "label": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            },
+            "onChange": {
+              "handler": "string"
+            }
+          },
+          "required": [
+            "options"
+          ],
+          "exactlyOne": [],
+          "children": "none"
+        },
+        "Select": {
+          "props": {
+            "options": {
+              "options": [
+                1,
+                50
+              ]
+            },
+            "value": {
+              "text": "shortText",
+              "lines": false,
+              "cut": false
+            },
+            "label": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            },
+            "onChange": {
+              "handler": "string"
+            }
+          },
+          "required": [
+            "options"
+          ],
+          "exactlyOne": [],
+          "children": "none"
+        },
+        "TextField": {
+          "props": {
+            "label": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            },
+            "placeholder": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            },
+            "defaultValue": {
+              "text": "fieldMax",
+              "lines": true,
+              "cut": false
+            },
+            "value": {
+              "text": "fieldMax",
+              "lines": true,
+              "cut": false
+            },
+            "valueSeq": {
+              "int": [
+                0,
+                2147483647
+              ]
+            },
+            "maxLength": {
+              "int": [
+                1,
+                10000
+              ]
+            },
+            "disabled": "bool",
+            "onChange": {
+              "handler": "string"
+            },
+            "onSubmit": {
+              "handler": "string"
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "none"
+        },
+        "List": {
+          "props": {
+            "gap": {
+              "int": [
+                0,
+                32
+              ]
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "blocks"
+        },
+        "Loading": {
+          "props": {
+            "label": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            }
+          },
+          "required": [],
+          "exactlyOne": [],
+          "children": "none"
+        },
+        "EmptyState": {
+          "props": {
+            "title": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            },
+            "detail": {
+              "text": "longText",
+              "lines": true,
+              "cut": true
+            },
+            "icon": "icon"
+          },
+          "required": [
+            "title"
+          ],
+          "exactlyOne": [],
+          "children": "none"
+        },
+        "ErrorLine": {
+          "props": {},
+          "required": [],
+          "exactlyOne": [],
+          "children": "text"
+        },
+        "DiscussButton": {
+          "props": {
+            "label": {
+              "text": "shortText",
+              "lines": false,
+              "cut": true
+            },
+            "title": {
+              "line": [
+                1,
+                80
+              ],
+              "cut": true
+            },
+            "cards": "cards",
+            "disabled": "bool"
+          },
+          "required": [
+            "title"
+          ],
+          "exactlyOne": [],
+          "children": "none"
+        },
+        "SourceLink": {
+          "props": {
+            "label": {
+              "line": [
+                1,
+                200
+              ],
+              "cut": true
+            },
+            "href": "link",
+            "slack": "slackRef",
+            "disabled": "bool"
+          },
+          "required": [
+            "label"
+          ],
+          "exactlyOne": [
+            "href",
+            "slack"
+          ],
+          "children": "none"
+        }
+      },
+      "icons": [
+        "check",
+        "x",
+        "copy",
+        "plus",
+        "info",
+        "list",
+        "eye",
+        "activity",
+        "gauge",
+        "puzzle",
+        "message-square",
+        "chevron-right"
+      ],
+      "signals": {
+        "refresh": "null",
+        "panels": {
+          "list": "string"
+        },
+        "focus": "string"
+      }
+    },
+    "policy": {
+      "permissions": {},
+      "calls": {},
+      "limits": {
+        "nodes": {
+          "value": 5000,
+          "client": true
+        },
+        "depth": {
+          "value": 24,
+          "client": true
+        },
+        "opsPerBatch": {
+          "value": 20000,
+          "client": true
+        },
+        "longText": {
+          "value": 8000,
+          "client": true
+        },
+        "shortText": {
+          "value": 200,
+          "client": true
+        },
+        "fieldMax": {
+          "value": 10000,
+          "client": true
+        },
+        "textBudget": {
+          "value": 400000,
+          "client": true
+        },
+        "codeBytes": {
+          "value": 4194304,
+          "unit": "bytes",
+          "client": true
+        }
+      },
+      "buckets": {}
+    },
+    "introduced": {
+      "calls": {},
+      "args": {},
+      "refusals": {},
+      "enums": {},
+      "fields": {},
+      "limits": {
+        "nodes": 1,
+        "depth": 1,
+        "opsPerBatch": 1,
+        "longText": 1,
+        "shortText": 1,
+        "fieldMax": 1,
+        "textBudget": 1,
+        "codeBytes": 1
+      },
+      "permissions": {},
+      "blocks": {
+        "Panel": 1,
+        "Stack": 1,
+        "Row": 1,
+        "Card": 1,
+        "Toolbar": 1,
+        "Text": 1,
+        "Heading": 1,
+        "Badge": 1,
+        "Stat": 1,
+        "Button": 1,
+        "Segmented": 1,
+        "Select": 1,
+        "TextField": 1,
+        "List": 1,
+        "Loading": 1,
+        "EmptyState": 1,
+        "ErrorLine": 1,
+        "DiscussButton": 1,
+        "SourceLink": 1
+      },
+      "props": {
+        "Panel": {
+          "id": 1
+        },
+        "Stack": {
+          "gap": 1,
+          "align": 1
+        },
+        "Row": {
+          "gap": 1,
+          "align": 1
+        },
+        "Card": {
+          "title": 1
+        },
+        "Text": {
+          "tone": 1,
+          "lines": 1
+        },
+        "Heading": {
+          "level": 1
+        },
+        "Badge": {
+          "tone": 1
+        },
+        "Stat": {
+          "label": 1,
+          "value": 1
+        },
+        "Button": {
+          "label": 1,
+          "icon": 1,
+          "style": 1,
+          "disabled": 1,
+          "onPress": 1
+        },
+        "Segmented": {
+          "options": 1,
+          "value": 1,
+          "label": 1,
+          "onChange": 1
+        },
+        "Select": {
+          "options": 1,
+          "value": 1,
+          "label": 1,
+          "onChange": 1
+        },
+        "TextField": {
+          "label": 1,
+          "placeholder": 1,
+          "defaultValue": 1,
+          "value": 1,
+          "valueSeq": 1,
+          "maxLength": 1,
+          "disabled": 1,
+          "onChange": 1,
+          "onSubmit": 1
+        },
+        "List": {
+          "gap": 1
+        },
+        "Loading": {
+          "label": 1
+        },
+        "EmptyState": {
+          "title": 1,
+          "detail": 1,
+          "icon": 1
+        },
+        "DiscussButton": {
+          "label": 1,
+          "title": 1,
+          "cards": 1,
+          "disabled": 1
+        },
+        "SourceLink": {
+          "label": 1,
+          "href": 1,
+          "slack": 1,
+          "disabled": 1
+        }
+      },
+      "choices": {
+        "Stack.align": {
+          "leading": 1,
+          "center": 1,
+          "trailing": 1
+        },
+        "Row.align": {
+          "top": 1,
+          "center": 1,
+          "bottom": 1
+        },
+        "Text.tone": {
+          "normal": 1,
+          "dim": 1,
+          "strong": 1
+        },
+        "Badge.tone": {
+          "neutral": 1,
+          "accent": 1,
+          "success": 1,
+          "warning": 1,
+          "danger": 1
+        },
+        "Button.style": {
+          "primary": 1,
+          "plain": 1
+        }
+      },
+      "icons": {
+        "check": 1,
+        "x": 1,
+        "copy": 1,
+        "plus": 1,
+        "info": 1,
+        "list": 1,
+        "eye": 1,
+        "activity": 1,
+        "gauge": 1,
+        "puzzle": 1,
+        "message-square": 1,
+        "chevron-right": 1
+      },
+      "signals": {
+        "refresh": 1,
+        "panels": 1,
+        "focus": 1
+      }
+    }
+  }
+}

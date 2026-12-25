@@ -1,0 +1,249 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "bifrost-data",
+  "entry": {
+    "revision": 2,
+    "sha256": "45c4ade8f69fed2b5d254aca6cd471f5c32f891b3495b1ef9c6fdaadfe1dc42a",
+    "surface": {
+      "calls": {
+        "sessions.list": {
+          "permission": "read-sessions",
+          "args": {},
+          "answer": {
+            "list": {
+              "type": "Session"
+            },
+            "most": 200,
+            "unique": null
+          }
+        },
+        "usage.get": {
+          "permission": "read-usage",
+          "args": {},
+          "answer": {
+            "nullable": {
+              "type": "Usage"
+            }
+          }
+        },
+        "serviceStatus.get": {
+          "permission": "read-service-status",
+          "args": {},
+          "answer": {
+            "list": {
+              "type": "ServiceStatus"
+            },
+            "most": null,
+            "unique": null
+          }
+        }
+      },
+      "types": {
+        "Session": {
+          "name": "string",
+          "state": {
+            "enum": "SessionState"
+          },
+          "folder": "string",
+          "branch": {
+            "nullable": "string"
+          }
+        },
+        "UsageWindow": {
+          "usedPercent": {
+            "int": [
+              0,
+              100
+            ]
+          },
+          "resetsAt": {
+            "nullable": "time"
+          }
+        },
+        "Usage": {
+          "source": {
+            "enum": "UsageSource"
+          },
+          "updatedAt": "time",
+          "fiveHour": {
+            "nullable": {
+              "type": "UsageWindow"
+            }
+          },
+          "sevenDay": {
+            "nullable": {
+              "type": "UsageWindow"
+            }
+          }
+        },
+        "Incident": {
+          "name": "string",
+          "impact": {
+            "enum": "ServiceLevel"
+          },
+          "status": "string",
+          "startedAt": {
+            "nullable": "time"
+          }
+        },
+        "ServiceStatus": {
+          "id": "string",
+          "name": "string",
+          "level": {
+            "enum": "ServiceLevel"
+          },
+          "since": {
+            "nullable": "time"
+          },
+          "checkedAt": {
+            "nullable": "time"
+          },
+          "incidents": {
+            "list": {
+              "type": "Incident"
+            },
+            "most": null,
+            "unique": null
+          }
+        }
+      },
+      "enums": {
+        "SessionState": [
+          "working",
+          "needs-you",
+          "error",
+          "idle",
+          "parked"
+        ],
+        "ServiceLevel": [
+          "none",
+          "minor",
+          "major",
+          "critical",
+          "maintenance",
+          "unknown"
+        ],
+        "UsageSource": [
+          "account",
+          "session"
+        ]
+      },
+      "formats": {},
+      "refusals": [],
+      "permissions": [
+        "read-sessions",
+        "read-usage",
+        "read-service-status"
+      ],
+      "limits": {},
+      "openEnums": [
+        "SessionState",
+        "UsageSource"
+      ]
+    },
+    "policy": {
+      "permissions": {
+        "read-sessions": {
+          "tier": "standard",
+          "target": null
+        },
+        "read-usage": {
+          "tier": "standard",
+          "target": null
+        },
+        "read-service-status": {
+          "tier": "standard",
+          "target": null
+        }
+      },
+      "calls": {
+        "sessions.list": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": "sessions"
+        },
+        "usage.get": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        },
+        "serviceStatus.get": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        }
+      },
+      "limits": {},
+      "buckets": {}
+    },
+    "introduced": {
+      "calls": {
+        "sessions.list": 1,
+        "usage.get": 1,
+        "serviceStatus.get": 1
+      },
+      "args": {},
+      "refusals": {},
+      "enums": {
+        "SessionState": {
+          "working": 1,
+          "needs-you": 1,
+          "error": 1,
+          "idle": 1,
+          "parked": 1
+        },
+        "ServiceLevel": {
+          "none": 1,
+          "minor": 1,
+          "major": 1,
+          "critical": 1,
+          "maintenance": 1,
+          "unknown": 1
+        },
+        "UsageSource": {
+          "account": 1,
+          "session": 1
+        }
+      },
+      "fields": {
+        "Session": {
+          "name": 1,
+          "state": 1,
+          "folder": 1,
+          "branch": 1
+        },
+        "UsageWindow": {
+          "usedPercent": 1,
+          "resetsAt": 1
+        },
+        "Usage": {
+          "source": 1,
+          "updatedAt": 1,
+          "fiveHour": 1,
+          "sevenDay": 1
+        },
+        "Incident": {
+          "name": 1,
+          "impact": 1,
+          "status": 1,
+          "startedAt": 1
+        },
+        "ServiceStatus": {
+          "id": 1,
+          "name": 1,
+          "level": 1,
+          "since": 1,
+          "checkedAt": 1,
+          "incidents": 1
+        }
+      },
+      "limits": {},
+      "permissions": {
+        "read-sessions": 1,
+        "read-usage": 1,
+        "read-service-status": 1
+      }
+    }
+  }
+}

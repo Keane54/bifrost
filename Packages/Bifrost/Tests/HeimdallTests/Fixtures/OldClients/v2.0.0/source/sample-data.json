@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "storage": { "kept": "from the sample" },
+  "calls": {
+    "sessions.list": [
+      { "name": "alpha", "state": "needs-you", "folder": "/work/alpha", "branch": "main" },
+      { "name": "beta", "state": "idle", "folder": "/work/beta", "branch": null }
+    ],
+    "usage.get": {
+      "source": "account",
+      "updatedAt": 1765101600000,
+      "fiveHour": { "usedPercent": 42, "resetsAt": 1765112400000 },
+      "sevenDay": null
+    },
+    "serviceStatus.get": [
+      {
+        "id": "api",
+        "name": "API",
+        "level": "minor",
+        "since": 1765101000000,
+        "checkedAt": 1765101600000,
+        "incidents": []
+      }
+    ],
+    "llm.job": { "text": "Blue, most days." },
+    "slack.channels": [{ "id": "C0123ABCD", "name": "team-chat" }],
+    "slack.history": {
+      "C0123ABCD": [
+        {
+          "ts": "1765101600.000100",
+          "user": "U0123ABCD",
+          "text": "The build is green.",
+          "threadTs": "1765101600.000100",
+          "replies": 1,
+          "edited": false
+        },
+        {
+          "ts": "1765101500.000100",
+          "user": "U0123ABCD",
+          "text": "Building now.",
+          "threadTs": null,
+          "replies": 0,
+          "edited": true
+        }
+      ]
+    },
+    "slack.thread": {
+      "C0123ABCD/1765101600.000100": [
+        {
+          "ts": "1765101600.000100",
+          "user": "U0123ABCD",
+          "text": "The build is green.",
+          "threadTs": "1765101600.000100",
+          "replies": 1,
+          "edited": false
+        },
+        {
+          "ts": "1765101700.000100",
+          "user": "U0123ABCD",
+          "text": "Thanks!",
+          "threadTs": "1765101600.000100",
+          "replies": 0,
+          "edited": false
+        }
+      ]
+    },
+    "slack.user": { "U0123ABCD": "user-a" }
+  }
+}

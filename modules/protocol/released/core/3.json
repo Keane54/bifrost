@@ -1,0 +1,116 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "core",
+  "entry": {
+    "revision": 3,
+    "sha256": "9864e60abd5bf0e6e73b63bf9134d96c06609214c05e9aa261f649a4f6ce352e",
+    "surface": {
+      "refusals": [
+        "module-off",
+        "not-allowed",
+        "unknown-call",
+        "bad-input",
+        "too-fast",
+        "call-failed",
+        "not-available-yet",
+        "no-sample-data"
+      ],
+      "hostRefusals": [
+        "too-many-calls",
+        "call-too-large",
+        "bad-call",
+        "bad-answer"
+      ],
+      "limits": {
+        "callBurst": {
+          "value": 100
+        },
+        "callsPerSecond": {
+          "value": 100
+        },
+        "manifestID": {
+          "range": [
+            2,
+            40
+          ],
+          "manifest": "length"
+        },
+        "manifestName": {
+          "range": [
+            1,
+            40
+          ],
+          "manifest": "length"
+        },
+        "manifestPanelID": {
+          "range": [
+            1,
+            30
+          ],
+          "manifest": "length"
+        },
+        "manifestReason": {
+          "range": [
+            1,
+            200
+          ],
+          "manifest": "length"
+        },
+        "manifestPanels": {
+          "range": [
+            1,
+            8
+          ],
+          "manifest": true
+        },
+        "manifestPermissions": {
+          "value": 32,
+          "manifest": true
+        },
+        "manifestRequires": {
+          "value": 32,
+          "manifest": true
+        }
+      },
+      "buckets": {
+        "calls": {
+          "burst": "callBurst",
+          "perSecond": "callsPerSecond"
+        }
+      }
+    },
+    "introduced": {
+      "refusals": {
+        "module-off": 1,
+        "not-allowed": 1,
+        "unknown-call": 1,
+        "bad-input": 1,
+        "too-fast": 1,
+        "call-failed": 1,
+        "not-available-yet": 1,
+        "no-sample-data": 1
+      },
+      "hostRefusals": {
+        "too-many-calls": 1,
+        "call-too-large": 1,
+        "bad-call": 1,
+        "bad-answer": 1
+      },
+      "limits": {
+        "callBurst": 1,
+        "callsPerSecond": 1,
+        "manifestID": 3,
+        "manifestName": 3,
+        "manifestPanelID": 3,
+        "manifestReason": 3,
+        "manifestPanels": 2,
+        "manifestPermissions": 2,
+        "manifestRequires": 2
+      },
+      "buckets": {
+        "calls": 1
+      }
+    }
+  }
+}

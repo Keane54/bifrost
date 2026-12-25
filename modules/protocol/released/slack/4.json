@@ -1,0 +1,300 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "slack",
+  "entry": {
+    "revision": 4,
+    "sha256": "20eec74a3f54712c3589d4ca4146c8e2e465b3128e9edb2137665d13ab46341b",
+    "surface": {
+      "calls": {
+        "slack.channels": {
+          "permission": "slack-read",
+          "args": {},
+          "answer": {
+            "list": {
+              "type": "SlackChannel"
+            },
+            "most": null,
+            "unique": null
+          }
+        },
+        "slack.history": {
+          "permission": "slack-read",
+          "args": {
+            "channel": {
+              "form": {
+                "format": "channel"
+              },
+              "required": true,
+              "target": "slack-read"
+            },
+            "limit": {
+              "form": {
+                "int": "slackHistory"
+              },
+              "required": false,
+              "default": "slackHistoryDefault"
+            }
+          },
+          "answer": {
+            "type": "SlackPage"
+          }
+        },
+        "slack.thread": {
+          "permission": "slack-read",
+          "args": {
+            "channel": {
+              "form": {
+                "format": "channel"
+              },
+              "required": true,
+              "target": "slack-read"
+            },
+            "ts": {
+              "form": {
+                "format": "ts"
+              },
+              "required": true
+            }
+          },
+          "answer": {
+            "type": "SlackPage"
+          }
+        },
+        "slack.user": {
+          "permission": "slack-read",
+          "args": {
+            "id": {
+              "form": {
+                "format": "user"
+              },
+              "required": true
+            }
+          },
+          "answer": {
+            "nullable": {
+              "type": "SlackUser"
+            }
+          }
+        }
+      },
+      "types": {
+        "SlackChannel": {
+          "id": {
+            "format": "channel"
+          },
+          "name": {
+            "kept": 80,
+            "trim": true,
+            "lines": false,
+            "ellipsis": false
+          }
+        },
+        "SlackMessage": {
+          "ts": {
+            "format": "ts"
+          },
+          "user": {
+            "nullable": {
+              "format": "user"
+            }
+          },
+          "text": {
+            "kept": 4000,
+            "trim": false,
+            "lines": true,
+            "ellipsis": true
+          },
+          "threadTs": {
+            "nullable": {
+              "format": "ts"
+            }
+          },
+          "replies": {
+            "int": [
+              0,
+              1000000
+            ]
+          },
+          "edited": "bool"
+        },
+        "SlackPage": {
+          "messages": {
+            "list": {
+              "type": "SlackMessage"
+            },
+            "most": null,
+            "unique": null
+          },
+          "fetchedAt": {
+            "nullable": "time"
+          },
+          "pending": "bool"
+        },
+        "SlackUser": {
+          "id": {
+            "format": "user"
+          },
+          "name": "string"
+        }
+      },
+      "enums": {},
+      "formats": {
+        "channel": "[A-Z][A-Z0-9]{8,30}",
+        "user": "[UW][A-Z0-9]{8,30}",
+        "ts": "[0-9]{10}\\.[0-9]{6}"
+      },
+      "refusals": [
+        "slack-not-connected",
+        "channel-not-chosen",
+        "channel-not-readable"
+      ],
+      "permissions": [
+        "slack-read"
+      ],
+      "limits": {
+        "slackHistory": {
+          "range": [
+            1,
+            50
+          ]
+        },
+        "slackHistoryDefault": {
+          "value": 30
+        }
+      },
+      "signals": {
+        "update": {
+          "slack": {
+            "list": "string"
+          },
+          "connection": {
+            "only": true,
+            "optional": true
+          },
+          "chosen": {
+            "only": true,
+            "optional": true
+          }
+        }
+      }
+    },
+    "policy": {
+      "permissions": {
+        "slack-read": {
+          "tier": "permissive",
+          "target": {
+            "kind": "channels",
+            "format": "channel",
+            "most": 20,
+            "chosenBy": "picker",
+            "refusal": "channel-not-chosen"
+          }
+        }
+      },
+      "calls": {
+        "slack.channels": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        },
+        "slack.history": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": "history"
+        },
+        "slack.thread": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": "thread"
+        },
+        "slack.user": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        }
+      },
+      "limits": {
+        "slackHistory": {
+          "range": [
+            1,
+            50
+          ],
+          "client": true
+        },
+        "slackHistoryDefault": {
+          "value": 30,
+          "client": true
+        }
+      },
+      "buckets": {}
+    },
+    "introduced": {
+      "calls": {
+        "slack.channels": 1,
+        "slack.history": 1,
+        "slack.thread": 1,
+        "slack.user": 1
+      },
+      "args": {
+        "slack.history": {
+          "channel": 1,
+          "limit": 1
+        },
+        "slack.thread": {
+          "channel": 1,
+          "ts": 1
+        },
+        "slack.user": {
+          "id": 1
+        }
+      },
+      "refusals": {
+        "slack-not-connected": 1,
+        "channel-not-chosen": 1,
+        "channel-not-readable": 4
+      },
+      "enums": {},
+      "fields": {
+        "SlackChannel": {
+          "id": 1,
+          "name": 1
+        },
+        "SlackMessage": {
+          "ts": 1,
+          "user": 1,
+          "text": 1,
+          "threadTs": 1,
+          "replies": 1,
+          "edited": 1
+        },
+        "SlackPage": {
+          "messages": 1,
+          "fetchedAt": 1,
+          "pending": 1
+        },
+        "SlackUser": {
+          "id": 1,
+          "name": 1
+        }
+      },
+      "limits": {
+        "slackHistory": 1,
+        "slackHistoryDefault": 1
+      },
+      "permissions": {
+        "slack-read": 1
+      },
+      "signals": {
+        "update": 1
+      },
+      "signalKeys": {
+        "update": {
+          "slack": 1,
+          "connection": 1,
+          "chosen": 1
+        }
+      }
+    }
+  }
+}

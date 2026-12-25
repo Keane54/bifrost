@@ -1,0 +1,147 @@
+{
+  "reports": {
+    "hook-storage": {
+      "read": "from the sample",
+      "took": true
+    },
+    "hook-call": {
+      "sessions": [
+        {
+          "name": "alpha",
+          "state": "needs-you",
+          "branch": "main"
+        },
+        {
+          "name": "beta",
+          "state": "idle",
+          "branch": null
+        }
+      ]
+    },
+    "host": {
+      "ok": true,
+      "value": {
+        "storage": true,
+        "room": true
+      }
+    },
+    "storage": {
+      "ok": true,
+      "value": {
+        "before": null,
+        "after": [
+          "a",
+          1,
+          null
+        ]
+      }
+    },
+    "bad-key": {
+      "ok": false,
+      "code": "bad-input"
+    },
+    "usage": {
+      "ok": true,
+      "value": {
+        "source": "account",
+        "updatedAt": 1765101600000,
+        "fiveHour": {
+          "usedPercent": 42,
+          "resetsAt": 1765112400000
+        },
+        "sevenDay": true
+      }
+    },
+    "service-status": {
+      "ok": true,
+      "value": [
+        {
+          "id": "api",
+          "name": "API",
+          "level": "minor",
+          "since": 1765101000000
+        }
+      ]
+    },
+    "notify": {
+      "ok": true,
+      "value": null
+    },
+    "hook-slack": {
+      "channels": [
+        "team-chat"
+      ],
+      "text": "The build is green.",
+      "name": "user-a",
+      "codes": [
+        null,
+        null
+      ]
+    },
+    "slack-channels": {
+      "ok": true,
+      "value": [
+        {
+          "id": "C0123ABCD",
+          "name": "team-chat"
+        }
+      ]
+    },
+    "slack-history": {
+      "ok": true,
+      "value": {
+        "messages": [
+          {
+            "ts": "1765101600.000100",
+            "user": "U0123ABCD",
+            "text": "The build is green.",
+            "replies": 1
+          }
+        ],
+        "pending": false
+      }
+    },
+    "slack-thread": {
+      "ok": true,
+      "value": [
+        "The build is green.",
+        "Thanks!"
+      ]
+    },
+    "slack-user": {
+      "ok": true,
+      "value": "user-a"
+    },
+    "slack-not-chosen": {
+      "ok": false,
+      "code": "channel-not-chosen"
+    },
+    "hook-job": {
+      "answer": true
+    },
+    "hook-discuss": {
+      "code": null
+    },
+    "done": {}
+  },
+  "texts": [
+    "Job: Blue, most days.",
+    "Sessions: 2",
+    "Slack: user-a in #team-chat: The build is green.",
+    "Storage: from the hook"
+  ],
+  "links": [
+    {
+      "label": "The newest message",
+      "slack": {
+        "channel": "C0123ABCD",
+        "ts": "1765101600.000100",
+        "thread": "1765101600.000100"
+      }
+    },
+    {
+      "label": "A web page",
+      "href": "https://example.com/"
+    }
+  ]
+}

@@ -1,0 +1,154 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "discuss",
+  "entry": {
+    "revision": 1,
+    "sha256": "7d956e961fbcdef8793d7f6606258649a038d115fc1cce644b7f2de6c7227920",
+    "surface": {
+      "calls": {
+        "discuss.request": {
+          "permission": "discuss",
+          "args": {
+            "title": {
+              "form": {
+                "text": "discussTitle",
+                "min": 1,
+                "lines": ""
+              },
+              "required": true
+            },
+            "cards": {
+              "form": {
+                "list": {
+                  "type": "DiscussCard"
+                },
+                "most": "discussCards",
+                "unique": null
+              },
+              "required": false,
+              "default": []
+            }
+          },
+          "answer": "null"
+        }
+      },
+      "types": {
+        "DiscussCard": {
+          "label": {
+            "text": "discussLabel",
+            "min": 1,
+            "lines": ""
+          },
+          "text": {
+            "text": "discussText",
+            "min": 1,
+            "lines": "\n\t"
+          }
+        }
+      },
+      "enums": {},
+      "formats": {},
+      "refusals": [
+        "discuss-open",
+        "discuss-too-soon"
+      ],
+      "permissions": [
+        "discuss"
+      ],
+      "limits": {
+        "discussTitle": {
+          "value": 80
+        },
+        "discussCards": {
+          "value": 8
+        },
+        "discussLabel": {
+          "value": 40
+        },
+        "discussText": {
+          "value": 4000
+        }
+      }
+    },
+    "policy": {
+      "permissions": {
+        "discuss": {
+          "tier": "standard",
+          "target": null
+        }
+      },
+      "calls": {
+        "discuss.request": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        }
+      },
+      "limits": {
+        "discussTitle": {
+          "value": 80,
+          "client": true
+        },
+        "discussCards": {
+          "value": 8,
+          "client": true
+        },
+        "discussLabel": {
+          "value": 40,
+          "client": true
+        },
+        "discussText": {
+          "value": 4000,
+          "client": true
+        },
+        "discussCooldown": {
+          "seconds": 5,
+          "time": "wait"
+        },
+        "discussCooldownMost": {
+          "seconds": 300,
+          "time": "wait"
+        },
+        "discussSessions": {
+          "value": 1000
+        }
+      },
+      "buckets": {}
+    },
+    "introduced": {
+      "calls": {
+        "discuss.request": 1
+      },
+      "args": {
+        "discuss.request": {
+          "title": 1,
+          "cards": 1
+        }
+      },
+      "refusals": {
+        "discuss-open": 1,
+        "discuss-too-soon": 1
+      },
+      "enums": {},
+      "fields": {
+        "DiscussCard": {
+          "label": 1,
+          "text": 1
+        }
+      },
+      "limits": {
+        "discussTitle": 1,
+        "discussCards": 1,
+        "discussLabel": 1,
+        "discussText": 1,
+        "discussCooldown": 1,
+        "discussCooldownMost": 1,
+        "discussSessions": 1
+      },
+      "permissions": {
+        "discuss": 1
+      }
+    }
+  }
+}

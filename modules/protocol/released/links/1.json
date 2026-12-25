@@ -1,0 +1,46 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "links",
+  "entry": {
+    "revision": 1,
+    "sha256": "a4619a1f8fd2c6fdb994a0ca748e163148cdbd3d49d7f0c1396248340148db74",
+    "surface": {
+      "calls": {},
+      "types": {},
+      "enums": {},
+      "formats": {},
+      "refusals": [],
+      "permissions": [
+        "open-links"
+      ],
+      "limits": {}
+    },
+    "policy": {
+      "permissions": {
+        "open-links": {
+          "tier": "permissive",
+          "target": {
+            "kind": "hosts",
+            "most": 10,
+            "chosenBy": "manifest"
+          }
+        }
+      },
+      "calls": {},
+      "limits": {},
+      "buckets": {}
+    },
+    "introduced": {
+      "calls": {},
+      "args": {},
+      "refusals": {},
+      "enums": {},
+      "fields": {},
+      "limits": {},
+      "permissions": {
+        "open-links": 1
+      }
+    }
+  }
+}

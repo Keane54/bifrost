@@ -1,0 +1,112 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "notify",
+  "entry": {
+    "revision": 1,
+    "sha256": "69d7b2c14a51e6a142649b4a2429d3e4ebd655ad4ad3709dbe75bf039a4a45d3",
+    "surface": {
+      "calls": {
+        "notify": {
+          "permission": "notify",
+          "args": {
+            "title": {
+              "form": {
+                "text": "notifyTitle",
+                "min": 1,
+                "lines": ""
+              },
+              "required": true
+            },
+            "body": {
+              "form": {
+                "text": "notifyBody",
+                "min": 0,
+                "lines": "\n"
+              },
+              "required": false,
+              "default": ""
+            }
+          },
+          "answer": "null"
+        }
+      },
+      "types": {},
+      "enums": {},
+      "formats": {},
+      "refusals": [],
+      "permissions": [
+        "notify"
+      ],
+      "limits": {
+        "notifyTitle": {
+          "value": 80
+        },
+        "notifyBody": {
+          "value": 300
+        }
+      }
+    },
+    "policy": {
+      "permissions": {
+        "notify": {
+          "tier": "standard",
+          "target": null
+        }
+      },
+      "calls": {
+        "notify": {
+          "bucket": "notifications",
+          "filterAnswer": true,
+          "fit": null
+        }
+      },
+      "limits": {
+        "notifyTitle": {
+          "value": 80,
+          "client": true
+        },
+        "notifyBody": {
+          "value": 300,
+          "client": true
+        },
+        "notifyBurst": {
+          "value": 10
+        },
+        "notifyRefill": {
+          "seconds": 6,
+          "time": "wait"
+        }
+      },
+      "buckets": {
+        "notifications": {
+          "burst": "notifyBurst",
+          "refillEvery": "notifyRefill"
+        }
+      }
+    },
+    "introduced": {
+      "calls": {
+        "notify": 1
+      },
+      "args": {
+        "notify": {
+          "title": 1,
+          "body": 1
+        }
+      },
+      "refusals": {},
+      "enums": {},
+      "fields": {},
+      "limits": {
+        "notifyTitle": 1,
+        "notifyBody": 1,
+        "notifyBurst": 1,
+        "notifyRefill": 1
+      },
+      "permissions": {
+        "notify": 1
+      }
+    }
+  }
+}
