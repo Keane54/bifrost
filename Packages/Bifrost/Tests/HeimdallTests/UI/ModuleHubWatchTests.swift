@@ -292,6 +292,8 @@ struct ModuleHubWatchTests {
         watcher.change("module.js", in: folder)
         rig.clock.advance(by: .milliseconds(300))
         #expect(await waitUntil { rig.reloads == 1 })
+        // As a quit does, so the next launch finds the list on disk.
+        await hub.waitForWrites()
         let next = rig.anotherHub()
         defer { next.stopAll() }
         await next.waitForOpen()

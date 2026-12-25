@@ -648,6 +648,7 @@ struct ModuleHubTests {
         #expect(kill(try #require(rig.pids.first), 0) == 0)
         #expect(rig.log.values.filter { $0 == line }.count == 2)
         hub.stopAll()
+        await hub.waitForWrites()
 
         let next = rig.anotherHub(inventory: laterInventory)
         defer { next.stopAll() }
