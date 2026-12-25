@@ -104,9 +104,9 @@ struct OverviewFormatTests {
 
     // The cost is in US dollars in every region, in the format of that region.
     @Test func theCostKeepsItsCurrencyInEachRegion() {
-        expectEqual(cost(1234.5, "en_GB"), "≈US$1,234.50")
+        expectEqual(cost(1234.5, "en_GB"), "≈$1,234.50")
         expectEqual(cost(1234.5, "de_DE"), "≈1.234,50\u{A0}$")
-        expectEqual(cost(0.0042, "en_GB"), "<US$0.01")
+        expectEqual(cost(0.0042, "en_GB"), "<$0.01")
     }
 
     // A cost halfway between two cent values goes up.

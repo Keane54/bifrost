@@ -167,13 +167,35 @@ struct AgentButtonsTests {
         #expect(workspace.commands.isEmpty)
     }
 
-    // The strip is in Overview itself as well, under the title.
-    @Test func overviewHasTheStrip() async throws {
+    // The strip is in Overview itself as well, under the title, however wide that is. A test can't
+    // count on finding what's in a scroll view in the accessibility tree (on GitHub's runner it
+    // never came), so this looks for the agent's colour in what Overview draws.
+    @Test(arguments: [1400, 800] as [CGFloat])
+    func overviewHasTheStrip(width: CGFloat) async throws {
+        window.close()
+        let overview = NSHostingView(rootView: OverviewView(page: workspace.page))
+        let rect = NSRect(x: 0, y: 0, width: width, height: Self.height)
+        let window = SnapshotWindow(
+            contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        overview.frame = rect
+        window.contentView = overview
         defer { window.close() }
+        func agentPixels() -> Int {
+            overview.layoutSubtreeIfNeeded()
+            guard let image = Snapshot.image(of: overview, background: .black) else { return -1 }
+            let bytes = Snapshot.pixels(image)
+            return stride(from: 0, to: bytes.count, by: 4).count {
+                let (red, green, blue) = (bytes[$0], bytes[$0 + 1], bytes[$0 + 2])
+                return blue > red && red > green && blue - green > 20
+            }
+        }
+        expectEqual(agentPixels(), 0)
         try show(.toReview(.waitingForYou))
-        await settle { elements(AgentText.reviewLine).count == 2 }
+        // Its edge alone is more than this.
+        await waitUntil { agentPixels() > Int(width) }
         workspace.source.agent = nil
-        await settle { elements(AgentText.reviewLine).isEmpty }
+        await waitUntil { agentPixels() == 0 }
     }
 
     // The list takes 280 of the 900 the window has at the least.

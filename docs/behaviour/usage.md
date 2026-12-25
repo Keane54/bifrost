@@ -279,11 +279,11 @@ that's why. `ExtraUsageRules.showsAmounts` takes them out of the Usage HUD and t
 nothing else depends on it. `ExtraUsageRules.money` is the only place that knows the unit.
 
 An amount shows in the currency that the answer gives with it. `MoneyText` writes it the way your
-region does, so US dollars are "$12.34" in one region and "US$12.34" in another, and Bifrost never
-converts it. The currency can be missing from the answer and no default is documented, so an amount
-without one doesn't show. An amount also stays out when its currency doesn't have two decimals,
-apart from Japanese yen: macOS and the ISO standard disagree about some of them, such as Hungarian
-forint, and the amount would be out by a hundred. These three can each have their own currency:
+region does, except that US dollars always have a plain "$", and Bifrost never converts it. The
+currency can be missing from the answer and no default is documented, so an amount without one
+doesn't show. An amount also stays out when its currency doesn't have two decimals, apart from
+Japanese yen: macOS and the ISO standard disagree about some of them, such as Hungarian forint, and
+the amount would be out by a hundred. These three can each have their own currency:
 
 | Money | Its currency |
 | --- | --- |

@@ -50,7 +50,7 @@ where they deliberately differ from the Electron app.
 
 - Project shows the last two parts of the folder, or of the repository for a folder in a Claude
   worktree (`<repo>/.claude/worktrees/<name>`).
-- Cost shows `≈` and US dollars the way your region writes them, such as `≈$1.23` or `≈US$1.23`.
+- Cost shows `≈` and US dollars, such as `≈$1.23`, with the figures the way your region writes them.
   The mark is there because Claude Code's cost is an estimate from token counts and public API
   prices, always in US dollars. Above zero and below one cent it shows `<$0.01`, and a cost halfway
   between two cents rounds up.

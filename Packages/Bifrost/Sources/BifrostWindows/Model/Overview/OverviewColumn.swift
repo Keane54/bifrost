@@ -32,7 +32,7 @@ public enum OverviewColumn: String, Sendable, CaseIterable {
     // The width of a column that has no saved width, in layout units. A character of the table
     // font is 0.6 em wide: 7.2 units at 12 units. A width holds the normal content of its column
     // (a name of 24 characters, a project of two path parts) and its header. The Cost width
-    // holds a cost of three digits with the mark, for example ≈US$123.45.
+    // holds a cost of three digits with the mark, for example ≈$123.45.
     package var defaultWidth: Double {
         switch self {
         case .kind: 28

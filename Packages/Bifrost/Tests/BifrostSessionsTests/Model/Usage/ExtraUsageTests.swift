@@ -292,7 +292,9 @@ struct ExtraUsageTests {
         #expect(amount(123_456, "usd") == "$1,234.56" + period)
         #expect(amount(1234, "GBP") == "£12.34" + period)
         #expect(amount(1234, "JPY") == "¥1,234" + period)
-        #expect(amount(1234, "USD", locale: Locale(identifier: "en_GB")) == "US$12.34" + period)
+        #expect(amount(1234, "USD", locale: Locale(identifier: "en_GB")) == "$12.34" + period)
+        // Only US dollars have the plain sign where another dollar could be meant.
+        #expect(amount(1234, "CAD", locale: Locale(identifier: "en_GB")) == "CA$12.34" + period)
         #expect(
             amount(1234, "EUR", locale: Locale(identifier: "de_DE")) == "12,34\u{A0}€" + period)
         #expect(amount(1234, nil) == nil)
